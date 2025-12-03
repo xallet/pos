@@ -1,0 +1,96 @@
+version: "3.9"
+
+services:
+  whatsapp-bot:
+    image: aldinokemal2104/go-whatsapp-web-multidevice
+    ports:
+      - "3003:3000"
+    volumes:
+      - .data/whatsapp/:/app/storages
+    command:
+      - rest
+      - --basic-auth=admin:admin
+      - --port=3000
+      - --debug=true
+      - --os=Chrome
+      - --account-validation=false
+    restart: always
+
+  telegram-bot:
+    build:
+      context: ./docker/telegram
+      dockerfile: Dockerfile
+    ports:
+      - "${TELEGRAM_BOT_API_PORT:-3002}:8081"
+      - "${TELEGRAM_BOT_STAT_PORT:-8082}:8082"
+    volumes:
+      - ".data/telegram/bot-api/:/var/lib/telegram-bot-api"
+    env_file:
+      - .env
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50k"
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: jangolova-backend
+    depends_on:
+      - whatsapp-bot
+      - telegram-bot
+    env_file:
+      - .env
+    environment:
+      PORT: 8080
+      TELEGRAM_BOT_BASE_URL: http://telegram-bot:8081
+      WHATSAPP_BOT_BASE_URL: http://whatsapp-bot:3000
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  pgsql:
+    image: "postgres:15"
+    ports:
+      - "${FORWARD_DB_PORT:-5432}:5432"
+    environment:
+      PGPASSWORD: "${DB_PASSWORD:-secret}"
+      POSTGRES_DB: "${DB_DATABASE}"
+      POSTGRES_USER: "${DB_USERNAME}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
+    volumes:
+      - "jga-pgsql:/var/lib/postgresql/data"
+      # - "./docker/pgsql/create-testing-database.sql:/docker-entrypoint-initdb.d/10-create-testing-database.sql"
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - "-q"
+        - "-d"
+        - "${DB_DATABASE}"
+        - "-U"
+        - "${DB_USERNAME}"
+      retries: 3
+      timeout: 5s
+
+  redis:
+    image: "redis:alpine"
+    ports:
+      - "${FORWARD_REDIS_PORT:-6382}:6379"
+    volumes:
+      - "jga-redis:/data"
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      retries: 3
+      timeout: 5s
+
+volumes:
+    jga-pgsql:
+        driver: local
+    jga-redis:
+        driver: local

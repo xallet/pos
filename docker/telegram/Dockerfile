@@ -1,0 +1,52 @@
+FROM alpine:3.17.2 AS build
+
+ENV CXXFLAGS=""
+WORKDIR /usr/src
+
+ARG TELEGRAM_API_REF=master
+ARG TELEGRAM_API_URL=https://github.com/tdlib/telegram-bot-api.git
+
+# Install build dependencies in a separate layer for better caching
+RUN set -xe \
+ && apk add --no-cache --update \
+    alpine-sdk \
+    linux-headers \
+    git \
+    zlib-dev \
+    openssl-dev \
+    gperf \
+    cmake
+
+# Clone and build in separate steps for better caching
+RUN set -xe \
+ && git clone --recursive ${TELEGRAM_API_URL} telegram-bot-api \
+ && cd telegram-bot-api \
+ && git checkout ${TELEGRAM_API_REF}
+
+WORKDIR /usr/src/telegram-bot-api/build
+RUN set -xe \
+ && cmake -DCMAKE_BUILD_TYPE=Release .. \
+ && cmake --build . --target install -j $(nproc) \
+ && strip /usr/local/bin/telegram-bot-api
+
+FROM alpine:3.17.2
+
+ENV TELEGRAM_WORK_DIR="/var/lib/telegram-bot-api" \
+    TELEGRAM_TEMP_DIR="/tmp/telegram-bot-api"
+
+# Install runtime dependencies
+RUN apk add --no-cache --update openssl libstdc++
+
+# Copy only the necessary files from build stage
+COPY --from=build /usr/local/bin/telegram-bot-api /usr/local/bin/telegram-bot-api
+COPY entrypoint.sh /entrypoint.sh
+
+# Setup user and directories
+RUN addgroup -g 1000 -S telegram-bot-api \
+ && adduser -S -D -H -u 1000 -h ${TELEGRAM_WORK_DIR} -s /sbin/nologin -G telegram-bot-api -g telegram-bot-api telegram-bot-api \
+ && chmod +x /entrypoint.sh \
+ && mkdir -p ${TELEGRAM_WORK_DIR} ${TELEGRAM_TEMP_DIR} \
+ && chown telegram-bot-api:telegram-bot-api ${TELEGRAM_WORK_DIR} ${TELEGRAM_TEMP_DIR}
+
+EXPOSE 8081/tcp 8082/tcp
+ENTRYPOINT ["/entrypoint.sh"]

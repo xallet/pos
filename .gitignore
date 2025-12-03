@@ -1,0 +1,26 @@
+# Node/Ionic artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Go build artifacts
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Dependency/vendor caches
+vendor/
+
+# Env & secrets
+.env
+.env.local
+.env.*
+
+# OS/editor noise
+.DS_Store
+*.log
+.idea/
+.vscode/
