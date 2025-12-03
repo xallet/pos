@@ -18,6 +18,7 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 
 ## Development Notes
 - Health endpoints: `/healthz` on each service.
-- Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Bot webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{location:{lat,lng}}` and return nearby assets.
+- Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Bot webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
 - Session persistence: WhatsApp session data stored in `whatsapp_data` Docker volume.
-- Linking users to bots: a simple login stub issues a 6-digit code via `POST /api/auth/login` with `{username,password}`. Include that code in bot location payloads to associate lookups to a user (no real auth/persistence yet).
+- Linking users to bots: request a 6-digit code via `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send that code from Telegram/WhatsApp (include `providerUser`, e.g., handle or phone). The server links the provider identifier to the username; subsequent location shares can omit the code. (Stubbed, in-memory only.)
+- Supabase schema: `supabase/schema.sql` defines `app_users`, `link_codes`, `provider_identifiers`, `assets`, `asset_locations`, and a `nearby_assets` helper. Apply with `psql "$DATABASE_URL" -f supabase/schema.sql` using the Supabase local credentials in `.env`.

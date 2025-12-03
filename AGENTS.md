@@ -13,8 +13,8 @@
 - Go services (local): `cd backend && go run .`; similar for each bot service. Build binaries with `go build .`.
 - Docker stack: `docker compose up --build` from repo root; stops with `docker compose down`.
 - Health checks: `GET /healthz` on `api`, `telegram-bot`, and `whatsapp-bot` containers.
-- Assets: `POST /api/assets` (JSON with `name`, `description`, `coordinates:[{lat,lng}]`), query with `GET /api/assets?lat=...&lng=...&radius=250`. Webhooks `/webhooks/telegram` and `/webhooks/whatsapp` accept `{code,location:{lat,lng}}` and return nearby assets.
-- Login-to-bot link: `POST /api/auth/login` with `{username,password}` returns a short code. Use this code when sending locations from Telegram/WhatsApp to attribute lookups.
+- Assets: `POST /api/assets` (JSON with `name`, `description`, `coordinates:[{lat,lng}]`), query with `GET /api/assets?lat=...&lng=...&radius=250`. Webhooks `/webhooks/telegram` and `/webhooks/whatsapp` accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
+- Login-to-bot link: request a code with `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send the code from Telegram/WhatsApp along with the provider handle/phone to establish the link. Subsequent location shares can skip the code.
 
 ## Coding Style & Naming
 - Go: standard `gofmt`; keep handlers small and pure where possible. Package names lowercase, file names snake_case.
@@ -38,3 +38,4 @@
 - WhatsApp session persists in `whatsapp_data` volume; remove volume to force re-auth.
 - Telegram webhook target defaults to `http://api:8080/webhooks/telegram`; override via env if deploying elsewhere.
 - Adjust search radius via `DEFAULT_RADIUS_METERS` (default 250m).
+- Supabase: schema lives in `supabase/schema.sql` (users, link codes, provider identifiers, assets, asset locations, nearby-assets helper). Apply with `psql "$DATABASE_URL" -f supabase/schema.sql` against the local Supabase instance.
