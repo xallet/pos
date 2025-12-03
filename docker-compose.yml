@@ -6,7 +6,7 @@ services:
     ports:
       - "3003:3000"
     volumes:
-      - .data/whatsapp/:/app/storages
+      - whatsapp_data:/app/storages
     command:
       - rest
       - --basic-auth=admin:admin
@@ -15,6 +15,8 @@ services:
       - --os=Chrome
       - --account-validation=false
     restart: always
+    networks:
+      - jangolova
 
   telegram-bot:
     build:
@@ -24,7 +26,7 @@ services:
       - "${TELEGRAM_BOT_API_PORT:-3002}:8081"
       - "${TELEGRAM_BOT_STAT_PORT:-8082}:8082"
     volumes:
-      - ".data/telegram/bot-api/:/var/lib/telegram-bot-api"
+      - "telegram_data:/var/lib/telegram-bot-api"
     env_file:
       - .env
     logging:
@@ -32,6 +34,8 @@ services:
       options:
         max-size: "50k"
     restart: unless-stopped
+    networks:
+      - jangolova
 
   backend:
     build:
@@ -50,6 +54,8 @@ services:
     ports:
       - "8080:8080"
     restart: unless-stopped
+    networks:
+      - jangolova
 
   pgsql:
     image: "postgres:15"
@@ -63,6 +69,8 @@ services:
     volumes:
       - "jga-pgsql:/var/lib/postgresql/data"
       # - "./docker/pgsql/create-testing-database.sql:/docker-entrypoint-initdb.d/10-create-testing-database.sql"
+    networks:
+      - jangolova
     healthcheck:
       test:
         - CMD
@@ -81,6 +89,8 @@ services:
       - "${FORWARD_REDIS_PORT:-6382}:6379"
     volumes:
       - "jga-redis:/data"
+    networks:
+      - jangolova
     healthcheck:
       test:
         - CMD
@@ -94,3 +104,11 @@ volumes:
         driver: local
     jga-redis:
         driver: local
+    whatsapp_data:
+        driver: local
+    telegram_data:
+        driver: local
+
+networks:
+    jangolova:
+        driver: bridge
