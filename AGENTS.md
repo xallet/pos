@@ -15,6 +15,7 @@
 - Health checks: `GET /healthz` on `api`, `telegram-bot`, and `whatsapp-bot` containers.
 - Assets: `POST /api/assets` (JSON with `name`, `description`, `coordinates:[{lat,lng}]`), query with `GET /api/assets?lat=...&lng=...&radius=250`. Webhooks `/webhooks/telegram` and `/webhooks/whatsapp` accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
 - Login-to-bot link: request a code with `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send the code from Telegram/WhatsApp along with the provider handle/phone to establish the link. Subsequent location shares can skip the code.
+- Backend persistence: Postgres (Supabase) is required; ensure the DB is running and the schema applied (`psql "$DATABASE_URL" -f supabase/schema.sql`) before using the API.
 
 ## Coding Style & Naming
 - Go: standard `gofmt`; keep handlers small and pure where possible. Package names lowercase, file names snake_case.

@@ -22,3 +22,4 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - Session persistence: WhatsApp session data stored in `whatsapp_data` Docker volume.
 - Linking users to bots: request a 6-digit code via `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send that code from Telegram/WhatsApp (include `providerUser`, e.g., handle or phone). The server links the provider identifier to the username; subsequent location shares can omit the code. (Stubbed, in-memory only.)
 - Supabase schema: `supabase/schema.sql` defines `app_users`, `link_codes`, `provider_identifiers`, `assets`, `asset_locations`, and a `nearby_assets` helper. Apply with `psql "$DATABASE_URL" -f supabase/schema.sql` using the Supabase local credentials in `.env`.
+- Backend now uses Postgres (Supabase) for users/codes/identifiers/assets. Ensure the Supabase DB is running (see `.env` for ports) before calling API endpoints.
