@@ -3,6 +3,11 @@ version: "3.9"
 services:
   whatsapp-bot:
     image: aldinokemal2104/go-whatsapp-web-multidevice
+    env_file:
+      - .env
+    environment:
+      WHATSAPP_WEBHOOK: ${WHATSAPP_CALLBACK_URL:-http://backend:8080/webhooks/whatsapp}
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-secret}
     ports:
       - "3003:3000"
     volumes:
@@ -98,6 +103,17 @@ services:
         - ping
       retries: 3
       timeout: 5s
+
+  scripts:
+    image: python:3.11-alpine
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    env_file:
+      - .env
+    networks:
+      - jangolova
+    entrypoint: ["python3"]
 
 volumes:
     jga-pgsql:

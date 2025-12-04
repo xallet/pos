@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/akive/jangolova/backend/internal/data"
+	"github.com/akive/jangolova/backend/internal/gowa"
 )
 
 type locationMessage struct {
@@ -33,14 +34,13 @@ func NewServer(store *data.Store, defaultRadius float64) *Server {
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/auth/request-code", s.handleRequestCode)
 	mux.HandleFunc("/api/auth/verify-code", s.handleVerifyCode)
 	mux.HandleFunc("/api/assets", s.handleAssets)
-	mux.HandleFunc("/webhooks/whatsapp", func(w http.ResponseWriter, r *http.Request) {
-		s.handleLocationWebhook(w, r, "whatsapp")
-	})
+	mux.Handle("/webhooks/whatsapp", gowaHandler)
 	mux.HandleFunc("/webhooks/telegram", func(w http.ResponseWriter, r *http.Request) {
 		s.handleLocationWebhook(w, r, "telegram")
 	})

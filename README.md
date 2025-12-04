@@ -16,6 +16,21 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `services/whatsapp-bot/`: Go WhatsApp bot container using go-whatsapp-web-multidevice (QR/session stub).
 - `frontend/`: Ionic + Vue app for asset discovery and pickup flows.
 
+## Request a WhatsApp pairing code
+Use the GoWA REST API to login your WhatsApp number with a pairing code:
+
+```
+python scripts/gowa_pair_code.py --phone 628912345678 --base-url ${WHATSAPP_BOT_BASE_URL:-http://localhost:3003}
+```
+
+Or via Docker/Make (uses the compose `scripts` service):
+
+```
+make gowa-pair-code PHONE=628912345678
+```
+
+`WHATSAPP_BOT_BASE_URL` already defaults to the local docker service (`http://whatsapp-bot:3000` in-compose, `http://localhost:3003` on host).
+
 ## Development Notes
 - Health endpoints: `/healthz` on each service.
 - Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Bot webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
