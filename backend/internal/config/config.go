@@ -12,6 +12,7 @@ type Config struct {
 	WhatsAppBotBaseURL string
 	DefaultRadius      float64
 	DatabaseURL        string
+	RelayBaseURL       string
 }
 
 // Load reads environment variables and returns a Config with sensible defaults.
@@ -28,6 +29,7 @@ func Load() Config {
 		WhatsAppBotBaseURL: envOr("WHATSAPP_BOT_BASE_URL", "http://whatsapp-bot:3000"),
 		DefaultRadius:      defaultRadius,
 		DatabaseURL:        envOr("DATABASE_URL", ""),
+		RelayBaseURL:       envOr("RELAY_BASE_URL", "http://relay:4000"),
 	}
 }
 

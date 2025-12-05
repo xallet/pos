@@ -11,6 +11,7 @@ import (
 
 	"github.com/akive/jangolova/backend/internal/data"
 	"github.com/akive/jangolova/backend/internal/gowa"
+	"github.com/akive/jangolova/backend/internal/push"
 )
 
 type locationMessage struct {
@@ -23,18 +24,20 @@ type locationMessage struct {
 type Server struct {
 	store         *data.Store
 	defaultRadius float64
+	push          *push.Broadcaster
 }
 
-func NewServer(store *data.Store, defaultRadius float64) *Server {
+func NewServer(store *data.Store, defaultRadius float64, broadcaster *push.Broadcaster) *Server {
 	return &Server{
 		store:         store,
 		defaultRadius: defaultRadius,
+		push:          broadcaster,
 	}
 }
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius)
+	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/auth/request-code", s.handleRequestCode)
@@ -240,6 +243,13 @@ func (s *Server) handleLocationWebhook(w http.ResponseWriter, r *http.Request, p
 	if err != nil {
 		http.Error(w, "could not fetch assets", http.StatusInternalServerError)
 		return
+	}
+	if s.push != nil {
+		_ = s.push.Publish(ctx, userID, map[string]any{
+			"type": "location",
+			"lat":  msg.Location.Lat,
+			"lng":  msg.Location.Lng,
+		})
 	}
 	writeJSON(w, results, http.StatusOK)
 }

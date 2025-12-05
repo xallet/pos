@@ -35,12 +35,18 @@ type webhookPayload struct {
 type Handler struct {
 	store         *data.Store
 	defaultRadius float64
+	push          PushPublisher
 }
 
-func NewHandler(store *data.Store, defaultRadius float64) *Handler {
+type PushPublisher interface {
+	Publish(ctx context.Context, session string, payload any) error
+}
+
+func NewHandler(store *data.Store, defaultRadius float64, push PushPublisher) *Handler {
 	return &Handler{
 		store:         store,
 		defaultRadius: defaultRadius,
+		push:          push,
 	}
 }
 
@@ -78,6 +84,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, "could not fetch assets", http.StatusInternalServerError)
 			return
+		}
+		if h.push != nil {
+			_ = h.push.Publish(ctx, userID, map[string]any{
+				"type": "location",
+				"lat":  payload.Location.DegreesLatitude,
+				"lng":  payload.Location.DegreesLongitude,
+			})
 		}
 		writeJSON(w, results, http.StatusOK)
 		return

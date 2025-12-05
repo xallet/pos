@@ -10,6 +10,7 @@ import (
 	"github.com/akive/jangolova/backend/internal/config"
 	"github.com/akive/jangolova/backend/internal/data"
 	"github.com/akive/jangolova/backend/internal/httpapi"
+	"github.com/akive/jangolova/backend/internal/push"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,7 +30,8 @@ func main() {
 	defer pool.Close()
 
 	store := data.NewStore(pool)
-	server := httpapi.NewServer(store, cfg.DefaultRadius)
+	broadcaster := push.NewBroadcaster(cfg.RelayBaseURL)
+	server := httpapi.NewServer(store, cfg.DefaultRadius, broadcaster)
 
 	log.Printf("API listening on :%s\n", cfg.Port)
 	if err := http.ListenAndServe(":"+cfg.Port, server.Routes()); err != nil {

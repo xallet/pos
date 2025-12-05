@@ -16,6 +16,7 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `services/whatsapp-bot/`: Go WhatsApp bot container using go-whatsapp-web-multidevice (QR/session stub).
 - `frontend/`: Ionic + Vue app for asset discovery and pickup flows.
 - `frontend` container: `docker compose up frontend` runs Vite dev server on `localhost:5173` (proxied to backend `:8080`).
+- `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
 
 ## Request a WhatsApp pairing code
 Use the GoWA REST API to login your WhatsApp number with a pairing code:
@@ -33,7 +34,7 @@ make gowa-pair-code PHONE=628912345678
 `WHATSAPP_BOT_BASE_URL` already defaults to the local docker service (`http://whatsapp-bot:3000` in-compose, `http://localhost:3003` on host).
 
 ## WebSocket relay (session → frontend)
-- Service: `ws-relay` (port `4000`)
+- Service: `relay` (port `4000`)
 - WebSocket: `ws://localhost:4000/ws?session=<sessionId>`
 - Publish endpoint (HTTP POST): `http://localhost:4000/publish` with body:
   ```json

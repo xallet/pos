@@ -50,12 +50,16 @@ services:
     depends_on:
       - whatsapp-bot
       - telegram-bot
+      - relay
+      - pgsql
+      - redis
     env_file:
       - .env
     environment:
       PORT: 8080
       TELEGRAM_BOT_BASE_URL: http://telegram-bot:8081
       WHATSAPP_BOT_BASE_URL: http://whatsapp-bot:3000
+      RELAY_BASE_URL: http://relay:4000
     ports:
       - "8080:8080"
     restart: unless-stopped
