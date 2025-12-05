@@ -147,6 +147,9 @@ services:
       - relay
     networks:
       - jangolova
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
 
 volumes:
     jga-pgsql:
