@@ -2,13 +2,13 @@ FROM golang:1.22-alpine AS builder
 WORKDIR /app/backend
 
 # Install module deps
-COPY backend/go.mod ./
+COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 
 # Copy source
 COPY backend/. .
 
-RUN go build -o /api
+RUN go build -o /api ./portal
 
 FROM alpine:3.20
 WORKDIR /srv

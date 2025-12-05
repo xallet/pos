@@ -6,7 +6,7 @@ services:
     env_file:
       - .env
     environment:
-      WHATSAPP_WEBHOOK: ${WHATSAPP_CALLBACK_URL:-http://backend:8080/webhooks/whatsapp}
+      WHATSAPP_WEBHOOK: ${WHATSAPP_CALLBACK_URL:-http://portal:8080/webhooks/whatsapp}
       WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-secret}
     ports:
       - "3003:3000"
@@ -42,10 +42,10 @@ services:
     networks:
       - jangolova
 
-  backend:
+  portal:
     build:
       context: .
-      dockerfile: docker/backend/Dockerfile
+      dockerfile: docker/portal/Dockerfile
     container_name: jangolova-backend
     depends_on:
       - whatsapp-bot
@@ -114,6 +114,31 @@ services:
     networks:
       - jangolova
     entrypoint: ["python3"]
+
+  relay:
+    build:
+      context: .
+      dockerfile: docker/relay/Dockerfile
+    environment:
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    networks:
+      - jangolova
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+    ports:
+      - "5173:5173"
+    env_file:
+      - .env
+    depends_on:
+      - portal
+      - relay
+    networks:
+      - jangolova
 
 volumes:
     jga-pgsql:
