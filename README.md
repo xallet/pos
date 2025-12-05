@@ -18,6 +18,12 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `frontend` container: `docker compose up frontend` runs Vite dev server on `localhost:5173` (proxied to backend `:8080`).
 - `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
 
+## Database migrations (goose)
+1) Install goose once: `go install github.com/pressly/goose/v3/cmd/goose@latest`
+2) Apply migrations: `goose -dir backend/migrations postgres "$DATABASE_URL" up`
+3) Create new migration: `goose -dir backend/migrations create <name> sql`
+4) Goose env vars (optional): `GOOSE_DRIVER=postgres`, `GOOSE_DBSTRING=$DATABASE_URL`, `GOOSE_MIGRATION_DIR=backend/migrations`
+
 ## Request a WhatsApp pairing code
 Use the GoWA REST API to login your WhatsApp number with a pairing code:
 

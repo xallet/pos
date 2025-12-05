@@ -60,6 +60,9 @@ services:
       TELEGRAM_BOT_BASE_URL: http://telegram-bot:8081
       WHATSAPP_BOT_BASE_URL: http://whatsapp-bot:3000
       RELAY_BASE_URL: http://relay:4000
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: ${DATABASE_URL}
+      GOOSE_MIGRATION_DIR: backend/migrations
     ports:
       - "8080:8080"
     restart: unless-stopped
