@@ -7,7 +7,6 @@ frontend/.vite/
 # Env & secrets
 .env
 .env.local
-.env.*
 
 # Go build artifacts
 bin/

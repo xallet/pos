@@ -8,8 +8,9 @@ services:
     environment:
       WHATSAPP_WEBHOOK: ${WHATSAPP_CALLBACK_URL:-http://portal:8080/webhooks/whatsapp}
       WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-secret}
+      WHATSAPP_WEBHOOK_INSECURE_SKIP_VERIFY: true
     ports:
-      - "3003:3000"
+      - "${WHATSAPP_PORT:-3003}:3000"
     volumes:
       - whatsapp_data:/app/storages
     command:
@@ -75,8 +76,8 @@ services:
       - "${FORWARD_DB_PORT:-5432}:5432"
     environment:
       PGPASSWORD: "${DB_PASSWORD:-secret}"
-      POSTGRES_DB: "${DB_DATABASE}"
-      POSTGRES_USER: "${DB_USERNAME}"
+      POSTGRES_DB: "${DB_DATABASE:-jangolova}"
+      POSTGRES_USER: "${DB_USERNAME:-postgres}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
     volumes:
       - "jga-pgsql:/var/lib/postgresql/data"

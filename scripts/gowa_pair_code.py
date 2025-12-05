@@ -3,11 +3,14 @@ import argparse
 import json
 import os
 import sys
+import base64
 import urllib.parse
 import urllib.request
 
 
-def request_pair_code(base_url: str, phone: str, timeout: int = 15) -> str:
+def request_pair_code(
+    base_url: str, phone: str, username: str | None = None, password: str | None = None, timeout: int = 15
+) -> str:
     parsed = urllib.parse.urlparse(base_url)
     if not parsed.scheme:
         base_url = "http://" + base_url
@@ -16,6 +19,9 @@ def request_pair_code(base_url: str, phone: str, timeout: int = 15) -> str:
     url = f"{endpoint}?{query}"
 
     req = urllib.request.Request(url, method="GET")
+    if username and password:
+        token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("utf-8")
+        req.add_header("Authorization", f"Basic {token}")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         if resp.status != 200:
             raise RuntimeError(f"GoWA returned HTTP {resp.status}")
@@ -41,10 +47,20 @@ def main():
         default=os.getenv("WHATSAPP_BOT_BASE_URL", "http://localhost:3003"),
         help="GoWA REST base URL (default from WHATSAPP_BOT_BASE_URL or http://localhost:3003).",
     )
+    parser.add_argument(
+        "--username",
+        default=os.getenv("WHATSAPP_BOT_BASIC_USER", "admin"),
+        help="Basic auth username (default env WHATSAPP_BOT_BASIC_USER or 'admin').",
+    )
+    parser.add_argument(
+        "--password",
+        default=os.getenv("WHATSAPP_BOT_BASIC_PASS", "admin"),
+        help="Basic auth password (default env WHATSAPP_BOT_BASIC_PASS or 'admin').",
+    )
     args = parser.parse_args()
 
     try:
-        code = request_pair_code(args.base_url, args.phone)
+        code = request_pair_code(args.base_url, args.phone, args.username, args.password)
         print(code)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
