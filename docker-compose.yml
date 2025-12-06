@@ -64,6 +64,7 @@ services:
       GOOSE_DRIVER: postgres
       GOOSE_DBSTRING: ${DATABASE_URL}
       GOOSE_MIGRATION_DIR: backend/migrations
+      APP_MODE: ${APP_MODE:-prod}
     ports:
       - "8080:8080"
     restart: unless-stopped
@@ -134,6 +135,32 @@ services:
     networks:
       - jangolova
 
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_HOST: 0.0.0.0
+    ports:
+      - "11434:11434"
+    networks:
+      - jangolova
+    command: ["serve"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ollama serve &
+        sleep 5
+        ollama pull ${OLLAMA_MODEL:-qwen2.5:0.5b} || true
+        wait
+
   frontend:
     build:
       context: .
@@ -159,6 +186,8 @@ volumes:
     whatsapp_data:
         driver: local
     telegram_data:
+        driver: local
+    ollama_data:
         driver: local
 
 networks:

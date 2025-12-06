@@ -3,12 +3,16 @@ package gowa
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/akive/jangolova/backend/internal/ai"
+	"github.com/akive/jangolova/backend/internal/config"
 	"github.com/akive/jangolova/backend/internal/data"
 )
 
@@ -36,17 +40,27 @@ type Handler struct {
 	store         *data.Store
 	defaultRadius float64
 	push          PushPublisher
+	chat          ChatClient
+	sender        MessageSender
 }
 
 type PushPublisher interface {
 	Publish(ctx context.Context, session string, payload any) error
 }
 
-func NewHandler(store *data.Store, defaultRadius float64, push PushPublisher) *Handler {
+type ChatClient interface {
+	Chat(ctx context.Context, prompt string) (string, error)
+}
+
+func NewHandler(store *data.Store, defaultRadius float64, push PushPublisher, cfg config.Config) *Handler {
+	chat := ai.NewOllamaClient(cfg.OllamaHost, cfg.OllamaModel)
+	sender := NewSender(cfg.WhatsAppBotBaseURL, cfg.WhatsAppBotUser, cfg.WhatsAppBotPass)
 	return &Handler{
 		store:         store,
 		defaultRadius: defaultRadius,
 		push:          push,
+		chat:          chat,
+		sender:        sender,
 	}
 }
 
@@ -96,18 +110,41 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Text-only: treat as link request with a code.
-	if code == "" || handle == "" {
-		http.Error(w, "code and sender_id required", http.StatusBadRequest)
-		return
+	// For non-location messages, try linking if a code+handle exists; otherwise ack to avoid webhook retries.
+	// if code != "" && handle != "" {
+	// 	if _, err := h.resolveUser(ctx, code, handle); err != nil {
+	// 		http.Error(w, err.Error(), http.StatusUnauthorized)
+	// 		return
+	// 	}
+	// 	writeJSON(w, map[string]string{"status": "linked"}, http.StatusOK)
+	// 	return
+	// }
+
+	// No code/location: generate a conversational response if AI configured, otherwise ack.
+	if h.chat != nil {
+		reply, err := h.chat.Chat(ctx, buildPrompt(handle, payload.Message.Text))
+		if err == nil && reply != "" {
+			if h.sender != nil && handle != "" {
+				_ = h.sender.SendText(ctx, handle, reply)
+				log.Printf("[gowa] reply sent to %s via sender", handle)
+			}
+			writeJSON(w, map[string]string{"status": "ok", "reply": reply}, http.StatusOK)
+			return
+		}
 	}
 
-	if _, err := h.resolveUser(ctx, code, handle); err != nil {
-		http.Error(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
+	writeJSON(w, map[string]string{"status": "ignored"}, http.StatusOK)
+}
 
-	writeJSON(w, map[string]string{"status": "linked"}, http.StatusOK)
+func buildPrompt(handle, message string) string {
+	return fmt.Sprintf(
+		`You are the Jangolova chat bot. Keep responses short (1-2 sentences). Steps:
+- Greet the user by their identifier if present.
+- Ask them to reply with their username so you can link them.
+- Ask them to share their live location to find nearby assets.
+- If they already have a code/link, tell them they can send the code here or open the link to view the map.
+User identifier: %s
+User message: %s`, handle, message)
 }
 
 func (h *Handler) resolveUser(ctx context.Context, code, handle string) (string, error) {

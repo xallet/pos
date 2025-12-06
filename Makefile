@@ -7,3 +7,7 @@ gowa-pair-code:
 
 up:
 	docker compose up --build -d
+
+.PHONY: air
+air:
+	cd backend && go install github.com/cosmtrek/air@latest

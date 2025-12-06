@@ -31,7 +31,7 @@ func main() {
 
 	store := data.NewStore(pool)
 	broadcaster := push.NewBroadcaster(cfg.RelayBaseURL)
-	server := httpapi.NewServer(store, cfg.DefaultRadius, broadcaster)
+	server := httpapi.NewServer(store, cfg.DefaultRadius, cfg, broadcaster)
 
 	log.Printf("API listening on :%s\n", cfg.Port)
 	if err := http.ListenAndServe(":"+cfg.Port, server.Routes()); err != nil {

@@ -17,6 +17,8 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `frontend/`: Ionic + Vue app for asset discovery and pickup flows.
 - `frontend` container: `docker compose up frontend` runs Vite dev server on `localhost:5173` (proxied to backend `:8080`).
 - `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
+- `ollama` (local AI helper): lightweight model `qwen2.5:0.5b` for non-location chat guidance.
+- `portal-dev` (optional): dev container running Air for live reload (`docker compose up portal-dev`, mounts `backend/`).
 
 ## Database migrations (goose)
 1) Install goose once: `go install github.com/pressly/goose/v3/cmd/goose@latest`
@@ -38,6 +40,10 @@ make gowa-pair-code PHONE=628912345678
 ```
 
 `WHATSAPP_BOT_BASE_URL` already defaults to the local docker service (`http://whatsapp-bot:3000` in-compose, `http://localhost:3003` on host).
+
+## Local AI assistant (Ollama)
+- Service: `ollama` with model `qwen2.5:0.5b`
+- Portal env: `OLLAMA_HOST` (default `http://ollama:11434`), `OLLAMA_MODEL` (default `qwen2.5:0.5b`)
 
 ## WebSocket relay (session → frontend)
 - Service: `relay` (port `4000`)

@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akive/jangolova/backend/internal/config"
 	"github.com/akive/jangolova/backend/internal/data"
 	"github.com/akive/jangolova/backend/internal/gowa"
 	"github.com/akive/jangolova/backend/internal/push"
+	"github.com/gin-gonic/gin"
 )
 
 type locationMessage struct {
@@ -25,29 +27,34 @@ type Server struct {
 	store         *data.Store
 	defaultRadius float64
 	push          *push.Broadcaster
+	cfg           config.Config
 }
 
-func NewServer(store *data.Store, defaultRadius float64, broadcaster *push.Broadcaster) *Server {
+func NewServer(store *data.Store, defaultRadius float64, cfg config.Config, broadcaster *push.Broadcaster) *Server {
 	return &Server{
 		store:         store,
 		defaultRadius: defaultRadius,
 		push:          broadcaster,
+		cfg:           cfg,
 	}
 }
 
 func (s *Server) Routes() http.Handler {
-	mux := http.NewServeMux()
-	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push)
-	mux.HandleFunc("/healthz", s.handleHealth)
-	mux.HandleFunc("/api/auth/login", s.handleLogin)
-	mux.HandleFunc("/api/auth/request-code", s.handleRequestCode)
-	mux.HandleFunc("/api/auth/verify-code", s.handleVerifyCode)
-	mux.HandleFunc("/api/assets", s.handleAssets)
-	mux.Handle("/webhooks/whatsapp", gowaHandler)
-	mux.HandleFunc("/webhooks/telegram", func(w http.ResponseWriter, r *http.Request) {
-		s.handleLocationWebhook(w, r, "telegram")
-	})
-	return mux
+	router := gin.New()
+	router.Use(gin.Logger(), gin.Recovery())
+
+	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push, s.cfg)
+
+	router.GET("/healthz", func(c *gin.Context) { s.handleHealth(c.Writer, c.Request) })
+	router.POST("/api/auth/login", func(c *gin.Context) { s.handleLogin(c.Writer, c.Request) })
+	router.POST("/api/auth/request-code", func(c *gin.Context) { s.handleRequestCode(c.Writer, c.Request) })
+	router.POST("/api/auth/verify-code", func(c *gin.Context) { s.handleVerifyCode(c.Writer, c.Request) })
+	router.POST("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
+	router.GET("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
+	router.POST("/webhooks/whatsapp", func(c *gin.Context) { gowaHandler.ServeHTTP(c.Writer, c.Request) })
+	router.POST("/webhooks/telegram", func(c *gin.Context) { s.handleLocationWebhook(c.Writer, c.Request, "telegram") })
+
+	return router
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
