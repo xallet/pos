@@ -22,9 +22,10 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 
 ## Database migrations (goose)
 1) Install goose once: `go install github.com/pressly/goose/v3/cmd/goose@latest`
-2) Apply migrations: `goose -dir backend/migrations postgres "$DATABASE_URL" up`
+2) Apply migrations: `goose -dir backend/migrations postgres "$DATABASE_URL" up` (or with envs: `GOOSE_DRIVER=postgres GOOSE_DBSTRING="$DATABASE_URL" goose -dir backend/migrations up`)
 3) Create new migration: `goose -dir backend/migrations create <name> sql`
 4) Goose env vars (optional): `GOOSE_DRIVER=postgres`, `GOOSE_DBSTRING=$DATABASE_URL`, `GOOSE_MIGRATION_DIR=backend/migrations`
+5) If the DB doesn't exist, run `make db-init` then `make db-migrate` (uses the running `pgsql` + `portal` containers).
 
 ## Request a WhatsApp pairing code
 Use the GoWA REST API to login your WhatsApp number with a pairing code:

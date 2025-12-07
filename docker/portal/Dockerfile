@@ -12,11 +12,12 @@ COPY backend/. .
 
 RUN go build -o /api ./portal
 
-FROM alpine:3.20
-WORKDIR /srv
+FROM golang:1.25-alpine
+WORKDIR /srv/src
 COPY --from=builder /api /usr/local/bin/api
 COPY --from=builder /go/bin/goose /usr/local/bin/goose
 COPY --from=builder /go/bin/air /usr/local/bin/air
+COPY --from=builder /app/backend /srv/src
 COPY docker/portal/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 ENV PORT=8080

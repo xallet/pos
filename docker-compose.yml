@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   whatsapp-bot:
     image: aldinokemal2104/go-whatsapp-web-multidevice
@@ -63,13 +61,18 @@ services:
       RELAY_BASE_URL: http://relay:4000
       GOOSE_DRIVER: postgres
       GOOSE_DBSTRING: ${DATABASE_URL}
-      GOOSE_MIGRATION_DIR: backend/migrations
+      GOOSE_MIGRATION_DIR: migrations
       APP_MODE: ${APP_MODE:-prod}
     ports:
       - "8080:8080"
     restart: unless-stopped
     networks:
       - jangolova
+    volumes:
+      - './backend:/srv/src'
+      - ./backend/.air.toml:/srv/src/.air.toml:ro
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
 
   pgsql:
     image: "postgres:15"
@@ -82,18 +85,10 @@ services:
       POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
     volumes:
       - "jga-pgsql:/var/lib/postgresql/data"
-      # - "./docker/pgsql/create-testing-database.sql:/docker-entrypoint-initdb.d/10-create-testing-database.sql"
     networks:
       - jangolova
     healthcheck:
-      test:
-        - CMD
-        - pg_isready
-        - "-q"
-        - "-d"
-        - "${DB_DATABASE}"
-        - "-U"
-        - "${DB_USERNAME}"
+      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-jangolova}", "-U", "${DB_USERNAME:-postgres}" ]
       retries: 3
       timeout: 5s
 
@@ -106,10 +101,7 @@ services:
     networks:
       - jangolova
     healthcheck:
-      test:
-        - CMD
-        - redis-cli
-        - ping
+      test: [ "CMD", "redis-cli", "ping" ]
       retries: 3
       timeout: 5s
 
@@ -135,10 +127,25 @@ services:
     networks:
       - jangolova
 
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+    ports:
+      - "5173:5173"
+    env_file:
+      - .env
+    depends_on:
+      - portal
+    networks:
+      - jangolova
+
   ollama:
     image: ollama/ollama:latest
     volumes:
       - ollama_data:/root/.ollama
+    env_file:
+      - .env
     environment:
       OLLAMA_HOST: 0.0.0.0
     ports:
@@ -158,38 +165,25 @@ services:
       - |
         ollama serve &
         sleep 5
-        ollama pull ${OLLAMA_MODEL:-qwen2.5:0.5b} || true
+        ollama pull ${OLLAMA_MODEL:-phi3:3.8b-mini} || true
         wait
 
-  frontend:
-    build:
-      context: .
-      dockerfile: docker/frontend/Dockerfile
-    ports:
-      - "5173:5173"
-    env_file:
-      - .env
-    depends_on:
-      - portal
-      - relay
-    networks:
-      - jangolova
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-
 volumes:
-    jga-pgsql:
-        driver: local
-    jga-redis:
-        driver: local
-    whatsapp_data:
-        driver: local
-    telegram_data:
-        driver: local
-    ollama_data:
-        driver: local
+  jga-pgsql:
+    driver: local
+  jga-redis:
+    driver: local
+  whatsapp_data:
+    driver: local
+  telegram_data:
+    driver: local
+  ollama_data:
+    driver: local
+  go-mod-cache:
+    driver: local
+  go-build-cache:
+    driver: local
 
 networks:
-    jangolova:
-        driver: bridge
+  jangolova:
+    driver: bridge

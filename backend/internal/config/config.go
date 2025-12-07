@@ -17,6 +17,8 @@ type Config struct {
 	RelayBaseURL       string
 	OllamaHost         string
 	OllamaModel        string
+	FrontendBaseURL    string
+	RedisURL           string
 }
 
 // Load reads environment variables and returns a Config with sensible defaults.
@@ -38,6 +40,8 @@ func Load() Config {
 		RelayBaseURL:       envOr("RELAY_BASE_URL", "http://relay:4000"),
 		OllamaHost:         envOr("OLLAMA_HOST", "http://ollama:11434"),
 		OllamaModel:        envOr("OLLAMA_MODEL", "qwen2.5:0.5b"),
+		FrontendBaseURL:    envOr("FRONTEND_BASE_URL", "http://localhost:5173"),
+		RedisURL:           envOr("REDIS_URL", "redis://redis:6379/0"),
 	}
 }
 

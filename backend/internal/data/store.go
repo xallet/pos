@@ -35,23 +35,32 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.db.Ping(ctx)
 }
 
-func (s *Store) EnsureUser(ctx context.Context, username string) (string, error) {
+func (s *Store) EnsureUser(ctx context.Context, username string) (string, bool, error) {
 	var id string
-	err := s.db.QueryRow(ctx, `select id from app_users where username=$1`, username).Scan(&id)
+	err := s.db.QueryRow(ctx, `select id from users where username=$1`, username).Scan(&id)
 	if err == nil {
-		return id, nil
+		return id, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return "", false, err
 	}
-	err = s.db.QueryRow(ctx, `insert into app_users (username) values ($1) returning id`, username).Scan(&id)
-	return id, err
+	err = s.db.QueryRow(ctx, `insert into users (username) values ($1) returning id`, username).Scan(&id)
+	if err != nil {
+		return "", false, err
+	}
+	return id, true, err
 }
 
 func (s *Store) LookupUser(ctx context.Context, username string) (string, error) {
 	var id string
-	err := s.db.QueryRow(ctx, `select id from app_users where username=$1`, username).Scan(&id)
+	err := s.db.QueryRow(ctx, `select id from users where username=$1`, username).Scan(&id)
 	return id, err
+}
+
+func (s *Store) LookupUsernameByID(ctx context.Context, userID string) (string, error) {
+	var username string
+	err := s.db.QueryRow(ctx, `select username from users where id=$1`, username).Scan(&username)
+	return username, err
 }
 
 func (s *Store) IssueCode(ctx context.Context, userID string) (string, error) {
@@ -106,11 +115,21 @@ func (s *Store) ResolveCode(ctx context.Context, code string) (string, string, e
 
 func (s *Store) LinkIdentifier(ctx context.Context, provider, handle, userID string) error {
 	_, err := s.db.Exec(ctx, `
-		insert into provider_identifiers (provider, identifier, user_id, linked_at)
-		values ($1, $2, $3, now())
-		on conflict (provider, identifier)
+		insert into provider_identifiers (provider, driver, identifier, user_id, linked_at)
+		values ($1, null, $2, $3, now())
+		on conflict (provider, driver, identifier)
 		do update set user_id=excluded.user_id, linked_at=now()
 	`, provider, handle, userID)
+	return err
+}
+
+func (s *Store) LinkIdentifierWithDriver(ctx context.Context, provider, driver, handle, userID string) error {
+	_, err := s.db.Exec(ctx, `
+		insert into provider_identifiers (provider, driver, identifier, user_id, linked_at)
+		values ($1, $2, $3, $4, now())
+		on conflict (provider, driver, identifier)
+		do update set user_id=excluded.user_id, linked_at=now()
+	`, provider, driver, handle, userID)
 	return err
 }
 
@@ -120,6 +139,15 @@ func (s *Store) LookupIdentifier(ctx context.Context, provider, handle string) (
 		select user_id from provider_identifiers
 		where provider=$1 and identifier=$2
 	`, provider, handle).Scan(&userID)
+	return userID, err
+}
+
+func (s *Store) LookupIdentifierWithDriver(ctx context.Context, provider, driver, handle string) (string, error) {
+	var userID string
+	err := s.db.QueryRow(ctx, `
+		select user_id from provider_identifiers
+		where provider=$1 and driver=$2 and identifier=$3
+	`, provider, driver, handle).Scan(&userID)
 	return userID, err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/akive/jangolova/backend/internal/data"
 	"github.com/akive/jangolova/backend/internal/gowa"
 	"github.com/akive/jangolova/backend/internal/push"
+	"github.com/akive/jangolova/backend/internal/session"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,19 +25,27 @@ type locationMessage struct {
 	Location     data.Coordinate `json:"location"`
 }
 
+// Server wires HTTP handlers to underlying services.
+// Domain logic is pushed into dedicated packages (gowa, intent, data, push, session, ai).
 type Server struct {
-	store         *data.Store
-	defaultRadius float64
-	push          *push.Broadcaster
 	cfg           config.Config
+	store         *data.Store
+	push          *push.Broadcaster
+	sessions      *session.Store
+	defaultRadius float64
 }
 
 func NewServer(store *data.Store, defaultRadius float64, cfg config.Config, broadcaster *push.Broadcaster) *Server {
+	sessions, err := session.NewStore(cfg.RedisURL, 30*time.Minute)
+	if err != nil {
+		log.Fatalf("failed to create session store: %v", err)
+	}
 	return &Server{
 		store:         store,
-		defaultRadius: defaultRadius,
 		push:          broadcaster,
 		cfg:           cfg,
+		sessions:      sessions,
+		defaultRadius: defaultRadius,
 	}
 }
 
@@ -43,7 +53,7 @@ func (s *Server) Routes() http.Handler {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push, s.cfg)
+	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push, s.sessions, nil, nil, s.cfg)
 
 	router.GET("/healthz", func(c *gin.Context) { s.handleHealth(c.Writer, c.Request) })
 	router.POST("/api/auth/login", func(c *gin.Context) { s.handleLogin(c.Writer, c.Request) })
@@ -203,6 +213,7 @@ func (s *Server) handleLocationWebhook(w http.ResponseWriter, r *http.Request, p
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	driver := provider
 	var msg locationMessage
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
@@ -226,10 +237,10 @@ func (s *Server) handleLocationWebhook(w http.ResponseWriter, r *http.Request, p
 			_, _ = s.store.VerifyCode(ctx, uid, code)
 		}
 		if handle != "" {
-			_ = s.store.LinkIdentifier(ctx, provider, handle, userID)
+			_ = s.store.LinkIdentifierWithDriver(ctx, provider, driver, handle, userID)
 		}
 	} else if handle != "" {
-		uid, err := s.store.LookupIdentifier(ctx, provider, handle)
+		uid, err := s.store.LookupIdentifierWithDriver(ctx, provider, driver, handle)
 		if err != nil {
 			http.Error(w, "unknown sender; send your code first", http.StatusUnauthorized)
 			return
