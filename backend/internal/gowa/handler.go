@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/akive/jangolova/backend/internal/ai"
-	"github.com/akive/jangolova/backend/internal/assistant"
-	"github.com/akive/jangolova/backend/internal/config"
-	"github.com/akive/jangolova/backend/internal/data"
-	"github.com/akive/jangolova/backend/internal/intent"
-	"github.com/akive/jangolova/backend/internal/session"
+	"github.com/akive/roadmap/backend/internal/ai"
+	"github.com/akive/roadmap/backend/internal/assistant"
+	"github.com/akive/roadmap/backend/internal/config"
+	"github.com/akive/roadmap/backend/internal/data"
+	"github.com/akive/roadmap/backend/internal/intent"
+	"github.com/akive/roadmap/backend/internal/session"
 )
 
 type webhookPayload struct {
@@ -257,7 +257,7 @@ func (h *Handler) processLocation(ctx context.Context, handle, userID, username 
 }
 
 func (h *Handler) buildMessages(ctx context.Context, handle, message, username string, isKnownUser, isNew, hasLocation, linkNeeded bool) []ai.Message {
-	system := fmt.Sprintf(`You are Jangolova, a friendly and efficient chat guide.
+	system := fmt.Sprintf(`You are Roadmap, a friendly and efficient chat guide.
 
 CONTEXT:
 - User's chat handle: %s

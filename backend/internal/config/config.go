@@ -19,6 +19,12 @@ type Config struct {
 	OllamaModel        string
 	FrontendBaseURL    string
 	RedisURL           string
+	S3Endpoint         string
+	S3Region           string
+	S3Bucket           string
+	S3AccessKey        string
+	S3SecretKey        string
+	S3UseSSL           bool
 }
 
 // Load reads environment variables and returns a Config with sensible defaults.
@@ -29,6 +35,9 @@ func Load() Config {
 			defaultRadius = parsed
 		}
 	}
+
+	useSSL, _ := strconv.ParseBool(envOr("S3_USE_SSL", "true"))
+
 	return Config{
 		Port:               envOr("PORT", "8080"),
 		TelegramBotBaseURL: envOr("TELEGRAM_BOT_BASE_URL", "http://telegram-bot:8081"),
@@ -42,6 +51,12 @@ func Load() Config {
 		OllamaModel:        envOr("OLLAMA_MODEL", "qwen2.5:0.5b"),
 		FrontendBaseURL:    envOr("FRONTEND_BASE_URL", "http://localhost:5173"),
 		RedisURL:           envOr("REDIS_URL", "redis://redis:6379/0"),
+		S3Endpoint:         envOr("S3_ENDPOINT", ""),
+		S3Region:           envOr("S3_REGION", "us-east-1"),
+		S3Bucket:           envOr("S3_BUCKET", ""),
+		S3AccessKey:        envOr("S3_ACCESS_KEY", ""),
+		S3SecretKey:        envOr("S3_SECRET_KEY", ""),
+		S3UseSSL:           useSSL,
 	}
 }
 

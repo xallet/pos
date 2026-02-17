@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -30,6 +31,129 @@ type Store struct {
 func NewStore(db *pgxpool.Pool) *Store {
 	return &Store{db: db}
 }
+
+type PinVideo struct {
+	ID        string `json:"id"`
+	PinID     string `json:"pin_id"`
+	VideoURL  string `json:"video_url"`
+	CreatedAt string `json:"created_at"`
+}
+
+type Pin struct {
+	ID        string     `json:"id"`
+	UserID    *string    `json:"user_id"`
+	Lat       float64    `json:"lat"`
+	Lng       float64    `json:"lng"`
+	Videos    []PinVideo `json:"videos"`
+	Status    string     `json:"status"`
+	CreatedAt string     `json:"created_at"`
+	ExpiresAt string     `json:"expires_at"`
+	Verified  bool       `json:"verified"`
+	IsPrivate bool       `json:"is_private"`
+}
+
+func (s *Store) CreatePin(ctx context.Context, lat, lng float64, isPrivate bool) (string, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `
+		insert into pins (lat, lng, status, expires_at, is_private)
+		values ($1, $2, 'pending', now() + interval '24 hours', $3)
+		returning id
+	`, lat, lng, isPrivate).Scan(&id)
+	return id, err
+}
+
+func (s *Store) AddPinVideo(ctx context.Context, pinID, videoURL string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// 1. Insert into pin_videos
+	_, err = tx.Exec(ctx, `
+		insert into pin_videos (pin_id, video_url)
+		values ($1, $2)
+	`, pinID, videoURL)
+	if err != nil {
+		return err
+	}
+
+	// 2. Update pin status to completed
+	_, err = tx.Exec(ctx, `
+		update pins 
+		set status = 'completed'
+		where id = $1 and expires_at > now()
+	`, pinID)
+	if err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ListPendingPins(ctx context.Context) ([]Pin, error) {
+	rows, err := s.db.Query(ctx, `
+		select id, lat, lng, status, created_at, expires_at, verified, is_private
+		from pins
+		where status = 'pending' and expires_at > now()
+		order by created_at desc
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var pins []Pin
+	for rows.Next() {
+		var p Pin
+		var cat, eat time.Time
+		if err := rows.Scan(&p.ID, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = cat.Format(time.RFC3339)
+		p.ExpiresAt = eat.Format(time.RFC3339)
+		pins = append(pins, p)
+	}
+	return pins, nil
+}
+
+func (s *Store) ListRecentPins(ctx context.Context, limit int, showPrivate bool) ([]Pin, error) {
+	query := `
+		select p.id, p.lat, p.lng, p.status, p.created_at, p.expires_at, p.verified, p.is_private,
+		       coalesce(json_agg(json_build_object('id', pv.id, 'video_url', pv.video_url, 'created_at', pv.created_at)) filter (where pv.id is not null), '[]') as videos
+		from pins p
+		left join pin_videos pv on p.id = pv.pin_id
+		where (p.status = 'completed' or p.expires_at > now())
+	`
+	if !showPrivate {
+		query += " and p.is_private = false"
+	}
+	query += " group by p.id order by p.created_at desc limit $1"
+
+	rows, err := s.db.Query(ctx, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var pins []Pin
+	for rows.Next() {
+		var p Pin
+		var cat, eat time.Time
+		var videosJSON []byte
+		if err := rows.Scan(&p.ID, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate, &videosJSON); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(videosJSON, &p.Videos); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = cat.Format(time.RFC3339)
+		p.ExpiresAt = eat.Format(time.RFC3339)
+		pins = append(pins, p)
+	}
+	return pins, nil
+}
+
 
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.Ping(ctx)

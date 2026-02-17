@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/akive/jangolova/backend/internal/config"
-	"github.com/akive/jangolova/backend/internal/data"
-	"github.com/akive/jangolova/backend/internal/httpapi"
-	"github.com/akive/jangolova/backend/internal/push"
+	"github.com/akive/roadmap/backend/internal/config"
+	"github.com/akive/roadmap/backend/internal/data"
+	"github.com/akive/roadmap/backend/internal/httpapi"
+	"github.com/akive/roadmap/backend/internal/push"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

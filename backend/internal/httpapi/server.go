@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/akive/jangolova/backend/internal/config"
-	"github.com/akive/jangolova/backend/internal/data"
-	"github.com/akive/jangolova/backend/internal/gowa"
-	"github.com/akive/jangolova/backend/internal/push"
-	"github.com/akive/jangolova/backend/internal/session"
+	"github.com/akive/roadmap/backend/internal/config"
+	"github.com/akive/roadmap/backend/internal/data"
+	"github.com/akive/roadmap/backend/internal/gowa"
+	"github.com/akive/roadmap/backend/internal/push"
+	"github.com/akive/roadmap/backend/internal/session"
 	"github.com/gin-gonic/gin"
 )
 
@@ -61,10 +65,52 @@ func (s *Server) Routes() http.Handler {
 	router.POST("/api/auth/verify-code", func(c *gin.Context) { s.handleVerifyCode(c.Writer, c.Request) })
 	router.POST("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
 	router.GET("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
+	router.GET("/api/discovery", func(c *gin.Context) { s.handleDiscovery(c.Writer, c.Request) })
 	router.POST("/webhooks/whatsapp", func(c *gin.Context) { gowaHandler.ServeHTTP(c.Writer, c.Request) })
 	router.POST("/webhooks/telegram", func(c *gin.Context) { s.handleLocationWebhook(c.Writer, c.Request, "telegram") })
 
 	return router
+}
+
+func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	lat, lng, err := parseLatLng(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	radius := parseRadius(r, s.defaultRadius)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	assets, err := s.store.ListNearby(ctx, lat, lng, radius)
+	if err != nil {
+		http.Error(w, "could not fetch assets", http.StatusInternalServerError)
+		return
+	}
+
+	showPrivate := r.URL.Query().Get("show_private") == "true"
+	
+	// Fetch pins - if radius is provided, we filter pins by distance too
+	var pins []data.Pin
+	var pinErr error
+	
+	if r.URL.Query().Get("radius") != "" {
+		// Implement proximity-based pin fetching if needed in future
+		// For now, let's keep it simple and just fetch global pins
+		pins, pinErr = s.store.ListRecentPins(ctx, 20, showPrivate)
+	} else {
+		pins, pinErr = s.store.ListRecentPins(ctx, 20, showPrivate)
+	}
+
+	if pinErr != nil {
+		log.Printf("error fetching recent pins: %v", pinErr)
+		pins = []data.Pin{}
+	}
+
+	writeJSON(w, map[string]any{
+		"assets": assets,
+		"pins":   pins,
+	}, http.StatusOK)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +140,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, err := s.store.EnsureUser(ctx, body.Username)
+	userID, _, err := s.store.EnsureUser(ctx, body.Username)
 	if err != nil {
 		http.Error(w, "could not create user", http.StatusInternalServerError)
 		return
@@ -122,7 +168,7 @@ func (s *Server) handleRequestCode(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, err := s.store.EnsureUser(ctx, body.Username)
+	userID, _, err := s.store.EnsureUser(ctx, body.Username)
 	if err != nil {
 		http.Error(w, "could not create user", http.StatusInternalServerError)
 		return

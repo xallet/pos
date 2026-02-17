@@ -20,7 +20,7 @@ services:
       - --account-validation=false
     restart: always
     networks:
-      - jangolova
+      - roadmap
 
   telegram-bot:
     build:
@@ -39,13 +39,13 @@ services:
         max-size: "50k"
     restart: unless-stopped
     networks:
-      - jangolova
+      - roadmap
 
   portal:
     build:
       context: .
       dockerfile: docker/portal/Dockerfile
-    container_name: jangolova-backend
+    container_name: roadmap-backend
     depends_on:
       - whatsapp-bot
       - telegram-bot
@@ -67,7 +67,7 @@ services:
       - "8080:8080"
     restart: unless-stopped
     networks:
-      - jangolova
+      - roadmap
     volumes:
       - './backend:/srv/src'
       - ./backend/.air.toml:/srv/src/.air.toml:ro
@@ -80,15 +80,15 @@ services:
       - "${FORWARD_DB_PORT:-5432}:5432"
     environment:
       PGPASSWORD: "${DB_PASSWORD:-secret}"
-      POSTGRES_DB: "${DB_DATABASE:-jangolova}"
+      POSTGRES_DB: "${DB_DATABASE:-roadmap}"
       POSTGRES_USER: "${DB_USERNAME:-postgres}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
     volumes:
-      - "jga-pgsql:/var/lib/postgresql/data"
+      - "rdmp-pgsql:/var/lib/postgresql/data"
     networks:
-      - jangolova
+      - roadmap
     healthcheck:
-      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-jangolova}", "-U", "${DB_USERNAME:-postgres}" ]
+      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-roadmap}", "-U", "${DB_USERNAME:-postgres}" ]
       retries: 3
       timeout: 5s
 
@@ -97,9 +97,9 @@ services:
     ports:
       - "${FORWARD_REDIS_PORT:-6382}:6379"
     volumes:
-      - "jga-redis:/data"
+      - "rdmp-redis:/data"
     networks:
-      - jangolova
+      - roadmap
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       retries: 3
@@ -113,7 +113,7 @@ services:
     env_file:
       - .env
     networks:
-      - jangolova
+      - roadmap
     entrypoint: ["python3"]
 
   relay:
@@ -125,7 +125,67 @@ services:
     ports:
       - "4000:4000"
     networks:
-      - jangolova
+      - roadmap
+
+  compass:
+    build:
+      context: .
+      dockerfile: docker/compass/Dockerfile
+    container_name: roadmap-compass
+    depends_on:
+      - pgsql
+    env_file:
+      - .env
+    environment:
+      PORT: 8083
+      APP_MODE: ${APP_MODE:-prod}
+    ports:
+      - "8083:8083"
+    networks:
+      - roadmap
+    volumes:
+      - './backend:/srv/src'
+      - ./backend/.air.toml:/srv/src/.air.toml:ro
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+
+  radar:
+    build:
+      context: .
+      dockerfile: docker/radar/Dockerfile
+    container_name: roadmap-radar
+    depends_on:
+      - pgsql
+    env_file:
+      - .env
+    environment:
+      PORT: 8084
+      APP_MODE: ${APP_MODE:-prod}
+    ports:
+      - "8084:8084"
+    networks:
+      - roadmap
+    volumes:
+      - './backend:/srv/src'
+      - ./backend/.air.toml:/srv/src/.air.toml:ro
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+
+  admin:
+    build:
+      context: .
+      dockerfile: docker/admin/Dockerfile
+    container_name: roadmap-admin
+    depends_on:
+      - pgsql
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-secret}@pgsql:5432/${DB_DATABASE:-roadmap}?sslmode=disable
+    ports:
+      - "8085:8085"
+    networks:
+      - roadmap
 
   frontend:
     build:
@@ -138,7 +198,7 @@ services:
     depends_on:
       - portal
     networks:
-      - jangolova
+      - roadmap
 
   ollama:
     image: ollama/ollama:latest
@@ -151,7 +211,7 @@ services:
     ports:
       - "11434:11434"
     networks:
-      - jangolova
+      - roadmap
     command: ["serve"]
     healthcheck:
       test: ["CMD", "ollama", "list"]
@@ -169,9 +229,9 @@ services:
         wait
 
 volumes:
-  jga-pgsql:
+  rdmp-pgsql:
     driver: local
-  jga-redis:
+  rdmp-redis:
     driver: local
   whatsapp_data:
     driver: local
@@ -185,5 +245,5 @@ volumes:
     driver: local
 
 networks:
-  jangolova:
+  roadmap:
     driver: bridge
