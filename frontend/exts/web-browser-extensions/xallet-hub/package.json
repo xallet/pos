@@ -1,5 +1,5 @@
 {
-  "name": "xallet-spoke-notes",
+  "name": "xallet-hub",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "@xallet/browser-ext-sdk": "*"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",

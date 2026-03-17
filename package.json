@@ -1,0 +1,19 @@
+{
+  "name": "xallet",
+  "private": true,
+  "description": "Xallet: An IDE for everyday life",
+  "workspaces": [
+    "frontend/apps/*",
+    "frontend/exts/*/*",
+    "frontend/libs/*"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "clean": "turbo clean"
+  },
+  "devDependencies": {
+    "turbo": "latest"
+  }
+}

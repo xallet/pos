@@ -1,4 +1,4 @@
-import { XalletSpokeSDK } from '../../../sdk/src';
+import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
 
 export default defineBackground(() => {
   console.log('Xallet Presence Spoke Initialized');

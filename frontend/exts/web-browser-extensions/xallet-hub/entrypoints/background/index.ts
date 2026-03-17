@@ -1,4 +1,4 @@
-import { XalletHubSDK } from '../../../sdk/src';
+import { XalletHubSDK } from '@xallet/browser-ext-sdk';
 
 export default defineBackground(() => {
   console.log('Xallet Hub Background Initialized');

@@ -1,8 +1,11 @@
 {
-  "name": "@xallet/sdk",
+  "name": "@xallet/browser-ext-sdk",
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "devDependencies": {
     "typescript": "^5.5.4",
     "wxt": "^0.19.10"
