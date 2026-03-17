@@ -1,0 +1,10 @@
+{
+  "name": "@xallet/sdk",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "wxt": "^0.19.10"
+  }
+}
