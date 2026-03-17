@@ -17,7 +17,7 @@ const start = async () => {
     }],
     rootPath: '/admin',
     branding: {
-      companyName: 'Roadmap Admin',
+      companyName: 'Xallet Admin',
       logo: false,
       softwareBrothers: false,
     },

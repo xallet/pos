@@ -1,7 +1,7 @@
-# Project Summary: Roadmap
+# Project Summary: Xallet
 
 ## Overview
-Roadmap is a location-based "Proof of Presence" platform.
+Xallet is a location-based "Proof of Presence" platform.
 **Maintained by:** AI Agent
 **Companion Document:** `PRODUCT.md`
 
@@ -36,7 +36,7 @@ Roadmap is a location-based "Proof of Presence" platform.
 ---
 
 ## Current Status (MVP Phase 1)
-*   ✅ **Project Renaming:** Renamed from Jangolova to Roadmap (Docker, Go imports, Docs).
+*   ✅ **Project Renaming:** Renamed from Xallet to Xallet (Docker, Go imports, Docs).
 *   ✅ **Frontend Foundation:** React Native app running on Web/Android/iOS.
 *   ✅ **Portal (Map View):** Users can see location and assets.
 *   ✅ **Compass (Pinning):** MVP Pinning and Video recording logic implemented.

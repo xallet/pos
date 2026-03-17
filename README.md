@@ -1,4 +1,4 @@
-# Roadmap
+# Xallet
 
 Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go backend and Ionic + Vue client.
 

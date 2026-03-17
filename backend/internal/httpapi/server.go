@@ -4,21 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/akive/roadmap/backend/internal/config"
-	"github.com/akive/roadmap/backend/internal/data"
-	"github.com/akive/roadmap/backend/internal/gowa"
-	"github.com/akive/roadmap/backend/internal/push"
-	"github.com/akive/roadmap/backend/internal/session"
+	"github.com/akive/xallet/backend/internal/config"
+	"github.com/akive/xallet/backend/internal/data"
+	"github.com/akive/xallet/backend/internal/gowa"
+	"github.com/akive/xallet/backend/internal/push"
+	"github.com/akive/xallet/backend/internal/session"
 	"github.com/gin-gonic/gin"
 )
 
@@ -89,11 +85,11 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	showPrivate := r.URL.Query().Get("show_private") == "true"
-	
+
 	// Fetch pins - if radius is provided, we filter pins by distance too
 	var pins []data.Pin
 	var pinErr error
-	
+
 	if r.URL.Query().Get("radius") != "" {
 		// Implement proximity-based pin fetching if needed in future
 		// For now, let's keep it simple and just fetch global pins

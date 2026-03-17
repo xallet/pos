@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/akive/roadmap/backend/internal/config"
-	"github.com/akive/roadmap/backend/internal/data"
+	"github.com/akive/xallet/backend/internal/config"
+	"github.com/akive/xallet/backend/internal/data"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

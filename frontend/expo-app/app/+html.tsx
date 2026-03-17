@@ -25,7 +25,7 @@ export default function Root({ children }: PropsWithChildren) {
      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
      crossOrigin=""/>
 
-        <title>Roadmap</title>
+        <title>Xallet</title>
       </head>
       <body>{children}</body>
     </html>

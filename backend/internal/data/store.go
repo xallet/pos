@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -153,7 +154,6 @@ func (s *Store) ListRecentPins(ctx context.Context, limit int, showPrivate bool)
 	}
 	return pins, nil
 }
-
 
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.Ping(ctx)

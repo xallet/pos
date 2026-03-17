@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/akive/roadmap/backend/internal/config"
+	"github.com/akive/xallet/backend/internal/config"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
@@ -52,7 +52,7 @@ func NewStorage(cfg config.Config) (*Storage, error) {
 		bucketName: cfg.S3Bucket,
 		endpoint:   cfg.S3Endpoint,
 		useSSL:     cfg.S3UseSSL,
-	},
+	}, nil
 }
 
 func (s *Storage) Upload(ctx context.Context, objectName string, reader io.Reader, objectSize int64, contentType string) (string, error) {

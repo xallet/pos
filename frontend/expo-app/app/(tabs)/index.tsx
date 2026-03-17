@@ -56,6 +56,7 @@ export default function HomeScreen() {
       return `${COMPASS_BASE}/${url}`;
   };
 
+  useEffect(() => {
     (async () => {
       let { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {

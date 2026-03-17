@@ -11,7 +11,7 @@ up:
 .PHONY: db-init
 db-init:
 	docker compose exec pgsql sh -c '\
-	DB_NAME=$${DB_DATABASE:-roadmap}; \
+	DB_NAME=$${DB_DATABASE:-xallet}; \
 	DB_USER=$${DB_USERNAME:-postgres}; \
 	if [ -z "$$DB_NAME" ]; then echo "DB_DATABASE not set"; exit 1; fi; \
 	psql -U "$$DB_USER" -tc "SELECT 1 FROM pg_database WHERE datname='\''$$DB_NAME'\''" | grep -q 1 || psql -U "$$DB_USER" -c "CREATE DATABASE \"$$DB_NAME\""' || true

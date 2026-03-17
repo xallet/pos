@@ -10,13 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/akive/roadmap/backend/internal/config"
-	"github.com/akive/roadmap/backend/internal/data"
-	"github.com/akive/roadmap/backend/internal/storage"
+	"github.com/akive/xallet/backend/internal/config"
+	"github.com/akive/xallet/backend/internal/data"
+	"github.com/akive/xallet/backend/internal/storage"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,7 +35,7 @@ func main() {
 	defer pool.Close()
 
 	store := data.NewStore(pool)
-	
+
 	var storeS3 *storage.Storage
 	if cfg.S3Endpoint != "" {
 		var err error
@@ -47,7 +46,7 @@ func main() {
 	}
 
 	log.Printf("Compass service listening on :%s\n", cfg.Port)
-	
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -167,7 +166,7 @@ func handleUploadVideo(w http.ResponseWriter, r *http.Request, store *data.Store
 		if contentType == "" {
 			contentType = "video/mp4"
 		}
-		
+
 		url, err := storeS3.Upload(ctx, filename, file, header.Size, contentType)
 		if err != nil {
 			log.Printf("S3 upload error: %v\n", err)

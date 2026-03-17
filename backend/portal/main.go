@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/akive/roadmap/backend/internal/config"
-	"github.com/akive/roadmap/backend/internal/data"
-	"github.com/akive/roadmap/backend/internal/httpapi"
-	"github.com/akive/roadmap/backend/internal/push"
+	"github.com/akive/xallet/backend/internal/config"
+	"github.com/akive/xallet/backend/internal/data"
+	"github.com/akive/xallet/backend/internal/httpapi"
+	"github.com/akive/xallet/backend/internal/push"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

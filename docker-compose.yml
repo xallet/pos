@@ -20,7 +20,7 @@ services:
       - --account-validation=false
     restart: always
     networks:
-      - roadmap
+      - xallet
 
   telegram-bot:
     build:
@@ -39,13 +39,13 @@ services:
         max-size: "50k"
     restart: unless-stopped
     networks:
-      - roadmap
+      - xallet
 
   portal:
     build:
       context: .
       dockerfile: docker/portal/Dockerfile
-    container_name: roadmap-backend
+    container_name: xallet-backend
     depends_on:
       - whatsapp-bot
       - telegram-bot
@@ -67,7 +67,7 @@ services:
       - "8080:8080"
     restart: unless-stopped
     networks:
-      - roadmap
+      - xallet
     volumes:
       - './backend:/srv/src'
       - ./backend/.air.toml:/srv/src/.air.toml:ro
@@ -80,15 +80,15 @@ services:
       - "${FORWARD_DB_PORT:-5432}:5432"
     environment:
       PGPASSWORD: "${DB_PASSWORD:-secret}"
-      POSTGRES_DB: "${DB_DATABASE:-roadmap}"
+      POSTGRES_DB: "${DB_DATABASE:-xallet}"
       POSTGRES_USER: "${DB_USERNAME:-postgres}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
     volumes:
       - "rdmp-pgsql:/var/lib/postgresql/data"
     networks:
-      - roadmap
+      - xallet
     healthcheck:
-      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-roadmap}", "-U", "${DB_USERNAME:-postgres}" ]
+      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-xallet}", "-U", "${DB_USERNAME:-postgres}" ]
       retries: 3
       timeout: 5s
 
@@ -99,7 +99,7 @@ services:
     volumes:
       - "rdmp-redis:/data"
     networks:
-      - roadmap
+      - xallet
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       retries: 3
@@ -113,7 +113,7 @@ services:
     env_file:
       - .env
     networks:
-      - roadmap
+      - xallet
     entrypoint: ["python3"]
 
   relay:
@@ -125,13 +125,13 @@ services:
     ports:
       - "4000:4000"
     networks:
-      - roadmap
+      - xallet
 
   compass:
     build:
       context: .
       dockerfile: docker/compass/Dockerfile
-    container_name: roadmap-compass
+    container_name: xallet-compass
     depends_on:
       - pgsql
     env_file:
@@ -142,7 +142,7 @@ services:
     ports:
       - "8083:8083"
     networks:
-      - roadmap
+      - xallet
     volumes:
       - './backend:/srv/src'
       - ./backend/.air.toml:/srv/src/.air.toml:ro
@@ -153,7 +153,7 @@ services:
     build:
       context: .
       dockerfile: docker/radar/Dockerfile
-    container_name: roadmap-radar
+    container_name: xallet-radar
     depends_on:
       - pgsql
     env_file:
@@ -164,7 +164,7 @@ services:
     ports:
       - "8084:8084"
     networks:
-      - roadmap
+      - xallet
     volumes:
       - './backend:/srv/src'
       - ./backend/.air.toml:/srv/src/.air.toml:ro
@@ -175,17 +175,17 @@ services:
     build:
       context: .
       dockerfile: docker/admin/Dockerfile
-    container_name: roadmap-admin
+    container_name: xallet-admin
     depends_on:
       - pgsql
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-secret}@pgsql:5432/${DB_DATABASE:-roadmap}?sslmode=disable
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-secret}@pgsql:5432/${DB_DATABASE:-xallet}?sslmode=disable
     ports:
       - "8085:8085"
     networks:
-      - roadmap
+      - xallet
 
   frontend:
     build:
@@ -198,7 +198,7 @@ services:
     depends_on:
       - portal
     networks:
-      - roadmap
+      - xallet
 
   ollama:
     image: ollama/ollama:latest
@@ -211,7 +211,7 @@ services:
     ports:
       - "11434:11434"
     networks:
-      - roadmap
+      - xallet
     command: ["serve"]
     healthcheck:
       test: ["CMD", "ollama", "list"]
@@ -245,5 +245,5 @@ volumes:
     driver: local
 
 networks:
-  roadmap:
+  xallet:
     driver: bridge
