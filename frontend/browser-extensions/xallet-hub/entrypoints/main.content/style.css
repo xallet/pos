@@ -74,10 +74,58 @@ h1 {
   padding-bottom: 5px;
 }
 
-.module-item.empty {
-  font-size: 12px;
-  color: #666;
-  text-align: center;
-  padding: 20px;
+.module-item {
+  background-color: #2a2a2a;
+  border-radius: 8px;
+  margin-bottom: 15px;
+  overflow: hidden;
+  border: 1px solid #333;
+}
+
+.module-header {
+  background-color: #333;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #646cff;
+}
+
+.module-body {
+  padding: 12px;
+  font-size: 13px;
+}
+
+.presence-module ul, .notes-module ul {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0 0;
+}
+
+.presence-module li, .notes-module li {
+  padding: 5px 0;
+  border-bottom: 1px solid #333;
+}
+
+.presence-module li:last-child, .notes-module li:last-child {
+  border-bottom: none;
+}
+
+.small-text {
+  font-size: 11px;
+  color: #888;
+}
+
+.muted {
+  color: #555;
   font-style: italic;
+  font-size: 12px;
+}
+
+.note-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.note-meta {
+  font-size: 10px;
+  color: #555;
 }
