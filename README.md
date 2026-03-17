@@ -14,10 +14,18 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `backend/portal/`: Go API and webhook receiver for bots.
 - `services/telegram-bot/`: Go Telegram bot container (webhook stub wired to API).
 - `services/whatsapp-bot/`: Go WhatsApp bot container using go-whatsapp-web-multidevice (QR/session stub).
-- `frontend/`: Ionic + Vue app for asset discovery and pickup flows.
-- `frontend` container: `docker compose up frontend` runs Vite dev server on `localhost:5173` (proxied to backend `:8080`).
+- `frontend/expo-app/`: React Native (Expo) app for mobile discovery.
+- `frontend/ionic-vue/`: Ionic + Vue app for asset discovery.
+- `frontend/browser-extensions/xallet-hub/`: The main "IDE" sidebar for browsers.
+- `frontend/browser-extensions/xallet-spoke-presence/`: Extension for location-based collection.
 - `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
 - `ollama` (local AI helper): lightweight model `qwen2.5:0.5b` for non-location chat guidance.
+
+## Getting Started with Browser Extensions
+1.  Navigate to `frontend/browser-extensions/xallet-hub/` or `frontend/browser-extensions/xallet-spoke-presence/`.
+2.  Install dependencies: `npm install`.
+3.  Start development mode: `npm run dev`. This will open a browser window with the extension loaded.
+4.  Toggle the Xallet Sidebar in your browser using **Alt + X**.
 - `portal-dev` (optional): dev container running Air for live reload (`docker compose up portal-dev`, mounts `backend/`).
 
 ## Database migrations (goose)
