@@ -87,6 +87,19 @@ const App: React.FC = () => {
 };
 
 const renderSpokeUI = (spoke: any) => {
+  if (spoke.uiPath) {
+    const spokeUrl = `chrome-extension://${spoke.id}/${spoke.uiPath}`;
+    return (
+      <div className="remote-ui-container">
+        <iframe 
+          src={spokeUrl} 
+          className="spoke-iframe"
+          title={`${spoke.name} UI`}
+        />
+      </div>
+    );
+  }
+
   if (spoke.name === 'Presence') {
      const assets = spoke.state?.assets || [];
      return (
@@ -121,6 +134,34 @@ const renderSpokeUI = (spoke: any) => {
             ) : (
                 <p className="muted">No notes for this page.</p>
             )}
+        </div>
+     );
+  }
+
+  if (spoke.name === 'Runtime') {
+     const output = spoke.state?.output || [];
+     return (
+        <div className="runtime-module">
+           <p className="small-text">Status: {spoke.state?.status}</p>
+           <div className="terminal-view">
+              {output.map((line: string, idx: number) => (
+                <div key={idx} className="terminal-line">{line}</div>
+              ))}
+           </div>
+           <div className="terminal-input-row">
+              <span className="prompt">$</span>
+              <input 
+                type="text" 
+                placeholder="npm start..." 
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const command = (e.target as HTMLInputElement).value;
+                    browser.runtime.sendMessage(spoke.id, { type: 'RUN_COMMAND', payload: { command } });
+                    (e.target as HTMLInputElement).value = '';
+                  }
+                }}
+              />
+           </div>
         </div>
      );
   }

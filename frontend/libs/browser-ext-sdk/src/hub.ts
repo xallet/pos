@@ -20,6 +20,7 @@ export class XalletHubSDK {
           id: spokeId,
           name: message.payload.name,
           state: message.payload.initialState || {},
+          uiPath: message.payload.uiPath,
         };
         this.spokeRegistry.set(spokeId, spoke);
         console.log(`[Xallet Hub SDK] Registered spoke: ${spoke.name}`);

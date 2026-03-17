@@ -5,9 +5,12 @@ export class XalletSpokeSDK {
   private name: string;
   private initialState: any;
 
-  constructor(name: string, initialState: any = {}) {
+  private uiPath?: string;
+
+  constructor(name: string, initialState: any = {}, uiPath?: string) {
     this.name = name;
     this.initialState = initialState;
+    this.uiPath = uiPath;
     this.discoverHub();
     setInterval(() => this.discoverHub(), 10000);
   }
@@ -19,19 +22,23 @@ export class XalletSpokeSDK {
       if (hub && hub.id !== this.hubId) {
         this.hubId = hub.id;
         console.log(`[Xallet SDK] Discovered Hub: ${this.hubId}`);
-        this.register();
+        this.register({ uiPath: this.uiPath });
       }
     } catch (e) {
       console.warn('[Xallet SDK] Hub discovery failed (check management permission)');
     }
   }
 
-  private async register() {
+  public async register(options?: { uiPath?: string }) {
     if (!this.hubId) return;
     try {
       const response = await browser.runtime.sendMessage(this.hubId, {
         type: 'REGISTER_SPOKE',
-        payload: { name: this.name, initialState: this.initialState }
+        payload: { 
+          name: this.name, 
+          initialState: this.initialState,
+          uiPath: options?.uiPath 
+        }
       });
       console.log(`[Xallet SDK] Registered with Hub:`, response);
       return response;

@@ -1,0 +1,55 @@
+body {
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+  color: #e0e0e0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.presence-remote-ui {
+  padding: 5px;
+}
+
+.status-badge {
+  font-size: 11px;
+  color: #888;
+  background-color: #222;
+  padding: 4px 8px;
+  border-radius: 12px;
+  display: inline-block;
+  margin-bottom: 10px;
+}
+
+.asset-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.asset-card {
+  background-color: #333;
+  padding: 8px 12px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #444;
+}
+
+.asset-icon {
+  font-size: 14px;
+}
+
+.asset-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.empty-state {
+  font-size: 12px;
+  color: #555;
+  text-align: center;
+  padding: 20px;
+  font-style: italic;
+}

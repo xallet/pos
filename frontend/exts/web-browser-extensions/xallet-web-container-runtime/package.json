@@ -1,0 +1,23 @@
+{
+  "name": "@xallet/xallet-web-container-runtime",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox",
+    "compile": "tsc --noEmit",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "@stackblitz/webcontainer": "^1.1.10",
+    "@xallet/browser-ext-sdk": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "wxt": "^0.19.10"
+  }
+}
