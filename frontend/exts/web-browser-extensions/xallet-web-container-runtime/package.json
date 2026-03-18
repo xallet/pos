@@ -13,7 +13,7 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
-    "@stackblitz/webcontainer": "^1.1.10",
+    "@webcontainer/api": "^1.5.1",
     "@xallet/browser-ext-sdk": "*"
   },
   "devDependencies": {
