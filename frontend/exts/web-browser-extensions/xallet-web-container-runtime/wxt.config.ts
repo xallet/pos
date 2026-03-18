@@ -26,7 +26,7 @@ export default defineConfig({
     web_accessible_resources: [
       {
         resources: ['entrypoints/runtime-ui/index.html'],
-        matches: ['<all_urls>'],
+        matches: ['<all_urls>'], // Allows Hub to embed the UI
       },
     ],
   },

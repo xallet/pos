@@ -99,8 +99,6 @@ const renderSpokeUI = (spoke: any) => {
       </div>
     );
   }
-
-  if (spoke.name === 'Presence') {
      const assets = spoke.state?.assets || [];
      return (
         <div className="presence-module">
