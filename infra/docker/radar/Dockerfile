@@ -9,7 +9,7 @@ RUN go mod download \
 # Copy source
 COPY backend/. .
 
-RUN go build -o /radar ./radar
+RUN go build -o /radar ./compass/radar
 
 FROM golang:1.25-alpine
 WORKDIR /srv/src

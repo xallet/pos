@@ -9,7 +9,7 @@ RUN go mod download \
 # Copy source
 COPY backend/. .
 
-RUN go build -o /compass ./compass
+RUN go build -o /compass ./compass/pins
 
 FROM golang:1.25-alpine
 WORKDIR /srv/src

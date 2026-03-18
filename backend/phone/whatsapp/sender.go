@@ -1,4 +1,4 @@
-package gowa
+package whatsapp
 
 import (
 	"bytes"

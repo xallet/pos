@@ -12,21 +12,14 @@ import (
 
 	"github.com/akive/xallet/backend/internal/config"
 	"github.com/akive/xallet/backend/internal/data"
-	"github.com/akive/xallet/backend/internal/gowa"
+	"github.com/akive/xallet/backend/phone/whatsapp"
+	"github.com/akive/xallet/backend/phone/telegram"
 	"github.com/akive/xallet/backend/internal/push"
 	"github.com/akive/xallet/backend/internal/session"
 	"github.com/gin-gonic/gin"
 )
 
-type locationMessage struct {
-	MessageID    string          `json:"messageId"`
-	Code         string          `json:"code"`
-	ProviderUser string          `json:"providerUser"` // Telegram username or WhatsApp phone number
-	Location     data.Coordinate `json:"location"`
-}
-
 // Server wires HTTP handlers to underlying services.
-// Domain logic is pushed into dedicated packages (gowa, intent, data, push, session, ai).
 type Server struct {
 	cfg           config.Config
 	store         *data.Store
@@ -53,7 +46,8 @@ func (s *Server) Routes() http.Handler {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	gowaHandler := gowa.NewHandler(s.store, s.defaultRadius, s.push, s.sessions, nil, nil, s.cfg)
+	whatsappHandler := whatsapp.NewHandler(s.store, s.defaultRadius, s.push, s.sessions, nil, nil, s.cfg)
+	telegramHandler := telegram.NewHandler(s.store, s.defaultRadius, s.push)
 
 	router.GET("/healthz", func(c *gin.Context) { s.handleHealth(c.Writer, c.Request) })
 	router.POST("/api/auth/login", func(c *gin.Context) { s.handleLogin(c.Writer, c.Request) })
@@ -62,8 +56,8 @@ func (s *Server) Routes() http.Handler {
 	router.POST("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
 	router.GET("/api/assets", func(c *gin.Context) { s.handleAssets(c.Writer, c.Request) })
 	router.GET("/api/discovery", func(c *gin.Context) { s.handleDiscovery(c.Writer, c.Request) })
-	router.POST("/webhooks/whatsapp", func(c *gin.Context) { gowaHandler.ServeHTTP(c.Writer, c.Request) })
-	router.POST("/webhooks/telegram", func(c *gin.Context) { s.handleLocationWebhook(c.Writer, c.Request, "telegram") })
+	router.POST("/webhooks/whatsapp", func(c *gin.Context) { whatsappHandler.ServeHTTP(c.Writer, c.Request) })
+	router.POST("/webhooks/telegram", func(c *gin.Context) { telegramHandler.ServeHTTP(c.Writer, c.Request) })
 
 	return router
 }
@@ -248,70 +242,6 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
-}
-
-func (s *Server) handleLocationWebhook(w http.ResponseWriter, r *http.Request, provider string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	driver := provider
-	var msg locationMessage
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-
-	code := strings.TrimSpace(msg.Code)
-	handle := strings.TrimSpace(msg.ProviderUser)
-	var userID string
-
-	if code != "" {
-		uid, status, err := s.store.ResolveCode(ctx, code)
-		if err != nil {
-			http.Error(w, "invalid code", http.StatusUnauthorized)
-			return
-		}
-		userID = uid
-		if status == "pending" {
-			_, _ = s.store.VerifyCode(ctx, uid, code)
-		}
-		if handle != "" {
-			_ = s.store.LinkIdentifierWithDriver(ctx, provider, driver, handle, userID)
-		}
-	} else if handle != "" {
-		uid, err := s.store.LookupIdentifierWithDriver(ctx, provider, driver, handle)
-		if err != nil {
-			http.Error(w, "unknown sender; send your code first", http.StatusUnauthorized)
-			return
-		}
-		userID = uid
-	} else {
-		http.Error(w, "code or providerUser required", http.StatusBadRequest)
-		return
-	}
-
-	if userID == "" {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	radius := parseRadius(r, s.defaultRadius)
-	results, err := s.store.ListNearby(ctx, msg.Location.Lat, msg.Location.Lng, radius)
-	if err != nil {
-		http.Error(w, "could not fetch assets", http.StatusInternalServerError)
-		return
-	}
-	if s.push != nil {
-		_ = s.push.Publish(ctx, userID, map[string]any{
-			"type": "location",
-			"lat":  msg.Location.Lat,
-			"lng":  msg.Location.Lng,
-		})
-	}
-	writeJSON(w, results, http.StatusOK)
 }
 
 func parseLatLng(r *http.Request) (float64, float64, error) {

@@ -10,7 +10,7 @@ RUN go mod download \
 # Copy source
 COPY backend/. .
 
-RUN go build -o /api ./portal
+RUN go build -o /api ./compass/portal
 
 FROM golang:1.25-alpine
 WORKDIR /srv/src
