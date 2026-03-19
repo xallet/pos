@@ -30,6 +30,7 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
     - `frontend/exts/web-browser-extensions/xallet-spoke-presence/`
     - `frontend/exts/web-browser-extensions/xallet-spoke-notes/`
     - `frontend/exts/web-browser-extensions/xallet-web-container-runtime/`
+    - `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime/`
 2.  Install dependencies: `npm install`.
 3.  Start development mode: `npm run dev`.
 4.  **How it works:**
@@ -38,6 +39,7 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
     - Use the **Presence Spoke** by visiting Google Maps or a URL with `@lat,lng` to see nearby assets.
     - Use the **Notes Spoke** by clicking the extension icon to pin a note to your Hub.
     - Use the **WebContainer Runtime Spoke** by opening the Xallet Hub sidebar and typing commands in the terminal.
+    - Use the **Nodepod Runtime Spoke** similarly, but note it's a simulated environment for now.
 - `portal-dev` (optional): dev container running Air for live reload (`docker compose up portal-dev`, mounts `backend/`).
 
 ## Database migrations (goose)
