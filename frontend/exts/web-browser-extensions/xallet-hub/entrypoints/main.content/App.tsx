@@ -99,22 +99,6 @@ const renderSpokeUI = (spoke: any) => {
       </div>
     );
   }
-     const assets = spoke.state?.assets || [];
-     return (
-        <div className="presence-module">
-           <p className="small-text">Status: {spoke.state?.status}</p>
-           {assets.length > 0 ? (
-              <ul>
-                {assets.map((a: any) => (
-                  <li key={a.id}>{a.name}</li>
-                ))}
-              </ul>
-           ) : (
-              <p className="muted">Scanning for nearby assets...</p>
-           )}
-        </div>
-     );
-  }
 
   if (spoke.name === 'Notes') {
      const notes = spoke.state?.notes || [];
