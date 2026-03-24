@@ -61,11 +61,11 @@ func main() {
 	// Step 2: Upload Video (POST /api/pins/{id}/upload)
 	mux.HandleFunc("/api/pins", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			handleCreatePin(w, r, store)
+			handleUpsertPin(w, r, store)
 			return
 		}
 		if r.Method == http.MethodGet {
-			handleListPendingPins(w, r, store)
+			handleListRecentPins(w, r, store)
 			return
 		}
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -91,34 +91,56 @@ func main() {
 	}
 }
 
-func handleCreatePin(w http.ResponseWriter, r *http.Request, store *data.Store) {
-	var body struct {
-		Lat       float64 `json:"lat"`
-		Lng       float64 `json:"lng"`
-		IsPrivate bool    `json:"is_private"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+func handleUpsertPin(w http.ResponseWriter, r *http.Request, store *data.Store) {
+	var p data.Pin
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
 		return
+	}
+
+	if p.Type == "" {
+		p.Type = "location"
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	id, err := store.CreatePin(ctx, body.Lat, body.Lng, body.IsPrivate)
+	id, err := store.UpsertPin(ctx, p)
 	if err != nil {
-		http.Error(w, "could not create pin", http.StatusInternalServerError)
+		http.Error(w, "could not upsert pin", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
+	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]any{
 		"id":         id,
-		"status":     "pending",
-		"is_private": body.IsPrivate,
-		"expires_at": time.Now().Add(24 * time.Hour).Format(time.RFC3339),
+		"status":     "completed",
+		"type":       p.Type,
+		"created_at": time.Now().Format(time.RFC3339),
 	})
+}
+
+func handleListRecentPins(w http.ResponseWriter, r *http.Request, store *data.Store) {
+	limitStr := r.URL.Query().Get("limit")
+	limit := 20
+	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+		limit = l
+	}
+
+	showPrivate := r.URL.Query().Get("show_private") == "true"
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	pins, err := store.ListRecentPins(ctx, limit, showPrivate)
+	if err != nil {
+		http.Error(w, "could not fetch recent pins", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(pins)
 }
 
 func handleListPendingPins(w http.ResponseWriter, r *http.Request, store *data.Store) {

@@ -41,16 +41,20 @@ type PinVideo struct {
 }
 
 type Pin struct {
-	ID        string     `json:"id"`
-	UserID    *string    `json:"user_id"`
-	Lat       float64    `json:"lat"`
-	Lng       float64    `json:"lng"`
-	Videos    []PinVideo `json:"videos"`
-	Status    string     `json:"status"`
-	CreatedAt string     `json:"created_at"`
-	ExpiresAt string     `json:"expires_at"`
-	Verified  bool       `json:"verified"`
-	IsPrivate bool       `json:"is_private"`
+	ID        string          `json:"id"`
+	UserID    *string         `json:"user_id"`
+	Type      string          `json:"type"` // location, bookmark, history, note, etc.
+	Title     string          `json:"title,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	Lat       *float64        `json:"lat,omitempty"`
+	Lng       *float64        `json:"lng,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
+	Videos    []PinVideo      `json:"videos,omitempty"`
+	Status    string          `json:"status"`
+	CreatedAt string          `json:"created_at"`
+	ExpiresAt string          `json:"expires_at"`
+	Verified  bool            `json:"verified"`
+	IsPrivate bool            `json:"is_private"`
 }
 
 func (s *Store) CreatePin(ctx context.Context, lat, lng float64, isPrivate bool) (string, error) {
@@ -60,6 +64,30 @@ func (s *Store) CreatePin(ctx context.Context, lat, lng float64, isPrivate bool)
 		values ($1, $2, 'pending', now() + interval '24 hours', $3)
 		returning id
 	`, lat, lng, isPrivate).Scan(&id)
+	return id, err
+}
+
+func (s *Store) UpsertPin(ctx context.Context, p Pin) (string, error) {
+	var id string
+	metaJSON, _ := json.Marshal(p.Metadata)
+
+	// If URL is provided, we might want to upsert to avoid duplicates for history/bookmarks
+	if p.URL != "" {
+		err := s.db.QueryRow(ctx, `
+			insert into pins (user_id, type, title, url, lat, lng, metadata, is_private)
+			values ($1, $2, $3, $4, $5, $6, $7, $8)
+			on conflict (url) where url is not null
+			do update set title = excluded.title, metadata = excluded.metadata, updated_at = now()
+			returning id
+		`, p.UserID, p.Type, p.Title, p.URL, p.Lat, p.Lng, metaJSON, p.IsPrivate).Scan(&id)
+		return id, err
+	}
+
+	err := s.db.QueryRow(ctx, `
+		insert into pins (user_id, type, title, lat, lng, metadata, is_private)
+		values ($1, $2, $3, $4, $5, $6, $7)
+		returning id
+	`, p.UserID, p.Type, p.Title, p.Lat, p.Lng, metaJSON, p.IsPrivate).Scan(&id)
 	return id, err
 }
 
@@ -83,7 +111,7 @@ func (s *Store) AddPinVideo(ctx context.Context, pinID, videoURL string) error {
 	_, err = tx.Exec(ctx, `
 		update pins 
 		set status = 'completed'
-		where id = $1 and expires_at > now()
+		where id = $1 and (expires_at > now() or expires_at is null)
 	`, pinID)
 	if err != nil {
 		return err
@@ -94,7 +122,7 @@ func (s *Store) AddPinVideo(ctx context.Context, pinID, videoURL string) error {
 
 func (s *Store) ListPendingPins(ctx context.Context) ([]Pin, error) {
 	rows, err := s.db.Query(ctx, `
-		select id, lat, lng, status, created_at, expires_at, verified, is_private
+		select id, type, title, url, lat, lng, status, created_at, expires_at, verified, is_private
 		from pins
 		where status = 'pending' and expires_at > now()
 		order by created_at desc
@@ -108,7 +136,7 @@ func (s *Store) ListPendingPins(ctx context.Context) ([]Pin, error) {
 	for rows.Next() {
 		var p Pin
 		var cat, eat time.Time
-		if err := rows.Scan(&p.ID, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate); err != nil {
+		if err := rows.Scan(&p.ID, &p.Type, &p.Title, &p.URL, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = cat.Format(time.RFC3339)
@@ -120,11 +148,11 @@ func (s *Store) ListPendingPins(ctx context.Context) ([]Pin, error) {
 
 func (s *Store) ListRecentPins(ctx context.Context, limit int, showPrivate bool) ([]Pin, error) {
 	query := `
-		select p.id, p.lat, p.lng, p.status, p.created_at, p.expires_at, p.verified, p.is_private,
+		select p.id, p.type, p.title, p.url, p.lat, p.lng, p.status, p.created_at, p.expires_at, p.verified, p.is_private, p.metadata,
 		       coalesce(json_agg(json_build_object('id', pv.id, 'video_url', pv.video_url, 'created_at', pv.created_at)) filter (where pv.id is not null), '[]') as videos
 		from pins p
 		left join pin_videos pv on p.id = pv.pin_id
-		where (p.status = 'completed' or p.expires_at > now())
+		where (p.status = 'completed' or p.expires_at > now() or p.expires_at is null)
 	`
 	if !showPrivate {
 		query += " and p.is_private = false"
@@ -141,12 +169,15 @@ func (s *Store) ListRecentPins(ctx context.Context, limit int, showPrivate bool)
 	for rows.Next() {
 		var p Pin
 		var cat, eat time.Time
-		var videosJSON []byte
-		if err := rows.Scan(&p.ID, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate, &videosJSON); err != nil {
+		var videosJSON, metaJSON []byte
+		if err := rows.Scan(&p.ID, &p.Type, &p.Title, &p.URL, &p.Lat, &p.Lng, &p.Status, &cat, &eat, &p.Verified, &p.IsPrivate, &metaJSON, &videosJSON); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(videosJSON, &p.Videos); err != nil {
 			return nil, err
+		}
+		if metaJSON != nil {
+			_ = json.Unmarshal(metaJSON, &p.Metadata)
 		}
 		p.CreatedAt = cat.Format(time.RFC3339)
 		p.ExpiresAt = eat.Format(time.RFC3339)

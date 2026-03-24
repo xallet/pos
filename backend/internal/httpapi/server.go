@@ -114,6 +114,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok"))
 }
 
+func (s *Server) handleGetConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"ai_provider": s.cfg.AIProvider,
+		"ai_base_url": s.cfg.AIBaseURL,
+		"ai_api_key":  s.cfg.AIAPIKey,
+	})
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

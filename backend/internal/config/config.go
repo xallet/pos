@@ -25,6 +25,9 @@ type Config struct {
 	S3AccessKey        string
 	S3SecretKey        string
 	S3UseSSL           bool
+	AIProvider         string // "ollama", "openai", "anthropic"
+	AIBaseURL          string
+	AIAPIKey           string
 }
 
 // Load reads environment variables and returns a Config with sensible defaults.
@@ -57,6 +60,9 @@ func Load() Config {
 		S3AccessKey:        envOr("S3_ACCESS_KEY", ""),
 		S3SecretKey:        envOr("S3_SECRET_KEY", ""),
 		S3UseSSL:           useSSL,
+		AIProvider:         envOr("AI_PROVIDER", "ollama"),
+		AIBaseURL:          envOr("AI_BASE_URL", ""),
+		AIAPIKey:           envOr("AI_API_KEY", ""),
 	}
 }
 

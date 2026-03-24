@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/akive/xallet/backend/internal/ai"
+	"github.com/akive/xallet/backend/mirror/ai"
 )
 
 type Result struct {
