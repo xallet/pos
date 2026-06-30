@@ -1,0 +1,24 @@
+{
+  "name": "@xallet/xallet-spoke-content-blocker",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox",
+    "compile": "tsc --noEmit",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "@cliqz/adblocker-webextension": "^0.26.0",
+    "@xallet/browser-ext-sdk": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "wxt": "^0.19.10",
+    "@wxt-dev/module-react": "^0.3.0"
+  }
+}
