@@ -1,8 +1,8 @@
 body {
   margin: 0;
   padding: 0;
-  background-color: #282c34;
-  color: #abb2bf;
+  background-color: #151b24;
+  color: #d7dee8;
   font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
   font-size: 12px;
 }
@@ -12,28 +12,83 @@ body {
   flex-direction: column;
   height: 100%;
   box-sizing: border-box;
+  min-height: 360px;
 }
 
 .status-header {
-  padding: 5px;
-  background-color: #21252b;
-  border-bottom: 1px solid #3d424b;
-  text-align: right;
+  padding: 10px;
+  background-color: #111821;
+  border-bottom: 1px solid #2c3645;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-header div {
+  display: grid;
+  gap: 2px;
+}
+
+.status-header span:not(.status-badge) {
+  color: #91a0b4;
+  font-size: 11px;
 }
 
 .status-badge {
   font-size: 10px;
-  background-color: #61afef;
-  color: #282c34;
-  padding: 2px 6px;
+  background-color: #78c6a3;
+  color: #111821;
+  padding: 4px 7px;
   border-radius: 3px;
+  white-space: nowrap;
+}
+
+.service-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+  padding: 10px;
+  background: #1a222e;
+  border-bottom: 1px solid #2c3645;
+}
+
+.service-list button {
+  min-height: 56px;
+  border: 1px solid #344154;
+  border-radius: 8px;
+  padding: 8px;
+  color: #d7dee8;
+  background: #202a38;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.service-list button.selected,
+.service-list button:hover {
+  border-color: #78c6a3;
+  background: #243243;
+}
+
+.service-list small {
+  color: #91a0b4;
+}
+
+.preview-link {
+  padding: 8px 10px;
+  color: #78c6a3;
+  background: #111821;
+  border-bottom: 1px solid #2c3645;
+  text-decoration: none;
 }
 
 .terminal-output {
   flex-grow: 1;
   padding: 10px;
   overflow-y: auto;
-  background-color: #282c34;
+  background-color: #151b24;
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -46,8 +101,8 @@ body {
 .terminal-input-area {
   display: flex;
   padding: 5px 10px;
-  border-top: 1px solid #3d424b;
-  background-color: #21252b;
+  border-top: 1px solid #2c3645;
+  background-color: #111821;
   align-items: center;
 }
 
@@ -61,7 +116,7 @@ body {
   flex-grow: 1;
   background: transparent;
   border: none;
-  color: #abb2bf;
+  color: #d7dee8;
   outline: none;
   font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
   font-size: 12px;
@@ -73,7 +128,7 @@ body {
   width: 8px;
 }
 .terminal-output::-webkit-scrollbar-track {
-  background: #282c34;
+  background: #151b24;
 }
 .terminal-output::-webkit-scrollbar-thumb {
   background: #555;

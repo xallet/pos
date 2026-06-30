@@ -1,19 +1,48 @@
 # Xallet
 
-Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go backend and Ionic + Vue client.
+Xallet is a portable runtime for personal services, bots, agents, and local-first apps.
+
+It is being built first as:
+
+- a **desktop host** that behaves like an app-level OrbStack/Docker Desktop for Xallet workloads;
+- a **browser-extension host** that can run WebContainer/NodePod-compatible services and control desktop runners.
+
+The existing location-based Proof of Presence app is now treated as one workload hosted by Xallet.
+
+## Workspace Layout
+
+- `frontend/libs/runtime-core/`: shared workload catalog, host capability types, and runtime state helpers.
+- `frontend/apps/desktop-application/`: desktop control surface scaffold.
+- `frontend/exts/web-browser-extensions/xallet-hub/`: browser Hub sidebar and spoke registry.
+- `frontend/exts/web-browser-extensions/xallet-web-container-runtime/`: WebContainer workload host.
+- `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime/`: NodePod workload host scaffold.
+- `frontend/libs/browser-ext-sdk/`: shared Hub/spoke messaging SDK.
+- `backend/figurate/`: placeholder Figurate workload service.
+- `backend/compass/`, `backend/pager/`, `backend/mirror/`: current Proof of Presence and bot-facing services.
+- `docker-compose.yml`: first desktop runner target for long-running services.
 
 ## Quick Start
-1) Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`, webhook URLs, and ports if needed.  
-2) Start the stack: `docker compose up --build`. Services exposed on:
+1) Install workspace dependencies: `npm install`.
+2) Start the desktop control surface: `npm --workspace @xallet/desktop-application run dev`.
+3) Build the shared runtime catalog: `npm --workspace @xallet/runtime-core run compile`.
+4) Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`, webhook URLs, and ports if needed.
+5) Start desktop workloads with Compose. Examples:
+   - WhatsApp: `docker compose up -d whatsapp-bot`
+   - Telegram: `docker compose up -d telegram-bot`
+   - Figurate: `docker compose --profile figurate up -d figurate`
+   - Proof of Presence stack: `docker compose up --build`
+
+Default services exposed by the current Compose stack:
    - API: `http://localhost:8080`
    - Telegram bot: `http://localhost:3002`
    - WhatsApp bot (QR placeholder): `http://localhost:3003`
-3) Frontend: `cd frontend && npm install && npm run dev` (proxy to API at `:8080`).
+   - Figurate: `http://localhost:3220` when the `figurate` profile is enabled.
 
 ## Services
-- `backend/portal/`: Go API and webhook receiver for bots.
-- `services/telegram-bot/`: Go Telegram bot container (webhook stub wired to API).
-- `services/whatsapp-bot/`: Go WhatsApp bot container using go-whatsapp-web-multidevice (QR/session stub).
+- `backend/compass/portal/`: Go API and webhook receiver for bots.
+- `whatsapp-bot`: go-whatsapp-web-multidevice container with persisted session volume.
+- `telegram-bot`: local Telegram Bot API container.
+- `figurate`: placeholder Xallet-hosted Figurate service behind the `figurate` Compose profile.
 - `frontend/apps/native-mobile-application/`: React Native (Expo) app for mobile discovery.
 - `frontend/apps/desktop-application/`: The desktop interface for Xallet.
 - `frontend/exts/web-browser-extensions/xallet-hub/`: The main "IDE" sidebar for browsers.
@@ -21,6 +50,7 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 - `frontend/exts/web-browser-extensions/xallet-spoke-notes/`: Personal notes and pinning spoke.
 - `frontend/exts/safari-mobile-extensions/`: Xallet extensions for mobile Safari.
 - `frontend/libs/browser-ext-sdk/`: Shared communication SDK for web browser extensions.
+- `frontend/libs/runtime-core/`: Shared service manifests and host runtime contracts.
 - `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
 - `ollama` (local AI helper): lightweight model `qwen2.5:0.5b` for non-location chat guidance.
 
@@ -36,10 +66,10 @@ Location-based collectibles delivered via WhatsApp and Telegram bots, with a Go 
 4.  **How it works:**
     - Load the **Xallet Hub** first. Toggle the Sidebar with **Alt + X**.
     - Load the **Spokes**. They will automatically register with the Hub and appear in the sidebar.
+    - Use the **WebContainer Runtime Spoke** to run browser-compatible workloads from the shared Xallet catalog.
     - Use the **Presence Spoke** by visiting Google Maps or a URL with `@lat,lng` to see nearby assets.
     - Use the **Notes Spoke** by clicking the extension icon to pin a note to your Hub.
-    - Use the **WebContainer Runtime Spoke** by opening the Xallet Hub sidebar and typing commands in the terminal.
-    - Use the **Nodepod Runtime Spoke** similarly, but note it's a simulated environment for now.
+    - Use the **NodePod Runtime Spoke** for browser-local Node workloads as that integration matures.
 - `portal-dev` (optional): dev container running Air for live reload (`docker compose up portal-dev`, mounts `backend/`).
 
 ## Database migrations (goose)

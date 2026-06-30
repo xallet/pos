@@ -1,24 +1,34 @@
 import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
-import { WebContainer } from '@webcontainer/api';
+import {
+  type BrowserDriver,
+  type XalletServiceManifest,
+  listXalletServicesForHost,
+} from '@xallet/runtime-core';
+import { type FileSystemTree, WebContainer } from '@webcontainer/api';
 
 export default defineBackground(() => {
   console.log('Xallet Runtime Spoke Initialized');
 
+  const services = listXalletServicesForHost('web-extension');
+
   let currentState = { 
-    status: 'Ready to boot...',
+    status: 'Ready',
     booted: false,
-    output: ['WebContainer Runtime initializing...'],
-    input: '', // Current input buffer
+    services,
+    selectedServiceId: services[0]?.id ?? '',
+    runningServiceId: undefined as string | undefined,
+    previewUrl: undefined as string | undefined,
+    output: ['WebContainer host ready. Select a workload to start.'],
   };
 
   const sdk = new XalletSpokeSDK(
-    'Runtime', 
+    'WebContainer Host',
     currentState,
-    'entrypoints/runtime-ui/index.html' // Our UI for the terminal
+    'entrypoints/runtime-ui/index.html'
   );
 
   let webcontainerInstance: WebContainer | null = null;
-  let shellProcess: any = null; // Storing the shell process
+  let runningProcess: any = null;
 
   function updateInternalState(newState: Partial<typeof currentState>) {
     currentState = { ...currentState, ...newState };
@@ -31,106 +41,130 @@ export default defineBackground(() => {
     }).catch(() => {}); // Ignore if UI not open
   }
 
-  // Handle requests from our own Remote UI (like getting initial state or sending commands)
+  function appendOutput(line: string) {
+    updateInternalState({ output: [...currentState.output, line].slice(-500) });
+  }
+
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'GET_SPOKE_STATE') {
       sendResponse(currentState);
     }
+    if (message.type === 'START_SERVICE') {
+      startService(message.payload.serviceId);
+      sendResponse({ status: 'starting' });
+    }
     if (message.type === 'RUN_COMMAND') {
       const command = message.payload.command;
-      if (shellProcess) {
-        shellProcess.write(command + '
-');
-        updateInternalState({ output: [...currentState.output, `$ ${command}`] }); // Echo command
-      } else {
-        updateInternalState({ output: [...currentState.output, `Error: WebContainer not ready.`, `$ ${command}`] });
-      }
+      runCommand(command);
       sendResponse({ status: 'command_sent' });
     }
     return true;
   });
 
-  async function bootWebContainer() {
-    updateInternalState({ status: 'Booting WebContainer...' });
-    
-    // Check if already booted
+  async function ensureWebContainer() {
     if (webcontainerInstance) {
-        updateInternalState({ status: 'WebContainer already booted.' });
-        return;
+      return webcontainerInstance;
     }
 
+    updateInternalState({ status: 'Booting WebContainer...' });
     webcontainerInstance = await WebContainer.boot();
-    updateInternalState({ status: 'WebContainer booted, installing dependencies...' });
-
-    // Write initial files
-    await webcontainerInstance.mount({
-      'index.js': {
-        file: {
-          contents: `
-const express = require('express');
-const app = express();
-const port = 3111;
-
-app.get('/', (req, res) => {
-  res.send('Hello from WebContainer!');
-});
-
-app.listen(port, () => {
-  console.log(`App listening on port \${port}`);
-});
-          `,
-        },
-      },
-      'package.json': {
-        file: {
-          contents: `
-{
-  "name": "example-app",
-  "type": "module",
-  "dependencies": {
-    "express": "^4.18.2"
-  },
-  "scripts": {
-    "start": "node index.js"
+    updateInternalState({ status: 'WebContainer ready', booted: true });
+    return webcontainerInstance;
   }
-}
-          `,
+
+  function getWebContainerDriver(service: XalletServiceManifest) {
+    const driver = service.hosts['web-extension']?.driver as BrowserDriver | undefined;
+    return driver?.kind === 'webcontainer' ? driver : undefined;
+  }
+
+  function toWebContainerTree(files: Record<string, string>) {
+    return Object.fromEntries(
+      Object.entries(files).map(([path, contents]) => [
+        path,
+        {
+          file: {
+            contents,
+          },
         },
-      },
-    });
+      ]),
+    ) as FileSystemTree;
+  }
 
-    const installProcess = await webcontainerInstance.spawn('npm', ['install']);
-    installProcess.output.pipeTo(new WritableStream({
-        write(chunk) {
-            updateInternalState({ output: [...currentState.output, chunk] });
-        }
-    }));
-    const installExitCode = await installProcess.exit;
-    console.log('NPM Install exited with code:', installExitCode);
-
-    if (installExitCode !== 0) {
-      updateInternalState({ status: `Install failed with code ${installExitCode}` });
-      throw new Error('NPM install failed');
+  async function runCommand(command: string) {
+    if (!webcontainerInstance) {
+      appendOutput(`$ ${command}`);
+      appendOutput('Error: WebContainer is not booted.');
+      return;
     }
 
-    updateInternalState({ status: 'WebContainer ready.', booted: true, output: [...currentState.output, 'WebContainer ready. Type commands to interact.'] });
+    appendOutput(`$ ${command}`);
+    const [binary, ...args] = splitCommand(command);
+    if (!binary) return;
 
-    // Start a shell process for interactive commands
-    shellProcess = await webcontainerInstance.spawn('jsh', {
-        terminal: {
-            cols: 80,
-            rows: 24,
-        }
-    });
-
-    // Pipe shell output to the UI
-    shellProcess.output.pipeTo(new WritableStream({
+    const process = await webcontainerInstance.spawn(binary, args);
+    process.output.pipeTo(
+      new WritableStream({
         write(chunk) {
-            // Filter out echo and send only new output
-            updateInternalState({ output: [...currentState.output, chunk] });
-        }
-    }));
+          appendOutput(chunk);
+        },
+      }),
+    );
+
+    const exitCode = await process.exit;
+    appendOutput(`Command exited with ${exitCode}.`);
   }
 
-  bootWebContainer();
+  async function startService(serviceId: string) {
+    const service = services.find((item) => item.id === serviceId);
+    const driver = service ? getWebContainerDriver(service) : undefined;
+
+    if (!service || !driver) {
+      appendOutput(`Cannot start ${serviceId}: no WebContainer driver configured.`);
+      return;
+    }
+
+    updateInternalState({
+      status: `Starting ${service.name}...`,
+      selectedServiceId: service.id,
+      runningServiceId: service.id,
+      previewUrl: undefined,
+      output: [`Mounting ${service.name}...`],
+    });
+
+    const instance = await ensureWebContainer();
+    runningProcess?.kill?.();
+    await instance.mount(toWebContainerTree(driver.files));
+
+    if (driver.installCommand) {
+      await runCommand(driver.installCommand);
+    }
+
+    instance.on('server-ready', (port, url) => {
+      if (port === driver.previewPort) {
+        updateInternalState({ previewUrl: url });
+      }
+    });
+
+    const [binary, ...args] = splitCommand(driver.startCommand);
+    if (!binary) {
+      appendOutput(`Cannot start ${service.name}: empty start command.`);
+      updateInternalState({ status: `${service.name} failed` });
+      return;
+    }
+
+    runningProcess = await instance.spawn(binary, args);
+    runningProcess.output.pipeTo(
+      new WritableStream({
+        write(chunk) {
+          appendOutput(chunk);
+        },
+      }),
+    );
+
+    updateInternalState({ status: `${service.name} running` });
+  }
+
+  function splitCommand(command: string) {
+    return command.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((part) => part.replace(/^"|"$/g, '')) ?? [];
+  }
 });

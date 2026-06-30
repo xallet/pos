@@ -24,7 +24,7 @@ services:
 
   telegram-bot:
     build:
-      context: ./docker/telegram
+      context: ./infra/docker/telegram
       dockerfile: Dockerfile
     ports:
       - "${TELEGRAM_BOT_API_PORT:-3002}:8081"
@@ -44,7 +44,7 @@ services:
   portal:
     build:
       context: .
-      dockerfile: docker/portal/Dockerfile
+      dockerfile: infra/docker/portal/Dockerfile
     container_name: xallet-backend
     depends_on:
       - whatsapp-bot
@@ -119,7 +119,7 @@ services:
   relay:
     build:
       context: .
-      dockerfile: docker/relay/Dockerfile
+      dockerfile: infra/docker/relay/Dockerfile
     environment:
       PORT: 4000
     ports:
@@ -130,7 +130,7 @@ services:
   compass:
     build:
       context: .
-      dockerfile: docker/compass/Dockerfile
+      dockerfile: infra/docker/compass/Dockerfile
     container_name: xallet-compass
     depends_on:
       - pgsql
@@ -152,7 +152,7 @@ services:
   radar:
     build:
       context: .
-      dockerfile: docker/radar/Dockerfile
+      dockerfile: infra/docker/radar/Dockerfile
     container_name: xallet-radar
     depends_on:
       - pgsql
@@ -174,7 +174,7 @@ services:
   admin:
     build:
       context: .
-      dockerfile: docker/admin/Dockerfile
+      dockerfile: infra/docker/admin/Dockerfile
     container_name: xallet-admin
     depends_on:
       - pgsql
@@ -190,13 +190,26 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: docker/frontend/Dockerfile
+      dockerfile: infra/docker/frontend/Dockerfile
     ports:
       - "5173:5173"
     env_file:
       - .env
     depends_on:
       - portal
+    networks:
+      - xallet
+
+  figurate:
+    profiles:
+      - figurate
+    build:
+      context: .
+      dockerfile: infra/docker/figurate/Dockerfile
+    environment:
+      PORT: 3220
+    ports:
+      - "3220:3220"
     networks:
       - xallet
 

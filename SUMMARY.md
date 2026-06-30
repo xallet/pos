@@ -1,48 +1,52 @@
 # Project Summary: Xallet
 
 ## Overview
-Xallet is a location-based "Proof of Presence" platform.
-**Maintained by:** AI Agent
-**Companion Document:** `PRODUCT.md`
 
----
+Xallet is a cross-host service orchestration runtime.
 
-## Technical Architecture
+It is being built first for:
 
-### Frontend (React Native / Expo)
-*   **Framework:** React Native (Expo SDK 52) + TypeScript.
-*   **Navigation:** Expo Router.
-*   **Architecture:** New Architecture (Turbo Modules).
+- **Desktop app:** local Compose/process supervisor for long-running services.
+- **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads.
 
-### Feature Modules
-1.  **Portal (Discovery):**
-    *   **Tech:** `react-native-maps` (Mobile), `react-leaflet` (Web), `expo-video`.
-    *   **Status:** ✅ MVP Social Discovery & Playback.
-    *   **Features:** Radius-based asset interaction (250m), Multi-video swiping, Like/Save actions.
-2.  **Compass (Verification):**
-    *   **Tech:** `expo-location` (GPS), `expo-camera`, `expo-image-picker`, Minio/S3.
-    *   **Status:** ✅ MVP Compass Implemented.
-    *   **Features:** 24h upload window, Privacy toggle (Public/Private), Multi-video uploads per pin.
+The location-based Proof of Presence app remains in the repository as an example Xallet workload.
 
-3.  **Radar (Collection/Discovery):**
-    *   **Tech:** `expo-av` (Microphone/Audio), Proximity discovery.
-    *   **Status:** ✅ MVP Radar Implemented (5s audio capture + Location scan).
-    *   **Features:** Shazam-style pulse animation, simultaneous audio + location discovery.
+## Current Architecture
 
-### Backend (Go + Node)
-*   **Services:** `portal`, `relay`, `compass`, `radar`, `admin` (AdminJS), `whatsapp-bot`, `telegram-bot`.
-*   **API:** Supports Asset fetching (`GET /api/assets`) and Auth.
+### Shared Runtime
 
----
+- `frontend/libs/runtime-core`: service manifests, host capability types, and runtime state helpers.
+- Workloads declare desktop and browser-extension drivers from the same catalog.
 
-## Current Status (MVP Phase 1)
-*   ✅ **Project Renaming:** Renamed from Xallet to Xallet (Docker, Go imports, Docs).
-*   ✅ **Frontend Foundation:** React Native app running on Web/Android/iOS.
-*   ✅ **Portal (Map View):** Users can see location and assets.
-*   ✅ **Compass (Pinning):** MVP Pinning and Video recording logic implemented.
-*   🚧 **Auth & Backend Integration:** Connecting the Compass video upload to the Go backend.
+### Desktop
 
----
+- `frontend/apps/desktop-application`: Vite/React desktop control surface scaffold.
+- Desktop workload drivers currently resolve to Docker Compose commands or local process commands.
+- `docker-compose.yml` is the first desktop runner target.
 
-## Key Decisions
-*   **Three-Pillar UX:** Separation of concerns into Portal (Map), Compass (Pin/Video), and Radar (Scan) to simplify the user interface.
+### Browser Extensions
+
+- `frontend/exts/web-browser-extensions/xallet-hub`: browser sidebar and spoke registry.
+- `frontend/exts/web-browser-extensions/xallet-web-container-runtime`: WebContainer workload host.
+- `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
+- `frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
+
+### Backend Workloads
+
+- `backend/compass`, `backend/internal`, `backend/pager`, `backend/mirror`: existing Proof of Presence and bot-facing services.
+- `backend/figurate`: placeholder Figurate service for the desktop workload catalog.
+
+## Initial Workloads
+
+- WhatsApp Headless: desktop Compose service.
+- Telegram Headless: desktop Compose service.
+- Bot Builder: browser WebContainer and future desktop process workload.
+- Figurate Service: desktop Compose profile and browser WebContainer workload.
+- Proof of Presence: desktop Compose workload containing the existing location/radar/portal stack.
+
+## Next Decisions
+
+- Choose the native desktop shell: Tauri, Electron, Wails, or a custom Go tray/controller.
+- Define the desktop host bridge API for extension/mobile control.
+- Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.
+- Replace placeholder Figurate with the real service implementation.
