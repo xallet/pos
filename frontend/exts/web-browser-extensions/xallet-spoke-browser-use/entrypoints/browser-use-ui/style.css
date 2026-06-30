@@ -1,0 +1,129 @@
+:root {
+  color: #17202c;
+  background: #f6f7f9;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+textarea {
+  font: inherit;
+}
+
+.browser-use {
+  min-height: 360px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 18px;
+}
+
+h2 {
+  font-size: 13px;
+}
+
+p {
+  max-width: 420px;
+  color: #5a6678;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+header span {
+  border-radius: 999px;
+  padding: 5px 8px;
+  color: #0f5132;
+  background: #dff7ea;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.command-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.command-grid button,
+.runner button {
+  border: 1px solid #d6dce6;
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: #ffffff;
+  color: #243044;
+  cursor: pointer;
+}
+
+.command-grid button.selected,
+.command-grid button:hover,
+.runner button {
+  border-color: #1f7a8c;
+  background: #e7f5f7;
+}
+
+.runner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+textarea {
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid #d6dce6;
+  border-radius: 8px;
+  padding: 10px;
+  font-family: "Fira Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+}
+
+.runner button {
+  min-width: 72px;
+  font-weight: 800;
+}
+
+.result {
+  display: grid;
+  gap: 6px;
+}
+
+pre {
+  min-height: 120px;
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  border-radius: 8px;
+  padding: 10px;
+  background: #111827;
+  color: #d1fae5;
+  font-size: 12px;
+  white-space: pre-wrap;
+}

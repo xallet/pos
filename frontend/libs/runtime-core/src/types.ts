@@ -1,6 +1,7 @@
 export type XalletHostKind = 'desktop' | 'web-extension' | 'mobile';
 
 export type XalletServiceCategory =
+  | 'capability'
   | 'messaging'
   | 'bot'
   | 'ai'
@@ -9,6 +10,10 @@ export type XalletServiceCategory =
   | 'utility';
 
 export type XalletCapability =
+  | 'browser-use'
+  | 'browser-tabs'
+  | 'browser-dom'
+  | 'browser-screenshot'
   | 'compose'
   | 'local-process'
   | 'webcontainer'
@@ -47,6 +52,13 @@ export type DesktopDriver =
     };
 
 export type BrowserDriver =
+  | {
+      kind: 'extension-spoke';
+      package: string;
+      permissions: string[];
+      commands: string[];
+      uiPath?: string;
+    }
   | {
       kind: 'webcontainer';
       files: Record<string, string>;

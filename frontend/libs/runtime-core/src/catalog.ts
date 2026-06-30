@@ -57,6 +57,43 @@ const figurateFiles = {
 
 export const xalletServiceCatalog: XalletServiceManifest[] = [
   {
+    id: 'xallet.browser-use',
+    name: 'Browser Use',
+    version: '0.1.0',
+    summary: 'Controls browser tabs and page context for Xallet services that need browser automation.',
+    category: 'capability',
+    capabilities: ['browser-use', 'browser-tabs', 'browser-dom', 'browser-screenshot'],
+    hosts: {
+      desktop: {
+        enabled: true,
+        notes: 'Desktop should route browser-use through the local browser bridge or extension host.',
+        driver: {
+          kind: 'remote-control',
+          reason: 'Browser-use is implemented first by the browser extension spoke.',
+        },
+      },
+      'web-extension': {
+        enabled: true,
+        driver: {
+          kind: 'extension-spoke',
+          package: '@xallet/xallet-spoke-browser-use',
+          permissions: ['tabs', 'activeTab', 'scripting'],
+          commands: [
+            'open_url',
+            'get_active_tab',
+            'observe_page',
+            'click',
+            'type',
+            'extract_text',
+            'run_script',
+            'screenshot',
+          ],
+          uiPath: 'entrypoints/browser-use-ui/index.html',
+        },
+      },
+    },
+  },
+  {
     id: 'whatsapp-headless',
     name: 'WhatsApp Headless',
     version: '0.1.0',
