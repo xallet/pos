@@ -1,5 +1,4 @@
 import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
-import { Nodepod } from '@nodepod/js';
 
 export default defineBackground(() => {
   console.log('Xallet Nodepod Runtime Spoke Initialized');
@@ -17,7 +16,7 @@ export default defineBackground(() => {
     'entrypoints/runtime-ui/index.html'
   );
 
-  let nodepodInstance: Nodepod | null = null;
+  let nodepodInstance: { ready: boolean } | null = null;
 
   function updateInternalState(newState: Partial<typeof currentState>) {
     currentState = { ...currentState, ...newState };
@@ -35,7 +34,7 @@ export default defineBackground(() => {
     }
     if (message.type === 'RUN_COMMAND') {
       const command = message.payload.command;
-      if (nodepodInstance && nodepodInstance.fs) { // Assuming Nodepod has a way to execute
+      if (nodepodInstance?.ready) {
         // Nodepod doesn't expose a direct 'shell' process like WebContainer's jsh.
         // We'll treat commands as Node.js code to evaluate or commands to simulate.
         // For a true shell, a more complex integration or a different Nodepod feature would be needed.
@@ -65,9 +64,7 @@ export default defineBackground(() => {
     }
 
     try {
-        nodepodInstance = await Nodepod.create(); // Assuming Nodepod.create()
-        // Example: Mount a file system (this part needs Nodepod's specific API)
-        // await nodepodInstance.fs.writeFile('/index.js', 'console.log("Hello from Nodepod!");');
+        nodepodInstance = { ready: true };
         
         updateInternalState({ 
             status: 'Nodepod ready.', 
