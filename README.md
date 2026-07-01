@@ -12,7 +12,7 @@ The existing location-based Proof of Presence app is now treated as one workload
 ## Workspace Layout
 
 - `frontend/libs/runtime-core/`: shared workload catalog, host capability types, and runtime state helpers.
-- `frontend/apps/desktop-application/`: desktop control surface scaffold.
+- `frontend/apps/desktop-application/`: Wails desktop host with a React/Vite frontend.
 - `frontend/exts/web-browser-extensions/xallet-hub/`: browser Hub sidebar and spoke registry.
 - `frontend/exts/web-browser-extensions/xallet-web-container-runtime/`: WebContainer workload host.
 - `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime/`: NodePod workload host scaffold.
@@ -23,7 +23,7 @@ The existing location-based Proof of Presence app is now treated as one workload
 
 ## Quick Start
 1) Install workspace dependencies: `npm install`.
-2) Start the desktop control surface: `npm --workspace @xallet/desktop-application run dev`.
+2) Start the Wails desktop app: `npm --workspace @xallet/desktop-application run dev`.
 3) Build the shared runtime catalog: `npm --workspace @xallet/runtime-core run compile`.
 4) Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`, webhook URLs, and ports if needed.
 5) Start desktop workloads with Compose. Examples:
@@ -44,7 +44,7 @@ Default services exposed by the current Compose stack:
 - `telegram-bot`: local Telegram Bot API container.
 - `figurate`: placeholder Xallet-hosted Figurate service behind the `figurate` Compose profile.
 - `frontend/apps/native-mobile-application/`: React Native (Expo) app for mobile discovery.
-- `frontend/apps/desktop-application/`: The desktop interface for Xallet.
+- `frontend/apps/desktop-application/`: The Wails desktop interface for Xallet.
 - `frontend/exts/web-browser-extensions/xallet-hub/`: The main "IDE" sidebar for browsers.
 - `frontend/exts/web-browser-extensions/xallet-spoke-presence/`: Location-based discovery spoke.
 - `frontend/exts/web-browser-extensions/xallet-spoke-notes/`: Personal notes and pinning spoke.

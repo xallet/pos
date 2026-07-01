@@ -4,7 +4,7 @@
 
 The goal is to give users one control surface that can run workloads wherever the host allows:
 
-- **Desktop:** a native host similar in spirit to OrbStack or Docker Desktop. It can start Docker Compose services, local processes, headless browser/account sessions, databases, queues, and long-running bot runtimes.
+- **Desktop:** a Wails-based native host similar in spirit to OrbStack or Docker Desktop. It can start Docker Compose services, local processes, headless browser/account sessions, databases, queues, and long-running bot runtimes.
 - **Browser extension:** a browser-native host that can run WebContainer or NodePod-compatible workloads, and can control desktop/remote runners for workloads that need native capabilities.
 - **Mobile:** a constrained host and controller for portable workloads, location workflows, and remote runners.
 
@@ -30,7 +30,7 @@ Initial workloads include:
 
 ## Desktop First
 
-The desktop app is the primary execution host. It should eventually compile into a native app and provide:
+The desktop app is the primary execution host. It uses Wails with a Go backend and React/Vite frontend, and should provide:
 
 - service catalog and workload install/start/stop flows;
 - Docker/Compose orchestration;

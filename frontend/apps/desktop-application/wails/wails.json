@@ -1,0 +1,15 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Xallet",
+  "outputfilename": "Xallet",
+  "frontend:dir": "..",
+  "frontend:install": "cd .. && npm install",
+  "frontend:build": "cd .. && npm run web:build",
+  "frontend:dev:watcher": "cd .. && npm run web:dev",
+  "frontend:dev:serverUrl": "http://localhost:5190",
+  "wailsjsdir": "../src",
+  "author": {
+    "name": "Akive",
+    "email": ""
+  }
+}

@@ -6,7 +6,7 @@ Xallet is a cross-host service orchestration runtime.
 
 It is being built first for:
 
-- **Desktop app:** local Compose/process supervisor for long-running services.
+- **Desktop app:** Wails native shell for local Compose/process supervision.
 - **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads.
 
 The location-based Proof of Presence app remains in the repository as an example Xallet workload.
@@ -20,7 +20,7 @@ The location-based Proof of Presence app remains in the repository as an example
 
 ### Desktop
 
-- `frontend/apps/desktop-application`: Vite/React desktop control surface scaffold.
+- `frontend/apps/desktop-application`: Wails desktop app with a React/Vite frontend and Go host bridge.
 - Desktop workload drivers currently resolve to Docker Compose commands or local process commands.
 - `docker-compose.yml` is the first desktop runner target.
 
@@ -46,7 +46,6 @@ The location-based Proof of Presence app remains in the repository as an example
 
 ## Next Decisions
 
-- Choose the native desktop shell: Tauri, Electron, Wails, or a custom Go tray/controller.
-- Define the desktop host bridge API for extension/mobile control.
+- Expand the Wails host bridge API for extension/mobile control.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.
 - Replace placeholder Figurate with the real service implementation.
