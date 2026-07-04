@@ -1,12 +1,6 @@
 services:
   whatsapp-bot:
     image: aldinokemal2104/go-whatsapp-web-multidevice
-    env_file:
-      - .env
-    environment:
-      WHATSAPP_WEBHOOK: ${WHATSAPP_CALLBACK_URL:-http://portal:8080/webhooks/whatsapp}
-      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-secret}
-      WHATSAPP_WEBHOOK_INSECURE_SKIP_VERIFY: true
     ports:
       - "${WHATSAPP_PORT:-3003}:3000"
     volumes:
@@ -18,7 +12,7 @@ services:
       - --debug=true
       - --os=Chrome
       - --account-validation=false
-    restart: always
+    restart: unless-stopped
     networks:
       - xallet
 
@@ -30,173 +24,15 @@ services:
       - "${TELEGRAM_BOT_API_PORT:-3002}:8081"
       - "${TELEGRAM_BOT_STAT_PORT:-8082}:8082"
     volumes:
-      - "telegram_data:/var/lib/telegram-bot-api"
-    env_file:
-      - .env
+      - telegram_data:/var/lib/telegram-bot-api
+    environment:
+      TELEGRAM_LOCAL: "${TELEGRAM_LOCAL:-true}"
+      TELEGRAM_STAT: "${TELEGRAM_STAT:-true}"
     logging:
-      driver: "json-file"
+      driver: json-file
       options:
-        max-size: "50k"
+        max-size: 50k
     restart: unless-stopped
-    networks:
-      - xallet
-
-  portal:
-    build:
-      context: .
-      dockerfile: infra/docker/portal/Dockerfile
-    container_name: xallet-backend
-    depends_on:
-      - whatsapp-bot
-      - telegram-bot
-      - relay
-      - pgsql
-      - redis
-    env_file:
-      - .env
-    environment:
-      PORT: 8080
-      TELEGRAM_BOT_BASE_URL: http://telegram-bot:8081
-      WHATSAPP_BOT_BASE_URL: http://whatsapp-bot:3000
-      RELAY_BASE_URL: http://relay:4000
-      GOOSE_DRIVER: postgres
-      GOOSE_DBSTRING: ${DATABASE_URL}
-      GOOSE_MIGRATION_DIR: migrations
-      APP_MODE: ${APP_MODE:-prod}
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
-    networks:
-      - xallet
-    volumes:
-      - './backend:/srv/src'
-      - ./backend/.air.toml:/srv/src/.air.toml:ro
-      - go-mod-cache:/go/pkg/mod
-      - go-build-cache:/root/.cache/go-build
-
-  pgsql:
-    image: "postgres:15"
-    ports:
-      - "${FORWARD_DB_PORT:-5432}:5432"
-    environment:
-      PGPASSWORD: "${DB_PASSWORD:-secret}"
-      POSTGRES_DB: "${DB_DATABASE:-xallet}"
-      POSTGRES_USER: "${DB_USERNAME:-postgres}"
-      POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
-    volumes:
-      - "rdmp-pgsql:/var/lib/postgresql/data"
-    networks:
-      - xallet
-    healthcheck:
-      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-xallet}", "-U", "${DB_USERNAME:-postgres}" ]
-      retries: 3
-      timeout: 5s
-
-  redis:
-    image: "redis:alpine"
-    ports:
-      - "${FORWARD_REDIS_PORT:-6382}:6379"
-    volumes:
-      - "rdmp-redis:/data"
-    networks:
-      - xallet
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      retries: 3
-      timeout: 5s
-
-  scripts:
-    image: python:3.11-alpine
-    working_dir: /workspace
-    volumes:
-      - .:/workspace
-    env_file:
-      - .env
-    networks:
-      - xallet
-    entrypoint: ["python3"]
-
-  relay:
-    build:
-      context: .
-      dockerfile: infra/docker/relay/Dockerfile
-    environment:
-      PORT: 4000
-    ports:
-      - "4000:4000"
-    networks:
-      - xallet
-
-  compass:
-    build:
-      context: .
-      dockerfile: infra/docker/compass/Dockerfile
-    container_name: xallet-compass
-    depends_on:
-      - pgsql
-    env_file:
-      - .env
-    environment:
-      PORT: 8083
-      APP_MODE: ${APP_MODE:-prod}
-    ports:
-      - "8083:8083"
-    networks:
-      - xallet
-    volumes:
-      - './backend:/srv/src'
-      - ./backend/.air.toml:/srv/src/.air.toml:ro
-      - go-mod-cache:/go/pkg/mod
-      - go-build-cache:/root/.cache/go-build
-
-  radar:
-    build:
-      context: .
-      dockerfile: infra/docker/radar/Dockerfile
-    container_name: xallet-radar
-    depends_on:
-      - pgsql
-    env_file:
-      - .env
-    environment:
-      PORT: 8084
-      APP_MODE: ${APP_MODE:-prod}
-    ports:
-      - "8084:8084"
-    networks:
-      - xallet
-    volumes:
-      - './backend:/srv/src'
-      - ./backend/.air.toml:/srv/src/.air.toml:ro
-      - go-mod-cache:/go/pkg/mod
-      - go-build-cache:/root/.cache/go-build
-
-  admin:
-    build:
-      context: .
-      dockerfile: infra/docker/admin/Dockerfile
-    container_name: xallet-admin
-    depends_on:
-      - pgsql
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-secret}@pgsql:5432/${DB_DATABASE:-xallet}?sslmode=disable
-    ports:
-      - "8085:8085"
-    networks:
-      - xallet
-
-  frontend:
-    build:
-      context: .
-      dockerfile: infra/docker/frontend/Dockerfile
-    ports:
-      - "5173:5173"
-    env_file:
-      - .env
-    depends_on:
-      - portal
     networks:
       - xallet
 
@@ -204,8 +40,6 @@ services:
     image: ollama/ollama:latest
     volumes:
       - ollama_data:/root/.ollama
-    env_file:
-      - .env
     environment:
       OLLAMA_HOST: 0.0.0.0
     ports:
@@ -219,29 +53,22 @@ services:
       timeout: 10s
       retries: 5
     restart: unless-stopped
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        ollama serve &
-        sleep 5
-        ollama pull ${OLLAMA_MODEL:-phi3:3.8b-mini} || true
-        wait
+
+  scripts:
+    image: python:3.11-alpine
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    networks:
+      - xallet
+    entrypoint: ["python3"]
 
 volumes:
-  rdmp-pgsql:
-    driver: local
-  rdmp-redis:
-    driver: local
   whatsapp_data:
     driver: local
   telegram_data:
     driver: local
   ollama_data:
-    driver: local
-  go-mod-cache:
-    driver: local
-  go-build-cache:
     driver: local
 
 networks:

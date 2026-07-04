@@ -9,7 +9,7 @@ The goal is to give users one control surface that can manage profile/account st
 - **Cloud:** a durable API/webhook/deployment surface for integrations that do not require private local sessions.
 - **Mobile:** a constrained host and controller for portable workloads, location workflows, account/profile control, and remote runners.
 
-The existing Proof of Presence features are now a workload inside Xallet, not the whole product.
+The old Proof of Presence backend has been removed from the active runtime. Location and profile workflows should return only as explicit registry workloads or gateway control-plane features.
 
 ## Gateway Model
 
@@ -42,7 +42,6 @@ Initial workloads include:
 - Browser Use
 - Local Script Runner
 - Local Model Runtimes
-- Proof of Presence
 
 ## Desktop First
 

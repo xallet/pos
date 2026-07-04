@@ -10,7 +10,7 @@ It is being built first for:
 - **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads and browser capabilities.
 - **Cloud targets:** portable webhook/API workloads for integrations that do not need local-only session state.
 
-The location-based Proof of Presence app remains in the repository as an example Xallet workload.
+The old location-based Proof of Presence backend has been removed from the active runtime. Future location or profile workflows should be added as explicit registry workloads or control-plane features.
 
 ## Product Model
 
@@ -43,7 +43,8 @@ The location-based Proof of Presence app remains in the repository as an example
 
 ### Backend Workloads
 
-- `backend/compass`, `backend/internal`, `backend/pager`, `backend/mirror`: existing Proof of Presence, account-linking, pager, mirror, and adapter-facing services.
+- `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, and HTTP API.
+- `backend/xalletd`: local runtime daemon entrypoint.
 - `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads
@@ -55,7 +56,6 @@ The location-based Proof of Presence app remains in the repository as an example
 - Telegram Webhook Adapter: Cloudflare Worker and Vercel deployment target.
 - Local Script Runner: desktop action runtime for local automation.
 - Local Model Runtimes: Ollama and llama.cpp local inference services.
-- Proof of Presence: desktop Compose workload containing the existing location/radar/portal stack.
 
 ## Next Decisions
 

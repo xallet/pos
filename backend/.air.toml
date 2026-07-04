@@ -2,8 +2,8 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/portal ./portal"
-entrypoint = "./tmp/portal"
+cmd = "go build -o ./tmp/xalletd ./xalletd"
+entrypoint = "./tmp/xalletd"
 include_ext = ["go"]
 exclude_dir = ["tmp", "vendor", "frontend", "node_modules", "docker"]
 delay = 1000
