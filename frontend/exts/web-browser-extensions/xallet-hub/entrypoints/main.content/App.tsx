@@ -1,13 +1,27 @@
 import React, { useState, useEffect } from 'react';
+import type { XalletRegistryServiceManifest, XalletRegistryTargetView } from '@xallet/runtime-core';
+
+type RegistryServiceView = XalletRegistryServiceManifest & {
+  targets: XalletRegistryTargetView[];
+};
 
 const App: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [identity, setIdentity] = useState<{ username: string; id: string } | null>(null);
   const [activeSpokes, setActiveSpokes] = useState<any[]>([]);
+  const [registryServices, setRegistryServices] = useState<RegistryServiceView[]>([]);
+  const [registryNotice, setRegistryNotice] = useState('');
+  const [busyTarget, setBusyTarget] = useState<string | null>(null);
 
   const fetchSpokes = () => {
     browser.runtime.sendMessage({ type: 'GET_ACTIVE_SPOKES' }).then((res) => {
         setActiveSpokes(res || []);
+    });
+  };
+
+  const fetchRegistry = () => {
+    browser.runtime.sendMessage({ type: 'GET_REGISTRY_SERVICES' }).then((res) => {
+      setRegistryServices(res || []);
     });
   };
 
@@ -17,6 +31,7 @@ const App: React.FC = () => {
     });
 
     fetchSpokes();
+    fetchRegistry();
 
     // Listen for updates from background
     const messageListener = (message: any) => {
@@ -80,10 +95,73 @@ const App: React.FC = () => {
                 ))
              )}
           </div>
+
+          <div className="registry-list">
+            <h3>Registry</h3>
+            {registryNotice && <div className="registry-notice">{registryNotice}</div>}
+            {registryServices.length === 0 ? (
+              <div className="module-item empty">No registry services bundled.</div>
+            ) : (
+              registryServices.map((service) => (
+                <div key={service.id} className="registry-item">
+                  <div className="registry-header">
+                    <div>
+                      <strong>{service.name}</strong>
+                      <span>{service.category || 'service'}</span>
+                    </div>
+                  </div>
+                  <p>{service.summary}</p>
+                  <div className="registry-targets">
+                    {service.targets.length === 0 ? (
+                      <span className="target-note">Desktop or cloud runner only.</span>
+                    ) : (
+                      service.targets.map((target) => {
+                        const key = `${service.id}:${target.id}`;
+                        return (
+                          <button
+                            key={target.id}
+                            type="button"
+                            className={target.supported ? 'target-action' : 'target-action disabled'}
+                            disabled={!target.supported || busyTarget !== null}
+                            title={target.message}
+                            onClick={() => runRegistryTarget(service.id, target.id)}
+                          >
+                            {busyTarget === key ? 'Starting...' : target.name}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
     </div>
   );
+
+  async function runRegistryTarget(serviceId: string, targetId: string) {
+    const key = `${serviceId}:${targetId}`;
+    setBusyTarget(key);
+    setRegistryNotice('');
+    try {
+      const result = await browser.runtime.sendMessage({
+        type: 'RUN_REGISTRY_TARGET',
+        payload: { serviceId, targetId },
+      });
+      if (result?.ok === false || result?.error) {
+        setRegistryNotice(result.error || 'Target failed.');
+      } else {
+        setRegistryNotice(result?.message || result?.status || 'Target started.');
+        fetchSpokes();
+      }
+    } catch (error) {
+      setRegistryNotice(error instanceof Error ? error.message : 'Target failed.');
+    } finally {
+      setBusyTarget(null);
+    }
+  }
 };
 
 const renderSpokeUI = (spoke: any) => {

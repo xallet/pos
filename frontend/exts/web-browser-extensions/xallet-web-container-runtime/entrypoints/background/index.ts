@@ -1,15 +1,15 @@
 import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
 import {
-  type BrowserDriver,
-  type XalletServiceManifest,
-  listXalletServicesForHost,
+  type XalletRegistryRunner,
+  type XalletRegistryServiceManifest,
+  listRunnableRegistryServicesForBrowser,
 } from '@xallet/runtime-core';
 import { type FileSystemTree, WebContainer } from '@webcontainer/api';
 
 export default defineBackground(() => {
   console.log('Xallet Runtime Spoke Initialized');
 
-  const services = listXalletServicesForHost('web-extension');
+  const services = listRunnableRegistryServicesForBrowser();
 
   let currentState = { 
     status: 'Ready',
@@ -72,9 +72,9 @@ export default defineBackground(() => {
     return webcontainerInstance;
   }
 
-  function getWebContainerDriver(service: XalletServiceManifest) {
-    const driver = service.hosts['web-extension']?.driver as BrowserDriver | undefined;
-    return driver?.kind === 'webcontainer' ? driver : undefined;
+  function getWebContainerRunner(service: XalletRegistryServiceManifest) {
+    const runner = service.runners['web-extension'] as XalletRegistryRunner | undefined;
+    return runner?.driver === 'webcontainer' ? runner : undefined;
   }
 
   function toWebContainerTree(files: Record<string, string>) {
@@ -116,9 +116,9 @@ export default defineBackground(() => {
 
   async function startService(serviceId: string) {
     const service = services.find((item) => item.id === serviceId);
-    const driver = service ? getWebContainerDriver(service) : undefined;
+    const runner = service ? getWebContainerRunner(service) : undefined;
 
-    if (!service || !driver) {
+    if (!service || !runner?.files || !runner.startCommand) {
       appendOutput(`Cannot start ${serviceId}: no WebContainer driver configured.`);
       return;
     }
@@ -133,19 +133,19 @@ export default defineBackground(() => {
 
     const instance = await ensureWebContainer();
     runningProcess?.kill?.();
-    await instance.mount(toWebContainerTree(driver.files));
+    await instance.mount(toWebContainerTree(runner.files));
 
-    if (driver.installCommand) {
-      await runCommand(driver.installCommand);
+    if (runner.installCommand) {
+      await runCommand(runner.installCommand);
     }
 
     instance.on('server-ready', (port, url) => {
-      if (port === driver.previewPort) {
+      if (port === runner.previewPort) {
         updateInternalState({ previewUrl: url });
       }
     });
 
-    const [binary, ...args] = splitCommand(driver.startCommand);
+    const [binary, ...args] = splitCommand(runner.startCommand);
     if (!binary) {
       appendOutput(`Cannot start ${service.name}: empty start command.`);
       updateInternalState({ status: `${service.name} failed` });

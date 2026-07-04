@@ -1,4 +1,4 @@
-export type XalletHostKind = 'desktop' | 'web-extension' | 'mobile';
+export type XalletHostKind = 'desktop' | 'web-extension' | 'cloudflare-worker' | 'vercel' | 'mobile';
 
 export type XalletServiceCategory =
   | 'capability'
@@ -22,7 +22,10 @@ export type XalletCapability =
   | 'persistent-storage'
   | 'network-listener'
   | 'account-session'
-  | 'remote-control';
+  | 'remote-control'
+  | 'cloudflare-worker'
+  | 'vercel'
+  | 'serverless';
 
 export type XalletSecret = {
   key: string;
@@ -76,10 +79,16 @@ export type BrowserDriver =
       reason: string;
     };
 
+export type CloudDriver = {
+  kind: 'deploy-command';
+  command: string;
+  cwd: string;
+};
+
 export type XalletHostTarget = {
   enabled: boolean;
   notes?: string;
-  driver?: DesktopDriver | BrowserDriver;
+  driver?: DesktopDriver | BrowserDriver | CloudDriver;
 };
 
 export type XalletServiceManifest = {
@@ -106,4 +115,93 @@ export type XalletServiceRuntimeState = {
   host: XalletHostKind;
   logs: string[];
   updatedAt: string;
+};
+
+export type XalletRegistryRunnerDriver =
+  | 'extension-spoke'
+  | 'compose'
+  | 'process'
+  | 'webcontainer'
+  | 'nodepod'
+  | 'cloudflare-worker'
+  | 'vercel'
+  | 'deploy-command'
+  | 'remote-control';
+
+export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';
+
+export type XalletRegistryRunner = {
+  name?: string;
+  driver: XalletRegistryRunnerDriver;
+  supported?: boolean;
+  message?: string;
+  action?: XalletRegistryRunnerAction;
+  command?: string;
+  cwd?: string;
+  binary?: string;
+  args?: string[];
+  detached?: boolean;
+  timeoutSeconds?: number;
+  env?: Record<string, string>;
+  model?: {
+    provider?: string;
+    id?: string;
+    source?: string;
+    file?: string;
+    format?: string;
+    size?: string;
+  };
+  endpoint?: {
+    url?: string;
+    protocol?: string;
+    openAICompatible?: boolean;
+  };
+  composeFile?: string;
+  services?: string[];
+  profiles?: string[];
+  install?: {
+    command?: string;
+    binary?: string;
+    args?: string[];
+  };
+  package?: string;
+  permissions?: string[];
+  commands?: string[];
+  uiPath?: string;
+  target?: string;
+  files?: Record<string, string>;
+  installCommand?: string;
+  startCommand?: string;
+  previewPort?: number;
+  entry?: string;
+};
+
+export type XalletRegistryServiceManifest = {
+  $schema?: string;
+  id: string;
+  name: string;
+  version: string;
+  publisher?: string;
+  summary: string;
+  category?: string;
+  capabilities?: string[];
+  commands?: string[];
+  ports?: XalletPort[];
+  health?: {
+    url?: string;
+    command?: string;
+  };
+  secrets?: XalletSecret[];
+  runners: Record<string, XalletRegistryRunner>;
+  dependsOn?: string[];
+};
+
+export type XalletRegistryTargetView = {
+  id: string;
+  name: string;
+  driver: XalletRegistryRunnerDriver;
+  supported: boolean;
+  message: string;
+  command: string;
+  runner: XalletRegistryRunner;
 };

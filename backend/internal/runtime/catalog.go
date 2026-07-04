@@ -93,32 +93,6 @@ func defaultCatalog() []Manifest {
 			},
 		},
 		{
-			ID:           "figurate",
-			Name:         "Figurate Service",
-			Version:      "0.1.0",
-			Summary:      "Hosts the Figurate service as a local workload managed by Xallet.",
-			Category:     "application",
-			Capabilities: []string{"compose", "webcontainer", "network-listener"},
-			Ports:        []Port{{Name: "HTTP", Port: 3220, Protocol: "http"}},
-			Health:       &HealthCheck{URL: "http://localhost:3220/healthz"},
-			Hosts: map[HostKind]HostTarget{
-				HostDesktop: {
-					Enabled: true,
-					Driver: &Driver{
-						Kind:        DriverCompose,
-						ComposeFile: "docker-compose.yml",
-						Services:    []string{"figurate"},
-						Profiles:    []string{"figurate"},
-					},
-				},
-				HostWebExtension: {
-					Enabled: true,
-					Notes:   "Runs in WebContainer when it only needs browser-supported Node APIs.",
-					Driver:  &Driver{Kind: DriverWebContainer, StartCommand: "npm run start", PreviewPort: 3220},
-				},
-			},
-		},
-		{
 			ID:           "proof-of-presence",
 			Name:         "Proof of Presence",
 			Version:      "0.1.0",

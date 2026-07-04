@@ -17,11 +17,13 @@ The location-based Proof of Presence app remains in the repository as an example
 
 - `frontend/libs/runtime-core`: service manifests, host capability types, and runtime state helpers.
 - Workloads declare desktop and browser-extension drivers from the same catalog.
+- `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Wails desktop host.
+- `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
 
 ### Desktop
 
 - `frontend/apps/desktop-application`: Wails desktop app with a React/Vite frontend and Go host bridge.
-- Desktop workload drivers currently resolve to Docker Compose commands or local process commands.
+- Desktop services are read dynamically from the local registry and rendered as target runners.
 - `docker-compose.yml` is the first desktop runner target.
 
 ### Browser Extensions
@@ -34,18 +36,18 @@ The location-based Proof of Presence app remains in the repository as an example
 ### Backend Workloads
 
 - `backend/compass`, `backend/internal`, `backend/pager`, `backend/mirror`: existing Proof of Presence and bot-facing services.
-- `backend/figurate`: placeholder Figurate service for the desktop workload catalog.
+- `workloads/telegram-webhook-bot`: portable webhook bot starter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads
 
 - WhatsApp Headless: desktop Compose service.
 - Telegram Headless: desktop Compose service.
 - Bot Builder: browser WebContainer and future desktop process workload.
-- Figurate Service: desktop Compose profile and browser WebContainer workload.
+- Telegram Webhook Bot: Cloudflare Worker and Vercel deployment target.
 - Proof of Presence: desktop Compose workload containing the existing location/radar/portal stack.
 
 ## Next Decisions
 
 - Expand the Wails host bridge API for extension/mobile control.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.
-- Replace placeholder Figurate with the real service implementation.
+- Add external-repo workload registration for services such as Figurate.

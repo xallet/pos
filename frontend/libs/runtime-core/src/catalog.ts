@@ -28,33 +28,6 @@ const botStarterFiles = {
   ].join('\n'),
 };
 
-const figurateFiles = {
-  'package.json': JSON.stringify(
-    {
-      name: 'figurate-service',
-      type: 'module',
-      scripts: {
-        start: 'node server.js',
-      },
-      dependencies: {},
-    },
-    null,
-    2,
-  ),
-  'server.js': [
-    "import http from 'node:http';",
-    '',
-    'const port = Number(process.env.PORT || 3220);',
-    'const server = http.createServer((req, res) => {',
-    "  res.setHeader('content-type', 'application/json');",
-    "  res.end(JSON.stringify({ service: 'figurate', ok: true, path: req.url }));",
-    '});',
-    '',
-    "server.listen(port, () => console.log(`Figurate service listening on ${port}`));",
-    '',
-  ].join('\n'),
-};
-
 export const xalletServiceCatalog: XalletServiceManifest[] = [
   {
     id: 'xallet.browser-use',
@@ -197,32 +170,45 @@ export const xalletServiceCatalog: XalletServiceManifest[] = [
     },
   },
   {
-    id: 'figurate',
-    name: 'Figurate Service',
+    id: 'telegram-webhook-bot',
+    name: 'Telegram Webhook Bot',
     version: '0.1.0',
-    summary: 'Hosts the Figurate service as a local workload managed by Xallet.',
-    category: 'application',
-    capabilities: ['compose', 'webcontainer', 'network-listener'],
-    ports: [{ name: 'HTTP', port: 3220, protocol: 'http' }],
-    health: { url: 'http://localhost:3220/healthz' },
+    summary: 'Portable HTTP bot starter deployable to Cloudflare Workers or Vercel.',
+    category: 'bot',
+    capabilities: ['cloudflare-worker', 'vercel', 'serverless', 'network-listener'],
     hosts: {
       desktop: {
         enabled: true,
+        notes: 'Desktop delegates this workload to a selected deploy target.',
         driver: {
-          kind: 'compose',
-          composeFile: 'docker-compose.yml',
-          services: ['figurate'],
-          profiles: ['figurate'],
+          kind: 'process',
+          command: 'npx',
+          args: ['wrangler', 'dev'],
+          cwd: 'workloads/telegram-webhook-bot',
         },
       },
       'web-extension': {
-        enabled: true,
-        notes: 'Runs as a browser-local Node service when it only needs WebContainer-supported APIs.',
+        enabled: false,
+        notes: 'Deploy this bot from desktop so provider auth and filesystem state stay outside the extension sandbox.',
         driver: {
-          kind: 'webcontainer',
-          files: figurateFiles,
-          startCommand: 'npm run start',
-          previewPort: 3220,
+          kind: 'remote-control',
+          reason: 'Use the desktop host as the deploy runner.',
+        },
+      },
+      'cloudflare-worker': {
+        enabled: true,
+        driver: {
+          kind: 'deploy-command',
+          command: 'npx wrangler deploy',
+          cwd: 'workloads/telegram-webhook-bot',
+        },
+      },
+      vercel: {
+        enabled: true,
+        driver: {
+          kind: 'deploy-command',
+          command: 'npx vercel deploy --yes',
+          cwd: 'workloads/telegram-webhook-bot',
         },
       },
     },

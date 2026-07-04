@@ -1,0 +1,22 @@
+{
+  "$schema": "../schemas/xallet-service.schema.json",
+  "id": "local-script-runner",
+  "name": "Local Script Runner",
+  "version": "0.1.0",
+  "publisher": "xallet",
+  "category": "script-runner",
+  "summary": "Runs a small local script workload from the registry as the base for desktop automation tasks.",
+  "capabilities": ["local-process", "script-runner"],
+  "runners": {
+    "local": {
+      "name": "Run Script",
+      "driver": "process",
+      "action": "run",
+      "cwd": "workloads/local-script-runner",
+      "binary": "node",
+      "args": ["index.js"],
+      "command": "node index.js",
+      "message": "Executes a local script workload and returns its output to Xallet logs."
+    }
+  }
+}

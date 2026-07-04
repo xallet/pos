@@ -1,0 +1,16 @@
+{
+  "name": "@xallet/telegram-webhook-bot",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy:cloudflare": "wrangler deploy",
+    "deploy:vercel": "vercel deploy --yes"
+  },
+  "devDependencies": {
+    "@vercel/node": "^5.0.0",
+    "wrangler": "^4.0.0",
+    "vercel": "^48.0.0"
+  }
+}

@@ -200,19 +200,6 @@ services:
     networks:
       - xallet
 
-  figurate:
-    profiles:
-      - figurate
-    build:
-      context: .
-      dockerfile: infra/docker/figurate/Dockerfile
-    environment:
-      PORT: 3220
-    ports:
-      - "3220:3220"
-    networks:
-      - xallet
-
   ollama:
     image: ollama/ollama:latest
     volumes:

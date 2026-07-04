@@ -3,7 +3,7 @@
   "$id": "https://xallet.local/schemas/xallet-service.schema.json",
   "title": "Xallet Service Manifest",
   "type": "object",
-  "required": ["id", "name", "version", "summary", "capabilities", "runners"],
+  "required": ["id", "name", "version", "summary", "runners"],
   "additionalProperties": false,
   "properties": {
     "id": {
@@ -19,6 +19,9 @@
       "minLength": 1
     },
     "summary": {
+      "type": "string"
+    },
+    "category": {
       "type": "string"
     },
     "publisher": {
@@ -38,6 +41,27 @@
       },
       "uniqueItems": true
     },
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "port", "protocol"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "port": { "type": "integer" },
+          "protocol": { "type": "string", "enum": ["http", "ws", "tcp"] }
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string" },
+        "command": { "type": "string" }
+      }
+    },
     "secrets": {
       "type": "array",
       "items": {
@@ -54,13 +78,7 @@
     },
     "runners": {
       "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "desktop": { "$ref": "#/$defs/runner" },
-        "web-extension": { "$ref": "#/$defs/runner" },
-        "mobile": { "$ref": "#/$defs/runner" },
-        "cloudflare": { "$ref": "#/$defs/runner" }
-      },
+      "additionalProperties": { "$ref": "#/$defs/runner" },
       "minProperties": 1
     },
     "dependsOn": {
@@ -79,7 +97,69 @@
       "properties": {
         "driver": {
           "type": "string",
-          "enum": ["extension-spoke", "compose", "process", "webcontainer", "nodepod", "cloudflare-worker", "remote-control"]
+          "enum": ["extension-spoke", "compose", "process", "webcontainer", "nodepod", "cloudflare-worker", "vercel", "deploy-command", "remote-control"]
+        },
+        "name": { "type": "string" },
+        "supported": { "type": "boolean" },
+        "message": { "type": "string" },
+        "action": {
+          "type": "string",
+          "enum": ["run", "start", "stop", "pull", "install", "deploy", "check"]
+        },
+        "command": { "type": "string" },
+        "cwd": { "type": "string" },
+        "binary": { "type": "string" },
+        "detached": { "type": "boolean" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "type": "string" },
+            "id": { "type": "string" },
+            "source": { "type": "string" },
+            "file": { "type": "string" },
+            "format": { "type": "string" },
+            "size": { "type": "string" }
+          }
+        },
+        "endpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string" },
+            "protocol": { "type": "string" },
+            "openAICompatible": { "type": "boolean" }
+          }
+        },
+        "composeFile": { "type": "string" },
+        "services": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "profiles": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "install": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": { "type": "string" },
+            "binary": { "type": "string" },
+            "args": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
         },
         "package": { "type": "string" },
         "permissions": {

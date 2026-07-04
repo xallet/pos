@@ -18,6 +18,21 @@ input {
   font: inherit;
 }
 
+button {
+  border: 1px solid #cfd7e3;
+  border-radius: 8px;
+  padding: 9px 12px;
+  color: #17202c;
+  background: #ffffff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
 .shell {
   min-height: 100vh;
   display: grid;
@@ -112,14 +127,26 @@ nav a:hover {
   letter-spacing: 0;
 }
 
-.topbar button {
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.topbar-actions button {
   border: 0;
-  border-radius: 8px;
-  padding: 11px 16px;
-  color: #17202c;
   background: #f6c85f;
-  font-weight: 800;
-  cursor: pointer;
+}
+
+.notice {
+  margin-bottom: 16px;
+  border: 1px solid #f0d38a;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fff7df;
+  color: #76540b;
+  font-weight: 700;
 }
 
 .workload-grid {
@@ -136,6 +163,12 @@ nav a:hover {
   display: grid;
   gap: 14px;
   box-shadow: 0 1px 2px rgb(16 24 40 / 5%);
+  cursor: pointer;
+}
+
+.workload-card.selected {
+  border-color: #17202c;
+  box-shadow: 0 0 0 2px rgb(23 32 44 / 8%);
 }
 
 .workload-header {
@@ -167,10 +200,32 @@ nav a:hover {
   font-weight: 800;
 }
 
+.status.running,
+.status.deployed {
+  color: #05603a;
+  background: #d1fadf;
+}
+
+.status.failed {
+  color: #912018;
+  background: #fee4e2;
+}
+
+.status.starting {
+  color: #175cd3;
+  background: #d1e9ff;
+}
+
 .summary {
   margin: 0;
   color: #4e5b6b;
   line-height: 1.5;
+}
+
+.message {
+  margin: 0;
+  color: #667085;
+  font-size: 13px;
 }
 
 .capabilities,
@@ -211,6 +266,90 @@ nav a:hover {
   font-size: 12px;
 }
 
+.target-list {
+  display: grid;
+  gap: 10px;
+}
+
+.target {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid #e1e6ee;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f8fafc;
+}
+
+.target.unsupported {
+  opacity: 0.68;
+}
+
+.target div {
+  display: grid;
+  gap: 3px;
+}
+
+.target strong {
+  font-size: 13px;
+}
+
+.target span {
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.target code {
+  display: block;
+  overflow-x: auto;
+  border-radius: 8px;
+  padding: 8px;
+  background: #111827;
+  color: #d1fae5;
+  font-size: 11px;
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.logs-panel {
+  margin-top: 18px;
+  border: 1px solid #e1e6ee;
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border-bottom: 1px solid #e1e6ee;
+}
+
+.panel-header h3 {
+  margin: 0;
+}
+
+.logs-panel pre {
+  min-height: 220px;
+  max-height: 360px;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  background: #111827;
+  color: #d1fae5;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: 1fr;
@@ -227,5 +366,13 @@ nav a:hover {
 
   .topbar {
     display: grid;
+  }
+
+  .topbar-actions {
+    justify-content: flex-start;
+  }
+
+  .target {
+    grid-template-columns: 1fr;
   }
 }

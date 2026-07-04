@@ -13,19 +13,20 @@ The existing Proof of Presence features are now a workload inside Xallet, not th
 ## Workload Model
 
 Xallet workloads are described as service manifests in `@xallet/runtime-core`.
+The desktop host reads local registry manifests from `registry/services/*.xallet.json`; the same shape can later be backed by a remote registry or marketplace.
 
 Each manifest declares:
 
 - the workload identity, category, capabilities, secrets, ports, and health checks;
-- which hosts can run it;
-- the driver each host should use, such as Docker Compose, local process, WebContainer, NodePod, or remote control.
+- which runners/targets can run it;
+- the driver each target should use, such as Docker Compose, local process, WebContainer, NodePod, Cloudflare Workers, Vercel, or remote control.
 
 Initial workloads include:
 
 - WhatsApp Headless
 - Telegram Headless
 - Bot Builder
-- Figurate Service
+- Telegram Webhook Bot
 - Proof of Presence
 
 ## Desktop First
@@ -34,6 +35,7 @@ The desktop app is the primary execution host. It uses Wails with a Go backend a
 
 - service catalog and workload install/start/stop flows;
 - Docker/Compose orchestration;
+- provider deploy targets such as Cloudflare Workers and Vercel for serverless webhook services;
 - local process supervision;
 - account session management for WhatsApp, Telegram, and similar services;
 - logs, health checks, ports, secrets, and persistent volumes;

@@ -17,32 +17,36 @@ The existing location-based Proof of Presence app is now treated as one workload
 - `frontend/exts/web-browser-extensions/xallet-web-container-runtime/`: WebContainer workload host.
 - `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime/`: NodePod workload host scaffold.
 - `frontend/libs/browser-ext-sdk/`: shared Hub/spoke messaging SDK.
-- `backend/figurate/`: placeholder Figurate workload service.
+- `registry/services/`: local service registry manifests, similar in spirit to extension manifests.
+- `registry/schemas/`: JSON schemas for registry entries.
+- `workloads/telegram-webhook-bot/`: portable webhook bot starter for Cloudflare Workers and Vercel.
 - `backend/compass/`, `backend/pager/`, `backend/mirror/`: current Proof of Presence and bot-facing services.
 - `docker-compose.yml`: first desktop runner target for long-running services.
 
 ## Quick Start
 1) Install workspace dependencies: `npm install`.
 2) Start the Wails desktop app: `npm --workspace @xallet/desktop-application run dev`.
-3) Build the shared runtime catalog: `npm --workspace @xallet/runtime-core run compile`.
-4) Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`, webhook URLs, and ports if needed.
-5) Start desktop workloads with Compose. Examples:
+3) Add or edit registry entries in `registry/services/*.xallet.json`.
+4) Build the shared runtime catalog: `npm --workspace @xallet/runtime-core run compile`.
+5) Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`, webhook URLs, and ports if needed.
+6) Start desktop workloads with Compose. Examples:
    - WhatsApp: `docker compose up -d whatsapp-bot`
    - Telegram: `docker compose up -d telegram-bot`
-   - Figurate: `docker compose --profile figurate up -d figurate`
    - Proof of Presence stack: `docker compose up --build`
+7) Deploy the portable Telegram webhook bot:
+   - Cloudflare Workers: `cd workloads/telegram-webhook-bot && npx wrangler deploy`
+   - Vercel: `cd workloads/telegram-webhook-bot && npx vercel deploy --yes`
 
 Default services exposed by the current Compose stack:
    - API: `http://localhost:8080`
    - Telegram bot: `http://localhost:3002`
    - WhatsApp bot (QR placeholder): `http://localhost:3003`
-   - Figurate: `http://localhost:3220` when the `figurate` profile is enabled.
 
 ## Services
 - `backend/compass/portal/`: Go API and webhook receiver for bots.
 - `whatsapp-bot`: go-whatsapp-web-multidevice container with persisted session volume.
 - `telegram-bot`: local Telegram Bot API container.
-- `figurate`: placeholder Xallet-hosted Figurate service behind the `figurate` Compose profile.
+- `workloads/telegram-webhook-bot`: Cloudflare Worker / Vercel webhook bot starter.
 - `frontend/apps/native-mobile-application/`: React Native (Expo) app for mobile discovery.
 - `frontend/apps/desktop-application/`: The Wails desktop interface for Xallet.
 - `frontend/exts/web-browser-extensions/xallet-hub/`: The main "IDE" sidebar for browsers.
@@ -51,6 +55,7 @@ Default services exposed by the current Compose stack:
 - `frontend/exts/safari-mobile-extensions/`: Xallet extensions for mobile Safari.
 - `frontend/libs/browser-ext-sdk/`: Shared communication SDK for web browser extensions.
 - `frontend/libs/runtime-core/`: Shared service manifests and host runtime contracts.
+- `registry/services/*.xallet.json`: Dynamic services the desktop app reads at runtime.
 - `relay` (WebSocket fan-out): `ws://localhost:4000/ws?session=<id>` and publish via `POST http://localhost:4000/publish` to push location events to clients.
 - `ollama` (local AI helper): lightweight model `qwen2.5:0.5b` for non-location chat guidance.
 
@@ -108,6 +113,7 @@ make gowa-pair-code PHONE=628912345678
   All connected clients for that `session` receive the payload.
 
 ## Development Notes
+- Dynamic service discovery: Xallet reads local registry manifests from `registry/services/*.xallet.json`. A manifest declares service metadata, capabilities, ports, health checks, and `runners` such as `local`, `cloudflare`, `vercel`, `web-extension`, or future target names.
 - Health endpoints: `/healthz` on each service.
 - Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Bot webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
 - Session persistence: WhatsApp session data stored in `whatsapp_data` Docker volume.

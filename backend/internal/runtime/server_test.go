@@ -42,7 +42,7 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 		t.Fatal("expected desktop catalog entries")
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/workloads/figurate/start", bytes.NewReader(nil))
+	req = httptest.NewRequest(http.MethodPost, "/api/workloads/telegram-headless/start", bytes.NewReader(nil))
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
@@ -52,17 +52,17 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected one runner call, got %d", len(runner.calls))
 	}
-	want := "docker compose --profile figurate -f docker-compose.yml up -d figurate"
+	want := "docker compose -f docker-compose.yml up -d telegram-bot"
 	if runner.calls[0] != want {
 		t.Fatalf("unexpected runner call\nwant: %s\n got: %s", want, runner.calls[0])
 	}
 
-	state, ok := store.Get("figurate")
+	state, ok := store.Get("telegram-headless")
 	if !ok {
-		t.Fatal("missing figurate state")
+		t.Fatal("missing telegram state")
 	}
 	if state.Status != StatusRunning {
-		t.Fatalf("expected figurate running, got %s", state.Status)
+		t.Fatalf("expected telegram running, got %s", state.Status)
 	}
 }
 
