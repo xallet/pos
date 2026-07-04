@@ -1,31 +1,8 @@
-export type XalletHostKind = 'desktop' | 'web-extension' | 'cloudflare-worker' | 'vercel' | 'mobile';
+export type XalletHostKind = string;
 
-export type XalletServiceCategory =
-  | 'capability'
-  | 'messaging'
-  | 'bot'
-  | 'ai'
-  | 'database'
-  | 'application'
-  | 'utility';
+export type XalletServiceCategory = string;
 
-export type XalletCapability =
-  | 'browser-use'
-  | 'browser-tabs'
-  | 'browser-dom'
-  | 'browser-screenshot'
-  | 'compose'
-  | 'local-process'
-  | 'webcontainer'
-  | 'nodepod'
-  | 'headless-browser'
-  | 'persistent-storage'
-  | 'network-listener'
-  | 'account-session'
-  | 'remote-control'
-  | 'cloudflare-worker'
-  | 'vercel'
-  | 'serverless';
+export type XalletCapability = string;
 
 export type XalletSecret = {
   key: string;
@@ -117,16 +94,7 @@ export type XalletServiceRuntimeState = {
   updatedAt: string;
 };
 
-export type XalletRegistryRunnerDriver =
-  | 'extension-spoke'
-  | 'compose'
-  | 'process'
-  | 'webcontainer'
-  | 'nodepod'
-  | 'cloudflare-worker'
-  | 'vercel'
-  | 'deploy-command'
-  | 'remote-control';
+export type XalletRegistryRunnerDriver = string;
 
 export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';
 

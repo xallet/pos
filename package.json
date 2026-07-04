@@ -1,7 +1,7 @@
 {
   "name": "xallet",
   "private": true,
-  "description": "Xallet: An IDE for everyday life",
+  "description": "Xallet: a gateway console for personal accounts, profiles, and action routing",
   "workspaces": [
     "frontend/apps/*",
     "frontend/exts/*/*",

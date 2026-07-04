@@ -2,14 +2,22 @@
 
 ## Overview
 
-Xallet is a cross-host service orchestration runtime.
+Xallet is a cross-host gateway console for personal accounts, profiles, data, and action routing.
 
 It is being built first for:
 
-- **Desktop app:** Wails native shell for local Compose/process supervision.
-- **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads.
+- **Desktop app:** Wails native shell for local Compose/process supervision, private account sessions, and device-local runtimes.
+- **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads and browser capabilities.
+- **Cloud targets:** portable webhook/API workloads for integrations that do not need local-only session state.
 
 The location-based Proof of Presence app remains in the repository as an example Xallet workload.
+
+## Product Model
+
+- Xallet owns profile/account identity, provider links, authorization, routing, and runtime placement.
+- WhatsApp, Telegram, browser spokes, local scripts, and webhook services are adapters into Xallet.
+- Local runtimes handle private sessions, browser state, files, local models, and device context.
+- Cloud runtimes handle durable APIs, webhooks, background jobs, and always-on integrations.
 
 ## Current Architecture
 
@@ -35,19 +43,23 @@ The location-based Proof of Presence app remains in the repository as an example
 
 ### Backend Workloads
 
-- `backend/compass`, `backend/internal`, `backend/pager`, `backend/mirror`: existing Proof of Presence and bot-facing services.
-- `workloads/telegram-webhook-bot`: portable webhook bot starter for Cloudflare Workers and Vercel.
+- `backend/compass`, `backend/internal`, `backend/pager`, `backend/mirror`: existing Proof of Presence, account-linking, pager, mirror, and adapter-facing services.
+- `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads
 
-- WhatsApp Headless: desktop Compose service.
-- Telegram Headless: desktop Compose service.
-- Bot Builder: browser WebContainer and future desktop process workload.
-- Telegram Webhook Bot: Cloudflare Worker and Vercel deployment target.
+- WhatsApp Headless: desktop Compose adapter for local WhatsApp session state and event routing.
+- Telegram Headless: desktop Compose adapter for Telegram bot/account automation.
+- Browser Use: browser capability adapter for tab, DOM, extraction, script, and screenshot actions.
+- Browser Route Handler Starter: browser WebContainer starter for lightweight action handlers.
+- Telegram Webhook Adapter: Cloudflare Worker and Vercel deployment target.
+- Local Script Runner: desktop action runtime for local automation.
+- Local Model Runtimes: Ollama and llama.cpp local inference services.
 - Proof of Presence: desktop Compose workload containing the existing location/radar/portal stack.
 
 ## Next Decisions
 
 - Expand the Wails host bridge API for extension/mobile control.
+- Define the first durable profile/account/routing API shape.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.
 - Add external-repo workload registration for services such as Figurate.

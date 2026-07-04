@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "script-runner",
-  "summary": "Runs a small local script workload from the registry as the base for desktop automation tasks.",
+  "summary": "Runs local scripts as action handlers for desktop-side Xallet routes.",
   "capabilities": ["local-process", "script-runner"],
   "runners": {
     "local": {
@@ -16,7 +16,7 @@
       "binary": "node",
       "args": ["index.js"],
       "command": "node index.js",
-      "message": "Executes a local script workload and returns its output to Xallet logs."
+      "message": "Executes a local action handler and returns its output to Xallet logs."
     }
   }
 }

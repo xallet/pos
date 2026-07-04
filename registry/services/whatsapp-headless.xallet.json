@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "messaging",
-  "summary": "Runs go-whatsapp-web-multidevice with persisted account session storage.",
+  "summary": "Local WhatsApp account adapter with persisted session storage for routing messages and actions through Xallet.",
   "capabilities": ["compose", "headless-browser", "account-session", "persistent-storage", "network-listener"],
   "ports": [
     { "name": "REST API", "port": 3003, "protocol": "http" }
@@ -28,7 +28,7 @@
       "composeFile": "docker-compose.yml",
       "services": ["whatsapp-bot"],
       "command": "docker compose up -d whatsapp-bot",
-      "message": "Runs locally because WhatsApp sessions require durable browser/account state."
+      "message": "Runs locally because WhatsApp routing needs durable browser/account session state."
     },
     "cloudflare": {
       "name": "Cloudflare Worker",

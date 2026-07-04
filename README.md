@@ -1,13 +1,27 @@
 # Xallet
 
-Xallet is a portable runtime for personal services, bots, agents, and local-first apps.
+Xallet is a gateway console for personal accounts, profiles, data, and user-authorized actions.
+
+It gives a person one control surface to decide which account sessions and profile data exist, which runtimes can access them, and where events or actions should be routed. Bots, browser extensions, local scripts, model runtimes, and cloud webhooks are adapters into that console, not the product boundary.
 
 It is being built first as:
 
-- a **desktop host** that behaves like an app-level OrbStack/Docker Desktop for Xallet workloads;
-- a **browser-extension host** that can run WebContainer/NodePod-compatible services and control desktop runners.
+- a **desktop host** that behaves like an app-level OrbStack/Docker Desktop for Xallet workloads and private account sessions;
+- a **browser-extension host** that can run WebContainer/NodePod-compatible services, expose browser capabilities, and control desktop runners;
+- a **cloud deployment path** for portable webhook and automation workloads that do not require local-only session state.
 
 The existing location-based Proof of Presence app is now treated as one workload hosted by Xallet.
+
+## Product Shape
+
+Xallet acts as a personal control plane:
+
+- **Profiles and accounts:** keep track of the user's app profiles, provider identities, account sessions, and link codes.
+- **Adapters:** WhatsApp, Telegram, browser spokes, local scripts, and webhooks capture intent or expose capabilities.
+- **Action routing:** incoming events are normalized, resolved against identity/profile context, and forwarded to the right service or runtime.
+- **Local and cloud execution:** local runtimes handle private sessions, browser state, files, and device context; cloud runtimes handle durable APIs, webhooks, and always-on integrations.
+
+For example, running the WhatsApp runtime locally means Xallet can keep the WhatsApp session close to the user's machine while routing messages, locations, or commands to another Xallet service.
 
 ## Workspace Layout
 
@@ -19,8 +33,8 @@ The existing location-based Proof of Presence app is now treated as one workload
 - `frontend/libs/browser-ext-sdk/`: shared Hub/spoke messaging SDK.
 - `registry/services/`: local service registry manifests, similar in spirit to extension manifests.
 - `registry/schemas/`: JSON schemas for registry entries.
-- `workloads/telegram-webhook-bot/`: portable webhook bot starter for Cloudflare Workers and Vercel.
-- `backend/compass/`, `backend/pager/`, `backend/mirror/`: current Proof of Presence and bot-facing services.
+- `workloads/telegram-webhook-bot/`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
+- `backend/compass/`, `backend/pager/`, `backend/mirror/`: current Proof of Presence, account-linking, pager, and adapter-facing services.
 - `docker-compose.yml`: first desktop runner target for long-running services.
 
 ## Quick Start
@@ -43,10 +57,10 @@ Default services exposed by the current Compose stack:
    - WhatsApp bot (QR placeholder): `http://localhost:3003`
 
 ## Services
-- `backend/compass/portal/`: Go API and webhook receiver for bots.
+- `backend/compass/portal/`: Go API and webhook receiver for adapter events.
 - `whatsapp-bot`: go-whatsapp-web-multidevice container with persisted session volume.
 - `telegram-bot`: local Telegram Bot API container.
-- `workloads/telegram-webhook-bot`: Cloudflare Worker / Vercel webhook bot starter.
+- `workloads/telegram-webhook-bot`: Cloudflare Worker / Vercel webhook adapter starter.
 - `frontend/apps/native-mobile-application/`: React Native (Expo) app for mobile discovery.
 - `frontend/apps/desktop-application/`: The Wails desktop interface for Xallet.
 - `frontend/exts/web-browser-extensions/xallet-hub/`: The main "IDE" sidebar for browsers.
@@ -114,9 +128,11 @@ make gowa-pair-code PHONE=628912345678
 
 ## Development Notes
 - Dynamic service discovery: Xallet reads local registry manifests from `registry/services/*.xallet.json`. A manifest declares service metadata, capabilities, ports, health checks, and `runners` such as `local`, `cloudflare`, `vercel`, `web-extension`, or future target names.
+- Dynamic host targets: `local` maps to the desktop host, while cloud/deploy runner keys such as `cloudflare`, `vercel`, `render`, `fly`, or `aws-lambda` are treated as registry-defined host targets rather than hardcoded runtime constants.
 - Health endpoints: `/healthz` on each service.
-- Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Bot webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
+- Adapter boundary: WhatsApp, Telegram, browser spokes, and local/cloud webhooks should capture events and capabilities, then hand normalized requests to Xallet. Profile/account resolution, authorization, routing, and persistent state belong to Xallet.
+- Assets & locations: `POST /api/assets` with `{name, description, coordinates:[{lat,lng}]}` to register; `GET /api/assets?lat=...&lng=...&radius=250` returns assets within the radius (meters). Adapter webhooks (`/webhooks/telegram`, `/webhooks/whatsapp`) accept `{code?, providerUser?, location:{lat,lng}}`; first message should include a code to link the provider account, later messages can omit the code and rely on `providerUser`.
 - Session persistence: WhatsApp session data stored in `whatsapp_data` Docker volume.
-- Linking users to bots: request a 6-digit code via `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send that code from Telegram/WhatsApp (include `providerUser`, e.g., handle or phone). The server links the provider identifier to the username; subsequent location shares can omit the code. (Stubbed, in-memory only.)
+- Linking users to adapters: request a 6-digit code via `POST /api/auth/request-code` (or `/api/auth/login` with `{username,password}`), then send that code from Telegram/WhatsApp (include `providerUser`, e.g., handle or phone). The server links the provider identifier to the username; subsequent location shares can omit the code. (Stubbed, in-memory only.)
 - Supabase schema: `supabase/schema.sql` defines `app_users`, `link_codes`, `provider_identifiers`, `assets`, `asset_locations`, and a `nearby_assets` helper. Apply with `psql "$DATABASE_URL" -f supabase/schema.sql` using the Supabase local credentials in `.env`.
 - Backend now uses Postgres (Supabase) for users/codes/identifiers/assets. Ensure the Supabase DB is running (see `.env` for ports) before calling API endpoints.

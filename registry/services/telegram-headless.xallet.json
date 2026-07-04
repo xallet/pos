@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "messaging",
-  "summary": "Runs the local Telegram Bot API service for bot and account automation workloads.",
+  "summary": "Local Telegram adapter for routing bot events and account automation through Xallet.",
   "capabilities": ["compose", "account-session", "persistent-storage", "network-listener"],
   "ports": [
     { "name": "Bot API", "port": 3002, "protocol": "http" },
@@ -31,14 +31,14 @@
       "name": "Cloudflare Worker",
       "driver": "remote-control",
       "supported": false,
-      "command": "Use Telegram Webhook Bot instead",
+      "command": "Use Telegram Webhook Adapter instead",
       "message": "Telegram Bot API is a long-running native/container service; deploy webhook bots to Workers instead."
     },
     "vercel": {
       "name": "Vercel",
       "driver": "remote-control",
       "supported": false,
-      "command": "Use Telegram Webhook Bot instead",
+      "command": "Use Telegram Webhook Adapter instead",
       "message": "Telegram Bot API is a long-running native/container service; deploy webhook bots to Vercel instead."
     }
   }

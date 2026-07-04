@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "model-runtime",
-  "summary": "Runs a local GGUF model through llama.cpp's OpenAI-compatible HTTP server.",
+  "summary": "Runs a local GGUF model capability through llama.cpp's OpenAI-compatible HTTP server.",
   "capabilities": ["local-inference", "gguf", "openai-compatible-api"],
   "ports": [
     { "name": "OpenAI-compatible API", "port": 8088, "protocol": "http" }

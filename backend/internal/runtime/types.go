@@ -13,11 +13,13 @@ const (
 type DriverKind string
 
 const (
-	DriverCompose       DriverKind = "compose"
-	DriverProcess       DriverKind = "process"
-	DriverWebContainer  DriverKind = "webcontainer"
-	DriverNodePod       DriverKind = "nodepod"
-	DriverRemoteControl DriverKind = "remote-control"
+	DriverCompose        DriverKind = "compose"
+	DriverProcess        DriverKind = "process"
+	DriverExtensionSpoke DriverKind = "extension-spoke"
+	DriverWebContainer   DriverKind = "webcontainer"
+	DriverNodePod        DriverKind = "nodepod"
+	DriverDeployCommand  DriverKind = "deploy-command"
+	DriverRemoteControl  DriverKind = "remote-control"
 )
 
 type WorkloadStatus string
@@ -50,16 +52,20 @@ type HealthCheck struct {
 }
 
 type Driver struct {
-	Kind         DriverKind `json:"kind"`
-	ComposeFile  string     `json:"composeFile,omitempty"`
-	Services     []string   `json:"services,omitempty"`
-	Profiles     []string   `json:"profiles,omitempty"`
-	Command      string     `json:"command,omitempty"`
-	Args         []string   `json:"args,omitempty"`
-	CWD          string     `json:"cwd,omitempty"`
-	Reason       string     `json:"reason,omitempty"`
-	PreviewPort  int        `json:"previewPort,omitempty"`
-	StartCommand string     `json:"startCommand,omitempty"`
+	Kind           DriverKind `json:"kind"`
+	ComposeFile    string     `json:"composeFile,omitempty"`
+	Services       []string   `json:"services,omitempty"`
+	Profiles       []string   `json:"profiles,omitempty"`
+	Command        string     `json:"command,omitempty"`
+	Args           []string   `json:"args,omitempty"`
+	CWD            string     `json:"cwd,omitempty"`
+	Reason         string     `json:"reason,omitempty"`
+	Package        string     `json:"package,omitempty"`
+	Commands       []string   `json:"commands,omitempty"`
+	PreviewPort    int        `json:"previewPort,omitempty"`
+	InstallCommand string     `json:"installCommand,omitempty"`
+	StartCommand   string     `json:"startCommand,omitempty"`
+	Entry          string     `json:"entry,omitempty"`
 }
 
 type HostTarget struct {

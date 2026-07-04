@@ -41,7 +41,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"active": s.host,
-		"hosts":  []HostKind{HostDesktop, HostWebExtension, HostMobile},
+		"hosts":  s.catalog.Hosts(s.host),
 	}, http.StatusOK)
 }
 

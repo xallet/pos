@@ -13,7 +13,10 @@ func main() {
 	root := envOr("XALLET_ROOT", ".")
 	host := runtime.HostKind(envOr("XALLET_HOST_KIND", string(runtime.HostDesktop)))
 
-	catalog := runtime.NewCatalog()
+	catalog, err := runtime.NewCatalogFromRegistry(root)
+	if err != nil {
+		log.Fatalf("load registry catalog: %v", err)
+	}
 	store := runtime.NewStore(host, catalog)
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
 	server := runtime.NewServer(host, catalog, store, supervisor)

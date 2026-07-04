@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "model-runtime",
-  "summary": "Runs Ollama as a local model provider and pulls starter models onto this desktop.",
+  "summary": "Runs Ollama as a local model capability for private profile-aware Xallet routes.",
   "capabilities": ["local-inference", "model-pull", "openai-compatible-api", "ollama-api"],
   "ports": [
     { "name": "Ollama API", "port": 11434, "protocol": "http" }

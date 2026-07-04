@@ -26,7 +26,7 @@ const botStarterFiles = {
     "  res.end(JSON.stringify({ service: 'browser-bot-starter', ok: true, path: req.url }));",
     '});',
     '',
-    "server.listen(port, () => console.log(`Browser bot starter listening on ${port}`));",
+    "server.listen(port, () => console.log(`Browser route handler starter listening on ${port}`));",
   ].join('\n'),
 };
 
@@ -38,7 +38,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     summary:
-      'Browser automation capability for Xallet services that need to open tabs, observe pages, extract data, and act on DOM targets.',
+      'Browser capability adapter for Xallet routes that need tabs, page observation, DOM actions, extraction, or screenshots.',
     category: 'capability',
     capabilities: ['browser.tabs', 'browser.dom', 'browser.screenshot'],
     commands: ['open_url', 'get_active_tab', 'observe_page', 'click', 'type', 'extract_text', 'run_script', 'screenshot'],
@@ -69,7 +69,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     category: 'messaging',
-    summary: 'Runs go-whatsapp-web-multidevice with persisted account session storage.',
+    summary: 'Local WhatsApp account adapter with persisted session storage for routing messages and actions through Xallet.',
     capabilities: ['compose', 'headless-browser', 'account-session', 'persistent-storage', 'network-listener'],
     ports: [{ name: 'REST API', port: 3003, protocol: 'http' }],
     health: {
@@ -90,7 +90,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
         composeFile: 'docker-compose.yml',
         services: ['whatsapp-bot'],
         command: 'docker compose up -d whatsapp-bot',
-        message: 'Runs locally because WhatsApp sessions require durable browser/account state.',
+        message: 'Runs locally because WhatsApp routing needs durable browser/account session state.',
       },
       cloudflare: {
         name: 'Cloudflare Worker',
@@ -115,7 +115,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     category: 'messaging',
-    summary: 'Runs the local Telegram Bot API service for bot and account automation workloads.',
+    summary: 'Local Telegram adapter for routing bot events and account automation through Xallet.',
     capabilities: ['compose', 'account-session', 'persistent-storage', 'network-listener'],
     ports: [
       { name: 'Bot API', port: 3002, protocol: 'http' },
@@ -141,14 +141,14 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
         name: 'Cloudflare Worker',
         driver: 'remote-control',
         supported: false,
-        command: 'Use Telegram Webhook Bot instead',
+        command: 'Use Telegram Webhook Adapter instead',
         message: 'Telegram Bot API is a long-running native/container service; deploy webhook bots to Workers instead.',
       },
       vercel: {
         name: 'Vercel',
         driver: 'remote-control',
         supported: false,
-        command: 'Use Telegram Webhook Bot instead',
+        command: 'Use Telegram Webhook Adapter instead',
         message: 'Telegram Bot API is a long-running native/container service; deploy webhook bots to Vercel instead.',
       },
     },
@@ -156,11 +156,11 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
   {
     $schema: '../schemas/xallet-service.schema.json',
     id: 'telegram-webhook-bot',
-    name: 'Telegram Webhook Bot',
+    name: 'Telegram Webhook Adapter',
     version: '0.1.0',
     publisher: 'xallet',
     category: 'bot',
-    summary: 'Portable HTTP bot starter that can deploy to Cloudflare Workers or Vercel.',
+    summary: 'Portable Telegram webhook adapter for routing cloud events into Xallet services.',
     capabilities: ['cloudflare-worker', 'vercel', 'serverless', 'network-listener'],
     runners: {
       local: {
@@ -196,11 +196,11 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
   {
     $schema: '../schemas/xallet-service.schema.json',
     id: 'browser-bot-starter',
-    name: 'Browser Bot Starter',
+    name: 'Browser Route Handler Starter',
     version: '0.1.0',
     publisher: 'xallet',
     category: 'bot',
-    summary: 'A lightweight bot starter that can run inside the browser extension WebContainer spoke.',
+    summary: 'A lightweight action-handler starter that can run inside the browser extension WebContainer spoke.',
     capabilities: ['webcontainer', 'network-listener'],
     ports: [{ name: 'Preview', port: 3210, protocol: 'http' }],
     runners: {
@@ -221,7 +221,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     category: 'script-runner',
-    summary: 'Runs a small local script workload from the registry as the base for desktop automation tasks.',
+    summary: 'Runs local scripts as action handlers for desktop-side Xallet routes.',
     capabilities: ['local-process', 'script-runner'],
     runners: {
       local: {
@@ -232,7 +232,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
         binary: 'node',
         args: ['index.js'],
         command: 'node index.js',
-        message: 'Executes a local script workload and returns its output to Xallet logs.',
+        message: 'Executes a local action handler and returns its output to Xallet logs.',
       },
     },
   },
@@ -243,7 +243,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     category: 'model-runtime',
-    summary: 'Runs Ollama as a local model provider and pulls starter models onto this desktop.',
+    summary: 'Runs Ollama as a local model capability for private profile-aware Xallet routes.',
     capabilities: ['local-inference', 'model-pull', 'openai-compatible-api', 'ollama-api'],
     ports: [{ name: 'Ollama API', port: 11434, protocol: 'http' }],
     health: { url: 'http://localhost:11434/api/tags' },
@@ -313,7 +313,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     version: '0.1.0',
     publisher: 'xallet',
     category: 'model-runtime',
-    summary: "Runs a local GGUF model through llama.cpp's OpenAI-compatible HTTP server.",
+    summary: "Runs a local GGUF model capability through llama.cpp's OpenAI-compatible HTTP server.",
     capabilities: ['local-inference', 'gguf', 'openai-compatible-api'],
     ports: [{ name: 'OpenAI-compatible API', port: 8088, protocol: 'http' }],
     health: { url: 'http://localhost:8088/health' },

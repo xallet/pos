@@ -139,12 +139,12 @@ function App() {
           <span className="brand-mark">X</span>
           <div>
             <h1>Xallet</h1>
-            <p>Targets</p>
+            <p>Gateway console</p>
           </div>
         </div>
         <nav>
-          <a className="active" href="#services">Services</a>
-          <a href="#targets">Targets</a>
+          <a className="active" href="#services">Adapters</a>
+          <a href="#targets">Runners</a>
           <a href="#logs">Logs</a>
         </nav>
       </aside>
@@ -152,8 +152,8 @@ function App() {
       <section className="content">
         <header className="topbar">
           <div>
-            <p className="eyebrow">Run target</p>
-            <h2>Run local scripts, local model inference, desktop services, or cloud deploy targets.</h2>
+            <p className="eyebrow">Gateway console</p>
+            <h2>Manage account adapters, local runtimes, and cloud routes from one control surface.</h2>
           </div>
           <div className="topbar-actions">
             <button type="button" onClick={loadServices} disabled={busyKey !== null}>
@@ -167,7 +167,7 @@ function App() {
 
         {notice && <div className="notice">{notice}</div>}
 
-        <section id="services" className="workload-grid" aria-label="Services">
+        <section id="services" className="workload-grid" aria-label="Adapters and runtimes">
           {services.map((service) => (
             <article
               className={`workload-card ${service.id === selected?.id ? 'selected' : ''}`}

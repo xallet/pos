@@ -1,11 +1,11 @@
 {
   "$schema": "../schemas/xallet-service.schema.json",
   "id": "telegram-webhook-bot",
-  "name": "Telegram Webhook Bot",
+  "name": "Telegram Webhook Adapter",
   "version": "0.1.0",
   "publisher": "xallet",
   "category": "bot",
-  "summary": "Portable HTTP bot starter that can deploy to Cloudflare Workers or Vercel.",
+  "summary": "Portable Telegram webhook adapter for routing cloud events into Xallet services.",
   "capabilities": ["cloudflare-worker", "vercel", "serverless", "network-listener"],
   "runners": {
     "local": {

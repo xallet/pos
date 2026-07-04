@@ -97,7 +97,7 @@
       "properties": {
         "driver": {
           "type": "string",
-          "enum": ["extension-spoke", "compose", "process", "webcontainer", "nodepod", "cloudflare-worker", "vercel", "deploy-command", "remote-control"]
+          "minLength": 1
         },
         "name": { "type": "string" },
         "supported": { "type": "boolean" },
