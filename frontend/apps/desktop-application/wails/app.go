@@ -6,23 +6,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	xalletruntime "github.com/akive/xallet/backend/internal/runtime"
 )
 
 type App struct {
-	ctx      context.Context
-	root     string
-	mu       sync.Mutex
-	catalog  []serviceConfig
-	services map[string]DesktopService
+	ctx           context.Context
+	root          string
+	mu            sync.Mutex
+	catalog       []serviceConfig
+	services      map[string]DesktopService
+	gateway       *http.Server
+	gatewayStatus string
 }
 
 type HostInfo struct {
@@ -149,15 +155,71 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.startGateway()
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	if a.gateway == nil {
+		return
+	}
+	shutdownCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := a.gateway.Shutdown(shutdownCtx); err != nil {
+		log.Printf("xallet gateway shutdown error: %v", err)
+	}
 }
 
 func (a *App) GetHostInfo() HostInfo {
 	return HostInfo{
 		Name:      "Xallet Desktop",
-		Platform:  runtime.GOOS,
-		Arch:      runtime.GOARCH,
+		Platform:  goruntime.GOOS,
+		Arch:      goruntime.GOARCH,
 		Workspace: a.root,
 	}
+}
+
+func (a *App) GetGatewayStatus() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gatewayStatus
+}
+
+func (a *App) startGateway() {
+	catalog, err := xalletruntime.NewCatalogFromRegistry(a.root)
+	if err != nil {
+		a.setGatewayStatus("failed to load gateway registry: " + err.Error())
+		return
+	}
+
+	store := xalletruntime.NewStore(xalletruntime.HostDesktop, catalog)
+	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
+	server := xalletruntime.NewServer(xalletruntime.HostDesktop, catalog, store, supervisor)
+	httpServer := &http.Server{
+		Addr:              "127.0.0.1:8090",
+		Handler:           server.Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		a.setGatewayStatus("gateway unavailable on " + httpServer.Addr + ": " + err.Error())
+		return
+	}
+
+	a.gateway = httpServer
+	a.setGatewayStatus("gateway listening on http://" + httpServer.Addr)
+	go func() {
+		if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("xallet gateway server error: %v", err)
+			a.setGatewayStatus("gateway failed: " + err.Error())
+		}
+	}()
+}
+
+func (a *App) setGatewayStatus(status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.gatewayStatus = status
+	log.Printf("xallet desktop: %s", status)
 }
 
 func (a *App) GetServices() []DesktopService {
@@ -631,20 +693,32 @@ func categoryOr(category string) string {
 }
 
 func findWorkspaceRoot() string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "."
+	candidates := []string{}
+	if dir, err := os.Getwd(); err == nil {
+		candidates = append(candidates, dir)
 	}
+	if executable, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Dir(executable))
+	}
+	for _, dir := range candidates {
+		if root, ok := findWorkspaceRootFrom(dir); ok {
+			return root
+		}
+	}
+	return "."
+}
+
+func findWorkspaceRootFrom(dir string) (string, bool) {
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "registry", "services")); err == nil {
-			return dir
+			return dir, true
 		}
 		if _, err := os.Stat(filepath.Join(dir, "docker-compose.yml")); err == nil {
-			return dir
+			return dir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "."
+			return "", false
 		}
 		dir = parent
 	}

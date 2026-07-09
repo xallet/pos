@@ -7,10 +7,12 @@ dist/
 .output/
 .wxt/
 .turbo/
+chrome-mv3/
 package.json.md5
 frontend/apps/desktop-application/src/wailsjs/
 
 backend/tmp/
+.gocache/
 
 # Env & secrets
 .env

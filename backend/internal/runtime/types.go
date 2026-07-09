@@ -100,3 +100,33 @@ type WorkloadView struct {
 	Manifest Manifest `json:"manifest"`
 	State    State    `json:"state"`
 }
+
+type ChannelEvent struct {
+	ID                string         `json:"id"`
+	AdapterID         string         `json:"adapterId"`
+	Provider          string         `json:"provider"`
+	ProviderAccountID string         `json:"providerAccountId,omitempty"`
+	ChannelID         string         `json:"channelId,omitempty"`
+	ChannelName       string         `json:"channelName,omitempty"`
+	SenderID          string         `json:"senderId,omitempty"`
+	SenderName        string         `json:"senderName,omitempty"`
+	EventType         string         `json:"eventType"`
+	Text              string         `json:"text,omitempty"`
+	Payload           map[string]any `json:"payload,omitempty"`
+	ReceivedAt        time.Time      `json:"receivedAt"`
+}
+
+type ChannelEventInput struct {
+	ID                string         `json:"id,omitempty"`
+	AdapterID         string         `json:"adapterId,omitempty"`
+	Provider          string         `json:"provider"`
+	ProviderAccountID string         `json:"providerAccountId,omitempty"`
+	ChannelID         string         `json:"channelId,omitempty"`
+	ChannelName       string         `json:"channelName,omitempty"`
+	SenderID          string         `json:"senderId,omitempty"`
+	SenderName        string         `json:"senderName,omitempty"`
+	EventType         string         `json:"eventType,omitempty"`
+	Text              string         `json:"text,omitempty"`
+	Payload           map[string]any `json:"payload,omitempty"`
+	ReceivedAt        time.Time      `json:"receivedAt,omitempty"`
+}

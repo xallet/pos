@@ -94,6 +94,28 @@ export type XalletServiceRuntimeState = {
   updatedAt: string;
 };
 
+export type XalletChannelEvent = {
+  id: string;
+  adapterId: string;
+  provider: string;
+  providerAccountId?: string;
+  channelId?: string;
+  channelName?: string;
+  senderId?: string;
+  senderName?: string;
+  eventType: string;
+  text?: string;
+  payload?: Record<string, unknown>;
+  receivedAt: string;
+};
+
+export type XalletChannelEventInput = Omit<XalletChannelEvent, 'id' | 'receivedAt'> & {
+  id?: string;
+  adapterId?: string;
+  eventType?: string;
+  receivedAt?: string;
+};
+
 export type XalletRegistryRunnerDriver = string;
 
 export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';

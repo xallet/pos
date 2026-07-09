@@ -127,6 +127,90 @@ func TestServerListsDynamicRegistryHosts(t *testing.T) {
 	}
 }
 
+func TestServerIngestsAndListsAdapterEvents(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	payload := strings.NewReader(`{
+		"provider": "telegram",
+		"providerAccountId": "bot:local",
+		"channelId": "chat-123",
+		"channelName": "Family",
+		"senderId": "user-42",
+		"senderName": "Ada",
+		"text": "hello from telegram",
+		"payload": {"messageId": "msg-1"}
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/adapters/telegram-headless/events", payload)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected ingest status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var event ChannelEvent
+	if err := json.NewDecoder(res.Body).Decode(&event); err != nil {
+		t.Fatalf("decode event response: %v", err)
+	}
+	if event.AdapterID != "telegram-headless" {
+		t.Fatalf("expected adapter telegram-headless, got %s", event.AdapterID)
+	}
+	if event.Provider != "telegram" {
+		t.Fatalf("expected provider telegram, got %s", event.Provider)
+	}
+	if event.EventType != "message" {
+		t.Fatalf("expected default event type message, got %s", event.EventType)
+	}
+	if event.Text != "hello from telegram" {
+		t.Fatalf("unexpected event text: %s", event.Text)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/events?limit=10", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected list status 200, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var list struct {
+		Events []ChannelEvent `json:"events"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
+		t.Fatalf("decode events list: %v", err)
+	}
+	if len(list.Events) != 1 {
+		t.Fatalf("expected one event, got %d", len(list.Events))
+	}
+	if list.Events[0].ID != event.ID {
+		t.Fatalf("expected listed event %s, got %s", event.ID, list.Events[0].ID)
+	}
+}
+
+func TestServerRejectsEventWithoutAdapter(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/events", strings.NewReader(`{"provider":"telegram"}`))
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", res.Code)
+	}
+}
+
 func writeTestRegistry(t *testing.T) string {
 	t.Helper()
 

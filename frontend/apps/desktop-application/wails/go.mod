@@ -1,8 +1,13 @@
-module github.com/akive/xallet/desktop
+module github.com/akive/xallet/backend/desktop
 
 go 1.25.0
 
-require github.com/wailsapp/wails/v2 v2.12.0
+require (
+	github.com/akive/xallet/backend v0.0.0
+	github.com/wailsapp/wails/v2 v2.12.0
+)
+
+replace github.com/akive/xallet/backend => ../../../../backend
 
 require (
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
