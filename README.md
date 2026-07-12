@@ -13,15 +13,16 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 
 - **Account console:** Wails + React app for inspecting connected providers,
   approved routes, adapter services, ports, and logs.
-- **Gateway daemon:** `backend/xalletd` exposes the registry-backed API for
-  provider adapters, host/catalog state, and workload supervision.
+- **Xallet shell:** `backend/xalletd` is the backend node runtime. On a device
+  host it runs inside or beside the desktop app; on a remote host it runs as the
+  cloud/server runtime for durable webhooks, public APIs, routes, and sync.
 - **Registry:** `registry/services/*.xallet.json` declares provider adapters,
   capabilities, ports, secrets, health checks, and runner targets.
 - **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime
   services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper
   scripts.
-- **Browser extensions:** Xallet Hub and spokes connect browser accounts,
-  browsing context, and browser-local capabilities.
+- **Peer nodes:** Chrome/Firefox/Safari extensions and the iOS app connect
+  browser/mobile context and constrained capabilities into a host node.
 - **Portable workloads:** `workloads/` contains deployable or local
   action-handler starters that participate in account routes.
 
@@ -69,10 +70,25 @@ Dynamic service discovery reads `registry/services/*.xallet.json`.
 Manifest runners are host targets:
 
 - `local` maps to the desktop host.
-- `web-extension` maps to the browser extension host.
+- `web-extension` maps to the browser extension peer target.
 - cloud/deploy keys such as `cloudflare`, `vercel`, `render`, `fly`, or `aws-lambda` are dynamic host targets, not hardcoded runtime constants.
 
 Prefer the generic `deploy-command` runner for new cloud providers unless a provider-specific driver is genuinely needed.
+
+## Node Model
+
+Xallet has two node roles:
+
+- **Host nodes** run `xalletd`. Device hosts are macOS, Windows, and Linux
+  desktop apps. Remote hosts are cloud/server runtimes.
+- **Peer nodes** connect to a host and expose constrained capabilities. Current
+  peers are Chrome/Firefox/Safari extensions and the iOS app.
+
+All nodes should belong to an entity graph so a device host and remote host can
+run at the same time, discover each other, and sync through explicit grants,
+routes, audit events, and per-node cursors.
+
+See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md).
 
 ## Request A WhatsApp Pairing Code
 

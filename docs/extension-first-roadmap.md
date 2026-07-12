@@ -1,9 +1,9 @@
 # Extension-First Roadmap
 
-Xallet should treat browser extensions as the first user-facing surface for the
-digital wallet while the desktop app remains the deeper control-plane surface.
-The extension should connect browser accounts and page context into Xallet, then
-let the user decide what account data or policy findings can be routed
+Xallet should treat browser extensions as peer nodes for the digital wallet
+while the desktop app remains the device host interface for local `xalletd`.
+The extension should connect browser accounts and page context into a host node,
+then let the user decide what account data or policy findings can be routed
 elsewhere.
 
 ## Targets
@@ -11,6 +11,8 @@ elsewhere.
 - Chromium extension: Chrome, Edge, Brave, Arc, and other Chromium browsers through the default WXT Chrome build.
 - Firefox extension: Firefox WebExtension build.
 - Safari extension: Safari WebExtension build, then package through Apple's Safari app extension flow for macOS and iOS distribution.
+- iOS app: mobile peer node for share-sheet actions, Safari extension surfaces,
+  approval prompts, notification interactions, and device presence.
 - Standalone mode: each core spoke should work without the hub when browser platform limits make cross-extension discovery unavailable.
 - Hub mode: when the Xallet Hub is available, spokes register capabilities, state, and UI entrypoints through `@xallet/browser-ext-sdk`.
 
@@ -45,3 +47,5 @@ Safari on iPhone should be treated as a stricter target than desktop Chromium:
 - Keep policy indexing in one extension package that can run standalone.
 - Prefer `storage`, `tabs`, `activeTab`, and page-script injection paths that can degrade cleanly.
 - Keep background behavior lightweight because mobile Safari extension lifetimes are constrained.
+- Treat the iOS app as a peer node for now, not as the durable host for grants,
+  route policy, workload supervision, or long-running sync.

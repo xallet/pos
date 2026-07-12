@@ -10,14 +10,15 @@ browser profiles, storage accounts, and other provider accounts, then serve as
 the route point between those providers and approved services that want to send
 or receive data on the entity's behalf.
 
-It is being built first for:
+It is being built first as a node graph:
 
-- **Desktop app:** Wails native shell for private account sessions, local
-  provider adapters, Compose/process supervision, and device-local data.
-- **Browser extensions:** Hub plus spokes for browser accounts, page context,
-  browser-local capabilities, and account-aware routes.
-- **Cloud targets:** portable webhook/API workloads for provider integrations
-  that do not need local-only session state.
+- **Device host nodes:** macOS, Windows, and Linux apps that embed or supervise
+  local `xalletd` for private account sessions, local provider adapters,
+  Compose/process supervision, and device-local data.
+- **Remote host nodes:** cloud/server `xalletd` instances for durable webhooks,
+  public APIs, background routes, and sync relay.
+- **Peer nodes:** Chrome/Firefox/Safari extensions and iOS app surfaces for
+  browser/mobile context, approvals, and constrained capabilities.
 
 The old location-based Proof of Presence backend has been removed from the active runtime. Future location or profile workflows should be added as explicit registry workloads or control-plane features.
 
@@ -25,6 +26,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 - Xallet owns entity/profile identity, provider account links,
   authorization, routing, audit, and runtime placement.
+- Xallet owns entity node membership: host nodes and peer nodes should know they
+  belong to the same entity and sync through explicit cursors, grants, and
+  append-only control-plane events.
 - WhatsApp, Telegram, financial connectors, browser spokes, local scripts, and
   webhook services are adapters into Xallet.
 - Account routes connect provider events, account data requests, or action
@@ -42,24 +46,27 @@ The old location-based Proof of Presence backend has been removed from the activ
 - Workloads declare desktop and browser-extension drivers from the same catalog.
 - `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Wails desktop host.
 - `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
+- `docs/node-runtime-architecture.md`: host/peer node model for device, remote,
+  browser, and iOS surfaces.
 
 ### Desktop
 
-- `frontend/apps/desktop-application`: Wails desktop app with a React/Vite frontend and Go host bridge.
+- `frontend/apps/desktop-application`: Wails desktop app with a React/Vite
+  frontend and Go bridge for the device host interface.
 - Desktop services are read dynamically from the local registry and rendered as target runners.
 - `docker-compose.yml` is the first desktop runner target.
 
 ### Browser Extensions
 
-- `frontend/exts/web-browser-extensions/xallet-hub`: browser sidebar and spoke registry.
-- `frontend/exts/web-browser-extensions/xallet-web-container-runtime`: WebContainer workload host.
+- `frontend/exts/web-browser-extensions/xallet-hub`: browser peer sidebar and spoke registry.
+- `frontend/exts/web-browser-extensions/xallet-web-container-runtime`: WebContainer workload peer.
 - `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
 - `frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
 
 ### Backend Workloads
 
-- `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, and HTTP API.
-- `backend/xalletd`: local runtime daemon entrypoint.
+- `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, HTTP API, and future entity sync.
+- `backend/xalletd`: Xallet shell/node runtime entrypoint for device and remote host placements.
 - `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads
@@ -75,6 +82,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 ## Next Decisions
 
 - Expand the Wails host bridge API for extension/mobile control.
+- Define node identity, entity membership, trust level, and sync cursor storage.
 - Define the first durable profile/account/routing API shape.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.
 - Add external-repo workload registration for services such as Figurate.
