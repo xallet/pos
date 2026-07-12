@@ -1,37 +1,38 @@
 # Xallet Use Cases
 
-Xallet starts as personal software: a user-owned gateway for accounts, channels,
-devices, local runtimes, and web services.
+Xallet starts as a wallet for digital life: an entity-owned gateway for digital
+accounts, provider identities, account data, devices, and web services.
 
-The core job is not to run agents. The core job is to let a person connect their
-digital surfaces once, decide what can listen or act, and route information or
-actions between places without re-syncing the same private context into every
-tool.
+The core job is not to run agents or become a generic runtime platform. The core
+job is to let a person or organization connect digital accounts once, decide
+what can listen or act, and route information or actions between providers and
+services without re-syncing the same private context into every tool.
 
 ## Product Thesis
 
-A user should be able to sync WhatsApp, Twitter/X, Telegram, browser context,
-local files, scripts, webhooks, and other personal channels into Xallet as the
-owned gateway instance.
+An entity should be able to connect WhatsApp, Twitter/X, Telegram, email,
+banking, card, payment, browser, storage, local files, scripts, webhooks, and
+other provider accounts into Xallet as the owned wallet instance.
 
-From there, the user controls:
+From there, the entity controls:
 
-- which hooks can listen to which events;
-- which adapters can read or write through which accounts;
-- which nodes can perform actions;
-- which destinations receive routed information;
+- which services can listen to which account events;
+- which adapters can read from or write through which provider accounts;
+- which hosts or nodes can perform provider actions;
+- which destinations receive routed account information;
 - which actions require approval before running;
 - which state stays local and which state can move to a cloud runtime.
 
-The user's chat or command surface is a controller for this gateway. It should
-let the user inspect state, approve actions, change routes, and trigger
-capabilities. It should not make Xallet an agent runtime.
+The user's chat, command, desktop, browser, or mobile surface is a controller for
+this wallet. It should let the user inspect connected accounts, approve actions,
+change routes, and trigger capabilities. It should not make Xallet an agent
+runtime.
 
 ## Core Concepts
 
 ### Channel
 
-A personal or social surface where information appears or actions can be taken.
+A provider surface where information appears or actions can be taken.
 
 Examples:
 
@@ -39,9 +40,26 @@ Examples:
 - Telegram bot, account, chat, or group
 - Twitter/X account, timeline, DM, list, or search
 - email inbox
+- bank account, card account, wallet, or payment provider
 - browser tab or profile
 - GitHub issue, PR, or notification stream
 - calendar, notes, task app, or storage provider
+
+### Provider Account
+
+A connected account or identity at an external provider that Xallet can route
+from or route to.
+
+Examples:
+
+- social account, page, group, or DM surface;
+- financial account, card, wallet, payment processor, or ledger feed;
+- email inbox, storage drive, calendar, or notes account;
+- browser profile, extension identity, or site session.
+
+Provider accounts are the primary wallet objects. Xallet should store the
+account identity, linked entity/profile, session metadata, route permissions,
+and safe account state needed for downstream services.
 
 ### Adapter
 
@@ -58,12 +76,13 @@ Examples:
 - webhook receiver
 - GitHub connector
 
-Adapters should not own user policy. They capture events or expose actions, then
-ask Xallet to resolve identity, authorization, routing, and state.
+Adapters should not own user policy. They capture provider events or expose
+provider actions, then ask Xallet to resolve identity, authorization, routing,
+and state.
 
 ### Node
 
-A runtime or device that can perform capabilities for Xallet.
+A runtime, device, or host that can perform capabilities for Xallet.
 
 Examples:
 
@@ -80,12 +99,13 @@ results.
 
 ### Hook
 
-A user-authorized listener that receives selected Xallet events and may request
-actions.
+A user-authorized service listener that receives selected Xallet events and may
+request actions.
 
 Examples:
 
 - "Forward WhatsApp purchase receipts to my finance workflow."
+- "Let my accounting service read card transaction metadata, but not balances."
 - "Let this local script listen for Telegram messages from my family group."
 - "Let this webhook receive Twitter mentions, but only as read-only events."
 - "Let this browser extension listen for selected page-save events."
@@ -95,12 +115,13 @@ listen to, which data fields it can see, and which actions it can request.
 
 ### Route
 
-A policy-backed rule that maps an incoming event or requested action to a
-destination.
+A policy-backed rule that maps a provider event, account data request, or
+requested action to a destination.
 
 Examples:
 
 - WhatsApp DM from one sender -> local notification + event log
+- card transaction event -> ledger service + notification
 - Telegram command -> local script runner with approval
 - Twitter mention -> webhook destination with redacted payload
 - browser page selection -> notes adapter
@@ -108,12 +129,13 @@ Examples:
 
 ### Authorization
 
-A user-owned grant that defines what a hook, adapter, node, or external client
-can do.
+A user-owned grant that defines what a service, hook, adapter, node, or external
+client can do.
 
 Authorizations should be scoped by:
 
-- account/profile
+- entity/profile
+- provider account
 - channel
 - sender or group
 - event type
@@ -126,15 +148,16 @@ Authorizations should be scoped by:
 
 ## Primary Use Cases
 
-### 1. Sync Personal Channels Into One Gateway
+### 1. Connect Digital Accounts Into One Wallet
 
-The user connects WhatsApp, Telegram, Twitter/X, and other social channels to
-Xallet. Xallet stores provider links, account identities, channel metadata, and
-normalized event history.
+The user connects WhatsApp, Telegram, Twitter/X, email, browser, financial, and
+other provider accounts to Xallet. Xallet stores provider links, account
+identities, channel metadata, route permissions, session metadata, and normalized
+event history.
 
-The user should not need to sync WhatsApp separately into every app, script, or
-automation service. Xallet becomes the personal gateway that other tools ask for
-scoped access.
+The user should not need to sync WhatsApp, banking data, browser context, or any
+other provider account separately into every app, script, or automation service.
+Xallet becomes the wallet that other tools ask for scoped access.
 
 Success looks like:
 
@@ -143,13 +166,14 @@ Success looks like:
 - provider identities are linked to Xallet profiles;
 - adapters can be replaced without changing downstream routes.
 
-### 2. Route Information To Other Places
+### 2. Route Provider Data To Approved Services
 
 The user defines where information should go after it arrives.
 
 Examples:
 
 - Route selected WhatsApp messages to a local note archive.
+- Route card or bank transaction metadata to a personal ledger.
 - Route Telegram webhook events to a cloud worker.
 - Route Twitter/X mentions from specific people to a notification channel.
 - Route browser extension page captures to a local file or remote API.
@@ -162,7 +186,7 @@ Success looks like:
 - failed delivery is visible and retryable;
 - sensitive fields can be withheld or redacted per route.
 
-### 3. Control What Hooks Can Hear
+### 3. Control What Services Can Hear
 
 The user can install or register hooks that listen for Xallet events, but each
 hook must be scoped.
@@ -170,6 +194,7 @@ hook must be scoped.
 Examples:
 
 - A finance hook can read receipt-like messages but not full chat history.
+- An accounting service can read transaction categories but not raw credentials.
 - A social listening hook can read public Twitter mentions but not DMs.
 - A family assistant hook can receive messages from one Telegram group only.
 - A webhook can receive event metadata but not attachments.
@@ -181,7 +206,7 @@ Success looks like:
 - the user can revoke or pause a hook;
 - the audit log shows every delivery to each hook.
 
-### 4. Control What Hooks Can Do
+### 4. Control What Services Can Do
 
 Some hooks need to request actions, not only listen.
 
@@ -189,6 +214,8 @@ Examples:
 
 - "Post this reply to Twitter/X."
 - "Send this message to WhatsApp."
+- "Pay this invoice from this account."
+- "Create a virtual card for this purchase."
 - "Open this URL in my desktop browser."
 - "Run this local script."
 - "Create a GitHub issue."
@@ -197,21 +224,21 @@ Examples:
 Success looks like:
 
 - high-risk actions require explicit approval;
-- grants distinguish read, draft, send, invoke, and admin-like actions;
+- grants distinguish read, draft, send, pay, invoke, and admin-like actions;
 - local-only capabilities cannot be silently moved to cloud runtimes;
 - every action stores who requested it, what approved it, and where it ran.
 
 ### 5. Chat With Xallet As A Control Surface
 
-The user can chat with Xallet or use command-like prompts to operate the
-gateway.
+The user can chat with Xallet or use command-like prompts to operate the wallet.
 
 This is not an agent requirement. The chat surface should be a controller over
 Xallet state and actions.
 
 Examples:
 
-- "Show me what hooks can read my WhatsApp messages."
+- "Show me what services can read my WhatsApp messages."
+- "Show me what can receive transaction data from my card account."
 - "Pause the Twitter route until tomorrow."
 - "Approve this Telegram action once."
 - "Send this browser capture to my notes workflow."
@@ -285,15 +312,16 @@ Cookie preferences, consent state, and session cookies are separate things:
 - raw session cookies should be treated as high-risk secrets and kept out of
   hooks unless the user grants a narrow, temporary, auditable exception.
 
-### 8. Use External Agents Without Becoming One
+### 8. Use External Services And Agents Without Becoming One
 
-An external agent, model runtime, or app can ask Xallet for information or
-actions through scoped APIs.
+An external service, agent, model runtime, or app can ask Xallet for account
+information or provider actions through scoped APIs.
 
 Examples:
 
 - a coding agent asks to open a browser URL through a node;
 - a model runtime asks to draft a WhatsApp reply;
+- an accounting app asks for receipt and transaction metadata;
 - a task app asks for selected Telegram events;
 - a cloud workflow asks Xallet to invoke a local script when the desktop is
   online.
@@ -308,28 +336,30 @@ Success looks like:
 ## First Product Goal
 
 The first goal is to run a personal Xallet instance and let it receive data from
-at least one chat or social channel.
+at least one connected provider account.
 
 At this stage, Xallet does not need to execute actions. It needs to prove that a
-user can start the gateway, connect an adapter, receive events, normalize them,
-store them, and inspect them from the console.
+user can start the wallet, connect an adapter, receive provider events,
+normalize them, store them, and inspect them from the console.
 
 Success looks like:
 
 1. A local Xallet instance starts with a stable gateway API and health endpoint.
 2. The desktop console can see the running instance.
-3. One chat adapter, such as Telegram, WhatsApp, or Twitter/X, can be connected.
-4. Incoming messages, mentions, or events arrive in Xallet.
+3. One provider adapter, such as Telegram, WhatsApp, Twitter/X, email, or a
+   financial feed, can be connected.
+4. Incoming messages, mentions, transactions, receipts, or events arrive in
+   Xallet.
 5. Xallet records the provider account, channel, sender, event type, timestamp,
    and safe payload fields.
 6. The user can inspect received events in the desktop console.
-7. The same event shape can support additional chat apps without rewriting the
-   gateway core.
+7. The same event shape can support additional provider accounts without
+   rewriting the gateway core.
 
 The practical first slice is therefore:
 
 1. `xalletd` running locally.
-2. one adapter registered from the service registry;
+2. one provider adapter registered from the service registry;
 3. one provider account linked or configured;
 4. one inbound event endpoint or adapter bridge;
 5. one normalized `events` store;
@@ -350,12 +380,14 @@ gateway loop:
 
 ## First Build Surface
 
-These use cases need a small set of durable gateway resources before they need
+These use cases need a small set of durable wallet resources before they need
 more adapters:
 
-- `profiles`: the user's personal identities and aliases.
+- `entities`: people, organizations, or groups that own connected accounts.
+- `profiles`: the entity's personal, brand, or organization identities and
+  aliases.
 - `provider_accounts`: connected WhatsApp, Telegram, Twitter/X, browser, or
-  service accounts.
+  financial/service accounts.
 - `adapters`: registered connectors that ingest events or expose provider
   actions.
 - `nodes`: runtimes or devices that can execute capabilities.

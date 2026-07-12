@@ -1,7 +1,7 @@
 {
   "name": "xallet",
   "private": true,
-  "description": "Xallet: a gateway console for personal accounts, profiles, and action routing",
+  "description": "Xallet: a wallet and command center for digital accounts and action routing",
   "packageManager": "npm@10.9.2",
   "workspaces": [
     "frontend/apps/*",
@@ -11,6 +11,9 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
+    "build:extensions": "npm --workspace xallet-hub --workspace @xallet/xallet-spoke-browser-use --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build",
+    "build:extensions:firefox": "npm --workspace xallet-hub --workspace @xallet/xallet-spoke-browser-use --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build:firefox",
+    "build:extensions:safari": "npm --workspace xallet-hub --workspace @xallet/xallet-spoke-browser-use --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build:safari",
     "lint": "turbo lint",
     "clean": "turbo clean"
   },

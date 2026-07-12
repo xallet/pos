@@ -77,8 +77,10 @@ function runnerPriority(runnerId: string) {
       return 0;
     case 'web-extension':
       return 1;
-    case 'mobile':
+    case 'safari':
       return 2;
+    case 'mobile':
+      return 3;
     default:
       return 10;
   }
@@ -87,6 +89,9 @@ function runnerPriority(runnerId: string) {
 function hostForRunner(runnerId: string, runner: XalletRegistryRunner): XalletHostKind | undefined {
   if (runnerId === 'local' || runnerId === 'desktop') {
     return 'desktop';
+  }
+  if (runnerId === 'safari') {
+    return 'safari';
   }
   if (runnerId === 'web-extension' || runner.driver === 'extension-spoke' || runner.driver === 'webcontainer') {
     return 'web-extension';

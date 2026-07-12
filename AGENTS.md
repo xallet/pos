@@ -1,9 +1,9 @@
 # Repository Guidelines
 
 ## Product Frame
-- Xallet is a gateway console for personal accounts, profiles, data, services, and user-authorized actions.
-- Treat WhatsApp, Telegram, browser extensions, local scripts, webhooks, and model runtimes as adapters into Xallet.
-- Xallet owns routing, runtime placement, and host/workload state. Profile/account persistence should be added deliberately as a control-plane feature, not reintroduced through old demo services.
+- Xallet is a wallet for digital life: a control and command center for digital accounts, provider identities, account data, services, and user-authorized actions.
+- Treat social accounts, financial accounts, browser profiles, storage accounts, WhatsApp, Telegram, browser extensions, local scripts, webhooks, and model runtimes as provider adapters into Xallet.
+- Xallet owns entity/profile identity, provider account links, routing, grants, approvals, audit, runtime placement, and host/workload state. Profile/account persistence should be added deliberately as a wallet control-plane feature, not reintroduced through old demo services.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 
 ## Project Structure & Modules
@@ -33,7 +33,7 @@
 ## Service And Routing Conventions
 - Registry manifests in `registry/services/*.xallet.json` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
 - Do not hardcode cloud provider host names in runtime code. Use manifest runner keys as dynamic host targets; prefer the generic `deploy-command` driver for new cloud providers unless a provider-specific driver is truly needed.
-- Keep adapters replaceable. Adapter code should capture events or expose capabilities, then hand normalized requests to Xallet.
+- Keep adapters replaceable. Adapter code should capture provider events or expose provider capabilities, then hand normalized requests to Xallet.
 - Keep backend scope tight: `backend/internal/runtime` is the active backend core. Add new backend packages only when they support the gateway control plane directly.
 - Removed Proof of Presence, portal, radar, pager, mirror, Postgres, Redis, and migration code should not be reintroduced unless they become explicit registry workloads again.
 

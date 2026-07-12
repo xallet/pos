@@ -2,22 +2,37 @@
 
 ## Overview
 
-Xallet is a cross-host gateway console for personal accounts, profiles, data, and action routing.
+Xallet is a wallet for digital life: a cross-host control and command center
+for digital accounts, provider identities, account data, and action routing.
+
+Its primary job is to let an entity connect social accounts, financial accounts,
+browser profiles, storage accounts, and other provider accounts, then serve as
+the route point between those providers and approved services that want to send
+or receive data on the entity's behalf.
 
 It is being built first for:
 
-- **Desktop app:** Wails native shell for local Compose/process supervision, private account sessions, and device-local runtimes.
-- **Browser extensions:** Hub plus runtime spokes for WebContainer/NodePod-compatible workloads and browser capabilities.
-- **Cloud targets:** portable webhook/API workloads for integrations that do not need local-only session state.
+- **Desktop app:** Wails native shell for private account sessions, local
+  provider adapters, Compose/process supervision, and device-local data.
+- **Browser extensions:** Hub plus spokes for browser accounts, page context,
+  browser-local capabilities, and account-aware routes.
+- **Cloud targets:** portable webhook/API workloads for provider integrations
+  that do not need local-only session state.
 
 The old location-based Proof of Presence backend has been removed from the active runtime. Future location or profile workflows should be added as explicit registry workloads or control-plane features.
 
 ## Product Model
 
-- Xallet owns profile/account identity, provider links, authorization, routing, and runtime placement.
-- WhatsApp, Telegram, browser spokes, local scripts, and webhook services are adapters into Xallet.
-- Local runtimes handle private sessions, browser state, files, local models, and device context.
-- Cloud runtimes handle durable APIs, webhooks, background jobs, and always-on integrations.
+- Xallet owns entity/profile identity, provider account links,
+  authorization, routing, audit, and runtime placement.
+- WhatsApp, Telegram, financial connectors, browser spokes, local scripts, and
+  webhook services are adapters into Xallet.
+- Account routes connect provider events, account data requests, or action
+  requests to approved services under scoped grants.
+- Local runtimes handle private account sessions, browser state, files, local
+  models, and device context.
+- Cloud runtimes handle durable APIs, webhooks, background jobs, and always-on
+  integrations.
 
 ## Current Architecture
 

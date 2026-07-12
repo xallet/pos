@@ -1,19 +1,34 @@
 # Xallet
 
-Xallet is a gateway console for personal accounts, profiles, data, and user-authorized actions.
+Xallet is a wallet for digital life: a control and command center for digital
+accounts, provider identities, account data, and user-authorized actions.
 
-It gives a person one control surface to decide which account sessions and capabilities exist, which runtimes can access them, and where events or actions should be routed. WhatsApp, Telegram, browser spokes, local scripts, model runtimes, and cloud webhooks are adapters into that console.
+It gives a person or organization one place to connect social accounts,
+financial accounts, browser profiles, and other provider accounts, then route
+approved data or actions between those providers and the services that need to
+send or receive on the entity's behalf. WhatsApp, Telegram, browser spokes,
+local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 
 ## Current Shape
 
-- **Desktop console:** Wails + React app for inspecting registry services, running local targets, viewing ports, and reading logs.
-- **Runtime daemon:** `backend/xalletd` exposes the registry-backed runtime API for host/catalog/workload state.
-- **Registry:** `registry/services/*.xallet.json` declares adapters, capabilities, ports, secrets, health checks, and runner targets.
-- **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper scripts.
-- **Browser extensions:** Xallet Hub and spokes expose browser capabilities and browser-local runtimes.
-- **Portable workloads:** `workloads/` contains deployable or local action-handler starters.
+- **Account console:** Wails + React app for inspecting connected providers,
+  approved routes, adapter services, ports, and logs.
+- **Gateway daemon:** `backend/xalletd` exposes the registry-backed API for
+  provider adapters, host/catalog state, and workload supervision.
+- **Registry:** `registry/services/*.xallet.json` declares provider adapters,
+  capabilities, ports, secrets, health checks, and runner targets.
+- **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime
+  services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper
+  scripts.
+- **Browser extensions:** Xallet Hub and spokes connect browser accounts,
+  browsing context, and browser-local capabilities.
+- **Portable workloads:** `workloads/` contains deployable or local
+  action-handler starters that participate in account routes.
 
-The old Proof of Presence backend, migrations, portal, radar, pager, and mirror services have been removed from the active backend. Those concerns should return only as explicit registry workloads or connectors when they serve the gateway-console model.
+The old Proof of Presence backend, migrations, portal, radar, pager, and mirror
+services have been removed from the active backend. Those concerns should return
+only as explicit provider adapters, account routes, or connectors when they
+serve the digital-wallet model.
 
 ## Workspace Layout
 
@@ -77,7 +92,9 @@ Inside Compose, the helper uses `http://whatsapp-bot:3000`; from the host, use `
 
 ## Development Notes
 
-- Keep adapters replaceable. Adapter code should capture events or expose capabilities, then hand normalized requests to Xallet.
-- Keep profile/account resolution, permission checks, action routing, and persistent state in Xallet-owned runtime/control-plane modules.
+- Keep adapters replaceable. Adapter code should capture provider events or
+  expose provider actions, then hand normalized requests to Xallet.
+- Keep profile/account resolution, permission checks, action routing, and
+  persistent account state in Xallet-owned control-plane modules.
 - Do not add database-backed backend services unless they are part of a clear registry workload or control-plane feature.
 - Do not hardcode provider host names in runtime code; provider targets belong in manifests.
