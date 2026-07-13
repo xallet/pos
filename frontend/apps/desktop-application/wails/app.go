@@ -191,7 +191,15 @@ func (a *App) startGateway() {
 		return
 	}
 
-	store := xalletruntime.NewStore(xalletruntime.HostDesktop, catalog)
+	statePath := os.Getenv("XALLET_STATE_PATH")
+	if statePath == "" {
+		statePath = xalletruntime.DefaultStatePath(a.root)
+	}
+	store, err := xalletruntime.NewPersistentStore(xalletruntime.HostDesktop, catalog, statePath)
+	if err != nil {
+		a.setGatewayStatus("failed to load gateway state: " + err.Error())
+		return
+	}
 	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
 	server := xalletruntime.NewServer(xalletruntime.HostDesktop, catalog, store, supervisor)
 	httpServer := &http.Server{

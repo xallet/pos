@@ -4,6 +4,14 @@ export type XalletServiceCategory = string;
 
 export type XalletCapability = string;
 
+export type XalletNodeRole = 'host' | 'link' | 'sync';
+
+export type XalletNodePlacement = 'device' | 'remote';
+
+export type XalletNodeTrustLevel = 'untrusted' | 'paired' | 'trusted';
+
+export type XalletControlEventKind = 'NODE_REGISTERED' | 'NODE_SEEN';
+
 export type XalletSecret = {
   key: string;
   label: string;
@@ -114,6 +122,41 @@ export type XalletChannelEventInput = Omit<XalletChannelEvent, 'id' | 'receivedA
   adapterId?: string;
   eventType?: string;
   receivedAt?: string;
+};
+
+export type XalletNodeRecord = {
+  nodeId: string;
+  entityId: string;
+  role: XalletNodeRole;
+  placement: XalletNodePlacement;
+  platform: string;
+  capabilities: string[];
+  publicKey?: string;
+  trustLevel: XalletNodeTrustLevel;
+  lastSeen: string;
+  syncCursor?: string;
+  registeredAt: string;
+  updatedAt: string;
+};
+
+export type XalletNodeRecordInput = Omit<
+  XalletNodeRecord,
+  'nodeId' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
+> & {
+  nodeId?: string;
+  capabilities?: string[];
+  trustLevel?: XalletNodeTrustLevel;
+  lastSeen?: string;
+  syncCursor?: string;
+};
+
+export type XalletControlEvent = {
+  id: string;
+  entityId: string;
+  nodeId?: string;
+  kind: XalletControlEventKind;
+  payload?: Record<string, unknown>;
+  occurredAt: string;
 };
 
 export type XalletRegistryRunnerDriver = string;

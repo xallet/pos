@@ -10,15 +10,18 @@ browser profiles, storage accounts, and other provider accounts, then serve as
 the route point between those providers and approved services that want to send
 or receive data on the entity's behalf.
 
-It is being built first as a node graph:
+It is being built first as a role-based node graph:
 
-- **Device host nodes:** macOS, Windows, and Linux apps that embed or supervise
-  local `xalletd` for private account sessions, local provider adapters,
-  Compose/process supervision, and device-local data.
-- **Remote host nodes:** cloud/server `xalletd` instances for durable webhooks,
-  public APIs, background routes, and sync relay.
-- **Peer nodes:** Chrome/Firefox/Safari extensions and iOS app surfaces for
-  browser/mobile context, approvals, and constrained capabilities.
+- **Host nodes:** macOS, Windows, Linux, and cloud/server runtimes that run the
+  Xallet shell.
+- **Link nodes:** browser extensions, iOS app surfaces, and provider context
+  bridges.
+- **Sync nodes:** third-party or first-party store-and-forward providers for
+  durable webhooks, public APIs, background routes, and store-and-forward sync.
+- **Placement:** `device` or `remote`.
+- **Capabilities:** behavior markers such as `xallet.runtime`,
+  `workload.supervision`, `browser.context`, `policy.index`, and
+  `sync.storeForward`.
 
 The old location-based Proof of Presence backend has been removed from the active runtime. Future location or profile workflows should be added as explicit registry workloads or control-plane features.
 
@@ -26,9 +29,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 - Xallet owns entity/profile identity, provider account links,
   authorization, routing, audit, and runtime placement.
-- Xallet owns entity node membership: host nodes and peer nodes should know they
-  belong to the same entity and sync through explicit cursors, grants, and
-  append-only control-plane events.
+- Xallet owns entity node membership: all nodes should know they belong to the
+  same entity and sync through explicit cursors, grants, and append-only
+  control-plane events.
 - WhatsApp, Telegram, financial connectors, browser spokes, local scripts, and
   webhook services are adapters into Xallet.
 - Account routes connect provider events, account data requests, or action
@@ -46,8 +49,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 - Workloads declare desktop and browser-extension drivers from the same catalog.
 - `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Wails desktop host.
 - `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
-- `docs/node-runtime-architecture.md`: host/peer node model for device, remote,
-  browser, and iOS surfaces.
+- `docs/node-runtime-architecture.md`: role and placement model for device and
+  remote nodes with capability-driven behavior.
 
 ### Desktop
 
@@ -66,7 +69,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 ### Backend Workloads
 
 - `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, HTTP API, and future entity sync.
-- `backend/xalletd`: Xallet shell/node runtime entrypoint for device and remote host placements.
+- `backend/xalletd`: Xallet shell/runtime capability entrypoint for device and remote host nodes.
 - `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads

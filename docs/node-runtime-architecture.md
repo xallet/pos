@@ -1,47 +1,44 @@
 # Xallet Node Runtime Architecture
 
-Xallet should run as one backend shell with different placements and node roles.
+Xallet should run as one entity graph made of syncable nodes. Every node can
+participate in the graph, but `role` names its operating mode: `host`, `link`,
+or `sync`.
 
-`xalletd` is the Xallet shell: the backend node runtime that owns registry
-loading, account/control-plane APIs, route execution, workload supervision,
-events, grants, audit, and sync.
+`xalletd` is the Xallet shell/runtime capability. A desktop app or remote
+provider can run that shell as a `host` role node in the entity graph.
 
-## Node Roles
+## Node Model
 
-### Host Nodes
+Placement describes where the node lives:
 
-Host nodes run the Xallet shell directly. They are allowed to own durable
-control-plane state for an entity.
+- **device:** a node running on a user's device, including desktop apps, browser
+  extensions, and mobile apps.
+- **remote:** a node running outside the user's device, including a sync
+  provider, webhook worker, or server runtime.
 
-Current host placements:
+Capabilities describe what the node can do:
 
-- **Device host:** macOS, Windows, and Linux desktop applications. The desktop
-  app embeds or supervises local `xalletd` and provides the user interface for
-  talking to it.
-- **Remote host:** cloud or server `xalletd`. The remote node handles durable
-  webhooks, public APIs, background routes, and sync relay when device hosts are
-  offline.
+- **Host role:** owns or runs runtime authority for the entity. Expected
+  capabilities include `xallet.runtime`, `workload.supervision`, `local.secrets`,
+  `approval.authority`, `route.execution`.
+- **Link role:** exposes browser, mobile, or provider context without acting as
+  the durable runtime. Expected capabilities include `browser.context`,
+  `browser.tabs`, `browser.scripting`, `policy.index`, `link.outbox`,
+  `mobile.shareSheet`, `approval.prompt`.
+- **Sync role:** stores, forwards, and retries delivery between nodes. Expected
+  capabilities include `sync.storeForward`, `sync.presenceWatch`,
+  `sync.deliveryRetry`.
 
-Device hosts are preferred for private account sessions, files, browser/device
-context, local models, and local workloads. Remote hosts are preferred for
-always-on integrations and routes that do not require private local state.
+Examples:
 
-### Peer Nodes
-
-Peer nodes connect to a host node and expose constrained capabilities. They do
-not become the main authority for grants, account state, or route policy.
-
-Current peer placements:
-
-- Chrome/Chromium extension
-- Firefox extension
-- Safari extension
-- iOS app
-
-Peers can provide browser context, page access, mobile/share-sheet actions,
-approval prompts, device presence, lightweight local cache, and capability
-events. They should send events and capability updates to a host, then receive
-approved commands back from the host.
+- macOS desktop app: `role=host`, `placement=device`, `platform=macos`,
+  capabilities include `xallet.runtime` and `workload.supervision`.
+- Chrome extension: `role=link`, `placement=device`, `platform=chrome`,
+  capabilities include `browser.context` and `policy.index`.
+- iOS app: `role=link`, `placement=device`, `platform=ios`, capabilities
+  include `mobile.shareSheet` and `approval.prompt`.
+- Third-party sync provider: `role=sync`, `placement=remote`,
+  `platform=<provider>`, capabilities include `sync.storeForward`.
 
 ## Entity Node Graph
 
@@ -51,10 +48,10 @@ Minimum node record:
 
 - `node_id`
 - `entity_id`
-- `node_role`: `host` or `peer`
-- `placement`: `device`, `remote`, `browser`, or `mobile`
+- `node_role`: `host`, `link`, or `sync`
+- `placement`: `device` or `remote`
 - `platform`: `macos`, `windows`, `linux`, `chrome`, `firefox`, `safari`,
-  `ios`, or another future platform key
+  `ios`, a sync provider key, or another future platform key
 - `capabilities`
 - `public_key`
 - `trust_level`
@@ -64,18 +61,19 @@ Minimum node record:
 The product rule is:
 
 ```text
-One entity, many nodes.
-Host nodes make durable decisions.
-Peer nodes provide constrained capabilities.
-All nodes sync through the entity graph.
+One entity, many syncable nodes.
+Role names the node's operating mode.
+Capabilities define specific behavior.
+Grants define authority.
+Sync nodes can store and forward sealed data until target nodes are online.
 ```
 
 ## Sync Model
 
-The first sync model should be append-only and cursor-based. Each host records
-local control-plane events and exchanges them with other trusted host nodes.
-Peer nodes can contribute events through a host, but should not own the durable
-entity log by default.
+The first sync model should be append-only and cursor-based. Nodes record local
+control-plane events and exchange them with trusted host or sync nodes. Link
+nodes can contribute browser/mobile events without owning the whole wallet
+control plane.
 
 Examples of syncable events:
 
@@ -90,16 +88,17 @@ Examples of syncable events:
 - `APPROVAL_REQUESTED`
 - `APPROVAL_DECIDED`
 
-The remote host should provide reachability and durability, not automatic
-ownership over local private resources. A device host can keep local-only
-records local unless a route, grant, or explicit sync policy allows movement.
+A sync provider should provide reachability and durability, not automatic
+ownership over local private resources. For third-party sync nodes, prefer
+sealed envelopes: encrypted payloads with routing metadata and delivery state.
 
 ## Interface Responsibilities
 
 ### Desktop Application
 
-The desktop app is the device host interface. It should launch, embed, or
-supervise local `xalletd`, then talk to it through the local gateway API.
+The desktop app is a device `host` node with runtime capabilities. It should launch,
+embed, or supervise local `xalletd`, then talk to it through the local gateway
+API.
 
 It owns the UX for:
 
@@ -107,34 +106,23 @@ It owns the UX for:
 - node registry and peer pairing
 - grants, approvals, routes, and audit
 - local workload health, logs, ports, and secrets
-- sync status across device and remote hosts
-
-### Remote Runtime
-
-Remote `xalletd` runs the same shell in a cloud/server placement. It should
-support:
-
-- durable webhook receivers
-- public route endpoints
-- background route execution
-- entity sync relay
-- remote-host workload execution
-
-It must respect the same grants, route policies, and placement rules as the
-device host.
+- sync status across device and remote nodes
 
 ### Browser Extensions
 
-Browser extensions are peer nodes. They should expose browser-native
-capabilities and send browser events to a host node. The extension can have a
-local cache and standalone UI, but durable policy decisions belong to host
-nodes.
+Browser extensions are device `link` nodes with browser capabilities. They
+should work locally when no host node is online, queue safe link events, and
+register or flush through a host or sync node when one becomes reachable.
 
 ### iOS App
 
-The iOS app is also a peer node for now. It should provide mobile-native
-capabilities such as share-sheet actions, Safari extension surfaces, approval
-prompts, notification interactions, camera/files access when granted, and
-device presence. It should not be treated as a durable host until there is a
-specific reason to accept iOS runtime and background limits.
+The iOS app is a device `link` node with mobile capabilities. It should provide
+share-sheet actions, Safari extension surfaces, approval prompts, notification
+interactions, camera/files access when granted, and device presence.
 
+### Sync Providers
+
+Sync providers are remote `sync` nodes with store-and-forward capabilities.
+They can hold data for delivery to another node when that node is offline. They should
+not need broad access to raw private data; encrypted envelopes are the preferred
+shape for anything sensitive.

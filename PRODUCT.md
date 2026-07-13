@@ -9,18 +9,17 @@ browser profiles, storage accounts, and other provider accounts once, then use
 Xallet as the route point between those providers and any approved service that
 wants to send or receive data on the entity's behalf.
 
-Xallet is built as a multi-node wallet. `xalletd` is the backend shell that can
-run as a device host or remote host, while extensions and mobile apps connect as
-peer nodes:
+Xallet is built as a multi-node wallet. Role says the node's operating mode,
+placement says where the node lives, and capabilities say what it can do:
 
-- **Device host nodes:** macOS, Windows, and Linux applications embed or
-  supervise local `xalletd` for private account sessions, local provider
-  adapters, Compose services, local processes, and device-local data.
-- **Remote host nodes:** cloud or server `xalletd` handles durable webhooks,
-  public APIs, background routes, and sync relay.
-- **Peer nodes:** Chrome/Firefox/Safari extensions and the iOS app expose
-  browser or mobile capabilities, then sync events and receive approved commands
-  through a host node.
+- **Host nodes:** desktop or cloud runtimes with Xallet shell authority.
+- **Link nodes:** browser extensions, mobile apps, and provider surfaces.
+- **Sync nodes:** remote or device store-and-forward nodes.
+- **Placement:** `device` for user devices, `remote` for cloud/server/provider
+  placements.
+- **Capabilities:** behavior markers such as `xallet.runtime`,
+  `workload.supervision`, `browser.context`, `policy.index`,
+  `approval.prompt`, and `sync.storeForward`.
 
 The old Proof of Presence backend has been removed from the active runtime.
 Location and profile workflows should return only when they are explicit
@@ -38,9 +37,9 @@ Xallet owns the digital-account control plane:
   service, and turn service requests into provider actions;
 - runtime placement, so private account sessions and browser/device state stay
   local while portable webhooks and APIs can run in the cloud.
-- entity node membership, so a device host, remote host, browser peer, and iOS
-  peer can know they belong to the same entity and sync through explicit
-  cursors, grants, and route policies.
+- entity node membership, so device nodes and remote nodes can know they belong
+  to the same entity and sync through explicit cursors, grants, and route
+  policies.
 
 Adapters are intentionally replaceable. WhatsApp, Telegram, browser spokes,
 financial connectors, local scripts, serverless webhooks, and future connectors
@@ -93,8 +92,8 @@ Initial workloads include:
 
 ## Desktop First
 
-The desktop app is the primary device host interface. It should launch, embed,
-or supervise local `xalletd`, then use the local gateway API to provide:
+The desktop app is the primary device `host` interface. It should launch,
+embed, or supervise local `xalletd`, then use the local gateway API to provide:
 
 - service catalog and workload install/start/stop flows;
 - Docker/Compose orchestration;
@@ -105,13 +104,13 @@ or supervise local `xalletd`, then use the local gateway API to provide:
 - logs, health checks, ports, secrets, and persistent volumes;
 - an API bridge that browser extensions and mobile clients can control.
 
-## Peer Nodes
+## Link Nodes
 
-Browser extensions and the iOS app are peer nodes. They should expose
-constrained capabilities to host nodes rather than becoming the durable
-authority for identity, grants, routes, or audit.
+Browser extensions and the iOS app are device `link` nodes. They should expose
+constrained capabilities rather than becoming the durable authority for
+identity, grants, routes, or audit.
 
-Browser extension peers should provide:
+Browser extension link nodes should provide:
 
 - Xallet Hub sidebar for active spokes;
 - WebContainer runtime for browser-compatible Node services;
@@ -121,31 +120,32 @@ Browser extension peers should provide:
 - browser account, page context, and automation capabilities that can be routed
   through Xallet.
 
-iOS peer nodes should provide share-sheet actions, Safari extension surfaces,
+iOS device link nodes should provide share-sheet actions, Safari extension surfaces,
 approval prompts, notification interactions, device presence, and mobile-native
 capabilities where the user grants them.
 
-## Remote Host Runtime
+## Remote Runtime And Sync Nodes
 
-Remote host nodes should be used when the action does not require a private local session, device-local file, or active browser context. They are good targets for:
+Remote `host` or `sync` nodes should be used when the action does not require a private local session, device-local file, or active browser context. They are good targets for:
 
 - webhook receivers;
 - stateless action handlers;
 - durable APIs and background jobs;
 - connectors that should stay reachable while the user's desktop is offline.
 
-Remote hosts should still treat Xallet as the authority for account context,
+Remote host and sync nodes should still treat Xallet as the authority for account context,
 authorization, routing decisions, audit, and node sync policy.
 
 ## Node Sync
 
-All nodes should know themselves as members of an entity graph. A device host and
-remote host can run at the same time and sync through append-only control-plane
-events with per-node cursors. Peer nodes contribute capability events through a
-host node and receive approved commands back from the host.
+All nodes should know themselves as members of an entity graph. Device nodes and
+remote nodes can run at the same time and sync through append-only control-plane
+events with per-node cursors. Link nodes contribute browser/mobile capability
+events; sync nodes can store and forward sealed envelopes until a target node is
+online.
 
 See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md) for
-the host/peer node model.
+the node role and placement model.
 
 ## Product Direction
 

@@ -13,16 +13,17 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 
 - **Account console:** Wails + React app for inspecting connected providers,
   approved routes, adapter services, ports, and logs.
-- **Xallet shell:** `backend/xalletd` is the backend node runtime. On a device
-  host it runs inside or beside the desktop app; on a remote host it runs as the
+- **Xallet shell:** `backend/xalletd` is the backend node runtime. As a device
+  peer it runs inside or beside the desktop app; as a remote peer it runs as the
   cloud/server runtime for durable webhooks, public APIs, routes, and sync.
 - **Registry:** `registry/services/*.xallet.json` declares provider adapters,
   capabilities, ports, secrets, health checks, and runner targets.
 - **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime
   services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper
   scripts.
-- **Peer nodes:** Chrome/Firefox/Safari extensions and the iOS app connect
-  browser/mobile context and constrained capabilities into a host node.
+- **Peer nodes:** desktop apps, Chrome/Firefox/Safari extensions, iOS apps, and
+  sync providers join the entity graph with device or remote placement and
+  capability-specific behavior.
 - **Portable workloads:** `workloads/` contains deployable or local
   action-handler starters that participate in account routes.
 
@@ -67,26 +68,31 @@ Default local ports:
 
 Dynamic service discovery reads `registry/services/*.xallet.json`.
 
-Manifest runners are host targets:
+Manifest runners are runtime targets:
 
-- `local` maps to the desktop host.
-- `web-extension` maps to the browser extension peer target.
+- `local` maps to the desktop runtime target.
+- `web-extension` maps to the browser extension link target.
 - cloud/deploy keys such as `cloudflare`, `vercel`, `render`, `fly`, or `aws-lambda` are dynamic host targets, not hardcoded runtime constants.
 
 Prefer the generic `deploy-command` runner for new cloud providers unless a provider-specific driver is genuinely needed.
 
 ## Node Model
 
-Xallet has two node roles:
+Xallet nodes use explicit roles:
 
-- **Host nodes** run `xalletd`. Device hosts are macOS, Windows, and Linux
-  desktop apps. Remote hosts are cloud/server runtimes.
-- **Peer nodes** connect to a host and expose constrained capabilities. Current
-  peers are Chrome/Firefox/Safari extensions and the iOS app.
+- `role=host` means the node runs Xallet runtime authority.
+- `role=link` means the node exposes browser, mobile, or provider context.
+- `role=sync` means the node stores and forwards sync data.
+- `placement=device` means the node lives on a user device, including desktop
+  apps, browser extensions, and mobile apps.
+- `placement=remote` means the node lives outside the user's device, including
+  sync providers, webhook workers, and server runtimes.
+- `capabilities` define behavior, such as `xallet.runtime`,
+  `browser.context`, `policy.index`, or `sync.storeForward`.
 
-All nodes should belong to an entity graph so a device host and remote host can
-run at the same time, discover each other, and sync through explicit grants,
-routes, audit events, and per-node cursors.
+All nodes should belong to an entity graph so device nodes and remote nodes can
+discover each other and sync through explicit grants, routes, audit events, and
+per-node cursors.
 
 See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md).
 

@@ -18,7 +18,7 @@ From there, the entity controls:
 
 - which services can listen to which account events;
 - which adapters can read from or write through which provider accounts;
-- which host or peer nodes can perform provider actions;
+- which peers can perform provider actions;
 - which destinations receive routed account information;
 - which actions require approval before running;
 - which state stays local and which state can move to a cloud runtime.
@@ -87,19 +87,20 @@ perform capabilities for Xallet.
 
 Examples:
 
-- desktop device host
-- remote host
-- browser extension peer
-- iOS peer app
+- desktop device `host` node with runtime capabilities
+- remote `sync` node
+- browser extension device `link` node
+- iOS device `link` node
 - local script runner
 - cloud worker
 - local model runtime
 - headless browser runtime
 
 Nodes expose capabilities, heartbeat presence, receive invocations, and return
-results. Host nodes run the Xallet shell (`xalletd`) and can own durable
-control-plane state. Peer nodes connect to a host and expose constrained
-browser/mobile capabilities.
+results. Roles define the operating mode: `host`, `link`, or `sync`.
+Capabilities define whether a node can run the Xallet shell, link
+browser/mobile context, supervise workloads, prompt for approval, or store and
+forward sync data.
 
 ### Host Node
 
@@ -113,13 +114,14 @@ Examples:
 - remote/cloud `xalletd` for webhooks, public APIs, background routes, and sync
   relay.
 
-Host nodes make durable decisions about identity, grants, routes, audit, and
-sync. Device hosts are preferred for private account sessions and local files.
-Remote hosts are preferred for durable integrations and reachability.
+Host nodes can make decisions about identity, grants, routes, audit, and sync
+when they have the right capabilities and grants. Device host nodes are
+preferred for private account sessions and local files. Remote host nodes are
+preferred for durable integrations and reachability.
 
-### Peer Node
+### Link Node
 
-A peer node connects to a host node and exposes narrower capabilities without
+A link node exposes narrower browser/mobile/provider capabilities without
 owning the whole wallet control plane.
 
 Examples:
@@ -129,20 +131,21 @@ Examples:
 - Safari extension;
 - iOS app.
 
-Peer nodes can send events, heartbeat state, capability updates, and approval
-decisions to a host. They receive approved commands back from the host.
+Link nodes can send events, heartbeat state, capability updates, and approval
+decisions to host or sync nodes. They receive approved commands back through
+the entity graph.
 
 ### Entity Node Graph
 
 An entity can have many nodes at once:
 
 - one or more device host nodes;
-- zero or more remote host nodes;
-- browser and mobile peer nodes.
+- zero or more remote host or sync nodes;
+- browser and mobile link nodes.
 
 Each node should have a stable `node_id`, `entity_id`, role, placement,
 capabilities, public key, trust level, `last_seen`, and `sync_cursor`. Device and
-remote hosts should sync through append-only control-plane events so both can be
+remote nodes should sync through append-only control-plane events so both can be
 running and still converge on the entity's account, grant, route, and audit
 state.
 
@@ -316,7 +319,7 @@ Examples:
 
 Success looks like:
 
-- manifests declare local, browser, mobile, or cloud placement;
+- manifests declare local, device, remote, or cloud runner targets;
 - routes fail closed when a destination asks for data it cannot receive;
 - local nodes expose capabilities without leaking raw local state by default;
 - cloud hooks get only the fields explicitly allowed.

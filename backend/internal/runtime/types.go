@@ -10,6 +10,36 @@ const (
 	HostMobile       HostKind = "mobile"
 )
 
+type NodeRole string
+
+const (
+	NodeRoleHost NodeRole = "host"
+	NodeRoleLink NodeRole = "link"
+	NodeRoleSync NodeRole = "sync"
+)
+
+type NodePlacement string
+
+const (
+	NodePlacementDevice NodePlacement = "device"
+	NodePlacementRemote NodePlacement = "remote"
+)
+
+type NodeTrustLevel string
+
+const (
+	NodeTrustUntrusted NodeTrustLevel = "untrusted"
+	NodeTrustPaired    NodeTrustLevel = "paired"
+	NodeTrustTrusted   NodeTrustLevel = "trusted"
+)
+
+type ControlEventKind string
+
+const (
+	ControlEventNodeRegistered ControlEventKind = "NODE_REGISTERED"
+	ControlEventNodeSeen       ControlEventKind = "NODE_SEEN"
+)
+
 type DriverKind string
 
 const (
@@ -129,4 +159,41 @@ type ChannelEventInput struct {
 	Text              string         `json:"text,omitempty"`
 	Payload           map[string]any `json:"payload,omitempty"`
 	ReceivedAt        time.Time      `json:"receivedAt,omitempty"`
+}
+
+type NodeRecord struct {
+	NodeID       string         `json:"nodeId"`
+	EntityID     string         `json:"entityId"`
+	Role         NodeRole       `json:"role"`
+	Placement    NodePlacement  `json:"placement"`
+	Platform     string         `json:"platform"`
+	Capabilities []string       `json:"capabilities"`
+	PublicKey    string         `json:"publicKey,omitempty"`
+	TrustLevel   NodeTrustLevel `json:"trustLevel"`
+	LastSeen     time.Time      `json:"lastSeen"`
+	SyncCursor   string         `json:"syncCursor,omitempty"`
+	RegisteredAt time.Time      `json:"registeredAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+}
+
+type NodeRecordInput struct {
+	NodeID       string         `json:"nodeId,omitempty"`
+	EntityID     string         `json:"entityId"`
+	Role         NodeRole       `json:"role"`
+	Placement    NodePlacement  `json:"placement"`
+	Platform     string         `json:"platform"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	PublicKey    string         `json:"publicKey,omitempty"`
+	TrustLevel   NodeTrustLevel `json:"trustLevel,omitempty"`
+	LastSeen     time.Time      `json:"lastSeen,omitempty"`
+	SyncCursor   string         `json:"syncCursor,omitempty"`
+}
+
+type ControlEvent struct {
+	ID         string           `json:"id"`
+	EntityID   string           `json:"entityId"`
+	NodeID     string           `json:"nodeId,omitempty"`
+	Kind       ControlEventKind `json:"kind"`
+	Payload    map[string]any   `json:"payload,omitempty"`
+	OccurredAt time.Time        `json:"occurredAt"`
 }

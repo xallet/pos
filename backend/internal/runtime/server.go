@@ -31,6 +31,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/hosts", s.handleHosts)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/events", s.handleEvents)
+	mux.HandleFunc("/api/nodes", s.handleNodes)
+	mux.HandleFunc("/api/nodes/", s.handleNode)
+	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
@@ -132,6 +135,92 @@ func (s *Server) ingestEvent(w http.ResponseWriter, r *http.Request, adapterID s
 	}
 	event := s.store.IngestEvent(input)
 	writeJSON(w, event, http.StatusCreated)
+}
+
+func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/nodes" {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, map[string]any{"nodes": s.store.ListNodes()}, http.StatusOK)
+	case http.MethodPost:
+		s.upsertNode(w, r, "")
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/")
+	if len(parts) != 1 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		node, ok := s.store.GetNode(parts[0])
+		if !ok {
+			http.Error(w, "node not found", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, node, http.StatusOK)
+	case http.MethodPost:
+		s.upsertNode(w, r, parts[0])
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) upsertNode(w http.ResponseWriter, r *http.Request, nodeID string) {
+	var input NodeRecordInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid node payload", http.StatusBadRequest)
+		return
+	}
+	if nodeID != "" {
+		input.NodeID = nodeID
+	}
+	if err := validateNodeInput(input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	node, err := s.store.UpsertNode(input)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, node, http.StatusCreated)
+}
+
+func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/sync/events" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+	events := s.store.ListControlEvents(r.URL.Query().Get("after"), limit)
+	nextCursor := ""
+	if len(events) > 0 {
+		nextCursor = events[len(events)-1].ID
+	}
+	writeJSON(w, map[string]any{"events": events, "nextCursor": nextCursor}, http.StatusOK)
 }
 
 func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
@@ -252,4 +341,35 @@ func allowedCORSOrigin(origin string) bool {
 	return strings.HasPrefix(origin, "http://localhost:") ||
 		strings.HasPrefix(origin, "http://127.0.0.1:") ||
 		strings.HasPrefix(origin, "wails://")
+}
+
+func validateNodeInput(input NodeRecordInput) error {
+	if input.EntityID == "" {
+		return httpError("entityId is required")
+	}
+	switch input.Role {
+	case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+	default:
+		return httpError("role must be host, link, or sync")
+	}
+	switch input.Placement {
+	case NodePlacementDevice, NodePlacementRemote:
+	default:
+		return httpError("placement must be device or remote")
+	}
+	if input.Platform == "" {
+		return httpError("platform is required")
+	}
+	switch input.TrustLevel {
+	case "", NodeTrustUntrusted, NodeTrustPaired, NodeTrustTrusted:
+	default:
+		return httpError("trustLevel must be untrusted, paired, or trusted")
+	}
+	return nil
+}
+
+type httpError string
+
+func (e httpError) Error() string {
+	return string(e)
 }

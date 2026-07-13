@@ -13,6 +13,7 @@ frontend/apps/desktop-application/src/wailsjs/
 
 backend/tmp/
 .gocache/
+.xallet/
 
 # Env & secrets
 .env
