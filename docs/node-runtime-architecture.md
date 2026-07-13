@@ -19,22 +19,28 @@ Placement describes where the node lives:
 Capabilities describe what the node can do:
 
 - **Host role:** owns or runs runtime authority for the entity. Expected
-  capabilities include `xallet.runtime`, `workload.supervision`, `local.secrets`,
+  capabilities include `core.runtime`, `workload.supervision`, `local.secrets`,
   `approval.authority`, `route.execution`.
 - **Link role:** exposes browser, mobile, or provider context without acting as
   the durable runtime. Expected capabilities include `browser.context`,
-  `browser.tabs`, `browser.scripting`, `policy.index`, `link.outbox`,
+  `browser.tabs`, `browser.scripting`, `browser.index`, `link.outbox`,
   `mobile.shareSheet`, `approval.prompt`.
 - **Sync role:** stores, forwards, and retries delivery between nodes. Expected
   capabilities include `sync.storeForward`, `sync.presenceWatch`,
   `sync.deliveryRetry`.
 
+Capabilities should stay primitive and grantable. Domain behavior built on top
+of those primitives belongs in service metadata such as `features`, not in node
+capabilities. For example, a policy-index service can advertise
+`features=["policy.index", "site.policy-discovery"]` while relying on
+`capabilities=["browser.history", "browser.index"]`.
+
 Examples:
 
 - macOS desktop app: `role=host`, `placement=device`, `platform=macos`,
-  capabilities include `xallet.runtime` and `workload.supervision`.
+  capabilities include `core.runtime` and `workload.supervision`.
 - Chrome extension: `role=link`, `placement=device`, `platform=chrome`,
-  capabilities include `browser.context` and `policy.index`.
+  capabilities include `browser.context` and `browser.index`.
 - iOS app: `role=link`, `placement=device`, `platform=ios`, capabilities
   include `mobile.shareSheet` and `approval.prompt`.
 - Third-party sync provider: `role=sync`, `placement=remote`,
@@ -74,6 +80,46 @@ The first sync model should be append-only and cursor-based. Nodes record local
 control-plane events and exchange them with trusted host or sync nodes. Link
 nodes can contribute browser/mobile events without owning the whole wallet
 control plane.
+
+The runtime API supports two directions:
+
+- `GET /api/sync/events?after=<eventId>&limit=<n>` reads the local control log
+  by cursor.
+- `POST /api/sync/events` ingests a batch from a registered `paired` or
+  `trusted` source node. The receiving node assigns local monotonic event IDs
+  and preserves the remote trace as `sourceNodeId` and `sourceEventId`.
+
+## Discovery And Pairing
+
+The runtime supports API-level discovery before network-level discovery:
+
+- `GET /.well-known/xallet-node` and `GET /api/discovery` return the runtime's
+  supported roles, placements, primitive capabilities, and endpoint paths.
+- `GET /api/identity` returns the runtime's durable local node identity public
+  key. The private key is stored only in local `.xallet/state.json`.
+- `POST /api/pairing/tokens` creates a short-lived pairing token scoped to an
+  entity and optional allowed roles.
+- `POST /api/pairing/claim` lets another node submit the token with its node
+  descriptor and an Ed25519 signature. A successful claim registers that node as
+  `trustLevel=paired`.
+
+Pairing claims sign this newline-delimited payload with the joining node's
+private key:
+
+```text
+xallet-pairing-v1
+<token>
+<nodeId>
+<entityId>
+<role>
+<placement>
+<platform>
+<publicKey>
+```
+
+This supports local probing by browser extensions and configured remote probing
+by sync providers. LAN discovery such as mDNS/Bonjour can later point clients at
+the same discovery document.
 
 Examples of syncable events:
 

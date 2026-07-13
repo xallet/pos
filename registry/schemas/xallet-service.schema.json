@@ -34,6 +34,13 @@
       },
       "uniqueItems": true
     },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
     "commands": {
       "type": "array",
       "items": {

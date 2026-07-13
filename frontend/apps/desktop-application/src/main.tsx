@@ -25,6 +25,7 @@ type DesktopService = {
   name: string;
   summary: string;
   category: string;
+  features?: string[];
   status: 'stopped' | 'running' | 'starting' | 'failed' | 'deployed';
   message: string;
   ports: DesktopPort[];

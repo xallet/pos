@@ -19,9 +19,11 @@ It is being built first as a role-based node graph:
 - **Sync nodes:** third-party or first-party store-and-forward providers for
   durable webhooks, public APIs, background routes, and store-and-forward sync.
 - **Placement:** `device` or `remote`.
-- **Capabilities:** behavior markers such as `xallet.runtime`,
-  `workload.supervision`, `browser.context`, `policy.index`, and
+- **Capabilities:** behavior markers such as `core.runtime`,
+  `workload.supervision`, `browser.context`, `browser.index`, and
   `sync.storeForward`.
+- **Features:** service-level domain behavior, such as policy indexing or
+  privacy monitoring, built on top of primitive capabilities.
 
 The old location-based Proof of Presence backend has been removed from the active runtime. Future location or profile workflows should be added as explicit registry workloads or control-plane features.
 

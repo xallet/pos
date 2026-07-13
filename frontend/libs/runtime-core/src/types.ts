@@ -10,7 +10,7 @@ export type XalletNodePlacement = 'device' | 'remote';
 
 export type XalletNodeTrustLevel = 'untrusted' | 'paired' | 'trusted';
 
-export type XalletControlEventKind = 'NODE_REGISTERED' | 'NODE_SEEN';
+export type XalletControlEventKind = string;
 
 export type XalletSecret = {
   key: string;
@@ -83,6 +83,7 @@ export type XalletServiceManifest = {
   summary: string;
   category: XalletServiceCategory;
   capabilities: XalletCapability[];
+  features?: string[];
   secrets?: XalletSecret[];
   ports?: XalletPort[];
   health?: {
@@ -150,13 +151,71 @@ export type XalletNodeRecordInput = Omit<
   syncCursor?: string;
 };
 
+export type XalletLocalNodeIdentity = {
+  nodeId: string;
+  publicKey: string;
+  createdAt: string;
+};
+
 export type XalletControlEvent = {
   id: string;
   entityId: string;
   nodeId?: string;
+  sourceNodeId?: string;
+  sourceEventId?: string;
   kind: XalletControlEventKind;
   payload?: Record<string, unknown>;
   occurredAt: string;
+};
+
+export type XalletSyncEventBatchInput = {
+  sourceNodeId: string;
+  events: XalletControlEvent[];
+  cursor?: string;
+};
+
+export type XalletSyncEventBatchResult = {
+  ingested: XalletControlEvent[];
+  duplicates: string[];
+  nextCursor?: string;
+};
+
+export type XalletNodeDiscovery = {
+  service: string;
+  host: XalletHostKind;
+  version: string;
+  roles: XalletNodeRole[];
+  placements: XalletNodePlacement[];
+  capabilities: string[];
+  endpoints: Record<string, string>;
+};
+
+export type XalletPairingToken = {
+  token: string;
+  entityId: string;
+  allowedRoles: XalletNodeRole[];
+  createdAt: string;
+  expiresAt: string;
+  usedAt?: string;
+  pairedNodeId?: string;
+};
+
+export type XalletPairingTokenInput = {
+  entityId: string;
+  allowedRoles?: XalletNodeRole[];
+  ttlSeconds?: number;
+};
+
+export type XalletPairingClaimInput = {
+  token: string;
+  node: XalletNodeRecordInput;
+  signature: string;
+};
+
+export type XalletPairingClaimResult = {
+  node: XalletNodeRecord;
+  discovery: XalletNodeDiscovery;
+  syncCursor?: string;
 };
 
 export type XalletRegistryRunnerDriver = string;
@@ -218,6 +277,7 @@ export type XalletRegistryServiceManifest = {
   summary: string;
   category?: string;
   capabilities?: string[];
+  features?: string[];
   commands?: string[];
   ports?: XalletPort[];
   health?: {

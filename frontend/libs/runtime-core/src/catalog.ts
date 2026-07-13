@@ -38,6 +38,7 @@ export function registryServiceToCatalogManifest(service: XalletRegistryServiceM
     summary: service.summary,
     category: service.category ?? 'utility',
     capabilities: service.capabilities ?? [],
+    features: service.features,
     secrets: service.secrets,
     ports: service.ports,
     health: service.health,

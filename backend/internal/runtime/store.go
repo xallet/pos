@@ -1,22 +1,42 @@
 package runtime
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/base64"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
 
+var (
+	ErrNodeNotFound            = errors.New("node not found")
+	ErrNodeNotTrusted          = errors.New("node is not trusted for sync")
+	ErrInvalidControlEvent     = errors.New("invalid control event")
+	ErrPairingTokenNotFound    = errors.New("pairing token not found")
+	ErrPairingTokenExpired     = errors.New("pairing token expired")
+	ErrPairingTokenUsed        = errors.New("pairing token already used")
+	ErrPairingRoleNotAllowed   = errors.New("pairing token does not allow node role")
+	ErrPairingEntityMismatch   = errors.New("pairing token entity does not match node")
+	ErrPairingSignatureInvalid = errors.New("pairing claim signature is invalid")
+)
+
 type Store struct {
-	host      HostKind
-	mu        sync.RWMutex
-	states    map[string]State
-	events    []ChannelEvent
-	nodes     map[string]NodeRecord
-	control   []ControlEvent
-	eventSeq  int64
-	nodeSeq   int64
-	syncSeq   int64
-	statePath string
+	host          HostKind
+	mu            sync.RWMutex
+	states        map[string]State
+	events        []ChannelEvent
+	nodes         map[string]NodeRecord
+	control       []ControlEvent
+	pairingTokens map[string]PairingToken
+	localIdentity *LocalNodeIdentity
+	eventSeq      int64
+	nodeSeq       int64
+	syncSeq       int64
+	statePath     string
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -36,12 +56,27 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		}
 	}
 	return &Store{
-		host:    host,
-		states:  states,
-		events:  []ChannelEvent{},
-		nodes:   map[string]NodeRecord{},
-		control: []ControlEvent{},
+		host:          host,
+		states:        states,
+		events:        []ChannelEvent{},
+		nodes:         map[string]NodeRecord{},
+		control:       []ControlEvent{},
+		pairingTokens: map[string]PairingToken{},
 	}
+}
+
+func (s *Store) LocalIdentity() (LocalNodeIdentityView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	identity, err := s.ensureLocalIdentityLocked()
+	if err != nil {
+		return LocalNodeIdentityView{}, err
+	}
+	if err := s.persistLocked(); err != nil {
+		return LocalNodeIdentityView{}, err
+	}
+	return localIdentityView(identity), nil
 }
 
 func (s *Store) List() []State {
@@ -146,6 +181,18 @@ func (s *Store) UpsertNode(input NodeRecordInput) (NodeRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	node, err := s.upsertNodeLocked(input)
+	if err != nil {
+		return node, err
+	}
+	if err := s.persistLocked(); err != nil {
+		return cloneNode(node), err
+	}
+	return cloneNode(node), nil
+}
+
+func (s *Store) upsertNodeLocked(input NodeRecordInput) (NodeRecord, error) {
+
 	now := time.Now().UTC()
 	nodeID := input.NodeID
 	if nodeID == "" {
@@ -199,6 +246,76 @@ func (s *Store) UpsertNode(input NodeRecordInput) (NodeRecord, error) {
 		},
 		OccurredAt: now,
 	})
+	return cloneNode(node), nil
+}
+
+func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	allowedRoles := append([]NodeRole(nil), input.AllowedRoles...)
+	if len(allowedRoles) == 0 {
+		allowedRoles = []NodeRole{NodeRoleHost, NodeRoleLink, NodeRoleSync}
+	}
+	ttl := time.Duration(input.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	if ttl > time.Hour {
+		ttl = time.Hour
+	}
+
+	tokenValue, err := newPairingTokenValue()
+	if err != nil {
+		return PairingToken{}, err
+	}
+	token := PairingToken{
+		Token:        tokenValue,
+		EntityID:     input.EntityID,
+		AllowedRoles: allowedRoles,
+		CreatedAt:    now,
+		ExpiresAt:    now.Add(ttl),
+	}
+	s.pairingTokens[token.Token] = token
+	return clonePairingToken(token), nil
+}
+
+func (s *Store) ClaimPairingToken(input PairingClaimInput) (NodeRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	token, ok := s.pairingTokens[input.Token]
+	if !ok {
+		return NodeRecord{}, ErrPairingTokenNotFound
+	}
+	if !token.UsedAt.IsZero() {
+		return NodeRecord{}, ErrPairingTokenUsed
+	}
+	if time.Now().UTC().After(token.ExpiresAt) {
+		return NodeRecord{}, ErrPairingTokenExpired
+	}
+	if input.Node.EntityID != token.EntityID {
+		return NodeRecord{}, ErrPairingEntityMismatch
+	}
+	if !nodeRoleAllowed(input.Node.Role, token.AllowedRoles) {
+		return NodeRecord{}, ErrPairingRoleNotAllowed
+	}
+	if err := verifyPairingClaimSignature(input); err != nil {
+		return NodeRecord{}, err
+	}
+
+	input.Node.TrustLevel = NodeTrustPaired
+	node, err := s.upsertNodeLocked(input.Node)
+	if err != nil {
+		return node, err
+	}
+
+	now := time.Now().UTC()
+	token.UsedAt = now
+	token.PairedNodeID = node.NodeID
+	s.pairingTokens[token.Token] = token
+
 	if err := s.persistLocked(); err != nil {
 		return cloneNode(node), err
 	}
@@ -254,6 +371,67 @@ func (s *Store) ListControlEvents(afterID string, limit int) []ControlEvent {
 	return events
 }
 
+func (s *Store) IngestControlEvents(input SyncEventBatchInput) (SyncEventBatchResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	source, ok := s.nodes[input.SourceNodeID]
+	if !ok {
+		return SyncEventBatchResult{}, ErrNodeNotFound
+	}
+	if source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted {
+		return SyncEventBatchResult{}, ErrNodeNotTrusted
+	}
+	if len(input.Events) == 0 {
+		return SyncEventBatchResult{}, fmt.Errorf("%w: events are required", ErrInvalidControlEvent)
+	}
+
+	for _, event := range input.Events {
+		if err := validateInboundControlEvent(source, event); err != nil {
+			return SyncEventBatchResult{}, err
+		}
+	}
+
+	result := SyncEventBatchResult{
+		Ingested:   []ControlEvent{},
+		Duplicates: []string{},
+	}
+	for _, event := range input.Events {
+		if s.hasSourceControlEventLocked(input.SourceNodeID, event.ID) {
+			result.Duplicates = append(result.Duplicates, event.ID)
+			continue
+		}
+
+		sourceEventID := event.ID
+		event.ID = ""
+		if event.NodeID == "" {
+			event.NodeID = input.SourceNodeID
+		}
+		event.SourceNodeID = input.SourceNodeID
+		event.SourceEventID = sourceEventID
+		result.Ingested = append(result.Ingested, s.appendControlEventLocked(event))
+	}
+
+	source.LastSeen = time.Now().UTC()
+	source.UpdatedAt = source.LastSeen
+	source.SyncCursor = input.Cursor
+	if source.SyncCursor == "" {
+		source.SyncCursor = input.Events[len(input.Events)-1].ID
+	}
+	s.nodes[source.NodeID] = source
+
+	if len(result.Ingested) > 0 {
+		result.NextCursor = result.Ingested[len(result.Ingested)-1].ID
+	} else if len(s.control) > 0 {
+		result.NextCursor = s.control[len(s.control)-1].ID
+	}
+
+	if err := s.persistLocked(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 func (s *Store) appendControlEventLocked(event ControlEvent) ControlEvent {
 	s.syncSeq++
 	if event.OccurredAt.IsZero() {
@@ -268,6 +446,110 @@ func (s *Store) appendControlEventLocked(event ControlEvent) ControlEvent {
 		s.control = s.control[len(s.control)-5000:]
 	}
 	return cloneControlEvent(event)
+}
+
+func (s *Store) hasSourceControlEventLocked(sourceNodeID string, sourceEventID string) bool {
+	for _, event := range s.control {
+		if event.SourceNodeID == sourceNodeID && event.SourceEventID == sourceEventID {
+			return true
+		}
+	}
+	return false
+}
+
+func validateInboundControlEvent(source NodeRecord, event ControlEvent) error {
+	if event.ID == "" {
+		return fmt.Errorf("%w: id is required", ErrInvalidControlEvent)
+	}
+	if event.EntityID == "" {
+		return fmt.Errorf("%w: entityId is required", ErrInvalidControlEvent)
+	}
+	if event.EntityID != source.EntityID {
+		return fmt.Errorf("%w: entityId does not match source node", ErrInvalidControlEvent)
+	}
+	if event.Kind == "" {
+		return fmt.Errorf("%w: kind is required", ErrInvalidControlEvent)
+	}
+	return nil
+}
+
+func newPairingTokenValue() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate pairing token: %w", err)
+	}
+	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
+	return strings.ToLower(encoded), nil
+}
+
+func (s *Store) ensureLocalIdentityLocked() (LocalNodeIdentity, error) {
+	if s.localIdentity != nil {
+		return cloneLocalIdentity(*s.localIdentity), nil
+	}
+	now := time.Now().UTC()
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return LocalNodeIdentity{}, fmt.Errorf("generate local node identity: %w", err)
+	}
+	identity := LocalNodeIdentity{
+		NodeID:     fmt.Sprintf("local_%d", now.UnixNano()),
+		PublicKey:  base64.RawStdEncoding.EncodeToString(publicKey),
+		PrivateKey: base64.RawStdEncoding.EncodeToString(privateKey),
+		CreatedAt:  now,
+	}
+	s.localIdentity = &identity
+	return cloneLocalIdentity(identity), nil
+}
+
+func localIdentityView(identity LocalNodeIdentity) LocalNodeIdentityView {
+	return LocalNodeIdentityView{
+		NodeID:    identity.NodeID,
+		PublicKey: identity.PublicKey,
+		CreatedAt: identity.CreatedAt,
+	}
+}
+
+func verifyPairingClaimSignature(input PairingClaimInput) error {
+	if input.Node.PublicKey == "" {
+		return fmt.Errorf("%w: publicKey is required", ErrPairingSignatureInvalid)
+	}
+	if input.Signature == "" {
+		return fmt.Errorf("%w: signature is required", ErrPairingSignatureInvalid)
+	}
+	publicKey, err := base64.RawStdEncoding.DecodeString(input.Node.PublicKey)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: publicKey must be base64url Ed25519 public key", ErrPairingSignatureInvalid)
+	}
+	signature, err := base64.RawStdEncoding.DecodeString(input.Signature)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return fmt.Errorf("%w: signature must be base64url Ed25519 signature", ErrPairingSignatureInvalid)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(pairingClaimSigningPayload(input.Token, input.Node)), signature) {
+		return ErrPairingSignatureInvalid
+	}
+	return nil
+}
+
+func pairingClaimSigningPayload(token string, node NodeRecordInput) string {
+	return strings.Join([]string{
+		"xallet-pairing-v1",
+		token,
+		node.NodeID,
+		node.EntityID,
+		string(node.Role),
+		string(node.Placement),
+		node.Platform,
+		node.PublicKey,
+	}, "\n")
+}
+
+func nodeRoleAllowed(role NodeRole, allowed []NodeRole) bool {
+	for _, allowedRole := range allowed {
+		if role == allowedRole {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) ensure(workloadID string) State {
@@ -302,6 +584,15 @@ func cloneNode(node NodeRecord) NodeRecord {
 func cloneControlEvent(event ControlEvent) ControlEvent {
 	event.Payload = clonePayload(event.Payload)
 	return event
+}
+
+func clonePairingToken(token PairingToken) PairingToken {
+	token.AllowedRoles = append([]NodeRole(nil), token.AllowedRoles...)
+	return token
+}
+
+func cloneLocalIdentity(identity LocalNodeIdentity) LocalNodeIdentity {
+	return identity
 }
 
 func clonePayload(payload map[string]any) map[string]any {

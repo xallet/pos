@@ -3,6 +3,9 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -127,6 +130,306 @@ func TestServerListsDynamicRegistryHosts(t *testing.T) {
 	}
 }
 
+func TestServerExposesNodeDiscovery(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/xallet-node", nil)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected discovery status 200, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var discovery NodeDiscovery
+	if err := json.NewDecoder(res.Body).Decode(&discovery); err != nil {
+		t.Fatalf("decode discovery: %v", err)
+	}
+	if discovery.Service != "xalletd" {
+		t.Fatalf("expected xalletd service, got %s", discovery.Service)
+	}
+	if discovery.Host != HostDesktop {
+		t.Fatalf("expected desktop host, got %s", discovery.Host)
+	}
+	if discovery.Endpoints["pairingClaim"] != "/api/pairing/claim" {
+		t.Fatalf("expected pairing claim endpoint, got %v", discovery.Endpoints)
+	}
+	if !containsRole(discovery.Roles, NodeRoleLink) {
+		t.Fatalf("expected link role in discovery roles %v", discovery.Roles)
+	}
+	if !containsString(discovery.Capabilities, "core.runtime") {
+		t.Fatalf("expected core.runtime capability in %v", discovery.Capabilities)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/identity", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected identity status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	identityBody := res.Body.String()
+	var identity LocalNodeIdentityView
+	if err := json.Unmarshal([]byte(identityBody), &identity); err != nil {
+		t.Fatalf("decode identity: %v", err)
+	}
+	if identity.NodeID == "" || identity.PublicKey == "" {
+		t.Fatalf("expected local identity, got %+v", identity)
+	}
+	if strings.Contains(identityBody, "privateKey") {
+		t.Fatal("identity endpoint leaked private key")
+	}
+}
+
+func TestPersistentStoreRestoresLocalIdentity(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatalf("read local identity: %v", err)
+	}
+	if identity.NodeID == "" {
+		t.Fatal("expected generated local node id")
+	}
+	if identity.PublicKey == "" {
+		t.Fatal("expected generated local public key")
+	}
+
+	restored, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	restoredIdentity, err := restored.LocalIdentity()
+	if err != nil {
+		t.Fatalf("read restored local identity: %v", err)
+	}
+	if restoredIdentity.NodeID != identity.NodeID {
+		t.Fatalf("expected restored node id %s, got %s", identity.NodeID, restoredIdentity.NodeID)
+	}
+	if restoredIdentity.PublicKey != identity.PublicKey {
+		t.Fatal("expected restored public key to match original")
+	}
+}
+
+func TestServerPairsNodeWithToken(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	tokenPayload := bytes.NewBuffer(nil)
+	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
+		EntityID:     "entity-ada",
+		AllowedRoles: []NodeRole{NodeRoleLink},
+		TTLSeconds:   60,
+	}); err != nil {
+		t.Fatalf("encode token payload: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/pairing/tokens", tokenPayload)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected pairing token status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var token PairingToken
+	if err := json.NewDecoder(res.Body).Decode(&token); err != nil {
+		t.Fatalf("decode pairing token: %v", err)
+	}
+	if token.Token == "" {
+		t.Fatal("expected pairing token value")
+	}
+	if token.EntityID != "entity-ada" {
+		t.Fatalf("expected token entity entity-ada, got %s", token.EntityID)
+	}
+	if len(token.AllowedRoles) != 1 || token.AllowedRoles[0] != NodeRoleLink {
+		t.Fatalf("expected link-only token, got %v", token.AllowedRoles)
+	}
+
+	nodeKey := newTestNodeKey(t)
+	claimPayload := bytes.NewBuffer(nil)
+	claimInput := signedPairingClaim(t, token.Token, nodeKey, NodeRecordInput{
+		NodeID:       "chrome-link-1",
+		EntityID:     "entity-ada",
+		Role:         NodeRoleLink,
+		Placement:    NodePlacementDevice,
+		Platform:     "chrome",
+		Capabilities: []string{"browser.context", "browser.tabs"},
+		TrustLevel:   NodeTrustUntrusted,
+	})
+	if err := json.NewEncoder(claimPayload).Encode(claimInput); err != nil {
+		t.Fatalf("encode claim payload: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected pairing claim status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var claim PairingClaimResult
+	if err := json.NewDecoder(res.Body).Decode(&claim); err != nil {
+		t.Fatalf("decode pairing claim: %v", err)
+	}
+	if claim.Node.NodeID != "chrome-link-1" {
+		t.Fatalf("expected paired node chrome-link-1, got %s", claim.Node.NodeID)
+	}
+	if claim.Node.TrustLevel != NodeTrustPaired {
+		t.Fatalf("expected paired trust after claim, got %s", claim.Node.TrustLevel)
+	}
+	if claim.Node.PublicKey != nodeKey.publicKey {
+		t.Fatalf("expected paired node public key to persist")
+	}
+	if claim.Discovery.Endpoints["syncEvents"] != "/api/sync/events" {
+		t.Fatalf("expected sync endpoint in discovery, got %v", claim.Discovery.Endpoints)
+	}
+
+	node, ok := store.GetNode("chrome-link-1")
+	if !ok {
+		t.Fatal("expected claimed node to be registered")
+	}
+	if node.TrustLevel != NodeTrustPaired {
+		t.Fatalf("expected stored node paired trust, got %s", node.TrustLevel)
+	}
+
+	claimPayload = bytes.NewBuffer(nil)
+	reuseInput := signedPairingClaim(t, token.Token, newTestNodeKey(t), NodeRecordInput{
+		NodeID:       "chrome-link-2",
+		EntityID:     "entity-ada",
+		Role:         NodeRoleLink,
+		Placement:    NodePlacementDevice,
+		Platform:     "chrome",
+		Capabilities: []string{"browser.context"},
+	})
+	if err := json.NewEncoder(claimPayload).Encode(reuseInput); err != nil {
+		t.Fatalf("encode reuse claim payload: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("expected pairing token reuse status 409, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestServerRejectsUnsignedPairingClaim(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	tokenPayload := bytes.NewBuffer(nil)
+	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
+		EntityID: "entity-ada",
+	}); err != nil {
+		t.Fatalf("encode token payload: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/pairing/tokens", tokenPayload)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected pairing token status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var token PairingToken
+	if err := json.NewDecoder(res.Body).Decode(&token); err != nil {
+		t.Fatalf("decode pairing token: %v", err)
+	}
+
+	nodeKey := newTestNodeKey(t)
+	claimPayload := bytes.NewBuffer(nil)
+	if err := json.NewEncoder(claimPayload).Encode(PairingClaimInput{
+		Token: token.Token,
+		Node: NodeRecordInput{
+			NodeID:       "chrome-link-unsigned",
+			EntityID:     "entity-ada",
+			Role:         NodeRoleLink,
+			Placement:    NodePlacementDevice,
+			Platform:     "chrome",
+			Capabilities: []string{"browser.context"},
+			PublicKey:    nodeKey.publicKey,
+		},
+	}); err != nil {
+		t.Fatalf("encode claim payload: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected unsigned pairing claim status 400, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestServerRejectsPairingRoleOutsideTokenScope(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	tokenPayload := bytes.NewBuffer(nil)
+	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
+		EntityID:     "entity-ada",
+		AllowedRoles: []NodeRole{NodeRoleLink},
+	}); err != nil {
+		t.Fatalf("encode token payload: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/pairing/tokens", tokenPayload)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected pairing token status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var token PairingToken
+	if err := json.NewDecoder(res.Body).Decode(&token); err != nil {
+		t.Fatalf("decode pairing token: %v", err)
+	}
+
+	claimPayload := bytes.NewBuffer(nil)
+	if err := json.NewEncoder(claimPayload).Encode(PairingClaimInput{
+		Token: token.Token,
+		Node: NodeRecordInput{
+			NodeID:       "remote-host-1",
+			EntityID:     "entity-ada",
+			Role:         NodeRoleHost,
+			Placement:    NodePlacementRemote,
+			Platform:     "linux",
+			Capabilities: []string{"core.runtime"},
+		},
+	}); err != nil {
+		t.Fatalf("encode host claim payload: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected out-of-scope pairing role status 400, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
 func TestServerIngestsAndListsAdapterEvents(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
@@ -226,7 +529,7 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 		"role": "link",
 		"placement": "device",
 		"platform": "chrome",
-		"capabilities": ["browser.context", "browser.tabs", "page.capture", "policy.index", "link.outbox"],
+		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
 		"publicKey": "test-public-key",
 		"trustLevel": "paired",
 		"syncCursor": "evt-10"
@@ -348,7 +651,7 @@ func TestServerListsNodeControlEventsWithCursor(t *testing.T) {
 		"role": "link",
 		"placement": "device",
 		"platform": "chrome",
-		"capabilities": ["browser.context", "browser.tabs", "page.capture", "policy.index", "link.outbox"],
+		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
 		"trustLevel": "paired",
 		"syncCursor": "`+firstPage.NextCursor+`"
 	}`))
@@ -379,6 +682,147 @@ func TestServerListsNodeControlEventsWithCursor(t *testing.T) {
 	}
 	if secondPage.Events[0].ID == firstPage.Events[0].ID {
 		t.Fatalf("expected distinct event id after cursor, got %s", secondPage.Events[0].ID)
+	}
+}
+
+func TestServerIngestsTrustedSyncEventsAndDeduplicates(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
+		"nodeId": "sync-node-1",
+		"entityId": "entity-ada",
+		"role": "sync",
+		"placement": "remote",
+		"platform": "sync-provider",
+		"capabilities": ["sync.storeForward", "sync.deliveryRetry"],
+		"trustLevel": "paired"
+	}`))
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected sync node register status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/sync/events", strings.NewReader(`{
+		"sourceNodeId": "sync-node-1",
+		"events": [{
+			"id": "remote-evt-1",
+			"entityId": "entity-ada",
+			"nodeId": "sync-node-1",
+			"kind": "NODE_SEEN",
+			"payload": {"presence": "online"},
+			"occurredAt": "2026-07-13T00:00:00Z"
+		}]
+	}`))
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected sync ingest status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var result SyncEventBatchResult
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		t.Fatalf("decode sync ingest result: %v", err)
+	}
+	if len(result.Ingested) != 1 {
+		t.Fatalf("expected one ingested event, got %d", len(result.Ingested))
+	}
+	if len(result.Duplicates) != 0 {
+		t.Fatalf("expected no duplicates, got %v", result.Duplicates)
+	}
+	if result.Ingested[0].ID == "remote-evt-1" {
+		t.Fatalf("expected ingested event to receive local id, got %s", result.Ingested[0].ID)
+	}
+	if result.Ingested[0].SourceNodeID != "sync-node-1" {
+		t.Fatalf("expected source node sync-node-1, got %s", result.Ingested[0].SourceNodeID)
+	}
+	if result.Ingested[0].SourceEventID != "remote-evt-1" {
+		t.Fatalf("expected source event remote-evt-1, got %s", result.Ingested[0].SourceEventID)
+	}
+
+	node, ok := store.GetNode("sync-node-1")
+	if !ok {
+		t.Fatal("expected sync node to exist")
+	}
+	if node.SyncCursor != "remote-evt-1" {
+		t.Fatalf("expected sync cursor remote-evt-1, got %s", node.SyncCursor)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/sync/events", strings.NewReader(`{
+		"sourceNodeId": "sync-node-1",
+		"events": [{
+			"id": "remote-evt-1",
+			"entityId": "entity-ada",
+			"nodeId": "sync-node-1",
+			"kind": "NODE_SEEN",
+			"payload": {"presence": "online"},
+			"occurredAt": "2026-07-13T00:00:00Z"
+		}]
+	}`))
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected duplicate sync ingest status 201, got %d: %s", res.Code, res.Body.String())
+	}
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		t.Fatalf("decode duplicate sync ingest result: %v", err)
+	}
+	if len(result.Ingested) != 0 {
+		t.Fatalf("expected no ingested duplicates, got %d", len(result.Ingested))
+	}
+	if len(result.Duplicates) != 1 || result.Duplicates[0] != "remote-evt-1" {
+		t.Fatalf("expected duplicate remote-evt-1, got %v", result.Duplicates)
+	}
+
+	events := store.ListControlEvents("", 10)
+	if len(events) != 2 {
+		t.Fatalf("expected register event plus one ingested event, got %d", len(events))
+	}
+}
+
+func TestServerRejectsUntrustedSyncEventSource(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
+		"nodeId": "link-node-1",
+		"entityId": "entity-ada",
+		"role": "link",
+		"placement": "device",
+		"platform": "chrome",
+		"capabilities": ["browser.context"],
+		"trustLevel": "untrusted"
+	}`))
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected untrusted node register status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/sync/events", strings.NewReader(`{
+		"sourceNodeId": "link-node-1",
+		"events": [{
+			"id": "remote-evt-1",
+			"entityId": "entity-ada",
+			"kind": "NODE_SEEN",
+			"occurredAt": "2026-07-13T00:00:00Z"
+		}]
+	}`))
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("expected untrusted sync ingest status 403, got %d: %s", res.Code, res.Body.String())
 	}
 }
 
@@ -453,7 +897,7 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 		"role": "link",
 		"placement": "device",
 		"platform": "chrome",
-		"capabilities": ["browser.context", "browser.tabs", "page.capture", "policy.index", "link.outbox"],
+		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
 		"trustLevel": "paired"
 	}`))
 	res = httptest.NewRecorder()
@@ -483,6 +927,77 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 	}
 	if secondPage.Events[0].Kind != ControlEventNodeSeen {
 		t.Fatalf("expected restored update to emit NODE_SEEN, got %s", secondPage.Events[0].Kind)
+	}
+}
+
+func TestPersistentStoreRestoresIngestedSyncEvents(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
+		"nodeId": "sync-node-1",
+		"entityId": "entity-ada",
+		"role": "sync",
+		"placement": "remote",
+		"platform": "sync-provider",
+		"capabilities": ["sync.storeForward"],
+		"trustLevel": "trusted"
+	}`))
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected sync node register status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/sync/events", strings.NewReader(`{
+		"sourceNodeId": "sync-node-1",
+		"cursor": "remote-evt-9",
+		"events": [{
+			"id": "remote-evt-9",
+			"entityId": "entity-ada",
+			"kind": "NODE_SEEN",
+			"payload": {"delivery": "queued"},
+			"occurredAt": "2026-07-13T00:00:00Z"
+		}]
+	}`))
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected sync ingest status 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	restoredStore, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	node, ok := restoredStore.GetNode("sync-node-1")
+	if !ok {
+		t.Fatal("expected sync node to restore")
+	}
+	if node.SyncCursor != "remote-evt-9" {
+		t.Fatalf("expected restored sync cursor remote-evt-9, got %s", node.SyncCursor)
+	}
+
+	events := restoredStore.ListControlEvents("", 10)
+	if len(events) != 2 {
+		t.Fatalf("expected register event plus restored ingested event, got %d", len(events))
+	}
+	ingested := events[1]
+	if ingested.SourceNodeID != "sync-node-1" {
+		t.Fatalf("expected restored source node sync-node-1, got %s", ingested.SourceNodeID)
+	}
+	if ingested.SourceEventID != "remote-evt-9" {
+		t.Fatalf("expected restored source event remote-evt-9, got %s", ingested.SourceEventID)
 	}
 }
 
@@ -597,7 +1112,7 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 			role:         NodeRoleHost,
 			placement:    NodePlacementDevice,
 			platform:     "macos",
-			capabilities: `"xallet.runtime", "workload.supervision"`,
+			capabilities: `"core.runtime", "workload.supervision"`,
 		},
 		{
 			name:         "link",
@@ -798,4 +1313,50 @@ func containsHost(hosts []HostKind, target HostKind) bool {
 		}
 	}
 	return false
+}
+
+func containsRole(roles []NodeRole, target NodeRole) bool {
+	for _, role := range roles {
+		if role == target {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+type testNodeKey struct {
+	publicKey  string
+	privateKey ed25519.PrivateKey
+}
+
+func newTestNodeKey(t *testing.T) testNodeKey {
+	t.Helper()
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate test node key: %v", err)
+	}
+	return testNodeKey{
+		publicKey:  base64.RawStdEncoding.EncodeToString(publicKey),
+		privateKey: privateKey,
+	}
+}
+
+func signedPairingClaim(t *testing.T, token string, key testNodeKey, node NodeRecordInput) PairingClaimInput {
+	t.Helper()
+	node.PublicKey = key.publicKey
+	signature := ed25519.Sign(key.privateKey, []byte(pairingClaimSigningPayload(token, node)))
+	return PairingClaimInput{
+		Token:     token,
+		Node:      node,
+		Signature: base64.RawStdEncoding.EncodeToString(signature),
+	}
 }

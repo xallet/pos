@@ -70,7 +70,8 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     publisher: 'xallet',
     summary: 'Browser-local index of visited sites and their privacy, terms, and cookie policy pages.',
     category: 'privacy',
-    capabilities: ['browser.history-index', 'site.policy-discovery', 'privacy.policy-monitor'],
+    capabilities: ['browser.history', 'browser.index'],
+    features: ['policy.index', 'site.policy-discovery', 'privacy.policy-monitor'],
     commands: ['scan_active_tab', 'open_policy_page', 'export_index', 'clear_index'],
     runners: {
       'web-extension': {

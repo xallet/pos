@@ -60,6 +60,7 @@ type DesktopService struct {
 	Name      string          `json:"name"`
 	Summary   string          `json:"summary"`
 	Category  string          `json:"category"`
+	Features  []string        `json:"features,omitempty"`
 	Status    string          `json:"status"`
 	Message   string          `json:"message"`
 	Ports     []DesktopPort   `json:"ports"`
@@ -106,6 +107,7 @@ type serviceConfig struct {
 	Summary      string                  `json:"summary"`
 	Category     string                  `json:"category"`
 	Capabilities []string                `json:"capabilities"`
+	Features     []string                `json:"features"`
 	Ports        []DesktopPort           `json:"ports"`
 	Health       registryHealth          `json:"health"`
 	Runners      map[string]targetConfig `json:"runners"`
@@ -432,6 +434,7 @@ func (a *App) ensureServiceLocked(config serviceConfig) DesktopService {
 	state.Name = config.Name
 	state.Summary = config.Summary
 	state.Category = categoryOr(config.Category)
+	state.Features = append([]string(nil), config.Features...)
 	state.Ports = config.Ports
 	state.Targets = publicTargets(config.Runners)
 	return state

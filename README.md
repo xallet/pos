@@ -87,8 +87,10 @@ Xallet nodes use explicit roles:
   apps, browser extensions, and mobile apps.
 - `placement=remote` means the node lives outside the user's device, including
   sync providers, webhook workers, and server runtimes.
-- `capabilities` define behavior, such as `xallet.runtime`,
-  `browser.context`, `policy.index`, or `sync.storeForward`.
+- `capabilities` define behavior, such as `core.runtime`,
+  `browser.context`, `browser.index`, or `sync.storeForward`.
+- Service `features` describe domain behavior built on top of capabilities,
+  such as policy indexing or privacy monitoring.
 
 All nodes should belong to an entity graph so device nodes and remote nodes can
 discover each other and sync through explicit grants, routes, audit events, and

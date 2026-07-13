@@ -11,10 +11,11 @@ import (
 const persistedStateVersion = 1
 
 type persistedRuntimeState struct {
-	Version       int            `json:"version"`
-	Nodes         []NodeRecord   `json:"nodes"`
-	ControlEvents []ControlEvent `json:"controlEvents"`
-	SyncSeq       int64          `json:"syncSeq"`
+	Version       int                `json:"version"`
+	LocalIdentity *LocalNodeIdentity `json:"localIdentity,omitempty"`
+	Nodes         []NodeRecord       `json:"nodes"`
+	ControlEvents []ControlEvent     `json:"controlEvents"`
+	SyncSeq       int64              `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -30,6 +31,16 @@ func NewPersistentStore(host HostKind, catalog Catalog, statePath string) (*Stor
 	if err := store.loadPersistedState(); err != nil {
 		return nil, err
 	}
+	store.mu.Lock()
+	if _, err := store.ensureLocalIdentityLocked(); err != nil {
+		store.mu.Unlock()
+		return nil, err
+	}
+	if err := store.persistLocked(); err != nil {
+		store.mu.Unlock()
+		return nil, err
+	}
+	store.mu.Unlock()
 	return store, nil
 }
 
@@ -57,6 +68,11 @@ func (s *Store) loadPersistedState() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if persisted.LocalIdentity != nil {
+		identity := cloneLocalIdentity(*persisted.LocalIdentity)
+		s.localIdentity = &identity
+	}
+
 	s.nodes = make(map[string]NodeRecord, len(persisted.Nodes))
 	for _, node := range persisted.Nodes {
 		node = normalizePersistedNode(node)
@@ -83,6 +99,7 @@ func (s *Store) persistLocked() error {
 
 	state := persistedRuntimeState{
 		Version:       persistedStateVersion,
+		LocalIdentity: s.localIdentity,
 		Nodes:         make([]NodeRecord, 0, len(s.nodes)),
 		ControlEvents: make([]ControlEvent, 0, len(s.control)),
 		SyncSeq:       s.syncSeq,
@@ -171,7 +188,7 @@ func inferNodeRole(capabilities []string) NodeRole {
 	}
 	for _, capability := range capabilities {
 		switch capability {
-		case "xallet.runtime", "workload.supervision", "local.secrets", "approval.authority", "route.execution":
+		case "core.runtime", "workload.supervision", "local.secrets", "approval.authority", "route.execution":
 			return NodeRoleHost
 		}
 	}

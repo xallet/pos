@@ -111,6 +111,7 @@ type Manifest struct {
 	Summary      string                  `json:"summary"`
 	Category     string                  `json:"category"`
 	Capabilities []string                `json:"capabilities"`
+	Features     []string                `json:"features,omitempty"`
 	Secrets      []Secret                `json:"secrets,omitempty"`
 	Ports        []Port                  `json:"ports,omitempty"`
 	Health       *HealthCheck            `json:"health,omitempty"`
@@ -189,11 +190,76 @@ type NodeRecordInput struct {
 	SyncCursor   string         `json:"syncCursor,omitempty"`
 }
 
+type LocalNodeIdentity struct {
+	NodeID     string    `json:"nodeId"`
+	PublicKey  string    `json:"publicKey"`
+	PrivateKey string    `json:"privateKey"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+type LocalNodeIdentityView struct {
+	NodeID    string    `json:"nodeId"`
+	PublicKey string    `json:"publicKey"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 type ControlEvent struct {
-	ID         string           `json:"id"`
-	EntityID   string           `json:"entityId"`
-	NodeID     string           `json:"nodeId,omitempty"`
-	Kind       ControlEventKind `json:"kind"`
-	Payload    map[string]any   `json:"payload,omitempty"`
-	OccurredAt time.Time        `json:"occurredAt"`
+	ID            string           `json:"id"`
+	EntityID      string           `json:"entityId"`
+	NodeID        string           `json:"nodeId,omitempty"`
+	SourceNodeID  string           `json:"sourceNodeId,omitempty"`
+	SourceEventID string           `json:"sourceEventId,omitempty"`
+	Kind          ControlEventKind `json:"kind"`
+	Payload       map[string]any   `json:"payload,omitempty"`
+	OccurredAt    time.Time        `json:"occurredAt"`
+}
+
+type SyncEventBatchInput struct {
+	SourceNodeID string         `json:"sourceNodeId"`
+	Events       []ControlEvent `json:"events"`
+	Cursor       string         `json:"cursor,omitempty"`
+}
+
+type SyncEventBatchResult struct {
+	Ingested   []ControlEvent `json:"ingested"`
+	Duplicates []string       `json:"duplicates"`
+	NextCursor string         `json:"nextCursor,omitempty"`
+}
+
+type NodeDiscovery struct {
+	Service      string            `json:"service"`
+	Host         HostKind          `json:"host"`
+	Version      string            `json:"version"`
+	Roles        []NodeRole        `json:"roles"`
+	Placements   []NodePlacement   `json:"placements"`
+	Capabilities []string          `json:"capabilities"`
+	Endpoints    map[string]string `json:"endpoints"`
+}
+
+type PairingToken struct {
+	Token        string     `json:"token"`
+	EntityID     string     `json:"entityId"`
+	AllowedRoles []NodeRole `json:"allowedRoles"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	ExpiresAt    time.Time  `json:"expiresAt"`
+	UsedAt       time.Time  `json:"usedAt,omitempty"`
+	PairedNodeID string     `json:"pairedNodeId,omitempty"`
+}
+
+type PairingTokenInput struct {
+	EntityID     string     `json:"entityId"`
+	AllowedRoles []NodeRole `json:"allowedRoles,omitempty"`
+	TTLSeconds   int        `json:"ttlSeconds,omitempty"`
+}
+
+type PairingClaimInput struct {
+	Token     string          `json:"token"`
+	Node      NodeRecordInput `json:"node"`
+	Signature string          `json:"signature"`
+}
+
+type PairingClaimResult struct {
+	Node       NodeRecord    `json:"node"`
+	Discovery  NodeDiscovery `json:"discovery"`
+	SyncCursor string        `json:"syncCursor,omitempty"`
 }

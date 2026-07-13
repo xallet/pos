@@ -84,6 +84,7 @@ type registryManifest struct {
 	Summary      string                    `json:"summary"`
 	Category     string                    `json:"category"`
 	Capabilities []string                  `json:"capabilities"`
+	Features     []string                  `json:"features"`
 	Secrets      []Secret                  `json:"secrets"`
 	Ports        []Port                    `json:"ports"`
 	Health       *HealthCheck              `json:"health"`
@@ -161,6 +162,7 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 		Summary:      registry.Summary,
 		Category:     registry.Category,
 		Capabilities: registry.Capabilities,
+		Features:     registry.Features,
 		Secrets:      registry.Secrets,
 		Ports:        registry.Ports,
 		Health:       registry.Health,

@@ -17,9 +17,11 @@ placement says where the node lives, and capabilities say what it can do:
 - **Sync nodes:** remote or device store-and-forward nodes.
 - **Placement:** `device` for user devices, `remote` for cloud/server/provider
   placements.
-- **Capabilities:** behavior markers such as `xallet.runtime`,
-  `workload.supervision`, `browser.context`, `policy.index`,
+- **Capabilities:** behavior markers such as `core.runtime`,
+  `workload.supervision`, `browser.context`, `browser.index`,
   `approval.prompt`, and `sync.storeForward`.
+- **Features:** domain/product behavior built on top of capabilities, such as
+  policy indexing or privacy monitoring.
 
 The old Proof of Presence backend has been removed from the active runtime.
 Location and profile workflows should return only when they are explicit

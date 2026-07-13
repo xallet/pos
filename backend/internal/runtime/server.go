@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,11 +29,16 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/.well-known/xallet-node", s.handleDiscovery)
+	mux.HandleFunc("/api/discovery", s.handleDiscovery)
+	mux.HandleFunc("/api/identity", s.handleIdentity)
 	mux.HandleFunc("/api/hosts", s.handleHosts)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/", s.handleNode)
+	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
+	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
@@ -42,6 +48,35 @@ func (s *Server) Routes() http.Handler {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "service": "xalletd", "host": s.host}, http.StatusOK)
+}
+
+func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/discovery" && r.URL.Path != "/.well-known/xallet-node" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, s.discovery(), http.StatusOK)
+}
+
+func (s *Server) handleIdentity(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/identity" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, identity, http.StatusOK)
 }
 
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
@@ -196,13 +231,93 @@ func (s *Server) upsertNode(w http.ResponseWriter, r *http.Request, nodeID strin
 	writeJSON(w, node, http.StatusCreated)
 }
 
+func (s *Server) handlePairingTokens(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/pairing/tokens" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var input PairingTokenInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid pairing token payload", http.StatusBadRequest)
+		return
+	}
+	if err := validatePairingTokenInput(input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	token, err := s.store.CreatePairingToken(input)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, token, http.StatusCreated)
+}
+
+func (s *Server) handlePairingClaim(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/pairing/claim" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var input PairingClaimInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid pairing claim payload", http.StatusBadRequest)
+		return
+	}
+	if input.Token == "" {
+		http.Error(w, "token is required", http.StatusBadRequest)
+		return
+	}
+	if err := validateNodeInput(input.Node); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	node, err := s.store.ClaimPairingToken(input)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrPairingTokenNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, ErrPairingTokenUsed):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, ErrPairingTokenExpired),
+			errors.Is(err, ErrPairingRoleNotAllowed),
+			errors.Is(err, ErrPairingEntityMismatch),
+			errors.Is(err, ErrPairingSignatureInvalid):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, PairingClaimResult{
+		Node:       node,
+		Discovery:  s.discovery(),
+		SyncCursor: node.SyncCursor,
+	}, http.StatusCreated)
+}
+
 func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/sync/events" {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if r.Method == http.MethodPost {
+		s.ingestSyncEvents(w, r)
 		return
 	}
 
@@ -221,6 +336,33 @@ func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 		nextCursor = events[len(events)-1].ID
 	}
 	writeJSON(w, map[string]any{"events": events, "nextCursor": nextCursor}, http.StatusOK)
+}
+
+func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
+	var input SyncEventBatchInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid sync event payload", http.StatusBadRequest)
+		return
+	}
+	if input.SourceNodeID == "" {
+		http.Error(w, "sourceNodeId is required", http.StatusBadRequest)
+		return
+	}
+	result, err := s.store.IngestControlEvents(input)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNodeNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, ErrNodeNotTrusted):
+			http.Error(w, err.Error(), http.StatusForbidden)
+		case errors.Is(err, ErrInvalidControlEvent):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, result, http.StatusCreated)
 }
 
 func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
@@ -366,6 +508,59 @@ func validateNodeInput(input NodeRecordInput) error {
 		return httpError("trustLevel must be untrusted, paired, or trusted")
 	}
 	return nil
+}
+
+func validatePairingTokenInput(input PairingTokenInput) error {
+	if input.EntityID == "" {
+		return httpError("entityId is required")
+	}
+	for _, role := range input.AllowedRoles {
+		switch role {
+		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+		default:
+			return httpError("allowedRoles must contain only host, link, or sync")
+		}
+	}
+	if input.TTLSeconds < 0 {
+		return httpError("ttlSeconds must be positive")
+	}
+	return nil
+}
+
+func (s *Server) discovery() NodeDiscovery {
+	return NodeDiscovery{
+		Service:    "xalletd",
+		Host:       s.host,
+		Version:    "0.1",
+		Roles:      []NodeRole{NodeRoleHost, NodeRoleLink, NodeRoleSync},
+		Placements: []NodePlacement{NodePlacementDevice, NodePlacementRemote},
+		Capabilities: []string{
+			"core.runtime",
+			"workload.supervision",
+			"local.secrets",
+			"approval.authority",
+			"route.execution",
+			"browser.context",
+			"browser.tabs",
+			"browser.scripting",
+			"browser.history",
+			"browser.index",
+			"link.outbox",
+			"mobile.shareSheet",
+			"approval.prompt",
+			"sync.storeForward",
+			"sync.presenceWatch",
+			"sync.deliveryRetry",
+		},
+		Endpoints: map[string]string{
+			"discovery":    "/api/discovery",
+			"identity":     "/api/identity",
+			"pairingToken": "/api/pairing/tokens",
+			"pairingClaim": "/api/pairing/claim",
+			"nodes":        "/api/nodes",
+			"syncEvents":   "/api/sync/events",
+		},
+	}
 }
 
 type httpError string

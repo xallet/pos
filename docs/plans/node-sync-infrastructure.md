@@ -17,8 +17,10 @@ The first implementation should stay small:
 1. Register host, link, and sync nodes through the local runtime API.
 2. Record node lifecycle changes in an append-only control-plane event log.
 3. Let another trusted node read those events using a cursor.
-4. Keep the storage in memory until the profile/account persistence layer is
-   ready.
+4. Let a trusted node post control-plane events back through the sync API.
+5. Let another node discover the local runtime and pair through a short-lived
+   token.
+6. Keep storage simple until the profile/account persistence layer is ready.
 
 ## Implemented Slices
 
@@ -53,11 +55,35 @@ The first implementation should stay small:
 - Normalize legacy persisted `placement=browser` and `placement=mobile` to
   `device`.
 
+### 4. Inbound Sync Ingestion
+
+- Expose `POST /api/sync/events` for trusted node event batches.
+- Require `sourceNodeId` to refer to a registered `paired` or `trusted` node.
+- Preserve remote IDs as `sourceEventId` while assigning local monotonic
+  `ctl_...` IDs for the local log.
+- Deduplicate by `sourceNodeId + sourceEventId`.
+- Update the source node's `syncCursor`, `lastSeen`, and `updatedAt` after
+  ingestion.
+- Persist ingested events and cursor updates to the JSON state file.
+
+### 5. Discovery And Pairing Tokens
+
+- Expose `GET /.well-known/xallet-node` and `GET /api/discovery` so local,
+  extension, or configured remote clients can discover supported roles,
+  placements, capabilities, and endpoint paths.
+- Persist a durable local Ed25519 node identity in `.xallet/state.json`.
+- Expose `GET /api/identity` for the local node ID and public key.
+- Expose `POST /api/pairing/tokens` to mint short-lived pairing tokens scoped to
+  an entity and optional allowed roles.
+- Expose `POST /api/pairing/claim` so a node can claim a token with its node
+  descriptor and Ed25519 signature, then be registered as `trustLevel=paired`.
+- Keep pairing tokens ephemeral and in memory; the durable result is the paired
+  node record plus the emitted control event.
+
 ## Later Slices
 
-- Add node-to-node pairing with public keys and trust levels.
+- Add pairing approval UX and public-key challenge/response hardening.
 - Add signed sync envelopes so remote nodes cannot forge device-local events.
-- Add inbound sync ingestion for trusted nodes.
 - Add conflict policy per object type, starting with node records, grants, and
   routes.
 - Surface node presence and sync cursors in the desktop app.
