@@ -80,10 +80,21 @@ The first implementation should stay small:
 - Keep pairing tokens ephemeral and in memory; the durable result is the paired
   node record plus the emitted control event.
 
+### 6. Desktop Node Console
+
+- Add Wails bridge methods for local node identity, registered nodes, pairing
+  token creation, and recent sync control events.
+- Add a desktop `Nodes` view that shows the durable local public identity,
+  creates scoped pairing tokens, lists paired nodes with sync cursors, and
+  displays the control-plane event log.
+- Keep this as an operator console for the current local gateway; browser and
+  remote sync clients still need their own pairing and delivery flows.
+
 ## Later Slices
 
 - Add pairing approval UX and public-key challenge/response hardening.
 - Add signed sync envelopes so remote nodes cannot forge device-local events.
 - Add conflict policy per object type, starting with node records, grants, and
   routes.
-- Surface node presence and sync cursors in the desktop app.
+- Add active reachability checks, LAN discovery, and sync-provider delivery
+  status to the desktop node view.

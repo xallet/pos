@@ -146,6 +146,10 @@ The desktop app is a device `host` node with runtime capabilities. It should lau
 embed, or supervise local `xalletd`, then talk to it through the local gateway
 API.
 
+The current desktop console exposes the local node identity, creates scoped
+pairing tokens, lists registered nodes, and shows the recent control-plane sync
+log from the embedded gateway.
+
 It owns the UX for:
 
 - connected accounts and provider identities

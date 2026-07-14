@@ -14,7 +14,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -333,7 +334,8 @@ nav button:hover {
 
 .targets-panel,
 .logs-panel,
-.events-panel {
+.events-panel,
+.nodes-panel {
   margin-top: 18px;
   border: 1px solid #e1e6ee;
   border-radius: 8px;
@@ -372,6 +374,182 @@ nav button:hover {
 
 .event-list {
   display: grid;
+}
+
+.node-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.7fr);
+  gap: 0;
+  border-bottom: 1px solid #e1e6ee;
+}
+
+.node-section {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-bottom: 1px solid #e1e6ee;
+}
+
+.node-layout .node-section {
+  border-bottom: 0;
+}
+
+.node-layout .node-section + .node-section {
+  border-left: 1px solid #e1e6ee;
+}
+
+.section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.section-heading h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+.node-kv {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.node-kv div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.node-kv dt,
+.pairing-form span {
+  color: #667085;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.node-kv dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.node-kv code,
+.token-box code,
+.node-capabilities code,
+.sync-event-row code {
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  padding: 3px 5px;
+  background: #eef2f6;
+  color: #334155;
+  font-size: 11px;
+}
+
+.pairing-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.pairing-form label {
+  display: grid;
+  gap: 5px;
+}
+
+.pairing-form input,
+.pairing-form select {
+  width: 100%;
+  border: 1px solid #cfd7e3;
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: #ffffff;
+  color: #17202c;
+}
+
+.token-box {
+  display: grid;
+  gap: 6px;
+  border: 1px solid #d0e3ff;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f2f7ff;
+}
+
+.token-box span,
+.token-box small {
+  color: #4e5b6b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.node-table,
+.sync-event-list {
+  display: grid;
+  gap: 8px;
+}
+
+.node-row,
+.sync-event-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) 70px 90px minmax(120px, 0.8fr) minmax(130px, 0.8fr) minmax(180px, 1fr);
+  gap: 10px;
+  align-items: center;
+  border: 1px solid #e1e6ee;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.sync-event-row {
+  grid-template-columns: minmax(180px, 1fr) minmax(120px, 0.8fr) minmax(120px, 0.8fr) minmax(130px, 0.8fr);
+}
+
+.node-row strong,
+.sync-event-row strong {
+  display: block;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+  color: #17202c;
+  font-size: 13px;
+}
+
+.node-row span,
+.sync-event-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #667085;
+}
+
+.node-pill {
+  justify-self: start;
+  border-radius: 999px;
+  padding: 4px 8px;
+  color: #344054;
+  background: #eef2f6;
+  font-weight: 800;
+}
+
+.node-pill.trust-paired,
+.node-pill.trust-trusted {
+  color: #05603a;
+  background: #d1fadf;
+}
+
+.node-pill.trust-untrusted {
+  color: #912018;
+  background: #fee4e2;
+}
+
+.node-capabilities {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .empty-state {
@@ -485,6 +663,18 @@ nav button:hover {
 
   .target {
     grid-template-columns: 1fr;
+  }
+
+  .node-layout,
+  .node-row,
+  .sync-event-row,
+  .pairing-form {
+    grid-template-columns: 1fr;
+  }
+
+  .node-layout .node-section + .node-section {
+    border-left: 0;
+    border-top: 1px solid #e1e6ee;
   }
 
   .event-meta {

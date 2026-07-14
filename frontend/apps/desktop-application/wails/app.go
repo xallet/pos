@@ -69,6 +69,15 @@ type DesktopService struct {
 	UpdatedAt string          `json:"updatedAt"`
 }
 
+type nodeListResponse struct {
+	Nodes []xalletruntime.NodeRecord `json:"nodes"`
+}
+
+type syncEventsResponse struct {
+	Events     []xalletruntime.ControlEvent `json:"events"`
+	NextCursor string                       `json:"nextCursor"`
+}
+
 type registryHealth struct {
 	URL     string `json:"url"`
 	Command string `json:"command"`
@@ -186,6 +195,50 @@ func (a *App) GetGatewayStatus() string {
 	return a.gatewayStatus
 }
 
+func (a *App) GetNodeIdentity() (xalletruntime.LocalNodeIdentityView, error) {
+	var identity xalletruntime.LocalNodeIdentityView
+	if err := a.gatewayJSON(http.MethodGet, "/api/identity", nil, &identity); err != nil {
+		return xalletruntime.LocalNodeIdentityView{}, err
+	}
+	return identity, nil
+}
+
+func (a *App) GetNodes() ([]xalletruntime.NodeRecord, error) {
+	var payload nodeListResponse
+	if err := a.gatewayJSON(http.MethodGet, "/api/nodes", nil, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Nodes, nil
+}
+
+func (a *App) CreatePairingToken(entityID string, role string) (xalletruntime.PairingToken, error) {
+	entityID = strings.TrimSpace(entityID)
+	if entityID == "" {
+		return xalletruntime.PairingToken{}, errors.New("entity id is required")
+	}
+	role = strings.TrimSpace(role)
+	input := xalletruntime.PairingTokenInput{
+		EntityID:   entityID,
+		TTLSeconds: 600,
+	}
+	if role != "" && role != "any" {
+		input.AllowedRoles = []xalletruntime.NodeRole{xalletruntime.NodeRole(role)}
+	}
+	var token xalletruntime.PairingToken
+	if err := a.gatewayJSON(http.MethodPost, "/api/pairing/tokens", input, &token); err != nil {
+		return xalletruntime.PairingToken{}, err
+	}
+	return token, nil
+}
+
+func (a *App) GetSyncEvents() ([]xalletruntime.ControlEvent, error) {
+	var payload syncEventsResponse
+	if err := a.gatewayJSON(http.MethodGet, "/api/sync/events?limit=100", nil, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Events, nil
+}
+
 func (a *App) startGateway() {
 	catalog, err := xalletruntime.NewCatalogFromRegistry(a.root)
 	if err != nil {
@@ -230,6 +283,43 @@ func (a *App) setGatewayStatus(status string) {
 	defer a.mu.Unlock()
 	a.gatewayStatus = status
 	log.Printf("xallet desktop: %s", status)
+}
+
+func (a *App) gatewayJSON(method string, path string, body any, target any) error {
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(payload)
+	}
+
+	req, err := http.NewRequest(method, "http://127.0.0.1:8090"+path, reader)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		var message bytes.Buffer
+		_, _ = message.ReadFrom(res.Body)
+		return fmt.Errorf("gateway returned %d: %s", res.StatusCode, strings.TrimSpace(message.String()))
+	}
+	if target == nil {
+		return nil
+	}
+	return json.NewDecoder(res.Body).Decode(target)
 }
 
 func (a *App) GetServices() []DesktopService {

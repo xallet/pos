@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { XalletChannelEvent } from '@xallet/runtime-core';
+import type {
+  XalletChannelEvent,
+  XalletControlEvent,
+  XalletLocalNodeIdentity,
+  XalletNodeRecord,
+  XalletNodeRole,
+  XalletPairingToken,
+} from '@xallet/runtime-core';
 import './styles.css';
 
 type DesktopPort = {
@@ -37,13 +44,17 @@ type DesktopService = {
 type NativeApp = {
   GetServices?: () => Promise<DesktopService[]>;
   GetGatewayStatus?: () => Promise<string>;
+  GetNodeIdentity?: () => Promise<XalletLocalNodeIdentity>;
+  GetNodes?: () => Promise<XalletNodeRecord[]>;
+  CreatePairingToken?: (entityId: string, role: string) => Promise<XalletPairingToken>;
+  GetSyncEvents?: () => Promise<XalletControlEvent[]>;
   RunTarget?: (serviceId: string, targetId: string) => Promise<DesktopService>;
   StopLocal?: (serviceId: string) => Promise<DesktopService>;
   RefreshService?: (serviceId: string) => Promise<DesktopService>;
   RefreshLogs?: (serviceId: string) => Promise<DesktopService>;
 };
 
-type ActiveView = 'adapters' | 'targets' | 'events' | 'logs';
+type ActiveView = 'adapters' | 'nodes' | 'targets' | 'events' | 'logs';
 
 function nativeApp(): NativeApp | undefined {
   return (window as any).go?.main?.App;
@@ -61,12 +72,19 @@ async function callNative<T>(method: keyof NativeApp, ...args: string[]): Promis
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
   const [events, setEvents] = useState<XalletChannelEvent[]>([]);
+  const [identity, setIdentity] = useState<XalletLocalNodeIdentity | null>(null);
+  const [nodes, setNodes] = useState<XalletNodeRecord[]>([]);
+  const [syncEvents, setSyncEvents] = useState<XalletControlEvent[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [activeView, setActiveView] = useState<ActiveView>('adapters');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState('');
   const [eventNotice, setEventNotice] = useState('');
+  const [nodeNotice, setNodeNotice] = useState('');
+  const [pairingEntity, setPairingEntity] = useState('entity-local');
+  const [pairingRole, setPairingRole] = useState<XalletNodeRole>('link');
+  const [pairingToken, setPairingToken] = useState<XalletPairingToken | null>(null);
 
   const selected = useMemo(
     () => services.find((service) => service.id === selectedId) ?? services[0],
@@ -77,6 +95,7 @@ function App() {
     loadServices();
     loadGatewayStatus();
     loadEvents();
+    loadNodes();
   }, []);
 
   async function loadServices() {
@@ -174,6 +193,46 @@ function App() {
     }
   }
 
+  async function loadNodes() {
+    const app = nativeApp();
+    if (!app?.GetNodeIdentity || !app?.GetNodes || !app?.GetSyncEvents) {
+      setNodeNotice('Preview mode: Wails bridge is unavailable. Run through Wails to manage nodes.');
+      return;
+    }
+    setNodeNotice('');
+    try {
+      const [nextIdentity, nextNodes, nextSyncEvents] = await Promise.all([
+        app.GetNodeIdentity(),
+        app.GetNodes(),
+        app.GetSyncEvents(),
+      ]);
+      setIdentity(nextIdentity);
+      setNodes(nextNodes);
+      setSyncEvents(nextSyncEvents);
+    } catch (error) {
+      setNodeNotice(error instanceof Error ? error.message : 'Failed to load node state.');
+    }
+  }
+
+  async function createPairingToken() {
+    const app = nativeApp();
+    if (!app?.CreatePairingToken) {
+      setNodeNotice('Wails bridge is unavailable.');
+      return;
+    }
+    setBusyKey('nodes:pairing-token');
+    setNodeNotice('');
+    try {
+      const token = await app.CreatePairingToken(pairingEntity, pairingRole);
+      setPairingToken(token);
+      await loadNodes();
+    } catch (error) {
+      setNodeNotice(error instanceof Error ? error.message : 'Failed to create pairing token.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function ingestSampleEvent() {
     setBusyKey('events:sample');
     setEventNotice('');
@@ -220,6 +279,9 @@ function App() {
           <button className={activeView === 'adapters' ? 'active' : ''} type="button" onClick={() => setActiveView('adapters')}>
             Adapters
           </button>
+          <button className={activeView === 'nodes' ? 'active' : ''} type="button" onClick={() => setActiveView('nodes')}>
+            Nodes
+          </button>
           <button className={activeView === 'targets' ? 'active' : ''} type="button" onClick={() => setActiveView('targets')}>
             Targets
           </button>
@@ -252,6 +314,16 @@ function App() {
               disabled={busyKey !== null}
             >
               Events
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('nodes');
+                loadNodes();
+              }}
+              disabled={busyKey !== null}
+            >
+              Nodes
             </button>
             <button type="button" onClick={refreshLogs} disabled={busyKey !== null || !selected}>
               Logs
@@ -364,6 +436,122 @@ function App() {
                 }),
               )}
             </div>
+          </section>
+        )}
+
+        {activeView === 'nodes' && (
+          <section className="nodes-panel" aria-label="Node console">
+            <div className="panel-header">
+              <div>
+                <p className="eyebrow">Node graph</p>
+                <h3>Identity, pairing, and sync state</h3>
+              </div>
+              <div className="panel-actions">
+                <button type="button" onClick={loadNodes} disabled={busyKey !== null}>
+                  Refresh
+                </button>
+              </div>
+            </div>
+            {nodeNotice && <div className="panel-notice">{nodeNotice}</div>}
+
+            <div className="node-layout">
+              <section className="node-section">
+                <div className="section-heading">
+                  <p className="eyebrow">Local identity</p>
+                  <h4>{identity?.nodeId || 'Unavailable'}</h4>
+                </div>
+                <dl className="node-kv">
+                  <div>
+                    <dt>Public key</dt>
+                    <dd><code>{identity?.publicKey || 'not loaded'}</code></dd>
+                  </div>
+                  <div>
+                    <dt>Created</dt>
+                    <dd>{identity ? formatDate(identity.createdAt) : 'not loaded'}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              <section className="node-section">
+                <div className="section-heading">
+                  <p className="eyebrow">Pairing</p>
+                  <h4>Create token</h4>
+                </div>
+                <div className="pairing-form">
+                  <label>
+                    <span>Entity</span>
+                    <input value={pairingEntity} onChange={(event) => setPairingEntity(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Role</span>
+                    <select value={pairingRole} onChange={(event) => setPairingRole(event.target.value as XalletNodeRole)}>
+                      <option value="link">link</option>
+                      <option value="sync">sync</option>
+                      <option value="host">host</option>
+                    </select>
+                  </label>
+                  <button type="button" onClick={createPairingToken} disabled={busyKey !== null}>
+                    {busyKey === 'nodes:pairing-token' ? 'Creating...' : 'Create token'}
+                  </button>
+                </div>
+                {pairingToken && (
+                  <div className="token-box">
+                    <span>Token</span>
+                    <code>{pairingToken.token}</code>
+                    <small>Expires {formatDate(pairingToken.expiresAt)}</small>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <section className="node-section">
+              <div className="section-heading">
+                <p className="eyebrow">Registered nodes</p>
+                <h4>{nodes.length} nodes</h4>
+              </div>
+              <div className="node-table">
+                {nodes.length === 0 && <p className="empty-state">No paired nodes registered yet.</p>}
+                {nodes.map((node) => (
+                  <article className="node-row" key={node.nodeId}>
+                    <div>
+                      <strong>{node.nodeId}</strong>
+                      <span>{node.platform} / {node.placement}</span>
+                    </div>
+                    <span className="node-pill">{node.role}</span>
+                    <span className={`node-pill trust-${node.trustLevel}`}>{node.trustLevel}</span>
+                    <span>{node.syncCursor || 'no cursor'}</span>
+                    <span>{formatDate(node.lastSeen)}</span>
+                    <div className="node-capabilities">
+                      {node.capabilities.slice(0, 4).map((capability) => (
+                        <code key={capability}>{capability}</code>
+                      ))}
+                      {node.capabilities.length > 4 && <code>+{node.capabilities.length - 4}</code>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="node-section">
+              <div className="section-heading">
+                <p className="eyebrow">Control log</p>
+                <h4>{syncEvents.length} events</h4>
+              </div>
+              <div className="sync-event-list">
+                {syncEvents.length === 0 && <p className="empty-state">No sync control events recorded yet.</p>}
+                {syncEvents.map((event) => (
+                  <article className="sync-event-row" key={event.id}>
+                    <div>
+                      <strong>{event.kind}</strong>
+                      <span>{event.nodeId || event.sourceNodeId || 'local'}</span>
+                    </div>
+                    <code>{event.id}</code>
+                    <span>{event.sourceEventId || 'local event'}</span>
+                    <span>{formatDate(event.occurredAt)}</span>
+                  </article>
+                ))}
+              </div>
+            </section>
           </section>
         )}
 
