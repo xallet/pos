@@ -94,7 +94,12 @@ function hostForRunner(runnerId: string, runner: XalletRegistryRunner): XalletHo
   if (runnerId === 'safari') {
     return 'safari';
   }
-  if (runnerId === 'web-extension' || runner.driver === 'extension-spoke' || runner.driver === 'webcontainer') {
+  if (
+    runnerId === 'web-extension' ||
+    runner.driver === 'browser-hub' ||
+    runner.driver === 'extension-spoke' ||
+    runner.driver === 'webcontainer'
+  ) {
     return 'web-extension';
   }
   if (runnerId === 'cloudflare' || runnerId === 'cloudflare-worker' || runner.driver === 'cloudflare-worker') {
@@ -143,6 +148,13 @@ function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserD
         command: runner.binary ?? runner.command ?? '',
         args: runner.args,
         cwd: runner.cwd,
+      };
+    case 'browser-hub':
+      return {
+        kind: 'browser-hub',
+        package: runner.package ?? 'xallet-hub',
+        permissions: runner.permissions ?? [],
+        commands: runner.commands ?? [],
       };
     case 'extension-spoke':
       return {

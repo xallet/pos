@@ -5,6 +5,52 @@ type RegistryServiceView = XalletRegistryServiceManifest & {
   targets: XalletRegistryTargetView[];
 };
 
+type BrowserUseCommand =
+  | 'open_url'
+  | 'get_active_tab'
+  | 'observe_page'
+  | 'click'
+  | 'type'
+  | 'extract_text'
+  | 'run_script'
+  | 'screenshot';
+
+type HubRuntimeState = {
+  linkNode: {
+    status: 'initializing' | 'offline' | 'discovered' | 'paired' | 'syncing' | 'error';
+    hostUrl: string;
+    nodeId?: string;
+    publicKey?: string;
+    entityId?: string;
+    outboxDepth: number;
+    syncCursor?: string;
+    lastSyncAt?: string;
+    lastError?: string;
+  };
+  browserUse: {
+    status: string;
+    commands: BrowserUseCommand[];
+    activeTab?: {
+      id?: number;
+      title?: string;
+      url?: string;
+    };
+    lastResult?: unknown;
+    history: string[];
+  };
+};
+
+const commandTemplates: Record<BrowserUseCommand, Record<string, unknown>> = {
+  open_url: { url: 'https://example.com' },
+  get_active_tab: {},
+  observe_page: {},
+  click: { selector: 'button' },
+  type: { selector: 'input', text: 'hello from xallet' },
+  extract_text: { selector: 'body' },
+  run_script: { script: 'document.title' },
+  screenshot: {},
+};
+
 const App: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [identity, setIdentity] = useState<{ username: string; id: string } | null>(null);
@@ -12,6 +58,13 @@ const App: React.FC = () => {
   const [registryServices, setRegistryServices] = useState<RegistryServiceView[]>([]);
   const [registryNotice, setRegistryNotice] = useState('');
   const [busyTarget, setBusyTarget] = useState<string | null>(null);
+  const [runtime, setRuntime] = useState<HubRuntimeState | null>(null);
+  const [hostUrl, setHostUrl] = useState('http://127.0.0.1:8090');
+  const [entityId, setEntityId] = useState('entity-local');
+  const [pairingToken, setPairingToken] = useState('');
+  const [nodeBusy, setNodeBusy] = useState(false);
+  const [command, setCommand] = useState<BrowserUseCommand>('observe_page');
+  const [payload, setPayload] = useState(JSON.stringify(commandTemplates.observe_page, null, 2));
 
   const fetchSpokes = () => {
     browser.runtime.sendMessage({ type: 'GET_ACTIVE_SPOKES' }).then((res) => {
@@ -25,6 +78,16 @@ const App: React.FC = () => {
     });
   };
 
+  const fetchRuntime = () => {
+    browser.runtime.sendMessage({ type: 'GET_HUB_RUNTIME_STATE' }).then((res) => {
+      if (res) {
+        setRuntime(res);
+        if (res.linkNode?.hostUrl) setHostUrl(res.linkNode.hostUrl);
+        if (res.linkNode?.entityId) setEntityId(res.linkNode.entityId);
+      }
+    });
+  };
+
   useEffect(() => {
     browser.runtime.sendMessage({ type: 'GET_IDENTITY' }).then((res) => {
       setIdentity(res);
@@ -32,11 +95,15 @@ const App: React.FC = () => {
 
     fetchSpokes();
     fetchRegistry();
+    fetchRuntime();
 
     // Listen for updates from background
     const messageListener = (message: any) => {
         if (message.type === 'SPOKES_UPDATED' || message.type === 'SPOKE_STATE_CHANGED') {
             fetchSpokes();
+        }
+        if (message.type === 'HUB_RUNTIME_STATE_UPDATED') {
+            setRuntime(message.payload);
         }
     };
     browser.runtime.onMessage.addListener(messageListener);
@@ -74,6 +141,64 @@ const App: React.FC = () => {
             ) : (
               <p>Initializing...</p>
             )}
+          </div>
+
+          <div className="link-node-section">
+            <div className="section-heading">
+              <h3>Browser Link Node</h3>
+              <span className={`node-status ${runtime?.linkNode.status ?? 'initializing'}`}>
+                {runtime?.linkNode.status ?? 'initializing'}
+              </span>
+            </div>
+            <p className="id-tag">{runtime?.linkNode.nodeId ?? 'identity loading'}</p>
+            <label>
+              <span>Host</span>
+              <input value={hostUrl} onChange={(event) => setHostUrl(event.target.value)} />
+            </label>
+            <div className="pairing-grid">
+              <label>
+                <span>Entity</span>
+                <input value={entityId} onChange={(event) => setEntityId(event.target.value)} />
+              </label>
+              <label>
+                <span>Pairing token</span>
+                <input value={pairingToken} onChange={(event) => setPairingToken(event.target.value)} />
+              </label>
+            </div>
+            <div className="node-actions">
+              <button type="button" onClick={discoverHost} disabled={nodeBusy}>Discover</button>
+              <button type="button" onClick={pairHost} disabled={nodeBusy || !pairingToken.trim()}>Pair</button>
+              <button type="button" onClick={flushOutbox} disabled={nodeBusy || runtime?.linkNode.status !== 'paired'}>Flush</button>
+            </div>
+            <dl className="node-facts">
+              <div><dt>Outbox</dt><dd>{runtime?.linkNode.outboxDepth ?? 0}</dd></div>
+              <div><dt>Cursor</dt><dd>{runtime?.linkNode.syncCursor ?? 'none'}</dd></div>
+              <div><dt>Last sync</dt><dd>{runtime?.linkNode.lastSyncAt ? new Date(runtime.linkNode.lastSyncAt).toLocaleTimeString() : 'never'}</dd></div>
+            </dl>
+            {runtime?.linkNode.lastError && <p className="node-error">{runtime.linkNode.lastError}</p>}
+          </div>
+
+          <div className="builtin-browser-use">
+            <div className="section-heading">
+              <h3>Browser Use</h3>
+              <span className="node-status paired">{runtime?.browserUse.status ?? 'ready'}</span>
+            </div>
+            <p>{runtime?.browserUse.activeTab?.title ?? 'No active tab'}</p>
+            <div className="command-grid">
+              {(runtime?.browserUse.commands ?? []).map((item) => (
+                <button
+                  key={item}
+                  className={item === command ? 'selected' : ''}
+                  type="button"
+                  onClick={() => selectCommand(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+            <textarea value={payload} onChange={(event) => setPayload(event.target.value)} spellCheck={false} />
+            <button className="target-action" type="button" onClick={runBrowserCommand}>Run</button>
+            <pre className="browser-result">{JSON.stringify(runtime?.browserUse.lastResult ?? null, null, 2)}</pre>
           </div>
 
           <div className="modules-list">
@@ -161,6 +286,63 @@ const App: React.FC = () => {
     } finally {
       setBusyTarget(null);
     }
+  }
+
+  function selectCommand(nextCommand: BrowserUseCommand) {
+    setCommand(nextCommand);
+    setPayload(JSON.stringify(commandTemplates[nextCommand] ?? {}, null, 2));
+  }
+
+  async function discoverHost() {
+    setNodeBusy(true);
+    try {
+      await browser.runtime.sendMessage({ type: 'XALLET_DISCOVER_HOST', hostUrl });
+      fetchRuntime();
+    } finally {
+      setNodeBusy(false);
+    }
+  }
+
+  async function pairHost() {
+    setNodeBusy(true);
+    try {
+      await browser.runtime.sendMessage({
+        type: 'XALLET_PAIR_HOST',
+        hostUrl,
+        entityId,
+        token: pairingToken,
+      });
+      setPairingToken('');
+      fetchRuntime();
+    } finally {
+      setNodeBusy(false);
+    }
+  }
+
+  async function flushOutbox() {
+    setNodeBusy(true);
+    try {
+      await browser.runtime.sendMessage({ type: 'XALLET_FLUSH_OUTBOX' });
+      fetchRuntime();
+    } finally {
+      setNodeBusy(false);
+    }
+  }
+
+  async function runBrowserCommand() {
+    let parsedPayload: Record<string, unknown> = {};
+    try {
+      parsedPayload = payload.trim() ? JSON.parse(payload) : {};
+    } catch (error) {
+      setPayload(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }, null, 2));
+      return;
+    }
+    await browser.runtime.sendMessage({
+      type: 'BROWSER_USE_COMMAND',
+      command,
+      payload: parsedPayload,
+    });
+    fetchRuntime();
   }
 };
 

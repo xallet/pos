@@ -7,7 +7,8 @@ export default defineConfig({
   manifest: {
     name: 'Xallet Hub',
     description: 'The Hub for Xallet Extensions - An IDE for everyday life',
-    permissions: ['storage', 'tabs', 'runtime'],
+    permissions: ['storage', 'tabs', 'activeTab', 'scripting', 'runtime'],
+    host_permissions: ['<all_urls>'],
     action: {
       default_title: 'Xallet Hub',
     },

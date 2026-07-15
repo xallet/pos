@@ -5,6 +5,115 @@ import {
   listRegistryServices,
   toRegistryTargetView,
 } from '@xallet/runtime-core';
+import type {
+  XalletControlEvent,
+  XalletNodeDiscovery,
+  XalletNodeRecord,
+  XalletNodeRecordInput,
+  XalletPairingClaimResult,
+  XalletSyncEventBatchResult,
+} from '@xallet/runtime-core';
+
+type BrowserUseCommand =
+  | 'open_url'
+  | 'get_active_tab'
+  | 'observe_page'
+  | 'click'
+  | 'type'
+  | 'extract_text'
+  | 'run_script'
+  | 'screenshot';
+
+type BrowserUseRequest = {
+  type: 'BROWSER_USE_COMMAND';
+  command: BrowserUseCommand;
+  payload?: Record<string, unknown>;
+};
+
+type BrowserTabView = {
+  id?: number;
+  title?: string;
+  url?: string;
+};
+
+type BrowserLinkNodeView = {
+  status: 'initializing' | 'offline' | 'discovered' | 'paired' | 'syncing' | 'error';
+  hostUrl: string;
+  nodeId?: string;
+  publicKey?: string;
+  entityId?: string;
+  pairedNode?: XalletNodeRecord;
+  outboxDepth: number;
+  syncCursor?: string;
+  lastDiscoveredAt?: string;
+  lastPairedAt?: string;
+  lastSyncAt?: string;
+  lastError?: string;
+};
+
+type BrowserUseState = {
+  status: string;
+  commands: BrowserUseCommand[];
+  activeTab?: BrowserTabView;
+  lastResult?: unknown;
+  history: string[];
+};
+
+type HubRuntimeState = {
+  linkNode: BrowserLinkNodeView;
+  browserUse: BrowserUseState;
+};
+
+type LinkIdentity = {
+  nodeId: string;
+  publicKey: string;
+  privateKey: string;
+  createdAt: string;
+};
+
+type LinkPairing = {
+  hostUrl: string;
+  nodeId: string;
+  entityId: string;
+  pairedNode: XalletNodeRecord;
+  syncCursor?: string;
+  pairedAt: string;
+};
+
+type PairHostRequest = {
+  type: 'XALLET_PAIR_HOST';
+  token: string;
+  entityId: string;
+  hostUrl?: string;
+};
+
+type BrowserLinkMessage =
+  | { type: 'XALLET_DISCOVER_HOST'; hostUrl?: string }
+  | PairHostRequest
+  | { type: 'XALLET_FLUSH_OUTBOX' };
+
+const DEFAULT_HOST_URL = 'http://127.0.0.1:8090';
+const IDENTITY_KEY = 'xalletHubLinkIdentity';
+const PAIRING_KEY = 'xalletHubLinkPairing';
+const OUTBOX_KEY = 'xalletHubLinkOutbox';
+const BROWSER_USE_COMMANDS: BrowserUseCommand[] = [
+  'open_url',
+  'get_active_tab',
+  'observe_page',
+  'click',
+  'type',
+  'extract_text',
+  'run_script',
+  'screenshot',
+];
+const HUB_BROWSER_CAPABILITIES = [
+  'browser.context',
+  'browser.tabs',
+  'browser.scripting',
+  'browser.dom',
+  'browser.screenshot',
+  'link.outbox',
+];
 
 export default defineBackground(() => {
   console.log('Xallet Hub Background Initialized');
@@ -14,8 +123,25 @@ export default defineBackground(() => {
     username: 'XalletUser',
     id: 'x-12345',
   });
+  let runtimeState: HubRuntimeState = {
+    linkNode: {
+      status: 'initializing',
+      hostUrl: DEFAULT_HOST_URL,
+      outboxDepth: 0,
+    },
+    browserUse: {
+      status: 'Ready',
+      commands: BROWSER_USE_COMMANDS,
+      history: ['Browser capability ready in Xallet Hub.'],
+    },
+  };
 
   browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.type === 'GET_HUB_RUNTIME_STATE') {
+      sendResponse(runtimeState);
+      return true;
+    }
+
     if (message.type === 'GET_REGISTRY_SERVICES') {
       sendResponse(
         listRegistryServices().map((service) => ({
@@ -35,8 +161,38 @@ export default defineBackground(() => {
       return true;
     }
 
+    if (isBrowserLinkMessage(message)) {
+      handleLinkMessage(message).then(sendResponse).catch((error) => {
+        const result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        applyLinkError(result.error);
+        sendResponse(result);
+      });
+      return true;
+    }
+
+    if (message.type === 'BROWSER_USE_COMMAND') {
+      handleBrowserUseCommand(message).then(sendResponse).catch((error) => {
+        const result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        updateBrowserUseState({ status: 'Command failed', lastResult: result });
+        sendResponse(result);
+      });
+      return true;
+    }
+
     return false;
   });
+
+  browser.tabs.onActivated.addListener(() => refreshActiveTab());
+  browser.tabs.onUpdated.addListener((_tabId, changeInfo) => {
+    if (changeInfo.status === 'complete') {
+      refreshActiveTab();
+    }
+  });
+
+  initializeLinkNode();
+  refreshActiveTab();
+  setInterval(() => discoverHost().catch(() => undefined), 15000);
+  setInterval(() => flushOutbox().catch(() => undefined), 10000);
 
   async function runRegistryTarget(serviceId: string, targetId: string) {
     const service = getRegistryService(serviceId);
@@ -48,6 +204,15 @@ export default defineBackground(() => {
     const target = toRegistryTargetView(targetId, runner);
     if (!target.supported) {
       return { ok: false, error: target.message };
+    }
+
+    if (runner.driver === 'browser-hub') {
+      return {
+        ok: true,
+        status: 'ready',
+        message: `${service.name} is built into the Xallet Hub.`,
+        state: runtimeState.browserUse,
+      };
     }
 
     if (runner.driver === 'webcontainer') {
@@ -96,5 +261,489 @@ export default defineBackground(() => {
 
   function findSpoke(name: string) {
     return Array.from(hub.getRegistry().values()).find((spoke) => spoke.name === name);
+  }
+
+  async function handleBrowserUseCommand(message: BrowserUseRequest) {
+    const payload = message.payload ?? {};
+    appendBrowserHistory(`> ${message.command}`);
+
+    switch (message.command) {
+      case 'open_url':
+        return finishBrowserCommand(message.command, await openUrl(String(payload.url ?? '')));
+      case 'get_active_tab':
+        return finishBrowserCommand(message.command, await getActiveTab());
+      case 'observe_page':
+        return finishBrowserCommand(message.command, await observePage());
+      case 'click':
+        return finishBrowserCommand(message.command, await clickSelector(String(payload.selector ?? '')));
+      case 'type':
+        return finishBrowserCommand(
+          message.command,
+          await typeIntoSelector(String(payload.selector ?? ''), String(payload.text ?? '')),
+        );
+      case 'extract_text':
+        return finishBrowserCommand(message.command, await extractText(String(payload.selector ?? 'body')));
+      case 'run_script':
+        return finishBrowserCommand(message.command, await runScript(String(payload.script ?? '')));
+      case 'screenshot':
+        return finishBrowserCommand(message.command, await screenshot());
+      default:
+        return finishBrowserCommand(message.command, { ok: false, error: `Unsupported command: ${message.command}` });
+    }
+  }
+
+  async function openUrl(url: string) {
+    if (!url) {
+      return { ok: false, error: 'url is required' };
+    }
+    const tab = await browser.tabs.create({ url });
+    return { ok: true, tab: simplifyTab(tab) };
+  }
+
+  async function getActiveTab() {
+    const tab = await requireActiveTab();
+    return { ok: true, tab: simplifyTab(tab) };
+  }
+
+  async function observePage() {
+    const tab = await requireActiveTab();
+    const [result] = await browser.scripting.executeScript({
+      target: { tabId: tab.id as number },
+      func: (() => ({
+        title: document.title,
+        url: location.href,
+        text: document.body?.innerText?.slice(0, 5000) ?? '',
+        selection: window.getSelection()?.toString() ?? '',
+      })) as unknown as () => void,
+    });
+    return { ok: true, tab: simplifyTab(tab), page: result.result };
+  }
+
+  async function clickSelector(selector: string) {
+    if (!selector) {
+      return { ok: false, error: 'selector is required' };
+    }
+    const tab = await requireActiveTab();
+    const [result] = await browser.scripting.executeScript<[string]>({
+      target: { tabId: tab.id as number },
+      args: [selector],
+      func: ((targetSelector: string) => {
+        const element = document.querySelector<HTMLElement>(targetSelector);
+        if (!element) return { ok: false, error: `No element found for ${targetSelector}` };
+        element.click();
+        return { ok: true };
+      }) as unknown as (targetSelector: string) => void,
+    });
+    return { tab: simplifyTab(tab), ...(result.result as object) };
+  }
+
+  async function typeIntoSelector(selector: string, text: string) {
+    if (!selector) {
+      return { ok: false, error: 'selector is required' };
+    }
+    const tab = await requireActiveTab();
+    const [result] = await browser.scripting.executeScript<[string, string]>({
+      target: { tabId: tab.id as number },
+      args: [selector, text],
+      func: ((targetSelector: string, value: string) => {
+        const element = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(targetSelector);
+        if (!element) return { ok: false, error: `No input found for ${targetSelector}` };
+        element.focus();
+        element.value = value;
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true };
+      }) as unknown as (targetSelector: string, value: string) => void,
+    });
+    return { tab: simplifyTab(tab), ...(result.result as object) };
+  }
+
+  async function extractText(selector: string) {
+    const tab = await requireActiveTab();
+    const [result] = await browser.scripting.executeScript<[string]>({
+      target: { tabId: tab.id as number },
+      args: [selector],
+      func: ((targetSelector: string) => {
+        const element = document.querySelector<HTMLElement>(targetSelector);
+        return { ok: Boolean(element), text: element?.innerText ?? '' };
+      }) as unknown as (targetSelector: string) => void,
+    });
+    return { tab: simplifyTab(tab), ...(result.result as object) };
+  }
+
+  async function runScript(script: string) {
+    if (!script) {
+      return { ok: false, error: 'script is required' };
+    }
+    const tab = await requireActiveTab();
+    const [result] = await browser.scripting.executeScript({
+      target: { tabId: tab.id as number },
+      args: [script],
+      func: (source: string) => {
+        const execute = new Function(`return (${source});`);
+        return execute();
+      },
+    });
+    return { ok: true, tab: simplifyTab(tab), result: result.result };
+  }
+
+  async function screenshot() {
+    const tab = await requireActiveTab();
+    if (tab.windowId == null) {
+      throw new Error('Active tab does not have a window id');
+    }
+    const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    return { ok: true, tab: simplifyTab(tab), dataUrl };
+  }
+
+  async function requireActiveTab() {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) {
+      throw new Error('No active tab available');
+    }
+    return tab;
+  }
+
+  async function refreshActiveTab() {
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      const activeTab = tab ? simplifyTab(tab) : undefined;
+      updateBrowserUseState({ activeTab });
+      await enqueueBrowserContext(activeTab);
+      await flushOutbox();
+    } catch {
+      updateBrowserUseState({ activeTab: undefined });
+    }
+  }
+
+  async function initializeLinkNode() {
+    try {
+      const [identity, pairing, outbox] = await Promise.all([getOrCreateIdentity(), loadPairing(), loadOutbox()]);
+      updateLinkState({
+        status: pairing ? 'paired' : 'offline',
+        hostUrl: pairing?.hostUrl ?? DEFAULT_HOST_URL,
+        nodeId: identity.nodeId,
+        publicKey: identity.publicKey,
+        entityId: pairing?.entityId,
+        pairedNode: pairing?.pairedNode,
+        outboxDepth: outbox.length,
+        syncCursor: pairing?.syncCursor,
+        lastPairedAt: pairing?.pairedAt,
+      });
+      await discoverHost(pairing?.hostUrl ?? DEFAULT_HOST_URL);
+      await flushOutbox();
+    } catch (error) {
+      applyLinkError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function handleLinkMessage(message: BrowserLinkMessage) {
+    switch (message.type) {
+      case 'XALLET_DISCOVER_HOST':
+        return { ok: true, discovery: await discoverHost(message.hostUrl) };
+      case 'XALLET_PAIR_HOST':
+        return { ok: true, claim: await pairHost(message) };
+      case 'XALLET_FLUSH_OUTBOX':
+        return { ok: true, result: await flushOutbox() };
+      default:
+        return { ok: false, error: 'Unsupported link-node message' };
+    }
+  }
+
+  async function discoverHost(hostUrl = runtimeState.linkNode.hostUrl || DEFAULT_HOST_URL) {
+    const normalizedHostUrl = normalizeHostUrl(hostUrl);
+    const discovery = await hostJSON<XalletNodeDiscovery>(normalizedHostUrl, '/.well-known/xallet-node');
+    updateLinkState({
+      status: runtimeState.linkNode.status === 'paired' ? 'paired' : 'discovered',
+      hostUrl: normalizedHostUrl,
+      lastDiscoveredAt: new Date().toISOString(),
+      lastError: undefined,
+    });
+    return discovery;
+  }
+
+  async function pairHost(message: PairHostRequest) {
+    const token = message.token.trim();
+    const entityId = message.entityId.trim();
+    const hostUrl = normalizeHostUrl(message.hostUrl || runtimeState.linkNode.hostUrl || DEFAULT_HOST_URL);
+    if (!token) {
+      throw new Error('Pairing token is required.');
+    }
+    if (!entityId) {
+      throw new Error('Entity id is required.');
+    }
+
+    await discoverHost(hostUrl);
+    const identity = await getOrCreateIdentity();
+    const node = buildNodeRecordInput(identity, entityId);
+    const signature = await signPairingClaim(token, node, identity);
+    const claim = await hostJSON<XalletPairingClaimResult>(hostUrl, '/api/pairing/claim', {
+      token,
+      node,
+      signature,
+    });
+    const pairing: LinkPairing = {
+      hostUrl,
+      nodeId: claim.node.nodeId,
+      entityId,
+      pairedNode: claim.node,
+      syncCursor: claim.syncCursor || claim.node.syncCursor,
+      pairedAt: new Date().toISOString(),
+    };
+    await savePairing(pairing);
+    updateLinkState({
+      status: 'paired',
+      hostUrl,
+      nodeId: identity.nodeId,
+      publicKey: identity.publicKey,
+      entityId,
+      pairedNode: claim.node,
+      syncCursor: pairing.syncCursor,
+      lastPairedAt: pairing.pairedAt,
+      lastError: undefined,
+    });
+    appendBrowserHistory('Paired browser link node with desktop host.');
+    await enqueueBrowserContext(runtimeState.browserUse.activeTab);
+    await flushOutbox();
+    return claim;
+  }
+
+  async function enqueueBrowserContext(tab?: BrowserTabView) {
+    const pairing = await loadPairing();
+    if (!pairing) {
+      return;
+    }
+    const event: XalletControlEvent = {
+      id: `hub_browser_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      entityId: pairing.entityId,
+      nodeId: pairing.nodeId,
+      kind: 'BROWSER_CONTEXT_SEEN',
+      payload: {
+        tab,
+        url: tab?.url,
+        title: tab?.title,
+        capabilities: HUB_BROWSER_CAPABILITIES,
+      },
+      occurredAt: new Date().toISOString(),
+    };
+    const outbox = await loadOutbox();
+    const deduped = outbox.filter((item) => {
+      if (item.kind !== event.kind) return true;
+      if (item.payload?.url !== event.payload?.url) return true;
+      return Date.parse(event.occurredAt) - Date.parse(item.occurredAt) > 30000;
+    });
+    await saveOutbox([...deduped, event].slice(-100));
+  }
+
+  async function flushOutbox() {
+    const pairing = await loadPairing();
+    if (!pairing) {
+      return { ingested: [], duplicates: [], nextCursor: undefined };
+    }
+    const outbox = await loadOutbox();
+    updateLinkState({ outboxDepth: outbox.length });
+    if (outbox.length === 0) {
+      return { ingested: [], duplicates: [], nextCursor: pairing.syncCursor };
+    }
+
+    updateLinkState({ status: 'syncing' });
+    const batch = outbox.slice(0, 25);
+    const cursor = batch[batch.length - 1].id;
+    const result = await hostJSON<XalletSyncEventBatchResult>(pairing.hostUrl, '/api/sync/events', {
+      sourceNodeId: pairing.nodeId,
+      events: batch,
+      cursor,
+    });
+    const sentIds = new Set(batch.map((event) => event.id));
+    const remaining = outbox.filter((event) => !sentIds.has(event.id));
+    await Promise.all([savePairing({ ...pairing, syncCursor: cursor }), saveOutbox(remaining)]);
+    updateLinkState({
+      status: 'paired',
+      syncCursor: cursor,
+      outboxDepth: remaining.length,
+      lastSyncAt: new Date().toISOString(),
+      lastError: undefined,
+    });
+    return result;
+  }
+
+  function buildNodeRecordInput(identity: LinkIdentity, entityId: string): XalletNodeRecordInput {
+    return {
+      nodeId: identity.nodeId,
+      entityId,
+      role: 'link',
+      placement: 'device',
+      platform: detectBrowserPlatform(),
+      capabilities: HUB_BROWSER_CAPABILITIES,
+      publicKey: identity.publicKey,
+      trustLevel: 'untrusted',
+    };
+  }
+
+  async function getOrCreateIdentity(): Promise<LinkIdentity> {
+    const stored = await browser.storage.local.get(IDENTITY_KEY);
+    const existing = stored[IDENTITY_KEY] as LinkIdentity | undefined;
+    if (existing?.nodeId && existing.publicKey && existing.privateKey) {
+      return existing;
+    }
+
+    const keyPair = (await crypto.subtle.generateKey(
+      { name: 'Ed25519' } as AlgorithmIdentifier,
+      true,
+      ['sign', 'verify'],
+    )) as CryptoKeyPair;
+    const publicKey = await crypto.subtle.exportKey('raw', keyPair.publicKey);
+    const privateKey = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+    const identity: LinkIdentity = {
+      nodeId: `hub_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      publicKey: base64URL(publicKey),
+      privateKey: base64URL(privateKey),
+      createdAt: new Date().toISOString(),
+    };
+    await browser.storage.local.set({ [IDENTITY_KEY]: identity });
+    return identity;
+  }
+
+  async function signPairingClaim(token: string, node: XalletNodeRecordInput, identity: LinkIdentity) {
+    const privateKey = await crypto.subtle.importKey(
+      'pkcs8',
+      base64URLToBytes(identity.privateKey),
+      { name: 'Ed25519' } as AlgorithmIdentifier,
+      false,
+      ['sign'],
+    );
+    const payload = [
+      'xallet-pairing-v1',
+      token,
+      node.nodeId ?? '',
+      node.entityId,
+      node.role,
+      node.placement,
+      node.platform,
+      node.publicKey ?? '',
+    ].join('\n');
+    const signature = await crypto.subtle.sign(
+      { name: 'Ed25519' } as AlgorithmIdentifier,
+      privateKey,
+      new TextEncoder().encode(payload),
+    );
+    return base64URL(signature);
+  }
+
+  async function loadPairing(): Promise<LinkPairing | undefined> {
+    const stored = await browser.storage.local.get(PAIRING_KEY);
+    return stored[PAIRING_KEY] as LinkPairing | undefined;
+  }
+
+  async function savePairing(pairing: LinkPairing) {
+    await browser.storage.local.set({ [PAIRING_KEY]: pairing });
+  }
+
+  async function loadOutbox(): Promise<XalletControlEvent[]> {
+    const stored = await browser.storage.local.get(OUTBOX_KEY);
+    return (stored[OUTBOX_KEY] as XalletControlEvent[] | undefined) ?? [];
+  }
+
+  async function saveOutbox(outbox: XalletControlEvent[]) {
+    await browser.storage.local.set({ [OUTBOX_KEY]: outbox });
+    updateLinkState({ outboxDepth: outbox.length });
+  }
+
+  async function hostJSON<T>(hostUrl: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${normalizeHostUrl(hostUrl)}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!response.ok) {
+      throw new Error(`host returned ${response.status}: ${await response.text()}`);
+    }
+    return response.json() as Promise<T>;
+  }
+
+  function finishBrowserCommand(command: BrowserUseCommand, result: unknown) {
+    updateBrowserUseState({ status: `${command} complete`, lastResult: result });
+    return result;
+  }
+
+  function updateBrowserUseState(next: Partial<BrowserUseState>) {
+    runtimeState = { ...runtimeState, browserUse: { ...runtimeState.browserUse, ...next } };
+    notifyRuntimeUpdate();
+  }
+
+  function appendBrowserHistory(line: string) {
+    updateBrowserUseState({
+      history: [...runtimeState.browserUse.history, line].slice(-100),
+      status: 'Running command...',
+    });
+  }
+
+  function updateLinkState(next: Partial<BrowserLinkNodeView>) {
+    runtimeState = { ...runtimeState, linkNode: { ...runtimeState.linkNode, ...next } };
+    notifyRuntimeUpdate();
+  }
+
+  function applyLinkError(message: string) {
+    updateLinkState({
+      status: runtimeState.linkNode.pairedNode ? 'paired' : 'offline',
+      lastError: message,
+    });
+  }
+
+  async function notifyRuntimeUpdate() {
+    const tabs = await browser.tabs.query({});
+    tabs.forEach((tab) => {
+      if (tab.id) {
+        browser.tabs.sendMessage(tab.id, { type: 'HUB_RUNTIME_STATE_UPDATED', payload: runtimeState }).catch(() => {});
+      }
+    });
+  }
+
+  function simplifyTab(tab: browser.tabs.Tab): BrowserTabView {
+    return {
+      id: tab.id,
+      title: tab.title,
+      url: tab.url,
+    };
+  }
+
+  function isBrowserLinkMessage(message: unknown): message is BrowserLinkMessage {
+    if (!message || typeof message !== 'object') {
+      return false;
+    }
+    const type = (message as { type?: unknown }).type;
+    return type === 'XALLET_DISCOVER_HOST' || type === 'XALLET_PAIR_HOST' || type === 'XALLET_FLUSH_OUTBOX';
+  }
+
+  function normalizeHostUrl(hostUrl: string) {
+    return (hostUrl || DEFAULT_HOST_URL).trim().replace(/\/+$/, '');
+  }
+
+  function detectBrowserPlatform() {
+    const userAgent = navigator.userAgent.toLowerCase();
+    if (userAgent.includes('firefox')) return 'firefox';
+    if (userAgent.includes('edg/')) return 'edge';
+    if (userAgent.includes('safari') && !userAgent.includes('chrome')) return 'safari';
+    return 'chrome';
+  }
+
+  function base64URL(buffer: ArrayBuffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function base64URLToBytes(value: string) {
+    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
   }
 });

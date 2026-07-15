@@ -44,16 +44,16 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     commands: ['open_url', 'get_active_tab', 'observe_page', 'click', 'type', 'extract_text', 'run_script', 'screenshot'],
     runners: {
       'web-extension': {
-        driver: 'extension-spoke',
-        package: '@xallet/xallet-spoke-browser-use',
+        driver: 'browser-hub',
+        package: 'xallet-hub',
         permissions: ['tabs', 'activeTab', 'scripting'],
         commands: ['open_url', 'get_active_tab', 'observe_page', 'click', 'type', 'extract_text', 'run_script', 'screenshot'],
-        uiPath: 'entrypoints/browser-use-ui/index.html',
+        message: 'Built into the browser hub because tabs, page context, scripting, and screenshots are default browser link-node capabilities.',
       },
       desktop: {
         driver: 'remote-control',
         target: 'web-extension',
-        message: 'Desktop should control this through the browser-use spoke.',
+        message: 'Desktop should control this through the paired browser hub link node.',
       },
       cloudflare: {
         driver: 'remote-control',
@@ -416,7 +416,12 @@ export function isBrowserRunnableRunner(runner: XalletRegistryRunner) {
   if (runner.supported === false) {
     return false;
   }
-  return runner.driver === 'extension-spoke' || runner.driver === 'webcontainer' || runner.driver === 'nodepod';
+  return (
+    runner.driver === 'browser-hub' ||
+    runner.driver === 'extension-spoke' ||
+    runner.driver === 'webcontainer' ||
+    runner.driver === 'nodepod'
+  );
 }
 
 export function isBrowserVisibleRunner(runner: XalletRegistryRunner) {
@@ -447,6 +452,9 @@ function commandForRunner(runner: XalletRegistryRunner) {
   }
   if (runner.driver === 'extension-spoke') {
     return runner.package ?? 'extension spoke';
+  }
+  if (runner.driver === 'browser-hub') {
+    return runner.package ?? 'xallet-hub';
   }
   return runner.driver;
 }

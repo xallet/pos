@@ -90,14 +90,18 @@ The first implementation should stay small:
 - Keep this as an operator console for the current local gateway; browser and
   remote sync clients still need their own pairing and delivery flows.
 
-### 7. Browser Link Node Pairing
+### 7. Browser Hub Link Node Pairing
 
-- Add local link-node identity storage to the browser-use spoke using an
-  Ed25519 key pair persisted in extension storage.
+- Add local link-node identity storage to the browser hub using an Ed25519 key
+  pair persisted in extension storage.
 - Add host discovery against `/.well-known/xallet-node`, signed pairing claims
   against `/api/pairing/claim`, and scoped browser link capabilities.
-- Add a small link outbox that records active-tab browser context events and
-  flushes them to `/api/sync/events` once the desktop host is paired and online.
+- Treat browser-use as a hub built-in because tabs, page context, scripting,
+  DOM extraction, and screenshots are default capabilities of a browser link
+  node, not a separate node.
+- Add a small hub-owned link outbox that records active-tab browser context
+  events and flushes them to `/api/sync/events` once the desktop host is paired
+  and online.
 - Add browser extension origins to backend CORS so extension UIs and background
   workers can call the local gateway consistently.
 

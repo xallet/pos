@@ -164,9 +164,11 @@ Browser extensions are device `link` nodes with browser capabilities. They
 should work locally when no host node is online, queue safe link events, and
 register or flush through a host or sync node when one becomes reachable.
 
-The browser-use spoke now keeps a stable local Ed25519 node identity, discovers
-the desktop host, submits signed pairing claims, and flushes queued
-browser-context control events after pairing.
+The browser hub keeps a stable local Ed25519 node identity, discovers the
+desktop host, submits signed pairing claims, and flushes queued browser-context
+control events after pairing. Browser-use is a built-in hub capability because
+tabs, page context, scripting, DOM extraction, and screenshots are inherent to a
+browser link node.
 
 ### iOS App
 

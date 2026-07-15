@@ -41,6 +41,12 @@ export type DesktopDriver =
 
 export type BrowserDriver =
   | {
+      kind: 'browser-hub';
+      package: string;
+      permissions: string[];
+      commands: string[];
+    }
+  | {
       kind: 'extension-spoke';
       package: string;
       permissions: string[];
