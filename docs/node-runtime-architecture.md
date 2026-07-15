@@ -164,6 +164,10 @@ Browser extensions are device `link` nodes with browser capabilities. They
 should work locally when no host node is online, queue safe link events, and
 register or flush through a host or sync node when one becomes reachable.
 
+The browser-use spoke now keeps a stable local Ed25519 node identity, discovers
+the desktop host, submits signed pairing claims, and flushes queued
+browser-context control events after pairing.
+
 ### iOS App
 
 The iOS app is a device `link` node with mobile capabilities. It should provide

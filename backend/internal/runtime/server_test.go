@@ -24,6 +24,19 @@ func (f *fakeRunner) Run(ctx context.Context, dir string, name string, args ...s
 	return []byte("ok"), nil
 }
 
+func TestAllowedCORSOriginIncludesBrowserExtensions(t *testing.T) {
+	origins := []string{
+		"chrome-extension://abc123",
+		"moz-extension://abc123",
+		"safari-web-extension://abc123",
+	}
+	for _, origin := range origins {
+		if !allowedCORSOrigin(origin) {
+			t.Fatalf("expected extension origin %s to be allowed", origin)
+		}
+	}
+}
+
 func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
