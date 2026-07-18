@@ -62,6 +62,7 @@ type BrowserUseState = {
 type HubRuntimeState = {
   linkNode: BrowserLinkNodeView;
   browserUse: BrowserUseState;
+  peers: XalletNodeRecord[];
 };
 
 type LinkIdentity = {
@@ -90,7 +91,8 @@ type PairHostRequest = {
 type BrowserLinkMessage =
   | { type: 'XALLET_DISCOVER_HOST'; hostUrl?: string }
   | PairHostRequest
-  | { type: 'XALLET_FLUSH_OUTBOX' };
+  | { type: 'XALLET_FLUSH_OUTBOX' }
+  | { type: 'XALLET_REFRESH_PEERS' };
 
 const DEFAULT_HOST_URL = 'http://127.0.0.1:8090';
 const IDENTITY_KEY = 'xalletHubLinkIdentity';
@@ -134,6 +136,7 @@ export default defineBackground(() => {
       commands: BROWSER_USE_COMMANDS,
       history: ['Browser capability ready in Xallet Hub.'],
     },
+    peers: [],
   };
 
   browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -445,6 +448,8 @@ export default defineBackground(() => {
         return { ok: true, claim: await pairHost(message) };
       case 'XALLET_FLUSH_OUTBOX':
         return { ok: true, result: await flushOutbox() };
+      case 'XALLET_REFRESH_PEERS':
+        return { ok: true, peers: await refreshPeers() };
       default:
         return { ok: false, error: 'Unsupported link-node message' };
     }
@@ -505,7 +510,21 @@ export default defineBackground(() => {
     appendBrowserHistory('Paired browser link node with desktop host.');
     await enqueueBrowserContext(runtimeState.browserUse.activeTab);
     await flushOutbox();
+    await refreshPeers();
     return claim;
+  }
+
+  async function refreshPeers() {
+    const hostUrl = runtimeState.linkNode.hostUrl || DEFAULT_HOST_URL;
+    try {
+      const payload = await hostJSON<{ nodes: XalletNodeRecord[] }>(hostUrl, '/api/nodes');
+      runtimeState = { ...runtimeState, peers: payload.nodes ?? [] };
+      updateLinkState({ lastError: undefined });
+      return runtimeState.peers;
+    } catch (error) {
+      applyLinkError(error instanceof Error ? error.message : String(error));
+      return runtimeState.peers;
+    }
   }
 
   async function enqueueBrowserContext(tab?: BrowserTabView) {
@@ -691,6 +710,7 @@ export default defineBackground(() => {
   }
 
   async function notifyRuntimeUpdate() {
+    browser.runtime.sendMessage({ type: 'HUB_RUNTIME_STATE_UPDATED', payload: runtimeState }).catch(() => {});
     const tabs = await browser.tabs.query({});
     tabs.forEach((tab) => {
       if (tab.id) {
@@ -712,7 +732,12 @@ export default defineBackground(() => {
       return false;
     }
     const type = (message as { type?: unknown }).type;
-    return type === 'XALLET_DISCOVER_HOST' || type === 'XALLET_PAIR_HOST' || type === 'XALLET_FLUSH_OUTBOX';
+    return (
+      type === 'XALLET_DISCOVER_HOST' ||
+      type === 'XALLET_PAIR_HOST' ||
+      type === 'XALLET_FLUSH_OUTBOX' ||
+      type === 'XALLET_REFRESH_PEERS'
+    );
   }
 
   function normalizeHostUrl(hostUrl: string) {

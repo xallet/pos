@@ -99,6 +99,8 @@ The first implementation should stay small:
 - Treat browser-use as a hub built-in because tabs, page context, scripting,
   DOM extraction, and screenshots are default capabilities of a browser link
   node, not a separate node.
+- Replace the page-injected floating hub UI with an extension-action popup that
+  lists peers, local link-node status, and compact pairing controls.
 - Add a small hub-owned link outbox that records active-tab browser context
   events and flushes them to `/api/sync/events` once the desktop host is paired
   and online.

@@ -168,7 +168,8 @@ The browser hub keeps a stable local Ed25519 node identity, discovers the
 desktop host, submits signed pairing claims, and flushes queued browser-context
 control events after pairing. Browser-use is a built-in hub capability because
 tabs, page context, scripting, DOM extraction, and screenshots are inherent to a
-browser link node.
+browser link node. Its visible interface is an extension-action popup focused
+on peer state and pairing, not a page-injected floating panel.
 
 ### iOS App
 

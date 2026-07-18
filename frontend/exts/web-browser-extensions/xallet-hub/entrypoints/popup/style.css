@@ -1,0 +1,216 @@
+:root {
+  color: #17202c;
+  background: #f6f7f9;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.hub-popup {
+  width: 360px;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+header,
+.section-heading,
+.peer-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 18px;
+}
+
+h2 {
+  font-size: 13px;
+}
+
+p,
+.peer-row span {
+  color: #667085;
+  font-size: 12px;
+}
+
+.status,
+.peer-row em {
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: #eef2f6;
+  color: #344054;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.status.paired,
+.status.discovered {
+  background: #d1fadf;
+  color: #05603a;
+}
+
+.status.offline,
+.status.error {
+  background: #fee4e2;
+  color: #912018;
+}
+
+.status.initializing,
+.status.syncing {
+  background: #fef0c7;
+  color: #93370d;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.summary div,
+.peers,
+.pairing {
+  border: 1px solid #e1e6ee;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.summary div {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+}
+
+.summary span,
+.pairing label span {
+  color: #667085;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.summary strong {
+  overflow-wrap: anywhere;
+  color: #17202c;
+  font-size: 16px;
+}
+
+.peers {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+}
+
+.section-heading button,
+.actions button {
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: #ffffff;
+  color: #344054;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.section-heading button:hover:not(:disabled),
+.actions button:hover:not(:disabled) {
+  border-color: #1f7a8c;
+  background: #e7f5f7;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.empty {
+  border-radius: 8px;
+  padding: 12px;
+  background: #f8fafc;
+}
+
+.peer-row {
+  border: 1px solid #eef2f6;
+  border-radius: 8px;
+  padding: 9px;
+  background: #f8fafc;
+}
+
+.peer-row div {
+  min-width: 0;
+}
+
+.peer-row strong {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #17202c;
+  font-size: 12px;
+}
+
+.peer-row span {
+  display: block;
+  margin-top: 3px;
+}
+
+.pairing {
+  padding: 10px;
+}
+
+.pairing summary {
+  cursor: pointer;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.pairing label {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.pairing input {
+  width: 100%;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  padding: 8px 9px;
+  color: #17202c;
+  background: #ffffff;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.error {
+  border-radius: 8px;
+  padding: 9px;
+  background: #fee4e2;
+  color: #912018;
+}
