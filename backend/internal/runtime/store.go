@@ -185,14 +185,18 @@ func (s *Store) ListEvents(limit int) []ChannelEvent {
 
 func (s *Store) UpsertNode(input NodeRecordInput) (NodeRecord, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	node, err := s.upsertNodeLocked(input)
 	if err != nil {
+		s.mu.Unlock()
 		return node, err
 	}
 	if err := s.persistLocked(); err != nil {
+		s.mu.Unlock()
 		return cloneNode(node), err
+	}
+	s.mu.Unlock()
+	if s.controlPlane != nil {
+		s.controlPlane.recordReplicationValue("NODE_UPDATED", node.NodeID, node.EntityID, node)
 	}
 	return cloneNode(node), nil
 }
@@ -292,43 +296,48 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 
 func (s *Store) ClaimPairingToken(input PairingClaimInput) (NodeRecord, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	node, err := func() (NodeRecord, error) {
+		token, ok := s.pairingTokens[input.Token]
+		if !ok {
+			return NodeRecord{}, ErrPairingTokenNotFound
+		}
+		if !token.UsedAt.IsZero() {
+			return NodeRecord{}, ErrPairingTokenUsed
+		}
+		if time.Now().UTC().After(token.ExpiresAt) {
+			return NodeRecord{}, ErrPairingTokenExpired
+		}
+		if input.Node.EntityID != token.EntityID {
+			return NodeRecord{}, ErrPairingEntityMismatch
+		}
+		if !nodeRolesAllowed(normalizeNodeRoles(input.Node.Role, input.Node.Roles, input.Node.Capabilities), token.AllowedRoles) {
+			return NodeRecord{}, ErrPairingRoleNotAllowed
+		}
+		if err := verifyPairingClaimSignature(input); err != nil {
+			return NodeRecord{}, err
+		}
 
-	token, ok := s.pairingTokens[input.Token]
-	if !ok {
-		return NodeRecord{}, ErrPairingTokenNotFound
-	}
-	if !token.UsedAt.IsZero() {
-		return NodeRecord{}, ErrPairingTokenUsed
-	}
-	if time.Now().UTC().After(token.ExpiresAt) {
-		return NodeRecord{}, ErrPairingTokenExpired
-	}
-	if input.Node.EntityID != token.EntityID {
-		return NodeRecord{}, ErrPairingEntityMismatch
-	}
-	if !nodeRolesAllowed(normalizeNodeRoles(input.Node.Role, input.Node.Roles, input.Node.Capabilities), token.AllowedRoles) {
-		return NodeRecord{}, ErrPairingRoleNotAllowed
-	}
-	if err := verifyPairingClaimSignature(input); err != nil {
-		return NodeRecord{}, err
-	}
+		input.Node.TrustLevel = NodeTrustPaired
+		node, err := s.upsertNodeLocked(input.Node)
+		if err != nil {
+			return node, err
+		}
 
-	input.Node.TrustLevel = NodeTrustPaired
-	node, err := s.upsertNodeLocked(input.Node)
-	if err != nil {
-		return node, err
-	}
+		now := time.Now().UTC()
+		token.UsedAt = now
+		token.PairedNodeID = node.NodeID
+		s.pairingTokens[token.Token] = token
 
-	now := time.Now().UTC()
-	token.UsedAt = now
-	token.PairedNodeID = node.NodeID
-	s.pairingTokens[token.Token] = token
-
-	if err := s.persistLocked(); err != nil {
-		return cloneNode(node), err
+		if err := s.persistLocked(); err != nil {
+			return cloneNode(node), err
+		}
+		return cloneNode(node), nil
+	}()
+	s.mu.Unlock()
+	if err == nil && s.controlPlane != nil {
+		s.controlPlane.recordReplicationValue("NODE_UPDATED", node.NodeID, node.EntityID, node)
 	}
-	return cloneNode(node), nil
+	return node, err
 }
 
 func (s *Store) GetNode(nodeID string) (NodeRecord, bool) {

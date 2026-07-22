@@ -9,12 +9,12 @@ browser profiles, storage accounts, and other provider accounts once, then use
 Xallet as the route point between those providers and any approved service that
 wants to send or receive data on the entity's behalf.
 
-Xallet is built as a multi-node wallet. Role says the node's operating mode,
+Xallet is built as a multi-node wallet. Roles describe composable operating modes,
 placement says where the node lives, and capabilities say what it can do:
 
-- **Host nodes:** desktop or cloud runtimes with Xallet shell authority.
+- **Host nodes:** desktop or cloud runtimes that execute workloads and routes.
 - **Link nodes:** browser extensions, mobile apps, and provider surfaces.
-- **Sync nodes:** remote or device store-and-forward nodes.
+- **Sync nodes:** remote or device store-and-forward replicas; a host may also be a sync node.
 - **Placement:** `device` for user devices, `remote` for cloud/server/provider
   placements.
 - **Capabilities:** behavior markers such as `core.runtime`,

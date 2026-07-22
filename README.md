@@ -21,7 +21,7 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 - **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime
   services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper
   scripts.
-- **Peer nodes:** desktop apps, Chrome/Firefox/Safari extensions, iOS apps, and
+- **Entity nodes:** desktop apps, cloud runtimes, Chrome/Firefox/Safari extensions, iOS apps, and
   sync providers join the entity graph with device or remote placement and
   capability-specific behavior.
 - **Entity router:** SQLite-backed account links, capability routes, scoped
@@ -80,11 +80,12 @@ Prefer the generic `deploy-command` runner for new cloud providers unless a prov
 
 ## Node Model
 
-Xallet nodes use explicit roles:
+Xallet nodes use composable roles:
 
-- `role=host` means the node runs Xallet runtime authority.
-- `role=link` means the node exposes browser, mobile, or provider context.
-- `role=sync` means the node stores and forwards sync data.
+- `host` means the node runs Xallet workloads and route execution capabilities.
+- `link` means the node exposes browser, mobile, or provider context.
+- `sync` means the node stores and forwards entity control-plane data.
+- A node may combine roles, such as a desktop or cloud node with `roles=[host,sync]`.
 - `placement=device` means the node lives on a user device, including desktop
   apps, browser extensions, and mobile apps.
 - `placement=remote` means the node lives outside the user's device, including

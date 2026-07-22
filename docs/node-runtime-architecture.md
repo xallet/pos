@@ -1,11 +1,11 @@
 # Xallet Node Runtime Architecture
 
-Xallet should run as one entity graph made of syncable nodes. Every node can
-participate in the graph, but `role` names its operating mode: `host`, `link`,
-or `sync`.
+Xallet runs as one entity graph made of syncable nodes. Every node can combine
+the `host`, `link`, and `sync` roles. The legacy singular `role` field remains
+as the primary role for older clients; `roles` is canonical.
 
 `xalletd` is the Xallet shell/runtime capability. A desktop app or remote
-provider can run that shell as a `host` role node in the entity graph.
+provider can run that shell as a `host + sync` node in the entity graph.
 
 ## Node Model
 
@@ -18,7 +18,7 @@ Placement describes where the node lives:
 
 Capabilities describe what the node can do:
 
-- **Host role:** owns or runs runtime authority for the entity. Expected
+- **Host role:** runs workloads and route execution for the entity. Expected
   capabilities include `core.runtime`, `workload.supervision`, `local.secrets`,
   `approval.authority`, `route.execution`.
 - **Link role:** exposes browser, mobile, or provider context without acting as
@@ -37,13 +37,15 @@ capabilities. For example, a policy-index service can advertise
 
 Examples:
 
-- macOS desktop app: `role=host`, `placement=device`, `platform=macos`,
+- macOS desktop app: `roles=[host,sync]`, `placement=device`, `platform=macos`,
   capabilities include `core.runtime` and `workload.supervision`.
 - Chrome extension: `role=link`, `placement=device`, `platform=chrome`,
   capabilities include `browser.context` and `browser.index`.
 - iOS app: `role=link`, `placement=device`, `platform=ios`, capabilities
   include `mobile.shareSheet` and `approval.prompt`.
-- Third-party sync provider: `role=sync`, `placement=remote`,
+- Cloud runtime: `roles=[host,sync]`, `placement=remote`, `platform=cloud`,
+  capabilities include `route.execution` and `sync.storeForward`.
+- Third-party sync provider: `roles=[sync]`, `placement=remote`,
   `platform=<provider>`, capabilities include `sync.storeForward`.
 
 ## Entity Node Graph
@@ -54,7 +56,7 @@ Minimum node record:
 
 - `node_id`
 - `entity_id`
-- `node_role`: `host`, `link`, or `sync`
+- `roles`: any valid combination of `host`, `link`, and `sync`
 - `placement`: `device` or `remote`
 - `platform`: `macos`, `windows`, `linux`, `chrome`, `firefox`, `safari`,
   `ios`, a sync provider key, or another future platform key
@@ -68,7 +70,7 @@ The product rule is:
 
 ```text
 One entity, many syncable nodes.
-Role names the node's operating mode.
+Roles name the node's operating modes.
 Capabilities define specific behavior.
 Grants define authority.
 Sync nodes can store and forward sealed data until target nodes are online.
@@ -76,10 +78,10 @@ Sync nodes can store and forward sealed data until target nodes are online.
 
 ## Sync Model
 
-The first sync model should be append-only and cursor-based. Nodes record local
-control-plane events and exchange them with trusted host or sync nodes. Link
-nodes can contribute browser/mobile events without owning the whole wallet
-control plane.
+The durable sync model is append-only, signed, and cursor-based. Host/sync peers
+exchange full control-plane mutations through registered `sync.control`
+endpoints and apply deterministic last-writer conflict resolution. Link nodes
+can still contribute browser/mobile events without storing the whole wallet.
 
 The runtime API supports two directions:
 
@@ -88,6 +90,8 @@ The runtime API supports two directions:
 - `POST /api/sync/events` ingests a batch from a registered `paired` or
   `trusted` source node. The receiving node assigns local monotonic event IDs
   and preserves the remote trace as `sourceNodeId` and `sourceEventId`.
+- `GET|POST /api/replication/events` exchanges signed entity, account,
+  binding, grant, route, delivery, lease, and normalized-provider-event state.
 
 ## Discovery And Pairing
 
@@ -115,6 +119,7 @@ xallet-pairing-v1
 <placement>
 <platform>
 <publicKey>
+[<comma-separated roles when the joining client uses the roles field>]
 ```
 
 This supports local probing by browser extensions and configured remote probing

@@ -1,11 +1,12 @@
 # Entity Routing Kernel
 
-Each `xalletd` host is authoritative for one entity. Provider events are routed
+Each `xalletd` host serves one entity, while authority belongs to the entity's
+signed node graph. Provider events are routed
 only after their `(adapterId, provider, providerAccountId)` tuple has been linked
 to that entity. Unknown account events are retained in quarantine and never
 execute routes implicitly.
 
-The durable control plane is stored in `.xallet/control.db`. The adjacent
+Every host keeps a durable control-plane replica in `.xallet/control.db`. The adjacent
 `.xallet/state.json` contains the local Ed25519 identity used for node pairing
 and delivery signatures. Legacy node and control-event records are imported
 into SQLite on startup; graphs containing more than one entity are rejected.
@@ -16,10 +17,10 @@ into SQLite on startup; graphs containing more than one entity are rejected.
    `/api/adapters/{adapterId}/events`.
 2. Xallet resolves an active account link and matches active routes.
 3. The route's grant filters the event through an explicit field allowlist.
-4. Xallet creates an idempotent delivery in `pending_approval` or `queued`.
+4. Xallet creates a deterministic idempotent delivery in `pending_approval` or `queued`.
 5. A trusted or paired entity node is selected by capability, placement, trust,
    freshness, and node ID.
-6. The authority signs the immutable envelope and sends it to the node's HTTP
+6. The entity's selected coordinator signs the immutable envelope and sends it to the node's HTTP
    endpoint using at-least-once delivery semantics.
 
 Remote endpoints require HTTPS. Device HTTP endpoints must use a loopback or
@@ -37,3 +38,26 @@ The desktop application's **Router** view manages the entity, accounts, node
 endpoints, grants, routes, quarantine, approvals, retries, deliveries, and
 audit history. Configuration is disabled rather than deleted so its audit
 history remains intact.
+
+## Multiple hosts and provider bindings
+
+Nodes have composable roles. A desktop or cloud runtime can be both `host` and
+`sync`; extensions and mobile devices can combine `link` and `sync` where they
+store and forward control state. One entity may nominate any host node as its
+delivery coordinator. Other hosts retain the same routing configuration and
+can host workloads or provider sessions without issuing duplicate deliveries.
+
+An account link is the logical provider identity. Account bindings are the
+node-local sessions for that identity. For example, one WhatsApp account can
+have a desktop binding and a cloud binding, each with its own health, priority,
+and capabilities. Session credentials remain local to each node.
+
+Events include stable provider event IDs and observing binding IDs. Xallet
+deduplicates the same provider event observed by several bindings, retaining
+each observation while creating only one deterministic delivery. Outbound
+capabilities prefer the highest-priority healthy account binding.
+
+Host/sync peers register a `sync.control` endpoint. They exchange signed,
+cursor-based replication batches with deterministic conflict resolution.
+Account-scoped execution leases and the entity coordinator guard delivery;
+receivers must still honor Xallet idempotency keys for at-least-once transport.

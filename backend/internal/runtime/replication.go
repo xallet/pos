@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
@@ -8,7 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
+	"time"
 )
 
 func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload map[string]any) {
@@ -99,6 +106,25 @@ func (c *ControlPlane) ListReplicationEvents(after int64, limit int) ([]Replicat
 	return out, next, rows.Err()
 }
 
+func (c *ControlPlane) ListReplicationPeers() ([]ReplicationPeerState, error) {
+	rows, err := c.db.Query(`SELECT node_id,pull_cursor,push_cursor,last_error,last_sync_at FROM replication_peers ORDER BY node_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ReplicationPeerState{}
+	for rows.Next() {
+		var value ReplicationPeerState
+		var lastSync sql.NullString
+		if err = rows.Scan(&value.NodeID, &value.PullCursor, &value.PushCursor, &value.LastError, &lastSync); err != nil {
+			return nil, err
+		}
+		value.LastSyncAt = parseNullableTime(lastSync)
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+
 func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (ReplicationBatchResult, error) {
 	result := ReplicationBatchResult{Applied: []string{}, Duplicates: []string{}, Ignored: []string{}}
 	source, ok := c.store.GetNode(input.SourceNodeID)
@@ -177,6 +203,36 @@ func verifyReplicationBatch(source NodeRecord, input ReplicationBatchInput) erro
 	return nil
 }
 
+func (c *ControlPlane) SignReplicationBatch(events []ReplicationEvent) (string, string, error) {
+	identity, err := c.store.localIdentityForSigning()
+	if err != nil {
+		return "", "", err
+	}
+	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
+	if err != nil {
+		return "", "", err
+	}
+	eventsJSON, _ := json.Marshal(events)
+	digest := sha256.Sum256(eventsJSON)
+	payload := "xallet-replication-v1\n" + identity.NodeID + "\n" + base64.RawStdEncoding.EncodeToString(digest[:])
+	signature := ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(payload))
+	return identity.NodeID, base64.RawStdEncoding.EncodeToString(signature), nil
+}
+
+func (c *ControlPlane) SignReplicationPull(after string) (string, string, error) {
+	identity, err := c.store.localIdentityForSigning()
+	if err != nil {
+		return "", "", err
+	}
+	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
+	if err != nil {
+		return "", "", err
+	}
+	payload := "xallet-replication-pull-v1\n" + identity.NodeID + "\n" + after
+	signature := ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(payload))
+	return identity.NodeID, base64.RawStdEncoding.EncodeToString(signature), nil
+}
+
 func (c *ControlPlane) VerifyReplicationPull(nodeID, after, signatureValue string) error {
 	node, ok := c.store.GetNode(nodeID)
 	if !ok {
@@ -229,7 +285,7 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO entities(id,display_name,status,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,status=excluded.status,updated_at=excluded.updated_at`, value.ID, value.DisplayName, value.Status, timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.db.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,coordinator_node_id=excluded.coordinator_node_id,status=excluded.status,updated_at=excluded.updated_at`, value.ID, value.DisplayName, value.CoordinatorNodeID, value.Status, timeText(value.CreatedAt), timeText(value.UpdatedAt))
 		return err
 	case "ACCOUNT_LINK_UPDATED":
 		var value AccountLink
@@ -237,6 +293,9 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 			return err
 		}
 		_, err := c.db.Exec(`INSERT INTO account_links(id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,status=excluded.status,metadata=excluded.metadata,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.AdapterID, value.Provider, value.ProviderAccountID, value.Label, value.Status, jsonText(value.Metadata), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		if err == nil && value.Status == AccountActive {
+			c.reprocessQuarantine(value)
+		}
 		return err
 	case "ACCOUNT_BINDING_UPDATED":
 		var value AccountBinding
@@ -244,6 +303,35 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 			return err
 		}
 		_, err := c.db.Exec(`INSERT INTO account_bindings(id,entity_id,account_link_id,node_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id,session_ref=excluded.session_ref,capabilities=excluded.capabilities,status=excluded.status,priority=excluded.priority,metadata=excluded.metadata,last_seen=excluded.last_seen,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.AccountLinkID, value.NodeID, value.SessionRef, jsonText(value.Capabilities), value.Status, value.Priority, jsonText(value.Metadata), timeText(value.LastSeen), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		if err == nil {
+			if account, accountErr := scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE id=?`, value.AccountLinkID)); accountErr == nil {
+				c.reprocessQuarantine(account)
+			}
+		}
+		return err
+	case "NODE_UPDATED":
+		var value NodeRecord
+		if err := json.Unmarshal(event.Body, &value); err != nil {
+			return err
+		}
+		c.store.mu.Lock()
+		_, err := c.store.upsertNodeLocked(NodeRecordInput{
+			NodeID:       value.NodeID,
+			EntityID:     value.EntityID,
+			Role:         value.Role,
+			Roles:        value.Roles,
+			Placement:    value.Placement,
+			Platform:     value.Platform,
+			Capabilities: value.Capabilities,
+			PublicKey:    value.PublicKey,
+			TrustLevel:   value.TrustLevel,
+			LastSeen:     value.LastSeen,
+			SyncCursor:   value.SyncCursor,
+		})
+		if err == nil {
+			err = c.store.persistLocked()
+		}
+		c.store.mu.Unlock()
 		return err
 	case "NODE_ENDPOINT_UPDATED":
 		var value NodeEndpoint
@@ -294,4 +382,139 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 func parseReplicationCursor(value string) int64 {
 	cursor, _ := strconv.ParseInt(value, 10, 64)
 	return cursor
+}
+
+type replicationPeerResponse struct {
+	SourceNodeID string             `json:"sourceNodeId"`
+	Events       []ReplicationEvent `json:"events"`
+	Signature    string             `json:"signature"`
+	NextCursor   int64              `json:"nextCursor"`
+}
+
+func (c *ControlPlane) replicationWorker() {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-ticker.C:
+		}
+		_ = c.syncReplicationPeers(context.Background())
+	}
+}
+
+func (c *ControlPlane) syncReplicationPeers(ctx context.Context) error {
+	nodes := c.store.ListNodes()
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		if node.NodeID == identity.NodeID || !nodeHasRole(node, NodeRoleSync) || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
+			continue
+		}
+		endpoints, endpointErr := c.ListEndpoints(node.NodeID)
+		if endpointErr != nil {
+			continue
+		}
+		for _, endpoint := range endpoints {
+			if endpoint.Enabled && endpoint.Capability == "sync.control" {
+				if syncErr := c.syncReplicationPeer(ctx, node, endpoint); syncErr != nil {
+					c.updateReplicationPeer(node.NodeID, syncErr.Error(), false)
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (c *ControlPlane) syncReplicationPeer(ctx context.Context, node NodeRecord, endpoint NodeEndpoint) error {
+	var pullCursor, pushCursor int64
+	err := c.db.QueryRow(`SELECT pull_cursor,push_cursor FROM replication_peers WHERE node_id=?`, node.NodeID).Scan(&pullCursor, &pushCursor)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = c.db.Exec(`INSERT INTO replication_peers(node_id) VALUES(?)`, node.NodeID)
+		pullCursor, pushCursor = 0, 0
+	}
+	if err != nil {
+		return err
+	}
+	baseURL, err := url.Parse(endpoint.URL)
+	if err != nil {
+		return err
+	}
+	after := strconv.FormatInt(pullCursor, 10)
+	localNodeID, pullSignature, err := c.SignReplicationPull(after)
+	if err != nil {
+		return err
+	}
+	query := baseURL.Query()
+	query.Set("nodeId", localNodeID)
+	query.Set("after", after)
+	query.Set("limit", "200")
+	baseURL.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL.String(), nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("X-Xallet-Signature", pullSignature)
+	response, err := c.client.Do(request)
+	if err != nil {
+		return err
+	}
+	pullBody, _ := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("replication pull failed: %s", strings.TrimSpace(string(pullBody)))
+	}
+	var pulled replicationPeerResponse
+	if err = json.Unmarshal(pullBody, &pulled); err != nil {
+		return err
+	}
+	if len(pulled.Events) > 0 {
+		if pulled.SourceNodeID != node.NodeID {
+			return errors.New("replication response node mismatch")
+		}
+		if _, err = c.IngestReplication(ReplicationBatchInput{SourceNodeID: pulled.SourceNodeID, Events: pulled.Events, Signature: pulled.Signature}); err != nil {
+			return err
+		}
+		pullCursor = pulled.NextCursor
+	}
+	events, next, err := c.ListReplicationEvents(pushCursor, 200)
+	if err != nil {
+		return err
+	}
+	if len(events) > 0 {
+		sourceNodeID, signature, signErr := c.SignReplicationBatch(events)
+		if signErr != nil {
+			return signErr
+		}
+		payload, _ := json.Marshal(ReplicationBatchInput{SourceNodeID: sourceNodeID, Events: events, Signature: signature})
+		pushRequest, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader(payload))
+		if requestErr != nil {
+			return requestErr
+		}
+		pushRequest.Header.Set("Content-Type", "application/json")
+		pushResponse, responseErr := c.client.Do(pushRequest)
+		if responseErr != nil {
+			return responseErr
+		}
+		pushBody, _ := io.ReadAll(io.LimitReader(pushResponse.Body, 1<<20))
+		pushResponse.Body.Close()
+		if pushResponse.StatusCode < 200 || pushResponse.StatusCode >= 300 {
+			return fmt.Errorf("replication push failed: %s", strings.TrimSpace(string(pushBody)))
+		}
+		pushCursor = next
+	}
+	_, err = c.db.Exec(`INSERT INTO replication_peers(node_id,pull_cursor,push_cursor,last_error,last_sync_at) VALUES(?,?,?,'',?) ON CONFLICT(node_id) DO UPDATE SET pull_cursor=excluded.pull_cursor,push_cursor=excluded.push_cursor,last_error='',last_sync_at=excluded.last_sync_at`, node.NodeID, pullCursor, pushCursor, timeText(c.now()))
+	return err
+}
+
+func (c *ControlPlane) updateReplicationPeer(nodeID, message string, succeeded bool) {
+	var lastSync any
+	if succeeded {
+		lastSync = timeText(c.now())
+	}
+	_, _ = c.db.Exec(`INSERT INTO replication_peers(node_id,last_error,last_sync_at) VALUES(?,?,?) ON CONFLICT(node_id) DO UPDATE SET last_error=excluded.last_error,last_sync_at=COALESCE(excluded.last_sync_at,replication_peers.last_sync_at)`, nodeID, message, lastSync)
 }

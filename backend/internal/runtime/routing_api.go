@@ -32,7 +32,12 @@ func (s *Server) handleReplication(w http.ResponseWriter, r *http.Request) {
 			routingError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"events": events, "nextCursor": next}, 200)
+		sourceNodeID, signature, err := control.SignReplicationBatch(events)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"sourceNodeId": sourceNodeID, "events": events, "signature": signature, "nextCursor": next}, 200)
 	case http.MethodPost:
 		var input ReplicationBatchInput
 		if !decodeBody(w, r, &input) {
@@ -47,6 +52,24 @@ func (s *Server) handleReplication(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", 405)
 	}
+}
+
+func (s *Server) handleReplicationPeers(w http.ResponseWriter, r *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", 503)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	values, err := control.ListReplicationPeers()
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"peers": values}, 200)
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, value any) bool {

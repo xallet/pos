@@ -5,7 +5,6 @@ import type {
   XalletControlEvent,
   XalletLocalNodeIdentity,
   XalletNodeRecord,
-  XalletNodeRole,
   XalletNearbySnapshot,
   XalletNearbySession,
   XalletNearbyPeer,
@@ -95,7 +94,7 @@ function App() {
   const [eventNotice, setEventNotice] = useState('');
   const [nodeNotice, setNodeNotice] = useState('');
   const [pairingEntity, setPairingEntity] = useState('entity-local');
-  const [pairingRole, setPairingRole] = useState<XalletNodeRole>('link');
+  const [pairingRole, setPairingRole] = useState('link');
   const [pairingToken, setPairingToken] = useState<XalletPairingToken | null>(null);
   const [nearby, setNearby] = useState<XalletNearbySnapshot | null>(null);
   const [nearbyNotice, setNearbyNotice] = useState('');
@@ -554,10 +553,11 @@ function App() {
                   </label>
                   <label>
                     <span>Role</span>
-                    <select value={pairingRole} onChange={(event) => setPairingRole(event.target.value as XalletNodeRole)}>
+                    <select value={pairingRole} onChange={(event) => setPairingRole(event.target.value)}>
                       <option value="link">link</option>
                       <option value="sync">sync</option>
                       <option value="host">host</option>
+					  <option value="host,sync">host + sync</option>
                     </select>
                   </label>
                   <button type="button" onClick={createPairingToken} disabled={busyKey !== null}>
@@ -587,7 +587,7 @@ function App() {
                       <strong>{node.nodeId}</strong>
                       <span>{node.platform} / {node.placement}</span>
                     </div>
-                    <span className="node-pill">{node.role}</span>
+					<span className="node-pill">{(node.roles?.length ? node.roles : [node.role]).join(' + ')}</span>
                     <span className={`node-pill trust-${node.trustLevel}`}>{node.trustLevel}</span>
                     <span>{node.syncCursor || 'no cursor'}</span>
                     <span>{formatDate(node.lastSeen)}</span>

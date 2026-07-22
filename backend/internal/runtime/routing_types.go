@@ -36,16 +36,18 @@ const (
 )
 
 type Entity struct {
-	ID          string       `json:"id"`
-	DisplayName string       `json:"displayName"`
-	Status      EntityStatus `json:"status"`
-	CreatedAt   time.Time    `json:"createdAt"`
-	UpdatedAt   time.Time    `json:"updatedAt"`
+	ID                string       `json:"id"`
+	DisplayName       string       `json:"displayName"`
+	CoordinatorNodeID string       `json:"coordinatorNodeId,omitempty"`
+	Status            EntityStatus `json:"status"`
+	CreatedAt         time.Time    `json:"createdAt"`
+	UpdatedAt         time.Time    `json:"updatedAt"`
 }
 
 type EntityInput struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
+	ID                string `json:"id"`
+	DisplayName       string `json:"displayName"`
+	CoordinatorNodeID string `json:"coordinatorNodeId,omitempty"`
 }
 
 type AccountLink struct {
@@ -238,4 +240,12 @@ type ReplicationBatchResult struct {
 	Duplicates []string `json:"duplicates"`
 	Ignored    []string `json:"ignored"`
 	NextCursor int64    `json:"nextCursor"`
+}
+
+type ReplicationPeerState struct {
+	NodeID     string     `json:"nodeId"`
+	PullCursor int64      `json:"pullCursor"`
+	PushCursor int64      `json:"pushCursor"`
+	LastError  string     `json:"lastError,omitempty"`
+	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 }

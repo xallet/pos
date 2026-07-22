@@ -60,6 +60,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/deliveries/", s.handleDeliveries)
 	mux.HandleFunc("/api/audit", s.handleAudit)
 	mux.HandleFunc("/api/replication/events", s.handleReplication)
+	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
 	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
@@ -80,6 +81,9 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 }
 
 func isControlPlanePath(path string) bool {
+	if path == "/api/replication/peers" {
+		return true
+	}
 	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/workloads", "/api/events"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
@@ -637,6 +641,8 @@ func (s *Server) discovery() NodeDiscovery {
 			"local.secrets",
 			"approval.authority",
 			"route.execution",
+			"entity.replication",
+			"account.binding",
 			"browser.context",
 			"browser.tabs",
 			"browser.scripting",

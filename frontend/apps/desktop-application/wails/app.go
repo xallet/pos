@@ -301,7 +301,11 @@ func (a *App) CreatePairingToken(entityID string, role string) (xalletruntime.Pa
 		TTLSeconds: 600,
 	}
 	if role != "" && role != "any" {
-		input.AllowedRoles = []xalletruntime.NodeRole{xalletruntime.NodeRole(role)}
+		for _, value := range strings.Split(role, ",") {
+			if value = strings.TrimSpace(value); value != "" {
+				input.AllowedRoles = append(input.AllowedRoles, xalletruntime.NodeRole(value))
+			}
+		}
 	}
 	var token xalletruntime.PairingToken
 	if err := a.gatewayJSON(http.MethodPost, "/api/pairing/tokens", input, &token); err != nil {

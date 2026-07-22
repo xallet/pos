@@ -137,6 +137,7 @@ export type XalletChannelEventInput = Omit<XalletChannelEvent, 'id' | 'receivedA
 export type XalletEntity = {
   id: string;
   displayName: string;
+  coordinatorNodeId?: string;
   status: 'active';
   createdAt: string;
   updatedAt: string;
@@ -203,6 +204,10 @@ export type XalletReplicationEvent = {
   kind: string; resourceId: string; body: unknown; occurredAt: string;
 };
 
+export type XalletReplicationPeerState = {
+  nodeId: string; pullCursor: number; pushCursor: number; lastError?: string; lastSyncAt?: string;
+};
+
 export type XalletNodeRecord = {
   nodeId: string;
   entityId: string;
@@ -220,10 +225,11 @@ export type XalletNodeRecord = {
 };
 
 export type XalletNodeRecordInput = Omit<
-	XalletNodeRecord,
-	'nodeId' | 'roles' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
+  XalletNodeRecord,
+	'nodeId' | 'role' | 'roles' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
 > & {
-	nodeId?: string;
+  nodeId?: string;
+	role?: XalletNodeRole;
 	roles?: XalletNodeRole[];
   capabilities?: string[];
   trustLevel?: XalletNodeTrustLevel;

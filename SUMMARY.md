@@ -10,14 +10,15 @@ browser profiles, storage accounts, and other provider accounts, then serve as
 the route point between those providers and approved services that want to send
 or receive data on the entity's behalf.
 
-It is being built first as a role-based node graph:
+It is being built first as a multi-role entity node graph:
 
 - **Host nodes:** macOS, Windows, Linux, and cloud/server runtimes that run the
   Xallet shell.
 - **Link nodes:** browser extensions, iOS app surfaces, and provider context
   bridges.
-- **Sync nodes:** third-party or first-party store-and-forward providers for
+- **Sync nodes:** third-party or first-party store-and-forward replicas for
   durable webhooks, public APIs, background routes, and store-and-forward sync.
+- Nodes may combine roles; desktop and cloud commonly run as `host + sync`.
 - **Placement:** `device` or `remote`.
 - **Capabilities:** behavior markers such as `core.runtime`,
   `workload.supervision`, `browser.context`, `browser.index`, and
