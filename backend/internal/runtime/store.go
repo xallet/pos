@@ -37,6 +37,7 @@ type Store struct {
 	nodeSeq       int64
 	syncSeq       int64
 	statePath     string
+	controlPlane  *ControlPlane
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -147,6 +148,9 @@ func (s *Store) IngestEvent(input ChannelEventInput) ChannelEvent {
 		AdapterID:         input.AdapterID,
 		Provider:          input.Provider,
 		ProviderAccountID: input.ProviderAccountID,
+		ProviderEventID:   input.ProviderEventID,
+		SourceNodeID:      input.SourceNodeID,
+		AccountBindingID:  input.AccountBindingID,
 		ChannelID:         input.ChannelID,
 		ChannelName:       input.ChannelName,
 		SenderID:          input.SenderID,
@@ -162,6 +166,8 @@ func (s *Store) IngestEvent(input ChannelEventInput) ChannelEvent {
 	}
 	return cloneEvent(event)
 }
+
+func (s *Store) ControlPlane() *ControlPlane { return s.controlPlane }
 
 func (s *Store) ListEvents(limit int) []ChannelEvent {
 	s.mu.RLock()
@@ -217,10 +223,12 @@ func (s *Store) upsertNodeLocked(input NodeRecordInput) (NodeRecord, error) {
 		eventKind = ControlEventNodeSeen
 	}
 
+	roles := normalizeNodeRoles(input.Role, input.Roles, input.Capabilities)
 	node := NodeRecord{
 		NodeID:       nodeID,
 		EntityID:     input.EntityID,
-		Role:         normalizeNodeRole(input.Role, input.Capabilities),
+		Role:         roles[0],
+		Roles:        roles,
 		Placement:    normalizeNodePlacement(input.Placement),
 		Platform:     input.Platform,
 		Capabilities: append([]string(nil), input.Capabilities...),
@@ -238,6 +246,7 @@ func (s *Store) upsertNodeLocked(input NodeRecordInput) (NodeRecord, error) {
 		Kind:     eventKind,
 		Payload: map[string]any{
 			"role":         node.Role,
+			"roles":        append([]NodeRole(nil), node.Roles...),
 			"placement":    node.Placement,
 			"platform":     node.Platform,
 			"capabilities": append([]string(nil), node.Capabilities...),
@@ -298,7 +307,7 @@ func (s *Store) ClaimPairingToken(input PairingClaimInput) (NodeRecord, error) {
 	if input.Node.EntityID != token.EntityID {
 		return NodeRecord{}, ErrPairingEntityMismatch
 	}
-	if !nodeRoleAllowed(input.Node.Role, token.AllowedRoles) {
+	if !nodeRolesAllowed(normalizeNodeRoles(input.Node.Role, input.Node.Roles, input.Node.Capabilities), token.AllowedRoles) {
 		return NodeRecord{}, ErrPairingRoleNotAllowed
 	}
 	if err := verifyPairingClaimSignature(input); err != nil {
@@ -540,7 +549,18 @@ func pairingClaimSigningPayload(token string, node NodeRecordInput) string {
 		string(node.Placement),
 		node.Platform,
 		node.PublicKey,
-	}, "\n")
+	}, "\n") + pairingRolesSuffix(node.Roles)
+}
+
+func pairingRolesSuffix(roles []NodeRole) string {
+	if len(roles) == 0 {
+		return ""
+	}
+	values := make([]string, len(roles))
+	for index, role := range roles {
+		values[index] = string(role)
+	}
+	return "\n" + strings.Join(values, ",")
 }
 
 func nodeRoleAllowed(role NodeRole, allowed []NodeRole) bool {
@@ -550,6 +570,15 @@ func nodeRoleAllowed(role NodeRole, allowed []NodeRole) bool {
 		}
 	}
 	return false
+}
+
+func nodeRolesAllowed(roles, allowed []NodeRole) bool {
+	for _, role := range roles {
+		if !nodeRoleAllowed(role, allowed) {
+			return false
+		}
+	}
+	return len(roles) > 0
 }
 
 func (s *Store) ensure(workloadID string) State {
@@ -578,6 +607,7 @@ func cloneEvent(event ChannelEvent) ChannelEvent {
 
 func cloneNode(node NodeRecord) NodeRecord {
 	node.Capabilities = append([]string(nil), node.Capabilities...)
+	node.Roles = append([]NodeRole(nil), node.Roles...)
 	return node
 }
 

@@ -114,6 +114,9 @@ export type XalletChannelEvent = {
   adapterId: string;
   provider: string;
   providerAccountId?: string;
+  providerEventId?: string;
+  sourceNodeId?: string;
+  accountBindingId?: string;
   channelId?: string;
   channelName?: string;
   senderId?: string;
@@ -131,10 +134,80 @@ export type XalletChannelEventInput = Omit<XalletChannelEvent, 'id' | 'receivedA
   receivedAt?: string;
 };
 
+export type XalletEntity = {
+  id: string;
+  displayName: string;
+  status: 'active';
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type XalletAccountLinkStatus = 'pending' | 'active' | 'disabled';
+export type XalletAccountBindingStatus = 'online' | 'offline' | 'degraded' | 'disabled';
+export type XalletApprovalPolicy = 'automatic' | 'every-time';
+export type XalletDeliveryStatus =
+  | 'pending_approval' | 'queued' | 'waiting_target' | 'delivering'
+  | 'retry_wait' | 'delivered' | 'failed' | 'rejected';
+
+export type XalletAccountLink = {
+  id: string; entityId: string; adapterId: string; provider: string;
+  providerAccountId: string; label: string; status: XalletAccountLinkStatus;
+  metadata?: Record<string, unknown>; createdAt: string; updatedAt: string;
+};
+
+export type XalletAccountBinding = {
+  id: string; entityId: string; accountLinkId: string; nodeId: string; sessionRef: string;
+  capabilities: string[]; status: XalletAccountBindingStatus; priority: number;
+  metadata?: Record<string, unknown>; lastSeen: string; createdAt: string; updatedAt: string;
+};
+
+export type XalletNodeEndpoint = {
+  id: string; nodeId: string; capability: string; url: string; enabled: boolean;
+  lastStatusCode?: number; lastError?: string; lastAttemptAt?: string;
+  createdAt: string; updatedAt: string;
+};
+
+export type XalletGrant = {
+  id: string; entityId: string; name: string; accountLinkId: string;
+  eventTypes: string[]; allowedFields: string[]; approval: XalletApprovalPolicy;
+  enabled: boolean; createdAt: string; updatedAt: string;
+};
+
+export type XalletRoute = {
+  id: string; entityId: string; name: string; accountLinkId: string;
+  eventType?: string; grantId: string; targetCapability: string;
+  targetPlacement?: XalletNodePlacement; preferredNodeId?: string;
+  enabled: boolean; createdAt: string; updatedAt: string;
+};
+
+export type XalletDelivery = {
+  id: string; entityId: string; eventId: string; routeId: string; grantId: string;
+  targetCapability: string; selectedNodeId?: string; endpointId?: string;
+  status: XalletDeliveryStatus; envelope: Record<string, unknown>; idempotencyKey: string;
+  attemptCount: number; nextAttemptAt?: string; lastStatusCode?: number; lastError?: string;
+  approvedAt?: string; rejectedAt?: string; deliveredAt?: string;
+  createdAt: string; updatedAt: string;
+};
+
+export type XalletAuditEntry = {
+  id: string; entityId: string; kind: string; resourceId?: string;
+  details?: Record<string, unknown>; occurredAt: string;
+};
+
+export type XalletQuarantinedEvent = {
+  event: XalletChannelEvent; reason: string; createdAt: string; resolvedAt?: string;
+};
+
+export type XalletReplicationEvent = {
+  id: string; cursor: number; originNodeId: string; entityId: string;
+  kind: string; resourceId: string; body: unknown; occurredAt: string;
+};
+
 export type XalletNodeRecord = {
   nodeId: string;
   entityId: string;
   role: XalletNodeRole;
+  roles: XalletNodeRole[];
   placement: XalletNodePlacement;
   platform: string;
   capabilities: string[];
@@ -147,10 +220,11 @@ export type XalletNodeRecord = {
 };
 
 export type XalletNodeRecordInput = Omit<
-  XalletNodeRecord,
-  'nodeId' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
+	XalletNodeRecord,
+	'nodeId' | 'roles' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
 > & {
-  nodeId?: string;
+	nodeId?: string;
+	roles?: XalletNodeRole[];
   capabilities?: string[];
   trustLevel?: XalletNodeTrustLevel;
   lastSeen?: string;

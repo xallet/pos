@@ -36,8 +36,32 @@ func NewPersistentStore(host HostKind, catalog Catalog, statePath string) (*Stor
 		store.mu.Unlock()
 		return nil, err
 	}
+	store.mu.Unlock()
+	controlPlane, err := OpenControlPlane(statePath, store)
+	if err != nil {
+		return nil, err
+	}
+	if err := controlPlane.ImportLegacyGraph(store.nodes, store.control); err != nil {
+		controlPlane.Close()
+		return nil, err
+	}
+	nodes, events, err := controlPlane.LoadGraph()
+	if err != nil {
+		controlPlane.Close()
+		return nil, err
+	}
+	store.nodes = nodes
+	store.control = events
+	for _, event := range events {
+		if seq := controlEventSequence(event.ID); seq > store.syncSeq {
+			store.syncSeq = seq
+		}
+	}
+	store.controlPlane = controlPlane
+	store.mu.Lock()
 	if err := store.persistLocked(); err != nil {
 		store.mu.Unlock()
+		controlPlane.Close()
 		return nil, err
 	}
 	store.mu.Unlock()
@@ -100,17 +124,17 @@ func (s *Store) persistLocked() error {
 	state := persistedRuntimeState{
 		Version:       persistedStateVersion,
 		LocalIdentity: s.localIdentity,
-		Nodes:         make([]NodeRecord, 0, len(s.nodes)),
-		ControlEvents: make([]ControlEvent, 0, len(s.control)),
+		Nodes:         []NodeRecord{},
+		ControlEvents: []ControlEvent{},
 		SyncSeq:       s.syncSeq,
 	}
-	for _, node := range s.nodes {
-		state.Nodes = append(state.Nodes, cloneNode(node))
+	if err := writeJSONAtomically(s.statePath, state); err != nil {
+		return err
 	}
-	for _, event := range s.control {
-		state.ControlEvents = append(state.ControlEvents, cloneControlEvent(event))
+	if s.controlPlane != nil {
+		return s.controlPlane.SyncGraph(s.nodes, s.control)
 	}
-	return writeJSONAtomically(s.statePath, state)
+	return nil
 }
 
 func writeJSONAtomically(path string, payload any) error {
@@ -153,9 +177,32 @@ func controlEventSequence(id string) int64 {
 }
 
 func normalizePersistedNode(node NodeRecord) NodeRecord {
-	node.Role = normalizeNodeRole(node.Role, node.Capabilities)
+	node.Roles = normalizeNodeRoles(node.Role, node.Roles, node.Capabilities)
+	node.Role = node.Roles[0]
 	node.Placement = normalizeNodePlacement(node.Placement)
 	return node
+}
+
+func normalizeNodeRoles(role NodeRole, roles []NodeRole, capabilities []string) []NodeRole {
+	seen := map[NodeRole]bool{}
+	out := []NodeRole{}
+	add := func(value NodeRole) {
+		switch value {
+		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+			if !seen[value] {
+				seen[value] = true
+				out = append(out, value)
+			}
+		}
+	}
+	add(role)
+	for _, value := range roles {
+		add(value)
+	}
+	if len(out) == 0 {
+		add(inferNodeRole(capabilities))
+	}
+	return out
 }
 
 func normalizePersistedControlEvent(event ControlEvent) ControlEvent {

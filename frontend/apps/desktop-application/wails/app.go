@@ -35,6 +35,7 @@ type App struct {
 	gatewayStatus string
 	nearby        *xalletruntime.NearbyService
 	inboxRoot     string
+	controlPlane  *xalletruntime.ControlPlane
 }
 
 type HostInfo struct {
@@ -180,6 +181,9 @@ func (a *App) shutdown(ctx context.Context) {
 		if err := a.nearby.Close(); err != nil {
 			log.Printf("xallet nearby shutdown error: %v", err)
 		}
+	}
+	if a.controlPlane != nil {
+		_ = a.controlPlane.Close()
 	}
 	if a.gateway == nil {
 		return
@@ -329,6 +333,10 @@ func (a *App) startGateway() {
 	if err != nil {
 		a.setGatewayStatus("failed to load gateway state: " + err.Error())
 		return
+	}
+	a.controlPlane = store.ControlPlane()
+	if a.controlPlane != nil {
+		a.controlPlane.StartWorker()
 	}
 	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
 	identity, err := store.LocalIdentity()

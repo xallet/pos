@@ -11,10 +11,20 @@ import (
 )
 
 type Server struct {
-	host       HostKind
-	catalog    Catalog
-	store      *Store
-	supervisor *Supervisor
+	host         HostKind
+	catalog      Catalog
+	store        *Store
+	supervisor   *Supervisor
+	adminToken   string
+	requireAdmin bool
+}
+
+func (s *Server) RequireAdminToken(token string) error {
+	if strings.TrimSpace(token) == "" {
+		return errors.New("XALLET_ADMIN_TOKEN is required for a non-loopback bind")
+	}
+	s.adminToken, s.requireAdmin = token, true
+	return nil
 }
 
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
@@ -37,13 +47,50 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/", s.handleNode)
+	mux.HandleFunc("/api/entity", s.handleEntity)
+	mux.HandleFunc("/api/account-links", s.handleAccountLinks)
+	mux.HandleFunc("/api/account-links/", s.handleAccountLinks)
+	mux.HandleFunc("/api/quarantine", s.handleQuarantine)
+	mux.HandleFunc("/api/quarantine/", s.handleQuarantine)
+	mux.HandleFunc("/api/grants", s.handleGrants)
+	mux.HandleFunc("/api/grants/", s.handleGrants)
+	mux.HandleFunc("/api/routes", s.handleRoutes)
+	mux.HandleFunc("/api/routes/", s.handleRoutes)
+	mux.HandleFunc("/api/deliveries", s.handleDeliveries)
+	mux.HandleFunc("/api/deliveries/", s.handleDeliveries)
+	mux.HandleFunc("/api/audit", s.handleAudit)
+	mux.HandleFunc("/api/replication/events", s.handleReplication)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
 	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
-	return withCORS(mux)
+	return withCORS(s.withControlAuth(mux))
+}
+
+func (s *Server) withControlAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.requireAdmin && isControlPlanePath(r.URL.Path) && r.Header.Get("Authorization") != "Bearer "+s.adminToken {
+			http.Error(w, "admin authorization required", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isControlPlanePath(path string) bool {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/workloads", "/api/events"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	for _, prefix := range []string{"/api/entity", "/api/account-links", "/api/quarantine", "/api/grants", "/api/routes", "/api/deliveries", "/api/audit"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return strings.HasPrefix(path, "/api/nodes/") && strings.Contains(path, "/endpoints")
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +216,11 @@ func (s *Server) ingestEvent(w http.ResponseWriter, r *http.Request, adapterID s
 		return
 	}
 	event := s.store.IngestEvent(input)
+	if controlPlane := s.store.ControlPlane(); controlPlane != nil {
+		if err := controlPlane.RouteEvent(event); err != nil {
+			s.store.AppendLog(input.AdapterID, "route event %s: %v", event.ID, err)
+		}
+	}
 	writeJSON(w, event, http.StatusCreated)
 }
 
@@ -190,6 +242,10 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/")
+	if len(parts) >= 2 && parts[0] != "" && parts[1] == "endpoints" {
+		s.handleNodeEndpoints(w, r, parts[0], parts)
+		return
+	}
 	if len(parts) != 1 || parts[0] == "" {
 		http.NotFound(w, r)
 		return
@@ -223,6 +279,12 @@ func (s *Server) upsertNode(w http.ResponseWriter, r *http.Request, nodeID strin
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if control := s.store.ControlPlane(); control != nil {
+		if entity, err := control.GetEntity(); err == nil && entity.ID != input.EntityID {
+			http.Error(w, "node entity does not match authoritative entity", http.StatusConflict)
+			return
+		}
+	}
 	node, err := s.store.UpsertNode(input)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -249,6 +311,12 @@ func (s *Server) handlePairingTokens(w http.ResponseWriter, r *http.Request) {
 	if err := validatePairingTokenInput(input); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if control := s.store.ControlPlane(); control != nil {
+		if entity, err := control.GetEntity(); err == nil && entity.ID != input.EntityID {
+			http.Error(w, "pairing entity does not match authoritative entity", http.StatusConflict)
+			return
+		}
 	}
 	token, err := s.store.CreatePairingToken(input)
 	if err != nil {
@@ -280,6 +348,12 @@ func (s *Server) handlePairingClaim(w http.ResponseWriter, r *http.Request) {
 	if err := validateNodeInput(input.Node); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if control := s.store.ControlPlane(); control != nil {
+		if entity, err := control.GetEntity(); err == nil && entity.ID != input.Node.EntityID {
+			http.Error(w, "pairing entity does not match authoritative entity", http.StatusConflict)
+			return
+		}
 	}
 
 	node, err := s.store.ClaimPairingToken(input)
@@ -465,8 +539,8 @@ func withCORS(next http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 			}
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -492,10 +566,30 @@ func validateNodeInput(input NodeRecordInput) error {
 	if input.EntityID == "" {
 		return httpError("entityId is required")
 	}
-	switch input.Role {
-	case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-	default:
-		return httpError("role must be host, link, or sync")
+	roles := normalizeNodeRoles(input.Role, input.Roles, input.Capabilities)
+	if input.Role == "" && len(input.Roles) == 0 {
+		return httpError("role or roles is required")
+	}
+	for _, role := range roles {
+		switch role {
+		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+		default:
+			return httpError("roles must contain only host, link, or sync")
+		}
+	}
+	for _, role := range input.Roles {
+		switch role {
+		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+		default:
+			return httpError("roles must contain only host, link, or sync")
+		}
+	}
+	if input.Role != "" {
+		switch input.Role {
+		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+		default:
+			return httpError("role must be host, link, or sync")
+		}
 	}
 	switch input.Placement {
 	case NodePlacementDevice, NodePlacementRemote:
@@ -562,6 +656,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"pairingClaim": "/api/pairing/claim",
 			"nodes":        "/api/nodes",
 			"syncEvents":   "/api/sync/events",
+			"replication":  "/api/replication/events",
 		},
 	}
 }

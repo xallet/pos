@@ -13,6 +13,7 @@ import type {
   XalletPairingToken,
 } from '@xallet/runtime-core';
 import './styles.css';
+import { RoutingConsole } from './RoutingConsole';
 
 type DesktopPort = {
   name: string;
@@ -65,7 +66,7 @@ type NativeApp = {
   RefreshLogs?: (serviceId: string) => Promise<DesktopService>;
 };
 
-type ActiveView = 'adapters' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs';
+type ActiveView = 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs';
 
 function nativeApp(): NativeApp | undefined {
   return (window as any).go?.main?.App;
@@ -340,6 +341,9 @@ function App() {
           <button className={activeView === 'adapters' ? 'active' : ''} type="button" onClick={() => setActiveView('adapters')}>
             Adapters
           </button>
+          <button className={activeView === 'routing' ? 'active' : ''} type="button" onClick={() => setActiveView('routing')}>
+            Router
+          </button>
           <button className={activeView === 'nearby' ? 'active' : ''} type="button" onClick={() => { setActiveView('nearby'); loadNearby(); }}>
             Nearby
           </button>
@@ -502,6 +506,8 @@ function App() {
             </div>
           </section>
         )}
+
+        {activeView === 'routing' && <RoutingConsole nodes={nodes} />}
 
         {activeView === 'nodes' && (
           <section className="nodes-panel" aria-label="Node console">

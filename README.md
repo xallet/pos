@@ -24,6 +24,8 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 - **Peer nodes:** desktop apps, Chrome/Firefox/Safari extensions, iOS apps, and
   sync providers join the entity graph with device or remote placement and
   capability-specific behavior.
+- **Entity router:** SQLite-backed account links, capability routes, scoped
+  grants, approvals, signed node deliveries, retry state, quarantine, and audit.
 - **Portable workloads:** `workloads/` contains deployable or local
   action-handler starters that participate in account routes.
 
@@ -97,6 +99,8 @@ discover each other and sync through explicit grants, routes, audit events, and
 per-node cursors.
 
 See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md).
+See [docs/entity-routing-kernel.md](docs/entity-routing-kernel.md) for the
+working account-to-capability routing flow and control-plane API behavior.
 
 ## Request A WhatsApp Pairing Code
 

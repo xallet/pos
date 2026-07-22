@@ -137,6 +137,9 @@ type ChannelEvent struct {
 	AdapterID         string         `json:"adapterId"`
 	Provider          string         `json:"provider"`
 	ProviderAccountID string         `json:"providerAccountId,omitempty"`
+	ProviderEventID   string         `json:"providerEventId,omitempty"`
+	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
+	AccountBindingID  string         `json:"accountBindingId,omitempty"`
 	ChannelID         string         `json:"channelId,omitempty"`
 	ChannelName       string         `json:"channelName,omitempty"`
 	SenderID          string         `json:"senderId,omitempty"`
@@ -152,6 +155,9 @@ type ChannelEventInput struct {
 	AdapterID         string         `json:"adapterId,omitempty"`
 	Provider          string         `json:"provider"`
 	ProviderAccountID string         `json:"providerAccountId,omitempty"`
+	ProviderEventID   string         `json:"providerEventId,omitempty"`
+	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
+	AccountBindingID  string         `json:"accountBindingId,omitempty"`
 	ChannelID         string         `json:"channelId,omitempty"`
 	ChannelName       string         `json:"channelName,omitempty"`
 	SenderID          string         `json:"senderId,omitempty"`
@@ -165,7 +171,8 @@ type ChannelEventInput struct {
 type NodeRecord struct {
 	NodeID       string         `json:"nodeId"`
 	EntityID     string         `json:"entityId"`
-	Role         NodeRole       `json:"role"`
+	Role         NodeRole       `json:"role"` // Legacy primary role; use Roles for capability composition.
+	Roles        []NodeRole     `json:"roles"`
 	Placement    NodePlacement  `json:"placement"`
 	Platform     string         `json:"platform"`
 	Capabilities []string       `json:"capabilities"`
@@ -180,7 +187,8 @@ type NodeRecord struct {
 type NodeRecordInput struct {
 	NodeID       string         `json:"nodeId,omitempty"`
 	EntityID     string         `json:"entityId"`
-	Role         NodeRole       `json:"role"`
+	Role         NodeRole       `json:"role,omitempty"`
+	Roles        []NodeRole     `json:"roles,omitempty"`
 	Placement    NodePlacement  `json:"placement"`
 	Platform     string         `json:"platform"`
 	Capabilities []string       `json:"capabilities,omitempty"`
