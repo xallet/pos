@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,8 @@ import (
 	"time"
 
 	xalletruntime "github.com/akive/xallet/backend/internal/runtime"
+	qrcode "github.com/skip2/go-qrcode"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
@@ -29,6 +33,8 @@ type App struct {
 	services      map[string]DesktopService
 	gateway       *http.Server
 	gatewayStatus string
+	nearby        *xalletruntime.NearbyService
+	inboxRoot     string
 }
 
 type HostInfo struct {
@@ -170,6 +176,11 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	if a.nearby != nil {
+		if err := a.nearby.Close(); err != nil {
+			log.Printf("xallet nearby shutdown error: %v", err)
+		}
+	}
 	if a.gateway == nil {
 		return
 	}
@@ -178,6 +189,70 @@ func (a *App) shutdown(ctx context.Context) {
 	if err := a.gateway.Shutdown(shutdownCtx); err != nil {
 		log.Printf("xallet gateway shutdown error: %v", err)
 	}
+}
+
+func (a *App) StartNearbySession() (xalletruntime.NearbySession, error) {
+	if a.nearby == nil {
+		return xalletruntime.NearbySession{}, errors.New("nearby sharing is unavailable")
+	}
+	return a.nearby.Start()
+}
+
+func (a *App) StopNearbySession() error {
+	if a.nearby == nil {
+		return nil
+	}
+	return a.nearby.Close()
+}
+
+func (a *App) NearbyQRCode(address string) (string, error) {
+	if !strings.HasPrefix(address, "http://") {
+		return "", errors.New("invalid nearby address")
+	}
+	png, err := qrcode.Encode(address, qrcode.Medium, 256)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
+}
+
+func (a *App) GetNearbySnapshot() xalletruntime.NearbySnapshot {
+	if a.nearby == nil {
+		return xalletruntime.NearbySnapshot{}
+	}
+	return a.nearby.Snapshot()
+}
+
+func (a *App) ApproveNearbyPeer(peerID string, approve bool) (xalletruntime.NearbyPeer, error) {
+	if a.nearby == nil {
+		return xalletruntime.NearbyPeer{}, errors.New("nearby sharing is unavailable")
+	}
+	return a.nearby.ApprovePeer(peerID, approve)
+}
+
+func (a *App) SelectNearbyFiles() ([]xalletruntime.NearbyFile, error) {
+	if a.nearby == nil {
+		return nil, errors.New("nearby sharing is unavailable")
+	}
+	paths, err := wailsruntime.OpenMultipleFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{
+		Title: "Choose files to share nearby",
+	})
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	return a.nearby.OfferFiles(paths)
+}
+
+func (a *App) OpenNearbyInbox() error {
+	if a.inboxRoot == "" {
+		return errors.New("nearby inbox is unavailable")
+	}
+	path := filepath.Join(a.inboxRoot, "Nearby Inbox")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	wailsruntime.BrowserOpenURL(a.ctx, (&url.URL{Scheme: "file", Path: path}).String())
+	return nil
 }
 
 func (a *App) GetHostInfo() HostInfo {
@@ -256,6 +331,19 @@ func (a *App) startGateway() {
 		return
 	}
 	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		a.setGatewayStatus("failed to load local identity: " + err.Error())
+		return
+	}
+	configRoot, err := os.UserConfigDir()
+	if err != nil {
+		configRoot = filepath.Join(a.root, ".xallet")
+	} else {
+		configRoot = filepath.Join(configRoot, "Xallet")
+	}
+	a.inboxRoot = configRoot
+	a.nearby = xalletruntime.NewNearbyService(identity.NodeID, configRoot)
 	server := xalletruntime.NewServer(xalletruntime.HostDesktop, catalog, store, supervisor)
 	httpServer := &http.Server{
 		Addr:              "127.0.0.1:8090",

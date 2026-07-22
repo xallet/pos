@@ -224,6 +224,57 @@ export type XalletPairingClaimResult = {
   syncCursor?: string;
 };
 
+export type XalletNearbySessionState = 'open' | 'connected' | 'closed' | 'expired';
+export type XalletNearbyPeerState = 'pending' | 'approved' | 'rejected';
+export type XalletNearbyFileState = 'ready' | 'receiving' | 'failed';
+
+export type XalletNearbyLimits = {
+  maxFileBytes: number;
+  maxSessionBytes: number;
+  maxTransfers: number;
+  maxApprovedPeers: number;
+};
+
+export type XalletNearbySession = {
+  id: string;
+  advertiserNodeId: string;
+  addresses: string[];
+  state: XalletNearbySessionState;
+  capabilities: string[];
+  limits: XalletNearbyLimits;
+  createdAt: string;
+  expiresAt: string;
+  connectedUntil?: string;
+  code: string;
+};
+
+export type XalletNearbyPeer = {
+  id: string;
+  displayName: string;
+  platform: string;
+  publicKey?: string;
+  state: XalletNearbyPeerState;
+  joinedAt: string;
+  lastActive: string;
+};
+
+export type XalletNearbyFile = {
+  id: string;
+  ownerPeerId?: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  sha256?: string;
+  state: XalletNearbyFileState;
+  createdAt: string;
+};
+
+export type XalletNearbySnapshot = {
+  session: XalletNearbySession;
+  peers: XalletNearbyPeer[];
+  files: XalletNearbyFile[];
+};
+
 export type XalletRegistryRunnerDriver = string;
 
 export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';

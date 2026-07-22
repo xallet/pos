@@ -6,6 +6,10 @@ import type {
   XalletLocalNodeIdentity,
   XalletNodeRecord,
   XalletNodeRole,
+  XalletNearbySnapshot,
+  XalletNearbySession,
+  XalletNearbyPeer,
+  XalletNearbyFile,
   XalletPairingToken,
 } from '@xallet/runtime-core';
 import './styles.css';
@@ -48,13 +52,20 @@ type NativeApp = {
   GetNodes?: () => Promise<XalletNodeRecord[]>;
   CreatePairingToken?: (entityId: string, role: string) => Promise<XalletPairingToken>;
   GetSyncEvents?: () => Promise<XalletControlEvent[]>;
+  StartNearbySession?: () => Promise<XalletNearbySession>;
+  StopNearbySession?: () => Promise<void>;
+  GetNearbySnapshot?: () => Promise<XalletNearbySnapshot>;
+  ApproveNearbyPeer?: (peerId: string, approve: boolean) => Promise<XalletNearbyPeer>;
+  SelectNearbyFiles?: () => Promise<XalletNearbyFile[]>;
+  OpenNearbyInbox?: () => Promise<void>;
+  NearbyQRCode?: (address: string) => Promise<string>;
   RunTarget?: (serviceId: string, targetId: string) => Promise<DesktopService>;
   StopLocal?: (serviceId: string) => Promise<DesktopService>;
   RefreshService?: (serviceId: string) => Promise<DesktopService>;
   RefreshLogs?: (serviceId: string) => Promise<DesktopService>;
 };
 
-type ActiveView = 'adapters' | 'nodes' | 'targets' | 'events' | 'logs';
+type ActiveView = 'adapters' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs';
 
 function nativeApp(): NativeApp | undefined {
   return (window as any).go?.main?.App;
@@ -85,6 +96,9 @@ function App() {
   const [pairingEntity, setPairingEntity] = useState('entity-local');
   const [pairingRole, setPairingRole] = useState<XalletNodeRole>('link');
   const [pairingToken, setPairingToken] = useState<XalletPairingToken | null>(null);
+  const [nearby, setNearby] = useState<XalletNearbySnapshot | null>(null);
+  const [nearbyNotice, setNearbyNotice] = useState('');
+  const [nearbyQR, setNearbyQR] = useState('');
 
   const selected = useMemo(
     () => services.find((service) => service.id === selectedId) ?? services[0],
@@ -97,6 +111,53 @@ function App() {
     loadEvents();
     loadNodes();
   }, []);
+
+  useEffect(() => {
+    if (!nearby?.session?.id || ['closed', 'expired'].includes(nearby.session.state)) return;
+    const timer = window.setInterval(loadNearby, 2000);
+    return () => window.clearInterval(timer);
+  }, [nearby?.session?.id, nearby?.session?.state]);
+
+  async function startNearby() {
+    const app = nativeApp();
+    if (!app?.StartNearbySession || !app.NearbyQRCode) {
+      setNearbyNotice('Run through Wails to start nearby sharing.');
+      return;
+    }
+    setBusyKey('nearby:start'); setNearbyNotice('');
+    try {
+      const session = await app.StartNearbySession();
+      setNearby({ session, peers: [], files: [] });
+      setNearbyQR(session.addresses[0] ? await app.NearbyQRCode(session.addresses[0]) : '');
+    } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not start nearby sharing.'); }
+    finally { setBusyKey(null); }
+  }
+
+  async function loadNearby() {
+    const app = nativeApp(); if (!app?.GetNearbySnapshot) return;
+    try { setNearby(await app.GetNearbySnapshot()); } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not refresh nearby sharing.'); }
+  }
+
+  async function stopNearby() {
+    const app = nativeApp(); if (!app?.StopNearbySession) return;
+    setBusyKey('nearby:stop');
+    try { await app.StopNearbySession(); await loadNearby(); setNearbyQR(''); } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not stop nearby sharing.'); }
+    finally { setBusyKey(null); }
+  }
+
+  async function approveNearby(peerId: string, approve: boolean) {
+    const app = nativeApp(); if (!app?.ApproveNearbyPeer) return;
+    setBusyKey(`nearby:${peerId}`);
+    try { await app.ApproveNearbyPeer(peerId, approve); await loadNearby(); } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not update nearby peer.'); }
+    finally { setBusyKey(null); }
+  }
+
+  async function selectNearbyFiles() {
+    const app = nativeApp(); if (!app?.SelectNearbyFiles) return;
+    setBusyKey('nearby:files');
+    try { await app.SelectNearbyFiles(); await loadNearby(); } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not share files.'); }
+    finally { setBusyKey(null); }
+  }
 
   async function loadServices() {
     const app = nativeApp();
@@ -278,6 +339,9 @@ function App() {
         <nav>
           <button className={activeView === 'adapters' ? 'active' : ''} type="button" onClick={() => setActiveView('adapters')}>
             Adapters
+          </button>
+          <button className={activeView === 'nearby' ? 'active' : ''} type="button" onClick={() => { setActiveView('nearby'); loadNearby(); }}>
+            Nearby
           </button>
           <button className={activeView === 'nodes' ? 'active' : ''} type="button" onClick={() => setActiveView('nodes')}>
             Nodes
@@ -555,6 +619,49 @@ function App() {
           </section>
         )}
 
+        {activeView === 'nearby' && (
+          <section className="nodes-panel nearby-panel" aria-label="Nearby sharing">
+            <div className="panel-header">
+              <div><p className="eyebrow">Quick share</p><h3>Nearby file sharing</h3></div>
+              <div className="panel-actions">
+                {nearby?.session?.id && !['closed', 'expired'].includes(nearby.session.state) ? (
+                  <button type="button" onClick={stopNearby} disabled={busyKey !== null}>{busyKey === 'nearby:stop' ? 'Stopping…' : 'Stop session'}</button>
+                ) : (
+                  <button type="button" onClick={startNearby} disabled={busyKey !== null}>{busyKey === 'nearby:start' ? 'Starting…' : 'Start session'}</button>
+                )}
+              </div>
+            </div>
+            {nearbyNotice && <div className="panel-notice">{nearbyNotice}</div>}
+            {!nearby?.session?.id && <p className="empty-state">Start a temporary session to share files with a phone or another computer on this network.</p>}
+            {nearby?.session?.id && (
+              <>
+                <div className="nearby-connect">
+                  <section className="node-section nearby-qr">
+                    {nearbyQR ? <img src={nearbyQR} alt="Scan to join this nearby session" /> : <div className="qr-placeholder">QR</div>}
+                    <div><p className="eyebrow">Connection code</p><strong className="nearby-code">{nearby.session.code}</strong><p>Scan with a phone or open the local link below.</p></div>
+                  </section>
+                  <section className="node-section">
+                    <div className="section-heading"><p className="eyebrow">Session</p><h4>{nearby.session.state}</h4></div>
+                    <dl className="node-kv"><div><dt>Expires</dt><dd>{formatDate(nearby.session.connectedUntil || nearby.session.expiresAt)}</dd></div><div><dt>Limits</dt><dd>{formatBytes(nearby.session.limits.maxFileBytes)} per file</dd></div></dl>
+                    <div className="nearby-addresses">{nearby.session.addresses.map((address) => <code key={address}>{address}</code>)}</div>
+                  </section>
+                </div>
+                <section className="node-section">
+                  <div className="section-heading"><p className="eyebrow">Devices</p><h4>{nearby.peers.length} joined</h4></div>
+                  <div className="nearby-list">
+                    {nearby.peers.length === 0 && <p className="empty-state">Waiting for a device to open the connection link.</p>}
+                    {nearby.peers.map((peer) => <article className="nearby-row" key={peer.id}><div><strong>{peer.displayName}</strong><span>{peer.platform} · {peer.state}</span></div>{peer.state === 'pending' && <div className="panel-actions"><button type="button" onClick={() => approveNearby(peer.id, true)} disabled={busyKey !== null}>Approve</button><button type="button" onClick={() => approveNearby(peer.id, false)} disabled={busyKey !== null}>Reject</button></div>}</article>)}
+                  </div>
+                </section>
+                <section className="node-section">
+                  <div className="section-heading nearby-files-heading"><div><p className="eyebrow">Files</p><h4>{nearby.files.length} in session</h4></div><div className="panel-actions"><button type="button" onClick={selectNearbyFiles} disabled={busyKey !== null}>Choose files</button><button type="button" onClick={() => nativeApp()?.OpenNearbyInbox?.()}>Open inbox</button></div></div>
+                  <div className="nearby-list">{nearby.files.length === 0 && <p className="empty-state">No files transferred or offered yet.</p>}{nearby.files.map((file) => <article className="nearby-row" key={file.id}><div><strong>{file.name}</strong><span>{file.ownerPeerId ? 'Received' : 'Offered by this desktop'} · {formatBytes(file.size)}</span></div><span className="node-pill">{file.state}</span></article>)}</div>
+                </section>
+              </>
+            )}
+          </section>
+        )}
+
         {activeView === 'events' && (
         <section className="events-panel" aria-label="Received channel events">
           <div className="panel-header">
@@ -637,6 +744,13 @@ function formatDate(value: string) {
     return value;
   }
   return date.toLocaleString();
+}
+
+function formatBytes(value: number) {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 function actionLabel(target: DesktopTarget) {
