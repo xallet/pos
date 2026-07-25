@@ -74,14 +74,15 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS graph_control_events(id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, display_name TEXT NOT NULL, coordinator_node_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS account_links(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, adapter_id TEXT NOT NULL, provider TEXT NOT NULL, provider_account_id TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(entity_id,adapter_id,provider,provider_account_id))`,
-		`CREATE TABLE IF NOT EXISTS account_bindings(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, node_id TEXT NOT NULL, session_ref TEXT NOT NULL DEFAULT '', capabilities TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}', last_seen TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(account_link_id,node_id,session_ref))`,
+		`CREATE TABLE IF NOT EXISTS account_bindings(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, node_id TEXT NOT NULL, adapter_id TEXT NOT NULL DEFAULT '', provider_account_id TEXT NOT NULL DEFAULT '', session_ref TEXT NOT NULL DEFAULT '', capabilities TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}', last_seen TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(account_link_id,node_id,session_ref))`,
 		`CREATE TABLE IF NOT EXISTS node_endpoints(id TEXT PRIMARY KEY, node_id TEXT NOT NULL, capability TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL, last_status_code INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_attempt_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(node_id,capability,url))`,
 		`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, account_link_id TEXT NOT NULL, event_types TEXT NOT NULL, allowed_fields TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS routes(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, account_link_id TEXT NOT NULL, event_type TEXT NOT NULL DEFAULT '', grant_id TEXT NOT NULL, target_capability TEXT NOT NULL, target_placement TEXT NOT NULL DEFAULT '', preferred_node_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS channel_events(id TEXT PRIMARY KEY, account_link_id TEXT NOT NULL DEFAULT '', provider_event_id TEXT NOT NULL DEFAULT '', logical_key TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, received_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS event_observations(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, binding_id TEXT NOT NULL DEFAULT '', node_id TEXT NOT NULL DEFAULT '', observed_at TEXT NOT NULL, UNIQUE(event_id,binding_id,node_id))`,
+		`CREATE TABLE IF NOT EXISTS canonical_events(content_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, identity_body TEXT NOT NULL, event_body TEXT NOT NULL, identity_strength TEXT NOT NULL, first_observed_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS event_observations(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, content_id TEXT NOT NULL DEFAULT '', binding_id TEXT NOT NULL DEFAULT '', node_id TEXT NOT NULL DEFAULT '', adapter_id TEXT NOT NULL DEFAULT '', provider_event_id TEXT NOT NULL DEFAULT '', payload_cid TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL, UNIQUE(event_id,binding_id,node_id))`,
 		`CREATE TABLE IF NOT EXISTS quarantined_events(event_id TEXT PRIMARY KEY, body TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT)`,
-		`CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, event_id TEXT NOT NULL, route_id TEXT NOT NULL, grant_id TEXT NOT NULL, target_capability TEXT NOT NULL, selected_node_id TEXT NOT NULL DEFAULT '', endpoint_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, envelope BLOB NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_status_code INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', approved_at TEXT, rejected_at TEXT, delivered_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, event_id TEXT NOT NULL, content_id TEXT NOT NULL DEFAULT '', route_id TEXT NOT NULL, grant_id TEXT NOT NULL, target_capability TEXT NOT NULL, selected_node_id TEXT NOT NULL DEFAULT '', endpoint_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, envelope BLOB NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, attempt_count INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_status_code INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', approved_at TEXT, rejected_at TEXT, delivered_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS execution_leases(action_key TEXT PRIMARY KEY, account_link_id TEXT NOT NULL, holder_node_id TEXT NOT NULL, token TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS replication_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, origin_node_id TEXT NOT NULL, entity_id TEXT NOT NULL, kind TEXT NOT NULL, resource_id TEXT NOT NULL, body BLOB NOT NULL, occurred_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS resource_versions(kind TEXT NOT NULL, resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, origin_node_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))`,
@@ -105,8 +106,42 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("entities", "coordinator_node_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	for _, column := range []struct{ name, definition string }{
+		{"adapter_id", "TEXT NOT NULL DEFAULT ''"},
+		{"provider_account_id", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := c.ensureColumn("account_bindings", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"content_id", "TEXT NOT NULL DEFAULT ''"},
+		{"adapter_id", "TEXT NOT NULL DEFAULT ''"},
+		{"provider_event_id", "TEXT NOT NULL DEFAULT ''"},
+		{"payload_cid", "TEXT NOT NULL DEFAULT ''"},
+		{"body", "TEXT NOT NULL DEFAULT '{}'"},
+	} {
+		if err := c.ensureColumn("event_observations", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := c.ensureColumn("deliveries", "content_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	_, _ = c.db.Exec(`UPDATE channel_events SET logical_key=id WHERE logical_key=''`)
+	_, _ = c.db.Exec(`UPDATE event_observations SET content_id=event_id WHERE content_id=''`)
+	_, _ = c.db.Exec(`UPDATE deliveries SET content_id=event_id WHERE content_id=''`)
 	if _, err := c.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_events_logical_key ON channel_events(logical_key)`); err != nil {
+		return err
+	}
+	if _, err := c.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_links_logical_identity ON account_links(entity_id,provider,provider_account_id)`); err != nil {
+		return fmt.Errorf("logical provider account migration requires resolving duplicate adapter accounts: %w", err)
+	}
+	_, _ = c.db.Exec(`DROP INDEX IF EXISTS idx_observation_provider_alias`)
+	if _, err := c.db.Exec(`CREATE INDEX IF NOT EXISTS idx_observation_provider_alias_lookup ON event_observations(binding_id,adapter_id,provider_event_id) WHERE provider_event_id<>''`); err != nil {
+		return err
+	}
+	if _, err := c.db.Exec(`INSERT OR IGNORE INTO schema_migrations(version) VALUES(2)`); err != nil {
 		return err
 	}
 	_, _ = c.db.Exec(`UPDATE deliveries SET status=?,last_error='recovered after runtime restart',next_attempt_at=NULL WHERE status=?`, DeliveryQueued, DeliveryDelivering)
@@ -368,11 +403,22 @@ func (c *ControlPlane) UpsertAccount(input AccountLinkInput) (AccountLink, error
 	if err != nil {
 		return AccountLink{}, err
 	}
-	if strings.TrimSpace(input.AdapterID) == "" || strings.TrimSpace(input.Provider) == "" || strings.TrimSpace(input.ProviderAccountID) == "" {
-		return AccountLink{}, errors.New("adapterId, provider, and providerAccountId are required")
+	if strings.TrimSpace(input.Provider) == "" || strings.TrimSpace(input.ProviderAccountID) == "" {
+		return AccountLink{}, errors.New("provider and providerAccountId are required")
 	}
 	if input.ID == "" {
-		input.ID = routingID("acct")
+		var existingID, existingAdapter string
+		existingErr := c.db.QueryRow(`SELECT id,adapter_id FROM account_links WHERE entity_id=? AND provider=? AND provider_account_id=?`, entityID, input.Provider, input.ProviderAccountID).Scan(&existingID, &existingAdapter)
+		if existingErr == nil {
+			input.ID = existingID
+			if input.AdapterID == "" {
+				input.AdapterID = existingAdapter
+			}
+		} else if !errors.Is(existingErr, sql.ErrNoRows) {
+			return AccountLink{}, existingErr
+		} else {
+			input.ID = routingID("acct")
+		}
 	}
 	if input.Status == "" {
 		input.Status = AccountActive
@@ -402,7 +448,7 @@ func (c *ControlPlane) PatchAccount(id string, input AccountLinkInput) (AccountL
 }
 
 func (c *ControlPlane) ListAccountBindings(accountLinkID string) ([]AccountBinding, error) {
-	rows, err := c.db.Query(`SELECT id,entity_id,account_link_id,node_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE account_link_id=? ORDER BY priority DESC,created_at`, accountLinkID)
+	rows, err := c.db.Query(`SELECT id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE account_link_id=? ORDER BY priority DESC,created_at`, accountLinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +467,7 @@ func (c *ControlPlane) ListAccountBindings(accountLinkID string) ([]AccountBindi
 func scanBinding(row rowScanner) (AccountBinding, error) {
 	var value AccountBinding
 	var capabilities, metadata, lastSeen, created, updated string
-	err := row.Scan(&value.ID, &value.EntityID, &value.AccountLinkID, &value.NodeID, &value.SessionRef, &capabilities, &value.Status, &value.Priority, &metadata, &lastSeen, &created, &updated)
+	err := row.Scan(&value.ID, &value.EntityID, &value.AccountLinkID, &value.NodeID, &value.AdapterID, &value.ProviderAccountID, &value.SessionRef, &capabilities, &value.Status, &value.Priority, &metadata, &lastSeen, &created, &updated)
 	_ = json.Unmarshal([]byte(capabilities), &value.Capabilities)
 	_ = json.Unmarshal([]byte(metadata), &value.Metadata)
 	value.LastSeen, value.CreatedAt, value.UpdatedAt = parseTime(lastSeen), parseTime(created), parseTime(updated)
@@ -433,9 +479,18 @@ func (c *ControlPlane) UpsertAccountBinding(accountLinkID string, input AccountB
 	if err != nil {
 		return AccountBinding{}, err
 	}
-	var accountEntity string
-	if err = c.db.QueryRow(`SELECT entity_id FROM account_links WHERE id=? AND status<>?`, accountLinkID, AccountDisabled).Scan(&accountEntity); err != nil || accountEntity != entityID {
+	var accountEntity, defaultAdapter, canonicalProviderAccountID string
+	if err = c.db.QueryRow(`SELECT entity_id,adapter_id,provider_account_id FROM account_links WHERE id=? AND status<>?`, accountLinkID, AccountDisabled).Scan(&accountEntity, &defaultAdapter, &canonicalProviderAccountID); err != nil || accountEntity != entityID {
 		return AccountBinding{}, errors.New("account link not found")
+	}
+	if strings.TrimSpace(input.AdapterID) == "" {
+		input.AdapterID = defaultAdapter
+	}
+	if strings.TrimSpace(input.AdapterID) == "" {
+		return AccountBinding{}, errors.New("binding adapterId is required")
+	}
+	if strings.TrimSpace(input.ProviderAccountID) == "" {
+		input.ProviderAccountID = canonicalProviderAccountID
 	}
 	node, ok := c.store.GetNode(input.NodeID)
 	if !ok {
@@ -462,11 +517,11 @@ func (c *ControlPlane) UpsertAccountBinding(accountLinkID string, input AccountB
 		input.ID = routingID("binding")
 	}
 	now := timeText(c.now())
-	_, err = c.db.Exec(`INSERT INTO account_bindings(id,entity_id,account_link_id,node_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id,session_ref=excluded.session_ref,capabilities=excluded.capabilities,status=excluded.status,priority=excluded.priority,metadata=excluded.metadata,last_seen=excluded.last_seen,updated_at=excluded.updated_at`, input.ID, entityID, accountLinkID, input.NodeID, input.SessionRef, jsonText(input.Capabilities), input.Status, input.Priority, jsonText(input.Metadata), now, now, now)
+	_, err = c.db.Exec(`INSERT INTO account_bindings(id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id,adapter_id=excluded.adapter_id,provider_account_id=excluded.provider_account_id,session_ref=excluded.session_ref,capabilities=excluded.capabilities,status=excluded.status,priority=excluded.priority,metadata=excluded.metadata,last_seen=excluded.last_seen,updated_at=excluded.updated_at`, input.ID, entityID, accountLinkID, input.NodeID, input.AdapterID, input.ProviderAccountID, input.SessionRef, jsonText(input.Capabilities), input.Status, input.Priority, jsonText(input.Metadata), now, now, now)
 	if err != nil {
 		return AccountBinding{}, err
 	}
-	value, err := scanBinding(c.db.QueryRow(`SELECT id,entity_id,account_link_id,node_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE id=?`, input.ID))
+	value, err := scanBinding(c.db.QueryRow(`SELECT id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE id=?`, input.ID))
 	if err == nil {
 		c.audit(entityID, "ACCOUNT_BINDING_UPDATED", value.ID, map[string]any{"accountLinkId": accountLinkID, "nodeId": input.NodeID})
 		c.control("ACCOUNT_BINDING_UPDATED", entityID, map[string]any{"binding": value})
@@ -493,21 +548,26 @@ func (c *ControlPlane) reprocessQuarantine(account AccountLink) {
 	rows.Close()
 	for _, item := range items {
 		var event ChannelEvent
-		if json.Unmarshal([]byte(item.body), &event) != nil || event.AdapterID != account.AdapterID || event.Provider != account.Provider || event.ProviderAccountID != account.ProviderAccountID {
+		if json.Unmarshal([]byte(item.body), &event) != nil || event.Provider != account.Provider {
 			continue
 		}
 		if event.AccountBindingID != "" {
 			var count int
-			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE id=? AND account_link_id=? AND status<>?`, event.AccountBindingID, account.ID, BindingDisabled).Scan(&count)
+			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE id=? AND account_link_id=? AND adapter_id=? AND status<>?`, event.AccountBindingID, account.ID, event.AdapterID, BindingDisabled).Scan(&count)
 			if count == 0 {
 				continue
 			}
 		} else if event.SourceNodeID != "" {
+			if event.ProviderAccountID != account.ProviderAccountID {
+				continue
+			}
 			var count int
-			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE account_link_id=? AND node_id=? AND status IN (?,?)`, account.ID, event.SourceNodeID, BindingOnline, BindingDegraded).Scan(&count)
+			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE account_link_id=? AND node_id=? AND adapter_id=? AND status IN (?,?)`, account.ID, event.SourceNodeID, event.AdapterID, BindingOnline, BindingDegraded).Scan(&count)
 			if count == 0 {
 				continue
 			}
+		} else if event.ProviderAccountID != account.ProviderAccountID {
+			continue
 		}
 		if c.routeEvent(event, true) == nil {
 			_, _ = c.db.Exec(`UPDATE quarantined_events SET resolved_at=? WHERE event_id=?`, timeText(c.now()), item.id)
@@ -723,53 +783,58 @@ func (c *ControlPlane) routeEvent(event ChannelEvent, replicate bool) error {
 	if err != nil {
 		return c.quarantine(event, "entity_not_configured")
 	}
-	account, err := scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE entity_id=? AND adapter_id=? AND provider=? AND provider_account_id=? AND status=?`, entityID, event.AdapterID, event.Provider, event.ProviderAccountID, AccountActive))
-	if errors.Is(err, sql.ErrNoRows) {
-		return c.quarantine(event, "account_not_linked")
-	}
-	if err != nil {
-		return err
-	}
 	bindingID := event.AccountBindingID
+	var account AccountLink
 	if bindingID != "" {
-		var bindingAccount, bindingNode string
+		var bindingNode, bindingAdapter, bindingProviderAccountID string
 		var bindingStatus AccountBindingStatus
-		if err = c.db.QueryRow(`SELECT account_link_id,node_id,status FROM account_bindings WHERE id=?`, bindingID).Scan(&bindingAccount, &bindingNode, &bindingStatus); err != nil || bindingAccount != account.ID || bindingStatus == BindingDisabled {
+		var metadata, created, updated string
+		err = c.db.QueryRow(`SELECT a.id,a.entity_id,a.adapter_id,a.provider,a.provider_account_id,a.label,a.status,a.metadata,a.created_at,a.updated_at,b.node_id,b.adapter_id,b.provider_account_id,b.status FROM account_bindings b JOIN account_links a ON a.id=b.account_link_id WHERE b.id=? AND a.entity_id=? AND a.status=?`, bindingID, entityID, AccountActive).Scan(&account.ID, &account.EntityID, &account.AdapterID, &account.Provider, &account.ProviderAccountID, &account.Label, &account.Status, &metadata, &created, &updated, &bindingNode, &bindingAdapter, &bindingProviderAccountID, &bindingStatus)
+		if err != nil || bindingStatus == BindingDisabled || bindingAdapter != event.AdapterID || account.Provider != event.Provider || event.ProviderAccountID != "" && bindingProviderAccountID != "" && bindingProviderAccountID != event.ProviderAccountID {
 			return c.quarantine(event, "binding_not_linked")
 		}
+		_ = json.Unmarshal([]byte(metadata), &account.Metadata)
+		account.CreatedAt, account.UpdatedAt = parseTime(created), parseTime(updated)
 		if event.SourceNodeID != "" && event.SourceNodeID != bindingNode {
 			return c.quarantine(event, "binding_node_mismatch")
 		}
 		event.SourceNodeID = bindingNode
-	} else if event.SourceNodeID != "" {
-		err = c.db.QueryRow(`SELECT id FROM account_bindings WHERE account_link_id=? AND node_id=? AND status IN (?,?) ORDER BY priority DESC LIMIT 1`, account.ID, event.SourceNodeID, BindingOnline, BindingDegraded).Scan(&bindingID)
+	} else {
+		account, err = scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE entity_id=? AND provider=? AND provider_account_id=? AND status=?`, entityID, event.Provider, event.ProviderAccountID, AccountActive))
+		if errors.Is(err, sql.ErrNoRows) {
+			return c.quarantine(event, "account_not_linked")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if bindingID == "" && event.SourceNodeID != "" {
+		err = c.db.QueryRow(`SELECT id FROM account_bindings WHERE account_link_id=? AND node_id=? AND adapter_id=? AND status IN (?,?) ORDER BY priority DESC LIMIT 1`, account.ID, event.SourceNodeID, event.AdapterID, BindingOnline, BindingDegraded).Scan(&bindingID)
 		if err != nil {
 			return c.quarantine(event, "binding_not_linked")
 		}
 		event.AccountBindingID = bindingID
 	}
-	logicalKey := event.ID
-	if event.ProviderEventID != "" {
-		logicalKey = strings.Join([]string{entityID, event.AdapterID, event.Provider, event.ProviderAccountID, event.ProviderEventID}, "\x00")
-		sum := sha256.Sum256([]byte(logicalKey))
-		event.ID = "evt_" + hex.EncodeToString(sum[:16])
-	}
-	result, err := c.db.Exec(`INSERT OR IGNORE INTO channel_events(id,account_link_id,provider_event_id,logical_key,body,received_at) VALUES(?,?,?,?,?,?)`, event.ID, account.ID, event.ProviderEventID, logicalKey, jsonText(event), timeText(event.ReceivedAt))
+	identity := identifyEvent(entityID, account, event)
+	event.ContentID = identity.ContentID
+	event.PayloadCID = identity.PayloadID
+	c.store.annotateEventIdentity(event.ID, event.ContentID, event.PayloadCID)
+	result, err := c.db.Exec(`INSERT OR IGNORE INTO canonical_events(content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at) VALUES(?,?,?,?,?,?,?)`, event.ContentID, entityID, account.ID, jsonText(identity.Document), jsonText(event), identity.Strength, timeText(event.ReceivedAt))
 	if err != nil {
 		return err
 	}
-	if bindingID != "" || event.SourceNodeID != "" {
-		var canonicalID string
-		if err = c.db.QueryRow(`SELECT id FROM channel_events WHERE logical_key=?`, logicalKey).Scan(&canonicalID); err != nil {
-			return err
-		}
-		_, _ = c.db.Exec(`INSERT OR IGNORE INTO event_observations(id,event_id,binding_id,node_id,observed_at) VALUES(?,?,?,?,?)`, routingID("obs"), canonicalID, bindingID, event.SourceNodeID, timeText(c.now()))
+	_, err = c.db.Exec(`INSERT OR IGNORE INTO event_observations(id,event_id,content_id,binding_id,node_id,adapter_id,provider_event_id,payload_cid,body,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, event.ID, event.ContentID, event.ContentID, bindingID, event.SourceNodeID, event.AdapterID, event.ProviderEventID, event.PayloadCID, jsonText(event), timeText(c.now()))
+	if err != nil {
+		return err
+	}
+	// Keep the original channel-event table populated for existing local readers
+	// while canonical_events becomes the routing identity boundary.
+	_, _ = c.db.Exec(`INSERT OR IGNORE INTO channel_events(id,account_link_id,provider_event_id,logical_key,body,received_at) VALUES(?,?,?,?,?,?)`, event.ContentID, account.ID, event.ProviderEventID, event.ContentID, jsonText(event), timeText(event.ReceivedAt))
+	if replicate {
+		c.recordReplicationValue("CHANNEL_EVENT", event.ID, entityID, event)
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil
-	}
-	if replicate {
-		c.recordReplicationValue("CHANNEL_EVENT", event.ID, entityID, event)
 	}
 	rows, err := c.db.Query(`SELECT r.id,r.grant_id,r.target_capability,g.allowed_fields,g.approval FROM routes r JOIN grants g ON g.id=r.grant_id AND g.enabled=1 WHERE r.entity_id=? AND r.account_link_id=? AND r.enabled=1 AND (r.event_type='' OR r.event_type=?)`, entityID, account.ID, event.EventType)
 	if err != nil {
@@ -798,17 +863,17 @@ func (c *ControlPlane) routeEvent(event ChannelEvent, replicate bool) error {
 			continue
 		}
 		payload := filterEvent(event, fields)
-		sum := sha256.Sum256([]byte(event.ID + "\x00" + value.routeID))
+		sum := sha256.Sum256([]byte(event.ContentID + "\x00" + value.routeID))
 		key := hex.EncodeToString(sum[:])
 		deliveryID := "del_" + key[:24]
 		created := c.now()
-		envelope := DeliveryEnvelope{Version: "xallet-delivery-v1", DeliveryID: deliveryID, EntityID: entityID, EventID: event.ID, RouteID: value.routeID, Capability: value.capability, Payload: payload, CreatedAt: created}
+		envelope := DeliveryEnvelope{Version: "xallet-delivery-v2", DeliveryID: deliveryID, EntityID: entityID, EventID: event.ContentID, ContentID: event.ContentID, RouteID: value.routeID, Capability: value.capability, Payload: payload, CreatedAt: created}
 		envelopeJSON, _ := json.Marshal(envelope)
 		status := DeliveryQueued
 		if value.approval == ApprovalEveryTime {
 			status = DeliveryPendingApproval
 		}
-		result, execErr := c.db.Exec(`INSERT OR IGNORE INTO deliveries(id,entity_id,event_id,route_id,grant_id,target_capability,status,envelope,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, deliveryID, entityID, event.ID, value.routeID, value.grantID, value.capability, status, envelopeJSON, key, timeText(created), timeText(created))
+		result, execErr := c.db.Exec(`INSERT OR IGNORE INTO deliveries(id,entity_id,event_id,content_id,route_id,grant_id,target_capability,status,envelope,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, deliveryID, entityID, event.ContentID, event.ContentID, value.routeID, value.grantID, value.capability, status, envelopeJSON, key, timeText(created), timeText(created))
 		err = execErr
 		if err != nil {
 			return err
@@ -936,13 +1001,70 @@ func (c *ControlPlane) ListDeliveries() ([]Delivery, error) {
 	return out, rows.Err()
 }
 
-const deliverySelect = `SELECT id,entity_id,event_id,route_id,grant_id,target_capability,selected_node_id,endpoint_id,status,envelope,idempotency_key,attempt_count,next_attempt_at,last_status_code,last_error,approved_at,rejected_at,delivered_at,created_at,updated_at FROM deliveries`
+func (c *ControlPlane) ListCanonicalEvents(limit int) ([]CanonicalEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := c.db.Query(`SELECT content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at FROM canonical_events ORDER BY first_observed_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []CanonicalEvent{}
+	for rows.Next() {
+		value, scanErr := scanCanonicalEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
+func (c *ControlPlane) GetCanonicalEvent(contentID string) (CanonicalEvent, []EventObservation, error) {
+	value, err := scanCanonicalEvent(c.db.QueryRow(`SELECT content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at FROM canonical_events WHERE content_id=?`, contentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return value, nil, ErrRoutingResourceNotFound
+	}
+	if err != nil {
+		return value, nil, err
+	}
+	rows, err := c.db.Query(`SELECT id,content_id,binding_id,node_id,adapter_id,provider_event_id,payload_cid,body,observed_at FROM event_observations WHERE content_id=? ORDER BY observed_at`, contentID)
+	if err != nil {
+		return value, nil, err
+	}
+	defer rows.Close()
+	observations := []EventObservation{}
+	for rows.Next() {
+		var observation EventObservation
+		var body, observed string
+		if err = rows.Scan(&observation.ID, &observation.ContentID, &observation.BindingID, &observation.NodeID, &observation.AdapterID, &observation.ProviderEventID, &observation.PayloadCID, &body, &observed); err != nil {
+			return value, nil, err
+		}
+		_ = json.Unmarshal([]byte(body), &observation.Event)
+		observation.ObservedAt = parseTime(observed)
+		observations = append(observations, observation)
+	}
+	return value, observations, rows.Err()
+}
+
+func scanCanonicalEvent(row rowScanner) (CanonicalEvent, error) {
+	var value CanonicalEvent
+	var identity, event, observed string
+	err := row.Scan(&value.ContentID, &value.EntityID, &value.AccountLinkID, &identity, &event, &value.IdentityStrength, &observed)
+	_ = json.Unmarshal([]byte(identity), &value.Identity)
+	_ = json.Unmarshal([]byte(event), &value.Event)
+	value.FirstObservedAt = parseTime(observed)
+	return value, err
+}
+
+const deliverySelect = `SELECT id,entity_id,event_id,content_id,route_id,grant_id,target_capability,selected_node_id,endpoint_id,status,envelope,idempotency_key,attempt_count,next_attempt_at,last_status_code,last_error,approved_at,rejected_at,delivered_at,created_at,updated_at FROM deliveries`
 
 func scanDelivery(row rowScanner) (Delivery, error) {
 	var v Delivery
 	var next, approved, rejected, delivered sql.NullString
 	var created, updated string
-	err := row.Scan(&v.ID, &v.EntityID, &v.EventID, &v.RouteID, &v.GrantID, &v.TargetCapability, &v.SelectedNodeID, &v.EndpointID, &v.Status, &v.Envelope, &v.IdempotencyKey, &v.AttemptCount, &next, &v.LastStatusCode, &v.LastError, &approved, &rejected, &delivered, &created, &updated)
+	err := row.Scan(&v.ID, &v.EntityID, &v.EventID, &v.ContentID, &v.RouteID, &v.GrantID, &v.TargetCapability, &v.SelectedNodeID, &v.EndpointID, &v.Status, &v.Envelope, &v.IdempotencyKey, &v.AttemptCount, &next, &v.LastStatusCode, &v.LastError, &approved, &rejected, &delivered, &created, &updated)
 	v.NextAttemptAt = parseNullableTime(next)
 	v.ApprovedAt = parseNullableTime(approved)
 	v.RejectedAt = parseNullableTime(rejected)

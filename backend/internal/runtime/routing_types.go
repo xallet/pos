@@ -74,28 +74,32 @@ type AccountLinkInput struct {
 }
 
 type AccountBinding struct {
-	ID            string               `json:"id"`
-	EntityID      string               `json:"entityId"`
-	AccountLinkID string               `json:"accountLinkId"`
-	NodeID        string               `json:"nodeId"`
-	SessionRef    string               `json:"sessionRef"`
-	Capabilities  []string             `json:"capabilities"`
-	Status        AccountBindingStatus `json:"status"`
-	Priority      int                  `json:"priority"`
-	Metadata      map[string]any       `json:"metadata,omitempty"`
-	LastSeen      time.Time            `json:"lastSeen"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
+	ID                string               `json:"id"`
+	EntityID          string               `json:"entityId"`
+	AccountLinkID     string               `json:"accountLinkId"`
+	NodeID            string               `json:"nodeId"`
+	AdapterID         string               `json:"adapterId"`
+	ProviderAccountID string               `json:"providerAccountId"`
+	SessionRef        string               `json:"sessionRef"`
+	Capabilities      []string             `json:"capabilities"`
+	Status            AccountBindingStatus `json:"status"`
+	Priority          int                  `json:"priority"`
+	Metadata          map[string]any       `json:"metadata,omitempty"`
+	LastSeen          time.Time            `json:"lastSeen"`
+	CreatedAt         time.Time            `json:"createdAt"`
+	UpdatedAt         time.Time            `json:"updatedAt"`
 }
 
 type AccountBindingInput struct {
-	ID           string               `json:"id,omitempty"`
-	NodeID       string               `json:"nodeId"`
-	SessionRef   string               `json:"sessionRef,omitempty"`
-	Capabilities []string             `json:"capabilities"`
-	Status       AccountBindingStatus `json:"status,omitempty"`
-	Priority     int                  `json:"priority,omitempty"`
-	Metadata     map[string]any       `json:"metadata,omitempty"`
+	ID                string               `json:"id,omitempty"`
+	NodeID            string               `json:"nodeId"`
+	AdapterID         string               `json:"adapterId"`
+	ProviderAccountID string               `json:"providerAccountId,omitempty"`
+	SessionRef        string               `json:"sessionRef,omitempty"`
+	Capabilities      []string             `json:"capabilities"`
+	Status            AccountBindingStatus `json:"status,omitempty"`
+	Priority          int                  `json:"priority,omitempty"`
+	Metadata          map[string]any       `json:"metadata,omitempty"`
 }
 
 type NodeEndpoint struct {
@@ -172,6 +176,7 @@ type Delivery struct {
 	ID               string          `json:"id"`
 	EntityID         string          `json:"entityId"`
 	EventID          string          `json:"eventId"`
+	ContentID        string          `json:"contentId"`
 	RouteID          string          `json:"routeId"`
 	GrantID          string          `json:"grantId"`
 	TargetCapability string          `json:"targetCapability"`
@@ -207,11 +212,34 @@ type QuarantinedEvent struct {
 	ResolvedAt *time.Time   `json:"resolvedAt,omitempty"`
 }
 
+type CanonicalEvent struct {
+	ContentID        string         `json:"contentId"`
+	EntityID         string         `json:"entityId"`
+	AccountLinkID    string         `json:"accountLinkId"`
+	Identity         map[string]any `json:"identity"`
+	Event            ChannelEvent   `json:"event"`
+	IdentityStrength string         `json:"identityStrength"`
+	FirstObservedAt  time.Time      `json:"firstObservedAt"`
+}
+
+type EventObservation struct {
+	ID              string       `json:"id"`
+	ContentID       string       `json:"contentId"`
+	BindingID       string       `json:"bindingId,omitempty"`
+	NodeID          string       `json:"nodeId,omitempty"`
+	AdapterID       string       `json:"adapterId"`
+	ProviderEventID string       `json:"providerEventId,omitempty"`
+	PayloadCID      string       `json:"payloadCid"`
+	Event           ChannelEvent `json:"event"`
+	ObservedAt      time.Time    `json:"observedAt"`
+}
+
 type DeliveryEnvelope struct {
 	Version    string         `json:"version"`
 	DeliveryID string         `json:"deliveryId"`
 	EntityID   string         `json:"entityId"`
 	EventID    string         `json:"eventId"`
+	ContentID  string         `json:"contentId"`
 	RouteID    string         `json:"routeId"`
 	Capability string         `json:"capability"`
 	Payload    map[string]any `json:"payload"`

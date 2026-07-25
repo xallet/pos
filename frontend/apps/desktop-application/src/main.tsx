@@ -714,6 +714,14 @@ function App() {
                     <dt>Received</dt>
                     <dd>{formatDate(event.receivedAt)}</dd>
                   </div>
+                  <div>
+                    <dt>Content</dt>
+                    <dd title={event.contentId}>{shortCID(event.contentId)}</dd>
+                  </div>
+                  <div>
+                    <dt>Payload</dt>
+                    <dd title={event.payloadCid}>{shortCID(event.payloadCid)}</dd>
+                  </div>
                 </dl>
               </article>
             ))}
@@ -742,6 +750,10 @@ function eventTitle(event: XalletChannelEvent) {
   const sender = event.senderName || event.senderId || 'Unknown sender';
   const channel = event.channelName || event.channelId || event.provider || event.adapterId;
   return `${sender} in ${channel}`;
+}
+
+function shortCID(value?: string) {
+  return value ? `${value.slice(0, 12)}…${value.slice(-6)}` : 'unresolved';
 }
 
 function formatDate(value: string) {

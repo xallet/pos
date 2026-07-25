@@ -47,6 +47,9 @@ Adapters are intentionally replaceable. WhatsApp, Telegram, browser spokes,
 financial connectors, local scripts, serverless webhooks, and future connectors
 should capture provider events or expose provider actions, then pass the request
 into Xallet for identity resolution, permission checks, routing, and audit.
+Adapter observations retain their own payload CIDs while Xallet reconciles them
+through a semantic content ID, so different runtimes and implementations can
+observe one logical provider event without executing its routes twice.
 
 ## Account Route Model
 

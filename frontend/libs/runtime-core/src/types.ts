@@ -111,10 +111,14 @@ export type XalletServiceRuntimeState = {
 
 export type XalletChannelEvent = {
   id: string;
+  contentId?: string;
+  payloadCid?: string;
   adapterId: string;
   provider: string;
   providerAccountId?: string;
   providerEventId?: string;
+  upstreamKey?: string;
+  identity?: Record<string, unknown>;
   sourceNodeId?: string;
   accountBindingId?: string;
   channelId?: string;
@@ -124,6 +128,7 @@ export type XalletChannelEvent = {
   eventType: string;
   text?: string;
   payload?: Record<string, unknown>;
+  occurredAt?: string;
   receivedAt: string;
 };
 
@@ -157,7 +162,8 @@ export type XalletAccountLink = {
 };
 
 export type XalletAccountBinding = {
-  id: string; entityId: string; accountLinkId: string; nodeId: string; sessionRef: string;
+  id: string; entityId: string; accountLinkId: string; nodeId: string; adapterId: string;
+  providerAccountId: string; sessionRef: string;
   capabilities: string[]; status: XalletAccountBindingStatus; priority: number;
   metadata?: Record<string, unknown>; lastSeen: string; createdAt: string; updatedAt: string;
 };
@@ -182,7 +188,7 @@ export type XalletRoute = {
 };
 
 export type XalletDelivery = {
-  id: string; entityId: string; eventId: string; routeId: string; grantId: string;
+  id: string; entityId: string; eventId: string; contentId: string; routeId: string; grantId: string;
   targetCapability: string; selectedNodeId?: string; endpointId?: string;
   status: XalletDeliveryStatus; envelope: Record<string, unknown>; idempotencyKey: string;
   attemptCount: number; nextAttemptAt?: string; lastStatusCode?: number; lastError?: string;
@@ -197,6 +203,19 @@ export type XalletAuditEntry = {
 
 export type XalletQuarantinedEvent = {
   event: XalletChannelEvent; reason: string; createdAt: string; resolvedAt?: string;
+};
+
+export type XalletCanonicalEvent = {
+  contentId: string; entityId: string; accountLinkId: string;
+  identity: Record<string, unknown>; event: XalletChannelEvent;
+  identityStrength: 'upstream' | 'semantic' | 'adapter' | 'derived' | 'observation';
+  firstObservedAt: string;
+};
+
+export type XalletEventObservation = {
+  id: string; contentId: string; bindingId?: string; nodeId?: string;
+  adapterId: string; providerEventId?: string; payloadCid: string;
+  event: XalletChannelEvent; observedAt: string;
 };
 
 export type XalletReplicationEvent = {

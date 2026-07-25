@@ -58,6 +58,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/routes/", s.handleRoutes)
 	mux.HandleFunc("/api/deliveries", s.handleDeliveries)
 	mux.HandleFunc("/api/deliveries/", s.handleDeliveries)
+	mux.HandleFunc("/api/canonical-events", s.handleCanonicalEvents)
+	mux.HandleFunc("/api/canonical-events/", s.handleCanonicalEvents)
 	mux.HandleFunc("/api/audit", s.handleAudit)
 	mux.HandleFunc("/api/replication/events", s.handleReplication)
 	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
@@ -89,7 +91,7 @@ func isControlPlanePath(path string) bool {
 			return true
 		}
 	}
-	for _, prefix := range []string{"/api/entity", "/api/account-links", "/api/quarantine", "/api/grants", "/api/routes", "/api/deliveries", "/api/audit"} {
+	for _, prefix := range []string{"/api/entity", "/api/account-links", "/api/quarantine", "/api/grants", "/api/routes", "/api/deliveries", "/api/canonical-events", "/api/audit"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -223,6 +225,8 @@ func (s *Server) ingestEvent(w http.ResponseWriter, r *http.Request, adapterID s
 	if controlPlane := s.store.ControlPlane(); controlPlane != nil {
 		if err := controlPlane.RouteEvent(event); err != nil {
 			s.store.AppendLog(input.AdapterID, "route event %s: %v", event.ID, err)
+		} else if resolved, ok := s.store.GetEvent(event.ID); ok {
+			event = resolved
 		}
 	}
 	writeJSON(w, event, http.StatusCreated)

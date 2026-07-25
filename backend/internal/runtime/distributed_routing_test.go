@@ -77,9 +77,16 @@ func TestAccountBindingsDeduplicateProviderEventAndSelectPriority(t *testing.T) 
 	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Ada"}); err != nil {
 		t.Fatal(err)
 	}
-	account, err := control.UpsertAccount(AccountLinkInput{AdapterID: "whatsapp", Provider: "whatsapp", ProviderAccountID: "+234", Label: "WhatsApp", Status: AccountActive})
+	account, err := control.UpsertAccount(AccountLinkInput{AdapterID: "baileys", Provider: "whatsapp", ProviderAccountID: "+234", Label: "WhatsApp", Status: AccountActive})
 	if err != nil {
 		t.Fatal(err)
+	}
+	sameAccount, err := control.UpsertAccount(AccountLinkInput{AdapterID: "meta-webhook", Provider: "whatsapp", ProviderAccountID: "+234", Label: "WhatsApp", Status: AccountActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameAccount.ID != account.ID {
+		t.Fatalf("different adapters must resolve to one logical account: %s != %s", sameAccount.ID, account.ID)
 	}
 	desktop, err := store.UpsertNode(NodeRecordInput{NodeID: "desktop", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted})
 	if err != nil {
@@ -89,11 +96,11 @@ func TestAccountBindingsDeduplicateProviderEventAndSelectPriority(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	desktopBinding, err := control.UpsertAccountBinding(account.ID, AccountBindingInput{NodeID: desktop.NodeID, SessionRef: "desktop-session", Capabilities: []string{"whatsapp.receive", "whatsapp.send"}, Status: BindingOnline, Priority: 10})
+	desktopBinding, err := control.UpsertAccountBinding(account.ID, AccountBindingInput{NodeID: desktop.NodeID, AdapterID: "baileys", SessionRef: "desktop-session", Capabilities: []string{"whatsapp.receive", "whatsapp.send"}, Status: BindingOnline, Priority: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cloudBinding, err := control.UpsertAccountBinding(account.ID, AccountBindingInput{NodeID: cloud.NodeID, SessionRef: "cloud-session", Capabilities: []string{"whatsapp.receive", "whatsapp.send"}, Status: BindingOnline, Priority: 20})
+	cloudBinding, err := control.UpsertAccountBinding(account.ID, AccountBindingInput{NodeID: cloud.NodeID, AdapterID: "meta-webhook", ProviderAccountID: "234@s.whatsapp.net", SessionRef: "cloud-session", Capabilities: []string{"whatsapp.receive", "whatsapp.send"}, Status: BindingOnline, Priority: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,11 +114,12 @@ func TestAccountBindingsDeduplicateProviderEventAndSelectPriority(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := store.IngestEvent(ChannelEventInput{ID: "desktop-event", AdapterID: "whatsapp", Provider: "whatsapp", ProviderAccountID: "+234", ProviderEventID: "wamid-1", AccountBindingID: desktopBinding.ID, SourceNodeID: desktop.NodeID, EventType: "message", Text: "hello"})
+	semanticIdentity := map[string]any{"conversation": "chat-7", "sender": "+1555", "messageTime": "2026-07-25T09:30:00Z", "text": "hello"}
+	first := store.IngestEvent(ChannelEventInput{ID: "desktop-event", AdapterID: "baileys", Provider: "whatsapp", ProviderAccountID: "+234", ProviderEventID: "baileys-91", Identity: semanticIdentity, AccountBindingID: desktopBinding.ID, SourceNodeID: desktop.NodeID, EventType: "message", Text: "hello", Payload: map[string]any{"key": map[string]any{"id": "baileys-91"}, "message": map[string]any{"conversation": "hello"}}})
 	if err = control.RouteEvent(first); err != nil {
 		t.Fatal(err)
 	}
-	second := store.IngestEvent(ChannelEventInput{ID: "cloud-event", AdapterID: "whatsapp", Provider: "whatsapp", ProviderAccountID: "+234", ProviderEventID: "wamid-1", AccountBindingID: cloudBinding.ID, SourceNodeID: cloud.NodeID, EventType: "message", Text: "hello"})
+	second := store.IngestEvent(ChannelEventInput{ID: "cloud-event", AdapterID: "meta-webhook", Provider: "whatsapp", ProviderAccountID: "234@s.whatsapp.net", ProviderEventID: "webhook-55", Identity: semanticIdentity, AccountBindingID: cloudBinding.ID, SourceNodeID: cloud.NodeID, EventType: "message", Text: "hello", Payload: map[string]any{"entry": []any{map[string]any{"id": "webhook-55", "body": "hello"}}}})
 	if err = control.RouteEvent(second); err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +130,29 @@ func TestAccountBindingsDeduplicateProviderEventAndSelectPriority(t *testing.T) 
 	if len(deliveries) != 1 {
 		t.Fatalf("expected one deduplicated delivery, got %d", len(deliveries))
 	}
+	if deliveries[0].ContentID == "" || deliveries[0].ContentID[:1] != "b" || deliveries[0].EventID != deliveries[0].ContentID {
+		t.Fatalf("expected CID-addressed delivery, got %#v", deliveries[0])
+	}
 	var observations int
 	if err = control.db.QueryRow(`SELECT COUNT(*) FROM event_observations`).Scan(&observations); err != nil {
 		t.Fatal(err)
 	}
 	if observations != 2 {
 		t.Fatalf("expected two binding observations, got %d", observations)
+	}
+	var payloadCIDs int
+	if err = control.db.QueryRow(`SELECT COUNT(DISTINCT payload_cid) FROM event_observations`).Scan(&payloadCIDs); err != nil {
+		t.Fatal(err)
+	}
+	if payloadCIDs != 2 {
+		t.Fatalf("expected two distinct adapter payload CIDs, got %d", payloadCIDs)
+	}
+	var canonicalEvents int
+	if err = control.db.QueryRow(`SELECT COUNT(*) FROM canonical_events`).Scan(&canonicalEvents); err != nil {
+		t.Fatal(err)
+	}
+	if canonicalEvents != 1 {
+		t.Fatalf("expected one canonical event, got %d", canonicalEvents)
 	}
 	endpoint, node, err := control.selectEndpoint(deliveries[0])
 	if err != nil {

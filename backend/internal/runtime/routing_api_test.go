@@ -45,6 +45,32 @@ func TestRoutingAPIEntityAccountGrantRouteAndAuthorization(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("list routes: %d", response.Code)
 	}
+	response = requestJSON(http.MethodPost, "/api/events", ChannelEventInput{
+		ID: "observation-1", AdapterID: "telegram-local", Provider: "telegram",
+		ProviderAccountID: "acct", ProviderEventID: "local-1", EventType: "message",
+		Identity: map[string]any{"chat": "chat-1", "message": "message-1"},
+		Text:     "hello", Payload: map[string]any{"message": map[string]any{"text": "hello"}},
+	})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("event: %d %s", response.Code, response.Body.String())
+	}
+	var routedEvent ChannelEvent
+	_ = json.Unmarshal(response.Body.Bytes(), &routedEvent)
+	if routedEvent.ContentID == "" || routedEvent.PayloadCID == "" {
+		t.Fatalf("expected content and payload CIDs, got %#v", routedEvent)
+	}
+	response = requestJSON(http.MethodGet, "/api/canonical-events/"+routedEvent.ContentID, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("canonical event: %d %s", response.Code, response.Body.String())
+	}
+	var canonicalResult struct {
+		Event        CanonicalEvent     `json:"event"`
+		Observations []EventObservation `json:"observations"`
+	}
+	_ = json.Unmarshal(response.Body.Bytes(), &canonicalResult)
+	if canonicalResult.Event.ContentID != routedEvent.ContentID || len(canonicalResult.Observations) != 1 {
+		t.Fatalf("unexpected canonical result: %#v", canonicalResult)
+	}
 
 	protected := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(".", HostDesktop, store, nil))
 	if err := protected.RequireAdminToken("secret"); err != nil {

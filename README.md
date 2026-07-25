@@ -102,6 +102,10 @@ per-node cursors.
 See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md).
 See [docs/entity-routing-kernel.md](docs/entity-routing-kernel.md) for the
 working account-to-capability routing flow and control-plane API behavior.
+See
+[docs/router-current-state-and-content-identity.md](docs/router-current-state-and-content-identity.md)
+for the implemented router baseline and CID-addressed identity across
+heterogeneous desktop and cloud adapters.
 
 ## Request A WhatsApp Pairing Code
 

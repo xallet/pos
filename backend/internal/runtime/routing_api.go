@@ -411,6 +411,39 @@ func (s *Server) handleDeliveries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, value, 200)
 }
 
+func (s *Server) handleCanonicalEvents(w http.ResponseWriter, r *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	contentID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/canonical-events"), "/")
+	if contentID == "" {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		values, err := control.ListCanonicalEvents(limit)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"events": values}, http.StatusOK)
+		return
+	}
+	if strings.Contains(contentID, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	value, observations, err := control.GetCanonicalEvent(contentID)
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"event": value, "observations": observations}, http.StatusOK)
+}
+
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	control, ok := s.routing()
 	if !ok {

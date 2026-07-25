@@ -134,10 +134,14 @@ type WorkloadView struct {
 
 type ChannelEvent struct {
 	ID                string         `json:"id"`
+	ContentID         string         `json:"contentId,omitempty"`
+	PayloadCID        string         `json:"payloadCid,omitempty"`
 	AdapterID         string         `json:"adapterId"`
 	Provider          string         `json:"provider"`
 	ProviderAccountID string         `json:"providerAccountId,omitempty"`
 	ProviderEventID   string         `json:"providerEventId,omitempty"`
+	UpstreamKey       string         `json:"upstreamKey,omitempty"`
+	Identity          map[string]any `json:"identity,omitempty"`
 	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
 	AccountBindingID  string         `json:"accountBindingId,omitempty"`
 	ChannelID         string         `json:"channelId,omitempty"`
@@ -147,6 +151,7 @@ type ChannelEvent struct {
 	EventType         string         `json:"eventType"`
 	Text              string         `json:"text,omitempty"`
 	Payload           map[string]any `json:"payload,omitempty"`
+	OccurredAt        time.Time      `json:"occurredAt,omitempty"`
 	ReceivedAt        time.Time      `json:"receivedAt"`
 }
 
@@ -156,6 +161,8 @@ type ChannelEventInput struct {
 	Provider          string         `json:"provider"`
 	ProviderAccountID string         `json:"providerAccountId,omitempty"`
 	ProviderEventID   string         `json:"providerEventId,omitempty"`
+	UpstreamKey       string         `json:"upstreamKey,omitempty"`
+	Identity          map[string]any `json:"identity,omitempty"`
 	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
 	AccountBindingID  string         `json:"accountBindingId,omitempty"`
 	ChannelID         string         `json:"channelId,omitempty"`
@@ -165,6 +172,7 @@ type ChannelEventInput struct {
 	EventType         string         `json:"eventType,omitempty"`
 	Text              string         `json:"text,omitempty"`
 	Payload           map[string]any `json:"payload,omitempty"`
+	OccurredAt        time.Time      `json:"occurredAt,omitempty"`
 	ReceivedAt        time.Time      `json:"receivedAt,omitempty"`
 }
 

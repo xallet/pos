@@ -149,6 +149,8 @@ func (s *Store) IngestEvent(input ChannelEventInput) ChannelEvent {
 		Provider:          input.Provider,
 		ProviderAccountID: input.ProviderAccountID,
 		ProviderEventID:   input.ProviderEventID,
+		UpstreamKey:       input.UpstreamKey,
+		Identity:          clonePayload(input.Identity),
 		SourceNodeID:      input.SourceNodeID,
 		AccountBindingID:  input.AccountBindingID,
 		ChannelID:         input.ChannelID,
@@ -158,6 +160,7 @@ func (s *Store) IngestEvent(input ChannelEventInput) ChannelEvent {
 		EventType:         eventType,
 		Text:              input.Text,
 		Payload:           clonePayload(input.Payload),
+		OccurredAt:        input.OccurredAt,
 		ReceivedAt:        receivedAt,
 	}
 	s.events = append([]ChannelEvent{event}, s.events...)
@@ -181,6 +184,29 @@ func (s *Store) ListEvents(limit int) []ChannelEvent {
 		events = append(events, cloneEvent(event))
 	}
 	return events
+}
+
+func (s *Store) GetEvent(id string) (ChannelEvent, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, event := range s.events {
+		if event.ID == id {
+			return cloneEvent(event), true
+		}
+	}
+	return ChannelEvent{}, false
+}
+
+func (s *Store) annotateEventIdentity(id, contentID, payloadCID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.events {
+		if s.events[index].ID == id {
+			s.events[index].ContentID = contentID
+			s.events[index].PayloadCID = payloadCID
+			return
+		}
+	}
 }
 
 func (s *Store) UpsertNode(input NodeRecordInput) (NodeRecord, error) {
@@ -611,6 +637,7 @@ func cloneState(state State) State {
 
 func cloneEvent(event ChannelEvent) ChannelEvent {
 	event.Payload = clonePayload(event.Payload)
+	event.Identity = clonePayload(event.Identity)
 	return event
 }
 

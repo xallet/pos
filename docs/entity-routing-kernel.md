@@ -15,12 +15,14 @@ into SQLite on startup; graphs containing more than one entity are rejected.
 
 1. An adapter submits a normalized event to `/api/events` or
    `/api/adapters/{adapterId}/events`.
-2. Xallet resolves an active account link and matches active routes.
-3. The route's grant filters the event through an explicit field allowlist.
-4. Xallet creates a deterministic idempotent delivery in `pending_approval` or `queued`.
-5. A trusted or paired entity node is selected by capability, placement, trust,
+2. Xallet resolves an adapter-independent active account link, derives its
+   content and payload CIDs, and records the adapter observation.
+3. Xallet matches active routes only when the content ID is new.
+4. The route's grant filters the event through an explicit field allowlist.
+5. Xallet creates a deterministic idempotent delivery in `pending_approval` or `queued`.
+6. A trusted or paired entity node is selected by capability, placement, trust,
    freshness, and node ID.
-6. The entity's selected coordinator signs the immutable envelope and sends it to the node's HTTP
+7. The entity's selected coordinator signs the immutable envelope and sends it to the node's HTTP
    endpoint using at-least-once delivery semantics.
 
 Remote endpoints require HTTPS. Device HTTP endpoints must use a loopback or
@@ -39,6 +41,10 @@ endpoints, grants, routes, quarantine, approvals, retries, deliveries, and
 audit history. Configuration is disabled rather than deleted so its audit
 history remains intact.
 
+`GET /api/canonical-events` lists canonical content and
+`GET /api/canonical-events/{contentId}` returns its retained adapter
+observations and payload CIDs.
+
 ## Multiple hosts and provider bindings
 
 Nodes have composable roles. A desktop or cloud runtime can be both `host` and
@@ -52,10 +58,14 @@ node-local sessions for that identity. For example, one WhatsApp account can
 have a desktop binding and a cloud binding, each with its own health, priority,
 and capabilities. Session credentials remain local to each node.
 
-Events include stable provider event IDs and observing binding IDs. Xallet
-deduplicates the same provider event observed by several bindings, retaining
-each observation while creating only one deterministic delivery. Outbound
-capabilities prefer the highest-priority healthy account binding.
+Events retain adapter observation IDs, provider event aliases, binding IDs, and
+payload CIDs. Xallet derives a versioned adapter-independent content ID from a
+stable upstream key or conservative semantic identity document. Observations
+with the same content ID create one deterministic delivery while every original
+observation remains available for provenance and debugging. Outbound
+capabilities prefer the highest-priority healthy account binding. See
+`router-current-state-and-content-identity.md` for the identity boundary and
+safety rules.
 
 Host/sync peers register a `sync.control` endpoint. They exchange signed,
 cursor-based replication batches with deterministic conflict resolution.
