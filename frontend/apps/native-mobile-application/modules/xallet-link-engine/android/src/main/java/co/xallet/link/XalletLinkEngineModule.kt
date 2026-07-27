@@ -1,5 +1,7 @@
 package co.xallet.link
 
+import android.content.Intent
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -171,6 +173,14 @@ class XalletLinkEngineModule : Module() {
 
     AsyncFunction("acknowledgeCapabilityEvents") { eventIds: List<String> ->
       XalletCapabilityInbox.acknowledge(requireContext(), eventIds)
+    }
+
+    AsyncFunction("openKeyboardSettings") {
+      requireContext().startActivity(
+        Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      )
+      true
     }
 
     OnDestroy {
@@ -382,6 +392,7 @@ class XalletLinkEngineModule : Module() {
       "link.sync",
       "link.inbox",
       "device.share",
+      "device.keyboard",
     ),
     "updatedAt" to Instant.now().toString(),
     "lastError" to lastError,

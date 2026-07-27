@@ -6,7 +6,30 @@ const {
 const fs = require('fs');
 const path = require('path');
 
-const TARGET_NAME = 'XalletShareExtension';
+const EXTENSIONS = [
+  {
+    name: 'XalletShareExtension',
+    source: 'ios-extension',
+    files: [
+      'ShareViewController.swift',
+      'XalletCapabilityInbox.swift',
+      'XalletShareExtension-Info.plist',
+      'XalletShareExtension.entitlements',
+    ],
+    frameworks: ['UIKit.framework', 'UniformTypeIdentifiers.framework'],
+  },
+  {
+    name: 'XalletKeyboardExtension',
+    source: 'ios-keyboard-extension',
+    files: [
+      'KeyboardViewController.swift',
+      'XalletKeyboardInbox.swift',
+      'XalletKeyboardExtension-Info.plist',
+      'XalletKeyboardExtension.entitlements',
+    ],
+    frameworks: ['UIKit.framework'],
+  },
+];
 
 module.exports = function withXalletShareExtension(config, options = {}) {
   const bundleIdentifier = config.ios?.bundleIdentifier;
@@ -15,22 +38,24 @@ module.exports = function withXalletShareExtension(config, options = {}) {
   const appGroup = options.appGroup || `group.${bundleIdentifier}`;
   const extensionBundleIdentifier =
     options.bundleIdentifier || `${bundleIdentifier}.ShareExtension`;
+  const keyboardBundleIdentifier =
+    options.keyboardBundleIdentifier || `${bundleIdentifier}.KeyboardExtension`;
 
   config = withDangerousMod(config, [
     'ios',
     async (mod) => {
-      const destination = path.join(mod.modRequest.platformProjectRoot, TARGET_NAME);
-      const source = path.join(mod.modRequest.projectRoot, 'modules/xallet-link-engine/ios-extension');
-      fs.mkdirSync(destination, { recursive: true });
-      for (const filename of [
-        'ShareViewController.swift',
-        'XalletCapabilityInbox.swift',
-        `${TARGET_NAME}-Info.plist`,
-        `${TARGET_NAME}.entitlements`,
-      ]) {
-        let contents = fs.readFileSync(path.join(source, filename), 'utf8');
-        contents = contents.replaceAll('__XALLET_APP_GROUP__', appGroup);
-        fs.writeFileSync(path.join(destination, filename), contents);
+      for (const extension of EXTENSIONS) {
+        const destination = path.join(mod.modRequest.platformProjectRoot, extension.name);
+        const source = path.join(
+          mod.modRequest.projectRoot,
+          `modules/xallet-link-engine/${extension.source}`,
+        );
+        fs.mkdirSync(destination, { recursive: true });
+        for (const filename of extension.files) {
+          let contents = fs.readFileSync(path.join(source, filename), 'utf8');
+          contents = contents.replaceAll('__XALLET_APP_GROUP__', appGroup);
+          fs.writeFileSync(path.join(destination, filename), contents);
+        }
       }
       return mod;
     },
@@ -38,39 +63,44 @@ module.exports = function withXalletShareExtension(config, options = {}) {
 
   config = withXcodeProject(config, (mod) => {
     const project = mod.modResults;
-    if (project.pbxTargetByName(TARGET_NAME)) return mod;
-
-    const target = project.addTarget(
-      TARGET_NAME,
-      'app_extension',
-      TARGET_NAME,
-      extensionBundleIdentifier,
-    );
-    project.addBuildPhase(
-      [
-        `${TARGET_NAME}/ShareViewController.swift`,
-        `${TARGET_NAME}/XalletCapabilityInbox.swift`,
-      ],
-      'PBXSourcesBuildPhase',
-      'Sources',
-      target.uuid,
-    );
-    project.addFramework('UIKit.framework', { target: target.uuid });
-    project.addFramework('UniformTypeIdentifiers.framework', { target: target.uuid });
-
-    const configurations = IOSConfig.XcodeUtils.getBuildConfigurationsForListId(
-      project,
-      target.pbxNativeTarget.buildConfigurationList,
-    );
-    for (const [, configuration] of configurations) {
-      Object.assign(configuration.buildSettings, {
-        CODE_SIGN_ENTITLEMENTS: `"${TARGET_NAME}/${TARGET_NAME}.entitlements"`,
-        GENERATE_INFOPLIST_FILE: 'NO',
-        IPHONEOS_DEPLOYMENT_TARGET: '15.1',
-        PRODUCT_BUNDLE_IDENTIFIER: `"${extensionBundleIdentifier}"`,
-        SWIFT_VERSION: '5.0',
-        TARGETED_DEVICE_FAMILY: '"1,2"',
-      });
+    const bundleIdentifiers = {
+      XalletShareExtension: extensionBundleIdentifier,
+      XalletKeyboardExtension: keyboardBundleIdentifier,
+    };
+    for (const extension of EXTENSIONS) {
+      if (project.pbxTargetByName(extension.name)) continue;
+      const target = project.addTarget(
+        extension.name,
+        'app_extension',
+        extension.name,
+        bundleIdentifiers[extension.name],
+      );
+      project.addBuildPhase(
+        extension.files
+          .filter((filename) => filename.endsWith('.swift'))
+          .map((filename) => `${extension.name}/${filename}`),
+        'PBXSourcesBuildPhase',
+        'Sources',
+        target.uuid,
+      );
+      for (const framework of extension.frameworks) {
+        project.addFramework(framework, { target: target.uuid });
+      }
+      const configurations = IOSConfig.XcodeUtils.getBuildConfigurationsForListId(
+        project,
+        target.pbxNativeTarget.buildConfigurationList,
+      );
+      for (const [, configuration] of configurations) {
+        Object.assign(configuration.buildSettings, {
+          CODE_SIGN_ENTITLEMENTS: `"${extension.name}/${extension.name}.entitlements"`,
+          GENERATE_INFOPLIST_FILE: 'NO',
+          INFOPLIST_FILE: `"${extension.name}/${extension.name}-Info.plist"`,
+          IPHONEOS_DEPLOYMENT_TARGET: '15.1',
+          PRODUCT_BUNDLE_IDENTIFIER: `"${bundleIdentifiers[extension.name]}"`,
+          SWIFT_VERSION: '5.0',
+          TARGETED_DEVICE_FAMILY: '"1,2"',
+        });
+      }
     }
     return mod;
   });

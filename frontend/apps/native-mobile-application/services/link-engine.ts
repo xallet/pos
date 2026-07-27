@@ -111,6 +111,11 @@ export async function acknowledgeNativeCapabilityEvents(
   return NativeLinkEngine.acknowledgeCapabilityEvents(eventIds);
 }
 
+export async function openNativeKeyboardSettings(): Promise<boolean> {
+  if (!NativeLinkEngine) return false;
+  return NativeLinkEngine.openKeyboardSettings();
+}
+
 export function subscribeToNativeLinkEngineEvents(
   listener: (event: XalletLinkEngineEvent) => void,
 ) {

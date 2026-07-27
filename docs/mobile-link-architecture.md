@@ -108,6 +108,14 @@ Share Extension attachments in the shared App Group container. Reading an
 event does not remove it; React Native must explicitly acknowledge handled
 event IDs.
 
+The keyboard capability is deliberately explicit-action only. Ordinary key
+presses are committed directly to the active text field and are never written
+to Xallet storage. A `device.keyboard` event is created only when the user taps
+**Save selection**, at which point the currently selected text is stored as a
+`keyboard.selection.saved` event. The iOS keyboard requests Full Access only
+because Apple requires it for writing to an App Group container; the keyboard
+does not perform network requests.
+
 TypeScript models live in `@xallet/runtime-core`. Swift, Kotlin, and Go models
 should be generated from or tested against the same protocol fixtures as the
 wire protocol grows.
@@ -179,7 +187,10 @@ behind the link engine without changing screens.
    inbox foundation. Notification actions and Safari integration remain.
 8. Add the shared Incoming screen. Implemented for inbox inspection and
    acknowledgement on iOS and Android.
-9. Add cross-language protocol fixtures and compatibility tests.
+9. Add keyboard capabilities. Implemented as Android and iOS custom keyboards
+   with normal local text entry, explicit selection capture, platform setup
+   links, and no passive keystroke persistence.
+10. Add cross-language protocol fixtures and compatibility tests.
 
 ## Constraints
 

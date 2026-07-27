@@ -15,6 +15,7 @@ import {
   acknowledgeNativeCapabilityEvents,
   getNativeCapabilityInbox,
   isNativeLinkEngineSupported,
+  openNativeKeyboardSettings,
   subscribeToNativeCapabilityEvents,
 } from '@/services/link-engine';
 
@@ -63,9 +64,17 @@ export default function IncomingScreen() {
           <Text style={styles.eyebrow}>LINK INBOX</Text>
           <Text style={styles.title}>Incoming</Text>
         </View>
-        <Pressable accessibilityRole="button" onPress={() => void refresh()} style={styles.refresh}>
-          <Text style={styles.refreshText}>Refresh</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void openNativeKeyboardSettings()}
+            style={styles.refresh}>
+            <Text style={styles.refreshText}>Keyboard setup</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void refresh()} style={styles.refresh}>
+            <Text style={styles.refreshText}>Refresh</Text>
+          </Pressable>
+        </View>
       </View>
 
       {!supported ? (
@@ -139,6 +148,7 @@ const styles = StyleSheet.create({
   title: { color: '#f4f8fc', fontSize: 30, fontWeight: '800', marginTop: 3 },
   refresh: { backgroundColor: '#12263a', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
   refreshText: { color: '#77d7c4', fontSize: 13, fontWeight: '700' },
+  headerActions: { alignItems: 'flex-end', gap: 6 },
   loader: { marginTop: 64 },
   list: { gap: 12, paddingBottom: 30, paddingHorizontal: 16 },
   card: {

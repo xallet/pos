@@ -1,6 +1,7 @@
 import CryptoKit
 import ExpoModulesCore
 import Security
+import UIKit
 
 public final class XalletLinkEngineModule: Module {
   private static let protocolVersion = 1
@@ -130,6 +131,16 @@ public final class XalletLinkEngineModule: Module {
 
     AsyncFunction("acknowledgeCapabilityEvents") { (eventIDs: [String]) throws -> Int in
       try XalletCapabilityInbox.acknowledge(eventIDs: eventIDs)
+    }
+
+    AsyncFunction("openKeyboardSettings") { () -> Bool in
+      guard let url = URL(string: UIApplication.openSettingsURLString) else {
+        return false
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.open(url)
+      }
+      return true
     }
 
     OnDestroy {
@@ -308,6 +319,7 @@ public final class XalletLinkEngineModule: Module {
         "link.sync",
         "link.inbox",
         "device.share",
+        "device.keyboard",
       ],
       "updatedAt": ISO8601DateFormatter().string(from: Date()),
       "lastError": lastError,
