@@ -95,6 +95,11 @@ Initial workloads include:
 - Local Script Runner
 - Local Model Runtimes
 
+See [docs/plans/federated-compose.md](docs/plans/federated-compose.md) for the
+proposed multi-engine workload layer that places OCI services across Docker,
+Podman, and Apple Container while keeping lifecycle and cross-engine endpoints
+under `xalletd`.
+
 ## Desktop First
 
 The desktop app is the primary device `host` interface. It should launch,
