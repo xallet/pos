@@ -38,7 +38,7 @@ class XalletLinkEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("XalletLinkEngine")
 
-    Events("onLinkEvent")
+    Events("onLinkEvent", "onCapabilityEvent")
 
     Function("isSupported") { true }
 
@@ -53,6 +53,7 @@ class XalletLinkEngineModule : Module() {
         lastError = null
         val snapshot = snapshot(identity["nodeId"] as String)
         emit("engine.started", snapshot)
+        emitCapabilityInbox()
         snapshot
       } catch (cause: Exception) {
         state = "failed"
@@ -164,12 +165,21 @@ class XalletLinkEngineModule : Module() {
       ) { "Unable to clear Xallet pairing metadata" }
     }
 
+    AsyncFunction("getCapabilityInbox") { limit: Int ->
+      XalletCapabilityInbox.list(requireContext(), limit)
+    }
+
+    AsyncFunction("acknowledgeCapabilityEvents") { eventIds: List<String> ->
+      XalletCapabilityInbox.acknowledge(requireContext(), eventIds)
+    }
+
     OnDestroy {
       state = "stopped"
     }
 
     OnActivityEntersForeground {
       emitLifecycle("app.foregrounded")
+      emitCapabilityInbox()
     }
 
     OnActivityEntersBackground {
@@ -339,6 +349,16 @@ class XalletLinkEngineModule : Module() {
     emit(kind, snapshot(resolveNodeId(null)))
   }
 
+  private fun emitCapabilityInbox() {
+    if (appContext.reactContext == null) return
+    XalletCapabilityInbox.list(requireContext(), 500).forEach {
+      sendEvent("onCapabilityEvent", it)
+    }
+  }
+
+  private fun requireContext() = appContext.reactContext
+    ?: throw IllegalStateException("Android context is unavailable")
+
   @Synchronized
   private fun emit(kind: String, snapshot: Map<String, Any?>) {
     sequence += 1
@@ -355,7 +375,14 @@ class XalletLinkEngineModule : Module() {
     "role" to "link",
     "platform" to "android",
     "state" to state,
-    "capabilities" to listOf("link.lifecycle", "link.identity", "link.pairing", "link.sync"),
+    "capabilities" to listOf(
+      "link.lifecycle",
+      "link.identity",
+      "link.pairing",
+      "link.sync",
+      "link.inbox",
+      "device.share",
+    ),
     "updatedAt" to Instant.now().toString(),
     "lastError" to lastError,
   )

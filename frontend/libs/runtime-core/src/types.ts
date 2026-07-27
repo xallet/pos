@@ -387,6 +387,18 @@ export type XalletLinkEngineEvent = {
   snapshot: XalletLinkEngineSnapshot;
 };
 
+export type XalletCapabilityEvent = {
+  protocolVersion: XalletLinkProtocolVersion;
+  id: string;
+  idempotencyKey: string;
+  capability: string;
+  kind: string;
+  source: string;
+  createdAt: string;
+  receivedAt: string;
+  payload: Record<string, unknown>;
+};
+
 export type XalletLinkPairing = {
   hostUrl: string;
   nodeId: string;

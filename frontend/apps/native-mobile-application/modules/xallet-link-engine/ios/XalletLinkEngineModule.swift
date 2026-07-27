@@ -17,7 +17,7 @@ public final class XalletLinkEngineModule: Module {
   public func definition() -> ModuleDefinition {
     Name("XalletLinkEngine")
 
-    Events("onLinkEvent")
+    Events("onLinkEvent", "onCapabilityEvent")
 
     Function("isSupported") {
       true
@@ -38,6 +38,7 @@ public final class XalletLinkEngineModule: Module {
       self.lastError = nil
       let snapshot = self.snapshot(identity.nodeID)
       self.emit("engine.started", snapshot: snapshot)
+      try self.emitCapabilityInbox()
       return snapshot
     }
 
@@ -123,6 +124,14 @@ public final class XalletLinkEngineModule: Module {
       UserDefaults.standard.removeObject(forKey: Self.pairingKey)
     }
 
+    AsyncFunction("getCapabilityInbox") { (limit: Int) throws -> [[String: Any]] in
+      try XalletCapabilityInbox.list(limit: limit)
+    }
+
+    AsyncFunction("acknowledgeCapabilityEvents") { (eventIDs: [String]) throws -> Int in
+      try XalletCapabilityInbox.acknowledge(eventIDs: eventIDs)
+    }
+
     OnDestroy {
       self.state = "stopped"
       self.cachedIdentity = nil
@@ -130,6 +139,7 @@ public final class XalletLinkEngineModule: Module {
 
     OnAppEntersForeground {
       self.emitLifecycle("app.foregrounded")
+      try? self.emitCapabilityInbox()
     }
 
     OnAppEntersBackground {
@@ -269,6 +279,12 @@ public final class XalletLinkEngineModule: Module {
     emit(kind, snapshot: snapshot(identity.nodeID))
   }
 
+  private func emitCapabilityInbox() throws {
+    for event in try XalletCapabilityInbox.list() {
+      sendEvent("onCapabilityEvent", event)
+    }
+  }
+
   private func emit(_ kind: String, snapshot: [String: Any?]) {
     sequence += 1
     sendEvent("onLinkEvent", [
@@ -285,7 +301,14 @@ public final class XalletLinkEngineModule: Module {
       "role": "link",
       "platform": "ios",
       "state": state,
-      "capabilities": ["link.lifecycle", "link.identity", "link.pairing", "link.sync"],
+      "capabilities": [
+        "link.lifecycle",
+        "link.identity",
+        "link.pairing",
+        "link.sync",
+        "link.inbox",
+        "device.share",
+      ],
       "updatedAt": ISO8601DateFormatter().string(from: Date()),
       "lastError": lastError,
     ]

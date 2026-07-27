@@ -1,5 +1,6 @@
 import {
   XALLET_LINK_PROTOCOL_VERSION,
+  type XalletCapabilityEvent,
   type XalletLinkEngineConfiguration,
   type XalletLinkEngineEvent,
   type XalletLinkEngineSnapshot,
@@ -96,9 +97,30 @@ export async function clearNativeLinkPairing(): Promise<void> {
   await NativeLinkEngine.clearPairing();
 }
 
+export async function getNativeCapabilityInbox(
+  limit = 100,
+): Promise<XalletCapabilityEvent[]> {
+  if (!NativeLinkEngine) return [];
+  return NativeLinkEngine.getCapabilityInbox(limit);
+}
+
+export async function acknowledgeNativeCapabilityEvents(
+  eventIds: string[],
+): Promise<number> {
+  if (!NativeLinkEngine || eventIds.length === 0) return 0;
+  return NativeLinkEngine.acknowledgeCapabilityEvents(eventIds);
+}
+
 export function subscribeToNativeLinkEngineEvents(
   listener: (event: XalletLinkEngineEvent) => void,
 ) {
   const subscription = NativeLinkEngine?.addListener('onLinkEvent', listener);
+  return () => subscription?.remove();
+}
+
+export function subscribeToNativeCapabilityEvents(
+  listener: (event: XalletCapabilityEvent) => void,
+) {
+  const subscription = NativeLinkEngine?.addListener('onCapabilityEvent', listener);
   return () => subscription?.remove();
 }

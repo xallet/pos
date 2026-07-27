@@ -94,6 +94,20 @@ Every implementation must preserve:
 - timestamps in RFC 3339 format;
 - opaque payloads validated by the capability that owns them.
 
+Native capability producers use the versioned `XalletCapabilityEvent` contract
+defined in `@xallet/runtime-core` and
+`protocol/link/v1/capability-event.schema.json`. Events are immutable and carry
+a stable event ID, idempotency key, capability, kind, source, creation and
+receipt timestamps, and an opaque capability-owned payload. Inbox
+acknowledgement is local processing state and is not part of the event.
+
+The native inbox persists events before notifying React Native. Android stores
+inbox metadata in Link Engine preferences and copies shared attachments into
+application-owned files. iOS stores inbox metadata in App Group defaults and
+Share Extension attachments in the shared App Group container. Reading an
+event does not remove it; React Native must explicitly acknowledge handled
+event IDs.
+
 TypeScript models live in `@xallet/runtime-core`. Swift, Kotlin, and Go models
 should be generated from or tested against the same protocol fixtures as the
 wire protocol grows.
@@ -152,15 +166,20 @@ behind the link engine without changing screens.
 2. Move stable mobile node identity behind the native engine.
 3. Adapt the existing Android nearby server as a link capability.
 4. Implement the corresponding Swift nearby capability.
-5. Add engine events and durable native queues. Engine and application
-   lifecycle events are implemented; durable native queues remain.
+5. Add engine events and durable native queues. Implemented with lifecycle
+   events, the shared `XalletCapabilityEvent` contract, native inbox
+   persistence, explicit acknowledgement, and foreground replay.
 6. Add pairing, signed node identity, secure storage, and host transport.
    Implemented with native Ed25519 signing, Keychain/Keystore-backed identity,
    durable native pairing metadata, typed host transport, and the shared Link
    screen. Host-side revocation and signed sync requests remain future
    hardening.
-7. Add share, notification, Safari, and Android intent integrations.
-8. Add cross-language protocol fixtures and compatibility tests.
+7. Add share, notification, Safari, and Android intent integrations. Android
+   share intents and the iOS Share Extension are implemented on the capability
+   inbox foundation. Notification actions and Safari integration remain.
+8. Add the shared Incoming screen. Implemented for inbox inspection and
+   acknowledgement on iOS and Android.
+9. Add cross-language protocol fixtures and compatibility tests.
 
 ## Constraints
 

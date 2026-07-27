@@ -10,7 +10,13 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.anonymous.xallet"
+        ]
+      },
       "infoPlist": {
+        "XalletAppGroupIdentifier": "group.com.anonymous.xallet",
         "NSLocalNetworkUsageDescription": "Xallet uses your local network to connect directly to nearby devices.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
@@ -58,8 +64,36 @@
           }
         }
       ],
+      [
+        "./plugins/with-xallet-share-extension",
+        {
+          "appGroup": "group.com.anonymous.xallet",
+          "bundleIdentifier": "com.anonymous.xallet.ShareExtension"
+        }
+      ],
       "expo-video"
     ],
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "XalletShareExtension",
+                  "bundleIdentifier": "com.anonymous.xallet.ShareExtension",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.anonymous.xallet"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

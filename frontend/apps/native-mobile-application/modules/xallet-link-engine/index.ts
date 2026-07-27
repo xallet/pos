@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { EventSubscription } from 'expo-modules-core';
 import type {
+  XalletCapabilityEvent,
   XalletLinkEngineEvent,
   XalletLinkEngineSnapshot,
   XalletLinkPairing,
@@ -11,6 +12,10 @@ export type NativeLinkEngineModule = {
   addListener(
     eventName: 'onLinkEvent',
     listener: (event: XalletLinkEngineEvent) => void,
+  ): EventSubscription;
+  addListener(
+    eventName: 'onCapabilityEvent',
+    listener: (event: XalletCapabilityEvent) => void,
   ): EventSubscription;
   isSupported(): boolean;
   start(
@@ -39,6 +44,8 @@ export type NativeLinkEngineModule = {
   ): Promise<XalletLinkPairing>;
   getPairing(): Promise<XalletLinkPairing | null>;
   clearPairing(): Promise<void>;
+  getCapabilityInbox(limit: number): Promise<XalletCapabilityEvent[]>;
+  acknowledgeCapabilityEvents(eventIds: string[]): Promise<number>;
 };
 
 export default requireOptionalNativeModule<NativeLinkEngineModule>('XalletLinkEngine');
