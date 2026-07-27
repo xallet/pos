@@ -1,6 +1,7 @@
 import {
   XALLET_LINK_PROTOCOL_VERSION,
   type XalletLinkEngineConfiguration,
+  type XalletLinkEngineEvent,
   type XalletLinkEngineSnapshot,
 } from '@xallet/runtime-core';
 import NativeLinkEngine from '@/modules/xallet-link-engine';
@@ -39,3 +40,9 @@ export async function getNativeLinkEngineSnapshot(): Promise<XalletLinkEngineSna
   return NativeLinkEngine.getSnapshot();
 }
 
+export function subscribeToNativeLinkEngineEvents(
+  listener: (event: XalletLinkEngineEvent) => void,
+) {
+  const subscription = NativeLinkEngine?.addListener('onLinkEvent', listener);
+  return () => subscription?.remove();
+}

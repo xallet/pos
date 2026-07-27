@@ -285,6 +285,17 @@ export type XalletSyncEventBatchResult = {
   nextCursor?: string;
 };
 
+export type XalletSyncEventPage = {
+  events: XalletControlEvent[];
+  nextCursor?: string;
+};
+
+export type XalletHostHealth = {
+  ok: boolean;
+  service: string;
+  host: XalletHostKind;
+};
+
 export type XalletNodeDiscovery = {
   service: string;
   host: XalletHostKind;
@@ -359,6 +370,19 @@ export type XalletLinkEngineSnapshot = {
   capabilities: string[];
   updatedAt: string;
   lastError?: string;
+};
+
+export type XalletLinkEngineEventKind =
+  | 'engine.started'
+  | 'engine.stopped'
+  | 'engine.failed'
+  | 'app.foregrounded'
+  | 'app.backgrounded';
+
+export type XalletLinkEngineEvent = {
+  sequence: number;
+  kind: XalletLinkEngineEventKind;
+  snapshot: XalletLinkEngineSnapshot;
 };
 
 export type XalletNearbySessionState = 'open' | 'connected' | 'closed' | 'expired';

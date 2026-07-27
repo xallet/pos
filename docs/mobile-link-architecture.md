@@ -82,6 +82,11 @@ The React Native-to-native bridge is not itself the wire protocol. It is a
 local typed facade whose operations map to native capabilities. Protocol
 envelopes are used when a link node communicates with another Xallet node.
 
+The mobile runtime can probe a development or deployed host at startup when
+`EXPO_PUBLIC_XALLET_HOST_URL` is configured. Host URLs and pairing choices must
+remain user-configurable for real devices; emulator loopback addresses are not
+product defaults.
+
 ## UI sharing boundary
 
 iOS and Android share the React Native UI. Desktop and browser extensions share
@@ -105,6 +110,8 @@ frontend/apps/native-mobile-application/
     xallet-nearby-server/     Android nearby-host capability
   services/
     link-engine.ts            React Native facade
+    host-transport.ts         typed xalletd discovery, pairing, and sync client
+    mobile-link-runtime.ts    application lifecycle coordinator
     nearby-host.ts            nearby capability adapter
 
 frontend/libs/runtime-core/
@@ -124,8 +131,11 @@ behind the link engine without changing screens.
 2. Move stable mobile node identity behind the native engine.
 3. Adapt the existing Android nearby server as a link capability.
 4. Implement the corresponding Swift nearby capability.
-5. Add engine events and durable native queues.
+5. Add engine events and durable native queues. Engine and application
+   lifecycle events are implemented; durable native queues remain.
 6. Add pairing, signed node identity, secure storage, and host transport.
+   The typed host transport is implemented; native signing and secure key
+   storage remain before the mobile app can claim a pairing token.
 7. Add share, notification, Safari, and Android intent integrations.
 8. Add cross-language protocol fixtures and compatibility tests.
 
@@ -139,4 +149,3 @@ behind the link engine without changing screens.
   implementation is operational; platform parity must not be simulated.
 - Secrets, private keys, and durable session material must not be persisted in
   React Native storage.
-

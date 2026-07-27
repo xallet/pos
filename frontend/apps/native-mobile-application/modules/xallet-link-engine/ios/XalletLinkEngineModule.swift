@@ -6,9 +6,12 @@ public final class XalletLinkEngineModule: Module {
 
   private var state = "stopped"
   private var lastError: String?
+  private var sequence = 0
 
   public func definition() -> ModuleDefinition {
     Name("XalletLinkEngine")
+
+    Events("onLinkEvent")
 
     Function("isSupported") {
       true
@@ -17,6 +20,9 @@ public final class XalletLinkEngineModule: Module {
     AsyncFunction("start") {
       (protocolVersion: Int, requestedNodeID: String?, _: String?) throws -> [String: Any?] in
       guard protocolVersion == Self.protocolVersion else {
+        self.state = "failed"
+        self.lastError = "Unsupported Xallet link protocol version: \(protocolVersion)"
+        self.emit("engine.failed", snapshot: self.snapshot(self.resolveNodeID(requestedNodeID)))
         throw LinkEngineException.unsupportedProtocol(protocolVersion)
       }
 
@@ -24,13 +30,17 @@ public final class XalletLinkEngineModule: Module {
       let nodeID = self.resolveNodeID(requestedNodeID)
       self.state = "running"
       self.lastError = nil
-      return self.snapshot(nodeID)
+      let snapshot = self.snapshot(nodeID)
+      self.emit("engine.started", snapshot: snapshot)
+      return snapshot
     }
 
     AsyncFunction("stop") { () -> [String: Any?] in
       self.state = "stopped"
       self.lastError = nil
-      return self.snapshot(self.resolveNodeID(nil))
+      let snapshot = self.snapshot(self.resolveNodeID(nil))
+      self.emit("engine.stopped", snapshot: snapshot)
+      return snapshot
     }
 
     AsyncFunction("getSnapshot") { () -> [String: Any?] in
@@ -40,6 +50,30 @@ public final class XalletLinkEngineModule: Module {
     OnDestroy {
       self.state = "stopped"
     }
+
+    OnAppEntersForeground {
+      self.emitLifecycle("app.foregrounded")
+    }
+
+    OnAppEntersBackground {
+      self.emitLifecycle("app.backgrounded")
+    }
+  }
+
+  private func emitLifecycle(_ kind: String) {
+    guard state == "running" else {
+      return
+    }
+    emit(kind, snapshot: snapshot(resolveNodeID(nil)))
+  }
+
+  private func emit(_ kind: String, snapshot: [String: Any?]) {
+    sequence += 1
+    sendEvent("onLinkEvent", [
+      "sequence": sequence,
+      "kind": kind,
+      "snapshot": snapshot,
+    ])
   }
 
   private func resolveNodeID(_ requestedNodeID: String?) -> String {
@@ -79,4 +113,3 @@ private enum LinkEngineException: Error, LocalizedError {
     }
   }
 }
-

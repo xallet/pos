@@ -14,25 +14,34 @@ class XalletLinkEngineModule : Module() {
 
   @Volatile private var state = "stopped"
   @Volatile private var lastError: String? = null
+  @Volatile private var sequence = 0
 
   override fun definition() = ModuleDefinition {
     Name("XalletLinkEngine")
 
+    Events("onLinkEvent")
+
     Function("isSupported") { true }
 
     AsyncFunction("start") { protocolVersion: Int, requestedNodeId: String?, _: String? ->
-      require(protocolVersion == PROTOCOL_VERSION) {
-        "Unsupported Xallet link protocol version: $protocolVersion"
-      }
       state = "starting"
       try {
+        require(protocolVersion == PROTOCOL_VERSION) {
+          "Unsupported Xallet link protocol version: $protocolVersion"
+        }
         val nodeId = resolveNodeId(requestedNodeId)
         state = "running"
         lastError = null
-        snapshot(nodeId)
+        val snapshot = snapshot(nodeId)
+        emit("engine.started", snapshot)
+        snapshot
       } catch (cause: Exception) {
         state = "failed"
         lastError = cause.message ?: "The Android link engine failed to start"
+        if (appContext.reactContext != null) {
+          val nodeId = resolveNodeId(requestedNodeId)
+          emit("engine.failed", snapshot(nodeId))
+        }
         throw cause
       }
     }
@@ -40,7 +49,9 @@ class XalletLinkEngineModule : Module() {
     AsyncFunction("stop") {
       state = "stopped"
       lastError = null
-      snapshot(resolveNodeId(null))
+      val snapshot = snapshot(resolveNodeId(null))
+      emit("engine.stopped", snapshot)
+      snapshot
     }
 
     AsyncFunction("getSnapshot") {
@@ -50,6 +61,29 @@ class XalletLinkEngineModule : Module() {
     OnDestroy {
       state = "stopped"
     }
+
+    OnActivityEntersForeground {
+      emitLifecycle("app.foregrounded")
+    }
+
+    OnActivityEntersBackground {
+      emitLifecycle("app.backgrounded")
+    }
+  }
+
+  private fun emitLifecycle(kind: String) {
+    if (state != "running") return
+    emit(kind, snapshot(resolveNodeId(null)))
+  }
+
+  @Synchronized
+  private fun emit(kind: String, snapshot: Map<String, Any?>) {
+    sequence += 1
+    sendEvent("onLinkEvent", mapOf(
+      "sequence" to sequence,
+      "kind" to kind,
+      "snapshot" to snapshot,
+    ))
   }
 
   private fun resolveNodeId(requestedNodeId: String?): String {
@@ -78,4 +112,3 @@ class XalletLinkEngineModule : Module() {
     "lastError" to lastError,
   )
 }
-
