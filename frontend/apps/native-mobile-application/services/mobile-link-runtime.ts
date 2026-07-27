@@ -1,9 +1,14 @@
 import type {
   XalletLinkEngineEvent,
   XalletLinkEngineSnapshot,
+  XalletLinkPairing,
+  XalletLocalNodeIdentity,
   XalletNodeDiscovery,
 } from '@xallet/runtime-core';
 import {
+  clearNativeLinkPairing,
+  getNativeLinkIdentity,
+  getNativeLinkPairing,
   isNativeLinkEngineSupported,
   startNativeLinkEngine,
   subscribeToNativeLinkEngineEvents,
@@ -16,11 +21,14 @@ export type MobileLinkRuntimeStatus =
   | 'starting'
   | 'ready'
   | 'host-reachable'
+  | 'paired'
   | 'failed';
 
 export type MobileLinkRuntimeSnapshot = {
   status: MobileLinkRuntimeStatus;
   engine?: XalletLinkEngineSnapshot;
+  identity?: XalletLocalNodeIdentity;
+  pairing?: XalletLinkPairing;
   hostUrl?: string;
   discovery?: XalletNodeDiscovery;
   lastEvent?: XalletLinkEngineEvent;
@@ -41,12 +49,37 @@ export function getMobileLinkRuntimeSnapshot() {
 export function subscribeToMobileLinkRuntime(listener: RuntimeListener) {
   listeners.add(listener);
   listener(runtime);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function ensureMobileLinkRuntimeStarted() {
   startup ??= startRuntime();
   return startup;
+}
+
+export function applyMobileLinkPairing(
+  pairing: XalletLinkPairing,
+  discovery?: XalletNodeDiscovery,
+) {
+  return update({
+    status: 'paired',
+    pairing,
+    hostUrl: pairing.hostUrl,
+    discovery: discovery ?? runtime.discovery,
+    lastError: undefined,
+  });
+}
+
+export async function forgetMobileLinkPairing() {
+  await clearNativeLinkPairing();
+  return update({
+    status: 'ready',
+    pairing: undefined,
+    hostUrl: process.env.EXPO_PUBLIC_XALLET_HOST_URL?.trim(),
+    lastError: undefined,
+  });
 }
 
 async function startRuntime(): Promise<MobileLinkRuntimeSnapshot> {
@@ -61,23 +94,33 @@ async function startRuntime(): Promise<MobileLinkRuntimeSnapshot> {
 
   try {
     const engine = await startNativeLinkEngine();
-    update({ status: 'ready', engine });
+    const [identity, pairing] = await Promise.all([
+      getNativeLinkIdentity(),
+      getNativeLinkPairing(),
+    ]);
+    update({
+      status: pairing ? 'paired' : 'ready',
+      engine,
+      identity,
+      pairing: pairing ?? undefined,
+      hostUrl: pairing?.hostUrl,
+    });
 
-    const hostUrl = process.env.EXPO_PUBLIC_XALLET_HOST_URL?.trim();
+    const hostUrl = pairing?.hostUrl ?? process.env.EXPO_PUBLIC_XALLET_HOST_URL?.trim();
     if (!hostUrl) return runtime;
 
     try {
       const transport = new XalletHostTransport(hostUrl);
       const discovery = await transport.discover();
       return update({
-        status: 'host-reachable',
+        status: pairing ? 'paired' : 'host-reachable',
         hostUrl: transport.baseUrl,
         discovery,
         lastError: undefined,
       });
     } catch (error) {
       return update({
-        status: 'ready',
+        status: pairing ? 'paired' : 'ready',
         hostUrl,
         lastError: error instanceof Error ? error.message : String(error),
       });

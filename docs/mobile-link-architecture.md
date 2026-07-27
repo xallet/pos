@@ -59,6 +59,26 @@ Native operations must survive React view reloads. React Native commands the
 engine and observes snapshots or events; it does not drive low-level Bluetooth
 characteristics, background loops, or cryptographic primitives.
 
+### Mobile node identity
+
+Mobile link nodes use Ed25519 identities compatible with the xalletd pairing
+claim contract. React Native receives only the node ID, raw public key encoded
+as unpadded base64url, creation time, and storage description.
+
+- iOS stores the 32-byte Ed25519 private seed and identity metadata in
+  Keychain using `AfterFirstUnlockThisDeviceOnly`.
+- Android generates a 32-byte Ed25519 seed, encrypts it with AES-GCM, and
+  stores the non-exportable AES wrapping key in Android Keystore. This keeps
+  Ed25519 available below API 33 without persisting plaintext private material.
+- Native code signs the structured `xallet-pairing-v1` claim directly. It
+  refuses claims whose node ID, public key, role, placement, or platform do not
+  match the current device.
+- Non-secret host, entity, cursor, and pairing-time metadata is kept in native
+  platform preferences so pairing survives React Native reloads.
+
+Clearing the local pairing metadata does not revoke the paired node at its
+host. Host-side node revocation remains a separate control-plane action.
+
 ## Shared protocol
 
 The wire boundary is versioned independently of any UI or native bridge.
@@ -112,6 +132,7 @@ frontend/apps/native-mobile-application/
     link-engine.ts            React Native facade
     host-transport.ts         typed xalletd discovery, pairing, and sync client
     mobile-link-runtime.ts    application lifecycle coordinator
+    mobile-pairing.ts         signed link-node pairing workflow
     nearby-host.ts            nearby capability adapter
 
 frontend/libs/runtime-core/
@@ -134,8 +155,10 @@ behind the link engine without changing screens.
 5. Add engine events and durable native queues. Engine and application
    lifecycle events are implemented; durable native queues remain.
 6. Add pairing, signed node identity, secure storage, and host transport.
-   The typed host transport is implemented; native signing and secure key
-   storage remain before the mobile app can claim a pairing token.
+   Implemented with native Ed25519 signing, Keychain/Keystore-backed identity,
+   durable native pairing metadata, typed host transport, and the shared Link
+   screen. Host-side revocation and signed sync requests remain future
+   hardening.
 7. Add share, notification, Safari, and Android intent integrations.
 8. Add cross-language protocol fixtures and compatibility tests.
 

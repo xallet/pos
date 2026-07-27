@@ -1,15 +1,34 @@
 package co.xallet.link
 
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.security.KeyStore
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
 
 class XalletLinkEngineModule : Module() {
   companion object {
     private const val PROTOCOL_VERSION = 1
     private const val PREFERENCES = "xallet_link_engine"
     private const val NODE_ID = "node_id"
+    private const val CREATED_AT = "identity_created_at"
+    private const val PRIVATE_KEY_CIPHERTEXT = "identity_private_key_ciphertext"
+    private const val PRIVATE_KEY_IV = "identity_private_key_iv"
+    private const val KEYSTORE_ALIAS = "xallet_link_identity_wrap_v1"
+    private const val PAIRING_HOST_URL = "pairing_host_url"
+    private const val PAIRING_ENTITY_ID = "pairing_entity_id"
+    private const val PAIRING_SYNC_CURSOR = "pairing_sync_cursor"
+    private const val PAIRING_PAIRED_AT = "pairing_paired_at"
   }
 
   @Volatile private var state = "stopped"
@@ -29,10 +48,10 @@ class XalletLinkEngineModule : Module() {
         require(protocolVersion == PROTOCOL_VERSION) {
           "Unsupported Xallet link protocol version: $protocolVersion"
         }
-        val nodeId = resolveNodeId(requestedNodeId)
+        val identity = identity(requestedNodeId)
         state = "running"
         lastError = null
-        val snapshot = snapshot(nodeId)
+        val snapshot = snapshot(identity["nodeId"] as String)
         emit("engine.started", snapshot)
         snapshot
       } catch (cause: Exception) {
@@ -58,6 +77,93 @@ class XalletLinkEngineModule : Module() {
       snapshot(resolveNodeId(null))
     }
 
+    AsyncFunction("getIdentity") {
+      identity(null)
+    }
+
+    AsyncFunction("signPairingClaim") {
+      token: String,
+      nodeId: String,
+      entityId: String,
+      role: String,
+      placement: String,
+      platform: String,
+      publicKey: String,
+      roles: List<String> ->
+      val identity = identity(null)
+      require(nodeId == identity["nodeId"] && publicKey == identity["publicKey"]) {
+        "The pairing claim does not match this device identity"
+      }
+      require(role == "link" && placement == "device" && platform == "android" && roles.all { it == "link" }) {
+        "The mobile link engine can only sign Android device link-node claims"
+      }
+      val payload = pairingSigningPayload(
+        token,
+        nodeId,
+        entityId,
+        role,
+        placement,
+        platform,
+        publicKey,
+        roles,
+      )
+      sign(payload)
+    }
+
+    AsyncFunction("savePairing") {
+      hostUrl: String, entityId: String, syncCursor: String?, pairedAt: String ->
+      val identity = identity(null)
+      val preferences = preferences()
+      val editor = preferences.edit()
+        .putString(PAIRING_HOST_URL, hostUrl)
+        .putString(PAIRING_ENTITY_ID, entityId)
+        .putString(PAIRING_PAIRED_AT, pairedAt)
+      if (syncCursor == null) {
+        editor.remove(PAIRING_SYNC_CURSOR)
+      } else {
+        editor.putString(PAIRING_SYNC_CURSOR, syncCursor)
+      }
+      check(editor.commit()) { "Unable to persist Xallet pairing metadata" }
+      pairingView(
+        hostUrl,
+        identity["nodeId"] as String,
+        entityId,
+        identity["publicKey"] as String,
+        pairedAt,
+        syncCursor,
+      )
+    }
+
+    AsyncFunction("getPairing") {
+      val preferences = preferences()
+      val hostUrl = preferences.getString(PAIRING_HOST_URL, null)
+        ?: return@AsyncFunction null
+      val entityId = preferences.getString(PAIRING_ENTITY_ID, null)
+        ?: return@AsyncFunction null
+      val pairedAt = preferences.getString(PAIRING_PAIRED_AT, null)
+        ?: return@AsyncFunction null
+      val identity = identity(null)
+      pairingView(
+        hostUrl,
+        identity["nodeId"] as String,
+        entityId,
+        identity["publicKey"] as String,
+        pairedAt,
+        preferences.getString(PAIRING_SYNC_CURSOR, null),
+      )
+    }
+
+    AsyncFunction("clearPairing") {
+      check(
+        preferences().edit()
+          .remove(PAIRING_HOST_URL)
+          .remove(PAIRING_ENTITY_ID)
+          .remove(PAIRING_SYNC_CURSOR)
+          .remove(PAIRING_PAIRED_AT)
+          .commit(),
+      ) { "Unable to clear Xallet pairing metadata" }
+    }
+
     OnDestroy {
       state = "stopped"
     }
@@ -70,6 +176,163 @@ class XalletLinkEngineModule : Module() {
       emitLifecycle("app.backgrounded")
     }
   }
+
+  @Synchronized
+  private fun identity(requestedNodeId: String?): Map<String, Any> {
+    val seed = loadOrCreateSeed()
+    return try {
+      val privateKey = Ed25519PrivateKeyParameters(seed, 0)
+      mapOf(
+        "nodeId" to resolveNodeId(requestedNodeId),
+        "publicKey" to base64Url(privateKey.generatePublicKey().encoded),
+        "createdAt" to resolveCreatedAt(),
+        "algorithm" to "Ed25519",
+        "storage" to "android-keystore",
+      )
+    } finally {
+      seed.fill(0)
+    }
+  }
+
+  @Synchronized
+  private fun sign(payload: String): String {
+    val seed = loadOrCreateSeed()
+    return try {
+      val signer = Ed25519Signer()
+      signer.init(true, Ed25519PrivateKeyParameters(seed, 0))
+      val bytes = payload.toByteArray(Charsets.UTF_8)
+      signer.update(bytes, 0, bytes.size)
+      base64Url(signer.generateSignature())
+    } finally {
+      seed.fill(0)
+    }
+  }
+
+  private fun loadOrCreateSeed(): ByteArray {
+    val preferences = preferences()
+    val ciphertextValue = preferences.getString(PRIVATE_KEY_CIPHERTEXT, null)
+    val ivValue = preferences.getString(PRIVATE_KEY_IV, null)
+    if (ciphertextValue != null || ivValue != null) {
+      check(ciphertextValue != null && ivValue != null) {
+        "The stored Xallet identity is incomplete"
+      }
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(
+        Cipher.DECRYPT_MODE,
+        wrappingKey(),
+        GCMParameterSpec(128, Base64.decode(ivValue, Base64.NO_WRAP)),
+      )
+      val seed = cipher.doFinal(Base64.decode(ciphertextValue, Base64.NO_WRAP))
+      check(seed.size == 32) { "The stored Xallet identity is invalid" }
+      return seed
+    }
+
+    val seed = ByteArray(32)
+    SecureRandom().nextBytes(seed)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
+    val ciphertext = cipher.doFinal(seed)
+    val stored = preferences.edit()
+      .putString(PRIVATE_KEY_CIPHERTEXT, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+      .putString(PRIVATE_KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+      .commit()
+    if (!stored) {
+      seed.fill(0)
+      error("Unable to persist the Xallet link identity")
+    }
+    return seed
+  }
+
+  private fun wrappingKey(): SecretKey {
+    val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    (keyStore.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return it }
+
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+    generator.init(
+      KeyGenParameterSpec.Builder(
+        KEYSTORE_ALIAS,
+        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+      )
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setRandomizedEncryptionRequired(true)
+        .build(),
+    )
+    return generator.generateKey()
+  }
+
+  private fun resolveNodeId(requestedNodeId: String?): String {
+    val preferences = preferences()
+    val existing = preferences.getString(NODE_ID, null)
+    if (!existing.isNullOrBlank()) return existing
+
+    val next = requestedNodeId
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "android-${UUID.randomUUID().toString().replace("-", "").take(12)}"
+    check(preferences.edit().putString(NODE_ID, next).commit()) {
+      "Unable to persist the Xallet node id"
+    }
+    return next
+  }
+
+  private fun resolveCreatedAt(): String {
+    val preferences = preferences()
+    val existing = preferences.getString(CREATED_AT, null)
+    if (!existing.isNullOrBlank()) return existing
+    val createdAt = Instant.now().toString()
+    check(preferences.edit().putString(CREATED_AT, createdAt).commit()) {
+      "Unable to persist the Xallet identity creation time"
+    }
+    return createdAt
+  }
+
+  private fun preferences() = (
+    appContext.reactContext
+      ?: throw IllegalStateException("Android context is unavailable")
+    ).getSharedPreferences(PREFERENCES, 0)
+
+  private fun pairingSigningPayload(
+    token: String,
+    nodeId: String,
+    entityId: String,
+    role: String,
+    placement: String,
+    platform: String,
+    publicKey: String,
+    roles: List<String>,
+  ): String {
+    val base = listOf(
+      "xallet-pairing-v1",
+      token,
+      nodeId,
+      entityId,
+      role,
+      placement,
+      platform,
+      publicKey,
+    ).joinToString("\n")
+    return if (roles.isEmpty()) base else "$base\n${roles.joinToString(",")}"
+  }
+
+  private fun pairingView(
+    hostUrl: String,
+    nodeId: String,
+    entityId: String,
+    publicKey: String,
+    pairedAt: String,
+    syncCursor: String?,
+  ): Map<String, Any?> = mapOf(
+    "hostUrl" to hostUrl,
+    "nodeId" to nodeId,
+    "entityId" to entityId,
+    "publicKey" to publicKey,
+    "pairedAt" to pairedAt,
+    "syncCursor" to syncCursor,
+  )
+
+  private fun base64Url(value: ByteArray): String =
+    Base64.encodeToString(value, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
   private fun emitLifecycle(kind: String) {
     if (state != "running") return
@@ -86,28 +349,13 @@ class XalletLinkEngineModule : Module() {
     ))
   }
 
-  private fun resolveNodeId(requestedNodeId: String?): String {
-    val context = appContext.reactContext
-      ?: throw IllegalStateException("Android context is unavailable")
-    val preferences = context.getSharedPreferences(PREFERENCES, 0)
-    val existing = preferences.getString(NODE_ID, null)
-    if (!existing.isNullOrBlank()) return existing
-
-    val next = requestedNodeId
-      ?.trim()
-      ?.takeIf { it.isNotEmpty() }
-      ?: "android-${UUID.randomUUID().toString().replace("-", "").take(12)}"
-    preferences.edit().putString(NODE_ID, next).apply()
-    return next
-  }
-
   private fun snapshot(nodeId: String): Map<String, Any?> = mapOf(
     "protocolVersion" to PROTOCOL_VERSION,
     "nodeId" to nodeId,
     "role" to "link",
     "platform" to "android",
     "state" to state,
-    "capabilities" to listOf("link.lifecycle"),
+    "capabilities" to listOf("link.lifecycle", "link.identity", "link.pairing", "link.sync"),
     "updatedAt" to Instant.now().toString(),
     "lastError" to lastError,
   )

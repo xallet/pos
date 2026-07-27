@@ -260,6 +260,8 @@ export type XalletLocalNodeIdentity = {
   nodeId: string;
   publicKey: string;
   createdAt: string;
+  algorithm?: 'Ed25519';
+  storage?: 'keychain' | 'android-keystore';
 };
 
 export type XalletControlEvent = {
@@ -383,6 +385,15 @@ export type XalletLinkEngineEvent = {
   sequence: number;
   kind: XalletLinkEngineEventKind;
   snapshot: XalletLinkEngineSnapshot;
+};
+
+export type XalletLinkPairing = {
+  hostUrl: string;
+  nodeId: string;
+  entityId: string;
+  publicKey: string;
+  pairedAt: string;
+  syncCursor?: string;
 };
 
 export type XalletNearbySessionState = 'open' | 'connected' | 'closed' | 'expired';

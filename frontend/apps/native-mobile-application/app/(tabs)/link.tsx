@@ -1,0 +1,208 @@
+import { useState, useSyncExternalStore } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { pairMobileLinkHost } from '@/services/mobile-pairing';
+import {
+  forgetMobileLinkPairing,
+  getMobileLinkRuntimeSnapshot,
+  subscribeToMobileLinkRuntime,
+} from '@/services/mobile-link-runtime';
+
+export default function LinkScreen() {
+  const runtime = useSyncExternalStore(
+    subscribeToMobileLinkRuntime,
+    getMobileLinkRuntimeSnapshot,
+    getMobileLinkRuntimeSnapshot,
+  );
+  const [hostUrl, setHostUrl] = useState(
+    runtime.pairing?.hostUrl ?? runtime.hostUrl ?? process.env.EXPO_PUBLIC_XALLET_HOST_URL ?? '',
+  );
+  const [entityId, setEntityId] = useState(runtime.pairing?.entityId ?? '');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function pair() {
+    setBusy(true);
+    setError('');
+    try {
+      await pairMobileLinkHost({ hostUrl, entityId, token });
+      setToken('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Pairing failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function forget() {
+    setBusy(true);
+    setError('');
+    try {
+      await forgetMobileLinkPairing();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to clear pairing.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.eyebrow}>DEVICE LINK</Text>
+        <Text style={styles.title}>Connect this phone</Text>
+        <Text style={styles.body}>
+          Pair this device with a trusted Xallet host. Your signing key stays in the platform
+          Keychain or Keystore and never enters React Native.
+        </Text>
+
+        <View style={styles.card}>
+          <View style={styles.statusRow}>
+            <View style={[styles.dot, runtime.pairing ? styles.online : styles.offline]} />
+            <Text style={styles.cardTitle}>{runtime.pairing ? 'Paired' : 'Not paired'}</Text>
+          </View>
+          {runtime.identity ? (
+            <>
+              <LabelValue label="Node" value={runtime.identity.nodeId} />
+              <LabelValue label="Key storage" value={runtime.identity.storage ?? 'native secure storage'} />
+            </>
+          ) : (
+            <Text style={styles.muted}>Native identity is not available in Expo Go.</Text>
+          )}
+          {runtime.pairing && (
+            <>
+              <LabelValue label="Host" value={runtime.pairing.hostUrl} />
+              <LabelValue label="Entity" value={runtime.pairing.entityId} />
+              <LabelValue label="Paired" value={new Date(runtime.pairing.pairedAt).toLocaleString()} />
+            </>
+          )}
+        </View>
+
+        {!runtime.pairing ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Pair with xalletd</Text>
+            <Text style={styles.muted}>
+              Create a one-time link-node token on the host, then enter it here.
+            </Text>
+            <TextInput
+              value={hostUrl}
+              onChangeText={setHostUrl}
+              style={styles.input}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="http://192.168.1.20:8080"
+              placeholderTextColor="#728092"
+            />
+            <TextInput
+              value={entityId}
+              onChangeText={setEntityId}
+              style={styles.input}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Entity ID"
+              placeholderTextColor="#728092"
+            />
+            <TextInput
+              value={token}
+              onChangeText={setToken}
+              style={styles.input}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              placeholder="One-time pairing token"
+              placeholderTextColor="#728092"
+            />
+            <Pressable
+              style={[styles.primaryButton, busy && styles.disabled]}
+              disabled={busy || !hostUrl.trim() || !entityId.trim() || !token.trim()}
+              onPress={pair}>
+              {busy ? (
+                <ActivityIndicator color="#07120e" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Pair this device</Text>
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable style={styles.secondaryButton} disabled={busy} onPress={forget}>
+            <Text style={styles.secondaryButtonText}>Forget local pairing</Text>
+          </Pressable>
+        )}
+
+        {error || runtime.lastError ? (
+          <Text style={styles.error}>{error || runtime.lastError}</Text>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function LabelValue({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detail}>
+      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.value} selectable>{value}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#081018' },
+  content: { padding: 20, paddingBottom: 80, gap: 16 },
+  eyebrow: { color: '#70e1b2', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 },
+  title: { color: '#f5f8fc', fontSize: 34, fontWeight: '800' },
+  body: { color: '#aab8c7', fontSize: 15, lineHeight: 22, marginBottom: 4 },
+  card: {
+    backgroundColor: '#101d2a',
+    borderColor: '#294156',
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 20,
+    gap: 14,
+  },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  online: { backgroundColor: '#70e1b2' },
+  offline: { backgroundColor: '#728092' },
+  cardTitle: { color: '#f5f8fc', fontSize: 20, fontWeight: '800' },
+  muted: { color: '#8fa2b3', fontSize: 14, lineHeight: 20 },
+  detail: { gap: 3 },
+  label: { color: '#728092', fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
+  value: { color: '#eef2ff', fontSize: 14 },
+  input: {
+    backgroundColor: '#0b1620',
+    borderColor: '#365169',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    color: '#eef2ff',
+  },
+  primaryButton: {
+    backgroundColor: '#70e1b2',
+    borderRadius: 12,
+    minHeight: 48,
+    padding: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryButtonText: { color: '#07120e', fontWeight: '800' },
+  secondaryButton: {
+    backgroundColor: '#263d50',
+    borderRadius: 12,
+    padding: 14,
+    alignItems: 'center',
+  },
+  secondaryButtonText: { color: '#ff9ba5', fontWeight: '800' },
+  disabled: { opacity: 0.55 },
+  error: { color: '#ff9ba5', lineHeight: 20 },
+});

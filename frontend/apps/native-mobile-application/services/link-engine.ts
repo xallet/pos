@@ -3,6 +3,9 @@ import {
   type XalletLinkEngineConfiguration,
   type XalletLinkEngineEvent,
   type XalletLinkEngineSnapshot,
+  type XalletLinkPairing,
+  type XalletLocalNodeIdentity,
+  type XalletNodeRecordInput,
 } from '@xallet/runtime-core';
 import NativeLinkEngine from '@/modules/xallet-link-engine';
 
@@ -38,6 +41,59 @@ export async function getNativeLinkEngineSnapshot(): Promise<XalletLinkEngineSna
     throw new Error('The native Xallet link engine is unavailable.');
   }
   return NativeLinkEngine.getSnapshot();
+}
+
+export async function getNativeLinkIdentity(): Promise<XalletLocalNodeIdentity> {
+  if (!NativeLinkEngine) {
+    throw new Error('The native Xallet link identity is unavailable.');
+  }
+  return NativeLinkEngine.getIdentity();
+}
+
+export async function signNativePairingClaim(
+  token: string,
+  node: XalletNodeRecordInput,
+): Promise<string> {
+  if (!NativeLinkEngine) {
+    throw new Error('The native Xallet link identity is unavailable.');
+  }
+  if (!node.nodeId || !node.role || !node.publicKey) {
+    throw new Error('The pairing node requires nodeId, role, and publicKey.');
+  }
+  return NativeLinkEngine.signPairingClaim(
+    token,
+    node.nodeId,
+    node.entityId,
+    node.role,
+    node.placement,
+    node.platform,
+    node.publicKey,
+    node.roles ?? [],
+  );
+}
+
+export async function saveNativeLinkPairing(
+  pairing: Omit<XalletLinkPairing, 'nodeId' | 'publicKey'>,
+): Promise<XalletLinkPairing> {
+  if (!NativeLinkEngine) {
+    throw new Error('The native Xallet link engine is unavailable.');
+  }
+  return NativeLinkEngine.savePairing(
+    pairing.hostUrl,
+    pairing.entityId,
+    pairing.syncCursor ?? null,
+    pairing.pairedAt,
+  );
+}
+
+export async function getNativeLinkPairing(): Promise<XalletLinkPairing | null> {
+  if (!NativeLinkEngine) return null;
+  return NativeLinkEngine.getPairing();
+}
+
+export async function clearNativeLinkPairing(): Promise<void> {
+  if (!NativeLinkEngine) return;
+  await NativeLinkEngine.clearPairing();
 }
 
 export function subscribeToNativeLinkEngineEvents(

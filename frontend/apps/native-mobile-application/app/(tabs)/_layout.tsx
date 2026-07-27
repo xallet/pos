@@ -31,6 +31,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="link"
+        options={{
+          title: 'Link',
+          tabBarIcon: ({ color }) => <IconSymbol size={28} name="link" color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="compass"
         options={{
           title: 'Compass',
