@@ -153,6 +153,46 @@ func TestApplicationPlanAPIRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestApplicationLifecycleAPI(t *testing.T) {
+	store, controller, _ := testApplicationController(t, nil)
+	catalog := NewCatalog(nil)
+	server := NewServer(
+		HostDesktop,
+		catalog,
+		store,
+		NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}),
+	)
+	server.SetContainerEngines(controller.engines)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/applications/mixed-runtime-demo/up", nil)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected up status 200, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/instances", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"running"`) {
+		t.Fatalf("expected running instances response, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/logs/api?tail=25", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"logs":"docker logs"`) {
+		t.Fatalf("expected logs response, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/applications/mixed-runtime-demo/down", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"stopped"`) {
+		t.Fatalf("expected stopped response, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
 func testFederatedApplicationSpec() ApplicationSpec {
 	return ApplicationSpec{
 		Name: "mixed-runtime-demo",
@@ -164,6 +204,9 @@ func testFederatedApplicationSpec() ApplicationSpec {
 			"api": {
 				Image:    "ghcr.io/example/api:1.4.0",
 				Platform: "linux/arm64",
+				DependsOn: map[string]Dependency{
+					"database": {Condition: "service_healthy"},
+				},
 				Extension: ApplicationServiceExtension{
 					Engine: EnginePlacement{
 						Prefer:  []EngineID{EngineDocker, EnginePodman},

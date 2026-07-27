@@ -11,14 +11,16 @@ import (
 )
 
 type Server struct {
-	host         HostKind
-	catalog      Catalog
-	store        *Store
-	supervisor   *Supervisor
-	engines      *EngineRegistry
-	planner      ApplicationPlanner
-	adminToken   string
-	requireAdmin bool
+	host                  HostKind
+	catalog               Catalog
+	store                 *Store
+	supervisor            *Supervisor
+	engines               *EngineRegistry
+	planner               ApplicationPlanner
+	containerEngines      *ContainerEngineRegistry
+	applicationController *ApplicationController
+	adminToken            string
+	requireAdmin          bool
 }
 
 func (s *Server) RequireAdminToken(token string) error {
@@ -30,13 +32,24 @@ func (s *Server) RequireAdminToken(token string) error {
 }
 
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
-	return &Server{
-		host:       host,
-		catalog:    catalog,
-		store:      store,
-		supervisor: supervisor,
-		engines:    NewEngineRegistry(),
+	server := &Server{
+		host:             host,
+		catalog:          catalog,
+		store:            store,
+		supervisor:       supervisor,
+		engines:          NewEngineRegistry(),
+		containerEngines: NewContainerEngineRegistry(),
 	}
+	server.applicationController = NewApplicationController(store, server.containerEngines)
+	return server
+}
+
+func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {
+	if engines == nil {
+		engines = NewContainerEngineRegistry()
+	}
+	s.containerEngines = engines
+	s.applicationController = NewApplicationController(s.store, engines)
 }
 
 func (s *Server) Routes() http.Handler {

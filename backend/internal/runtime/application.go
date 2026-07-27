@@ -93,12 +93,46 @@ type PlannedEndpoint struct {
 }
 
 type ApplicationRecord struct {
-	ID        string          `json:"id"`
-	Revision  int             `json:"revision"`
-	Spec      ApplicationSpec `json:"spec"`
-	Plan      ApplicationPlan `json:"plan"`
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
+	ID        string                `json:"id"`
+	Revision  int                   `json:"revision"`
+	Spec      ApplicationSpec       `json:"spec"`
+	Plan      ApplicationPlan       `json:"plan"`
+	Status    ApplicationStatus     `json:"status"`
+	Instances []ApplicationInstance `json:"instances"`
+	LastError string                `json:"lastError,omitempty"`
+	CreatedAt time.Time             `json:"createdAt"`
+	UpdatedAt time.Time             `json:"updatedAt"`
+}
+
+type ApplicationStatus string
+
+const (
+	ApplicationPlanned  ApplicationStatus = "planned"
+	ApplicationStarting ApplicationStatus = "starting"
+	ApplicationRunning  ApplicationStatus = "running"
+	ApplicationStopping ApplicationStatus = "stopping"
+	ApplicationStopped  ApplicationStatus = "stopped"
+	ApplicationFailed   ApplicationStatus = "failed"
+)
+
+type ApplicationInstanceStatus string
+
+const (
+	InstanceCreated ApplicationInstanceStatus = "created"
+	InstanceRunning ApplicationInstanceStatus = "running"
+	InstanceStopped ApplicationInstanceStatus = "stopped"
+	InstanceFailed  ApplicationInstanceStatus = "failed"
+)
+
+type ApplicationInstance struct {
+	ID             string                    `json:"id"`
+	ServiceID      string                    `json:"serviceId"`
+	EngineID       EngineID                  `json:"engineId"`
+	EngineNativeID string                    `json:"engineNativeId"`
+	Status         ApplicationInstanceStatus `json:"status"`
+	LastError      string                    `json:"lastError,omitempty"`
+	CreatedAt      time.Time                 `json:"createdAt"`
+	UpdatedAt      time.Time                 `json:"updatedAt"`
 }
 
 type ApplicationPlanner struct{}
@@ -219,6 +253,9 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 				return fmt.Errorf("service %s endpoint %s has invalid visibility", serviceID, endpointName)
 			}
 		}
+	}
+	if _, err := applicationServiceOrder(spec); err != nil {
+		return err
 	}
 	return nil
 }
@@ -395,15 +432,43 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 		record = ApplicationRecord{
 			ID:        spec.Name,
 			Revision:  1,
+			Status:    ApplicationPlanned,
+			Instances: []ApplicationInstance{},
 			CreatedAt: now,
 		}
 	} else {
 		record.Revision++
+		if record.Status == "" {
+			record.Status = ApplicationPlanned
+		}
 	}
 	record.Spec = spec
 	record.Plan = plan
 	record.UpdatedAt = now
 	s.applications[record.ID] = cloneApplicationRecord(record)
+	if err := s.persistLocked(); err != nil {
+		return ApplicationRecord{}, err
+	}
+	return cloneApplicationRecord(record), nil
+}
+
+func (s *Store) SetApplicationRuntime(
+	id string,
+	status ApplicationStatus,
+	instances []ApplicationInstance,
+	lastError string,
+) (ApplicationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.applications[id]
+	if !ok {
+		return ApplicationRecord{}, ErrApplicationNotFound
+	}
+	record.Status = status
+	record.Instances = append([]ApplicationInstance(nil), instances...)
+	record.LastError = lastError
+	record.UpdatedAt = time.Now().UTC()
+	s.applications[id] = cloneApplicationRecord(record)
 	if err := s.persistLocked(); err != nil {
 		return ApplicationRecord{}, err
 	}

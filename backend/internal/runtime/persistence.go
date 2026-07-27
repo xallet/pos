@@ -117,6 +117,12 @@ func (s *Store) loadPersistedState() error {
 	s.syncSeq = maxSeq
 	s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
 	for _, application := range persisted.Applications {
+		if application.Status == "" {
+			application.Status = ApplicationPlanned
+		}
+		if application.Instances == nil {
+			application.Instances = []ApplicationInstance{}
+		}
 		s.applications[application.ID] = cloneApplicationRecord(application)
 	}
 	return nil

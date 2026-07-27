@@ -15,11 +15,20 @@ The control-plane foundation is implemented:
 - `POST /api/applications/plan` for read-only planning;
 - persisted application plans through `GET|POST /api/applications` and
   `GET /api/applications/{id}`; and
+- structured Docker, Podman, and Apple Container lifecycle adapters;
+- persisted application/instance lifecycle state;
+- dependency-ordered startup and reverse-order shutdown;
+- rollback when a service fails during pull, create, or start;
+- `POST /api/applications/{id}/up` and
+  `POST /api/applications/{id}/down`;
+- `GET /api/applications/{id}/instances` and
+  `GET /api/applications/{id}/logs/{serviceId}`; and
 - a three-engine example at `examples/federated-compose.xallet.json`.
 
-Container mutation, endpoint gateways, application DNS, volume preparation,
-and secret delivery remain future slices. A saved application is desired-state
-metadata only and does not yet create containers.
+Endpoint publishing/gateways, application DNS, health-condition waiting,
+volume preparation, secret delivery, and engine-state reconciliation remain
+future slices. The lifecycle controller currently pulls images and creates,
+starts, stops, removes, and reads logs from explicitly planned instances.
 
 ## Summary
 
