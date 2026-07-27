@@ -15,6 +15,8 @@ type Server struct {
 	catalog      Catalog
 	store        *Store
 	supervisor   *Supervisor
+	engines      *EngineRegistry
+	planner      ApplicationPlanner
 	adminToken   string
 	requireAdmin bool
 }
@@ -33,6 +35,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		catalog:    catalog,
 		store:      store,
 		supervisor: supervisor,
+		engines:    NewEngineRegistry(),
 	}
 }
 
@@ -69,6 +72,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
+	mux.HandleFunc("/api/engines", s.handleEngines)
+	mux.HandleFunc("/api/engines/probe", s.handleEngineProbe)
+	mux.HandleFunc("/api/applications/plan", s.handleApplicationPlan)
+	mux.HandleFunc("/api/applications", s.handleApplications)
+	mux.HandleFunc("/api/applications/", s.handleApplication)
 	return withCORS(s.withControlAuth(mux))
 }
 
@@ -86,7 +94,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/workloads", "/api/events"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/workloads", "/api/events", "/api/engines", "/api/applications"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}

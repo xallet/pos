@@ -5,17 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
 const persistedStateVersion = 1
 
 type persistedRuntimeState struct {
-	Version       int                `json:"version"`
-	LocalIdentity *LocalNodeIdentity `json:"localIdentity,omitempty"`
-	Nodes         []NodeRecord       `json:"nodes"`
-	ControlEvents []ControlEvent     `json:"controlEvents"`
-	SyncSeq       int64              `json:"syncSeq"`
+	Version       int                 `json:"version"`
+	LocalIdentity *LocalNodeIdentity  `json:"localIdentity,omitempty"`
+	Nodes         []NodeRecord        `json:"nodes"`
+	ControlEvents []ControlEvent      `json:"controlEvents"`
+	Applications  []ApplicationRecord `json:"applications,omitempty"`
+	SyncSeq       int64               `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -113,6 +115,10 @@ func (s *Store) loadPersistedState() error {
 		}
 	}
 	s.syncSeq = maxSeq
+	s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
+	for _, application := range persisted.Applications {
+		s.applications[application.ID] = cloneApplicationRecord(application)
+	}
 	return nil
 }
 
@@ -126,8 +132,15 @@ func (s *Store) persistLocked() error {
 		LocalIdentity: s.localIdentity,
 		Nodes:         []NodeRecord{},
 		ControlEvents: []ControlEvent{},
+		Applications:  []ApplicationRecord{},
 		SyncSeq:       s.syncSeq,
 	}
+	for _, application := range s.applications {
+		state.Applications = append(state.Applications, cloneApplicationRecord(application))
+	}
+	sort.Slice(state.Applications, func(i, j int) bool {
+		return state.Applications[i].ID < state.Applications[j].ID
+	})
 	if err := writeJSONAtomically(s.statePath, state); err != nil {
 		return err
 	}

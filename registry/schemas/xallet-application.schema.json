@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.local/schemas/xallet-application.schema.json",
+  "title": "Xallet Federated Application",
+  "type": "object",
+  "required": ["name", "services"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "$ref": "#/$defs/id"
+    },
+    "x-xallet": {
+      "$ref": "#/$defs/applicationExtension"
+    },
+    "services": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/service"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "engineId": {
+      "type": "string",
+      "enum": ["docker", "podman", "apple-container"]
+    },
+    "applicationExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["strict", "loose"]
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {
+              "type": "string",
+              "enum": ["prefer-local"]
+            }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "required": ["image"],
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)?$"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "depends_on": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "x-xallet": {
+          "$ref": "#/$defs/serviceExtension"
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "type": "string",
+          "enum": ["service_started", "service_healthy"]
+        }
+      }
+    },
+    "serviceExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "$ref": "#/$defs/enginePlacement"
+        },
+        "endpoints": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/endpoint"
+          }
+        }
+      }
+    },
+    "enginePlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/engineId"
+        },
+        "prefer": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/engineId"
+          },
+          "uniqueItems": true
+        },
+        "avoid": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/engineId"
+          },
+          "uniqueItems": true
+        },
+        "require": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "not": {
+        "required": ["pin", "prefer"]
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "required": ["target", "protocol"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "protocol": {
+          "type": "string",
+          "enum": ["http", "ws", "tcp"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "application", "host", "entity"]
+        }
+      }
+    }
+  }
+}

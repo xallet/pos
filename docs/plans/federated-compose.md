@@ -4,6 +4,23 @@ Status: design proposal
 Working name: Federated Compose  
 Owner: `xalletd`
 
+## Implementation Status
+
+The control-plane foundation is implemented:
+
+- Docker, Podman, and Apple Container capability probes;
+- `GET /api/engines` and `POST /api/engines/probe`;
+- strict JSON application parsing and schema;
+- deterministic `pin`, `prefer`, `avoid`, capability, and platform placement;
+- `POST /api/applications/plan` for read-only planning;
+- persisted application plans through `GET|POST /api/applications` and
+  `GET /api/applications/{id}`; and
+- a three-engine example at `examples/federated-compose.xallet.json`.
+
+Container mutation, endpoint gateways, application DNS, volume preparation,
+and secret delivery remain future slices. A saved application is desired-state
+metadata only and does not yet create containers.
+
 ## Summary
 
 Federated Compose lets one Xallet application place OCI workloads across
@@ -747,4 +764,3 @@ look identical.
   application DNS is required immediately.
 - Whether the initial gateway belongs inside `xalletd` or in a supervised
   helper process with reduced privileges.
-
