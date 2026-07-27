@@ -323,6 +323,44 @@ export type XalletPairingClaimResult = {
   syncCursor?: string;
 };
 
+export const XALLET_LINK_PROTOCOL_VERSION = 1 as const;
+
+export type XalletLinkProtocolVersion = typeof XALLET_LINK_PROTOCOL_VERSION;
+
+export type XalletLinkEnvelopeKind = 'command' | 'event' | 'snapshot' | 'acknowledgement';
+
+export type XalletLinkEnvelope = {
+  protocolVersion: XalletLinkProtocolVersion;
+  id: string;
+  kind: XalletLinkEnvelopeKind;
+  sourceNodeId: string;
+  targetNodeId?: string;
+  capability: string;
+  correlationId?: string;
+  idempotencyKey?: string;
+  createdAt: string;
+  payload: Record<string, unknown>;
+};
+
+export type XalletLinkEngineState = 'stopped' | 'starting' | 'running' | 'failed';
+
+export type XalletLinkEngineConfiguration = {
+  protocolVersion: XalletLinkProtocolVersion;
+  requestedNodeId?: string;
+  entityId?: string;
+};
+
+export type XalletLinkEngineSnapshot = {
+  protocolVersion: XalletLinkProtocolVersion;
+  nodeId: string;
+  role: 'link';
+  platform: 'ios' | 'android';
+  state: XalletLinkEngineState;
+  capabilities: string[];
+  updatedAt: string;
+  lastError?: string;
+};
+
 export type XalletNearbySessionState = 'open' | 'connected' | 'closed' | 'expired';
 export type XalletNearbyPeerState = 'pending' | 'approved' | 'rejected';
 export type XalletNearbyFileState = 'ready' | 'receiving' | 'failed';
