@@ -1,4 +1,6 @@
 import type { XalletCapabilityEvent } from '@xallet/runtime-core';
+import { XALLET_KEYBOARD_STARTER_PACK } from '@/extensions/starter-pack';
+import type { XalletInstalledMobileExtension } from '@/extensions/types';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -18,11 +20,19 @@ import {
   openNativeKeyboardSettings,
   subscribeToNativeCapabilityEvents,
 } from '@/services/link-engine';
+import {
+  getMobileExtensionRegistry,
+  installMobileExtension,
+  setMobileExtensionEnabled,
+  uninstallMobileExtension,
+} from '@/services/mobile-extensions';
 
 export default function IncomingScreen() {
   const [events, setEvents] = useState<XalletCapabilityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastError, setLastError] = useState<string>();
+  const [starterPack, setStarterPack] = useState<XalletInstalledMobileExtension>();
+  const [extensionBusy, setExtensionBusy] = useState(false);
   const supported = isNativeLinkEngineSupported();
 
   const refresh = useCallback(async () => {
@@ -40,9 +50,20 @@ export default function IncomingScreen() {
     }
   }, [supported]);
 
+  const refreshExtensions = useCallback(async () => {
+    if (!supported) return;
+    const registry = await getMobileExtensionRegistry();
+    setStarterPack(registry.extensions.find(
+      (extension) => extension.manifest.id === XALLET_KEYBOARD_STARTER_PACK.id,
+    ));
+  }, [supported]);
+
   useFocusEffect(useCallback(() => {
     void refresh();
-  }, [refresh]));
+    void refreshExtensions().catch((error) => {
+      setLastError(error instanceof Error ? error.message : String(error));
+    });
+  }, [refresh, refreshExtensions]));
 
   useEffect(() => subscribeToNativeCapabilityEvents(() => {
     void refresh();
@@ -56,6 +77,27 @@ export default function IncomingScreen() {
       setLastError(error instanceof Error ? error.message : String(error));
     }
   }, []);
+
+  const updateStarterPack = useCallback(async (
+    action: 'install' | 'toggle' | 'remove',
+  ) => {
+    setExtensionBusy(true);
+    try {
+      if (action === 'install') {
+        await installMobileExtension(XALLET_KEYBOARD_STARTER_PACK);
+      } else if (action === 'toggle' && starterPack) {
+        await setMobileExtensionEnabled(starterPack.manifest.id, !starterPack.enabled);
+      } else if (action === 'remove' && starterPack) {
+        await uninstallMobileExtension(starterPack.manifest.id);
+      }
+      await refreshExtensions();
+      setLastError(undefined);
+    } catch (error) {
+      setLastError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExtensionBusy(false);
+    }
+  }, [refreshExtensions, starterPack]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -74,6 +116,53 @@ export default function IncomingScreen() {
           <Pressable accessibilityRole="button" onPress={() => void refresh()} style={styles.refresh}>
             <Text style={styles.refreshText}>Refresh</Text>
           </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.extensionCard}>
+        <View style={styles.extensionHeading}>
+          <View style={styles.extensionCopy}>
+            <Text style={styles.eyebrow}>MOBILE EXTENSION</Text>
+            <Text style={styles.extensionTitle}>{XALLET_KEYBOARD_STARTER_PACK.name}</Text>
+          </View>
+          <View style={[styles.extensionStatus, starterPack?.enabled && styles.extensionStatusActive]}>
+            <Text style={styles.extensionStatusText}>
+              {starterPack ? (starterPack.enabled ? 'Enabled' : 'Disabled') : 'Available'}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.extensionDescription}>
+          UPPER, lower, Title Case, a Thanks! template, and a wallet handoff. Selection is read only
+          after you tap an action.
+        </Text>
+        <View style={styles.extensionActions}>
+          {!starterPack ? (
+            <Pressable
+              disabled={extensionBusy || !supported}
+              onPress={() => void updateStarterPack('install')}
+              style={styles.extensionPrimary}>
+              <Text style={styles.extensionPrimaryText}>
+                {extensionBusy ? 'Installing…' : 'Install pack'}
+              </Text>
+            </Pressable>
+          ) : (
+            <>
+              <Pressable
+                disabled={extensionBusy}
+                onPress={() => void updateStarterPack('toggle')}
+                style={styles.extensionPrimary}>
+                <Text style={styles.extensionPrimaryText}>
+                  {starterPack.enabled ? 'Disable' : 'Enable'}
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={extensionBusy}
+                onPress={() => void updateStarterPack('remove')}
+                style={styles.extensionSecondary}>
+                <Text style={styles.extensionSecondaryText}>Remove</Text>
+              </Pressable>
+            </>
+          )}
         </View>
       </View>
 
@@ -180,4 +269,45 @@ const styles = StyleSheet.create({
   emptyTitle: { color: '#f4f8fc', fontSize: 20, fontWeight: '700' },
   emptyText: { color: '#7890a5', lineHeight: 21, marginTop: 8, textAlign: 'center' },
   error: { backgroundColor: '#3d1720', color: '#ffb4c0', margin: 16, padding: 12 },
+  extensionCard: {
+    backgroundColor: '#0d1b2a',
+    borderColor: '#24425b',
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 14,
+    marginHorizontal: 16,
+    padding: 15,
+  },
+  extensionHeading: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  extensionCopy: { flex: 1 },
+  extensionTitle: { color: '#f4f8fc', fontSize: 18, fontWeight: '800', marginTop: 4 },
+  extensionStatus: {
+    backgroundColor: '#263342',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  extensionStatusActive: { backgroundColor: '#174b43' },
+  extensionStatusText: { color: '#b7ccda', fontSize: 11, fontWeight: '800' },
+  extensionDescription: { color: '#92a9ba', lineHeight: 19, marginTop: 10 },
+  extensionActions: { flexDirection: 'row', gap: 8, marginTop: 13 },
+  extensionPrimary: {
+    backgroundColor: '#1d665b',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  extensionPrimaryText: { color: '#d0fff5', fontSize: 12, fontWeight: '800' },
+  extensionSecondary: {
+    borderColor: '#365069',
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  extensionSecondaryText: { color: '#a9bbc9', fontSize: 12, fontWeight: '700' },
 });

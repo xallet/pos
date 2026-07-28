@@ -116,6 +116,26 @@ export async function openNativeKeyboardSettings(): Promise<boolean> {
   return NativeLinkEngine.openKeyboardSettings();
 }
 
+export async function getNativeMobileExtensionRegistry(): Promise<string | null> {
+  if (!NativeLinkEngine) return null;
+  return NativeLinkEngine.getMobileExtensionRegistry();
+}
+
+export async function getNativeKeyboardProjection(): Promise<string | null> {
+  if (!NativeLinkEngine) return null;
+  return NativeLinkEngine.getKeyboardProjection();
+}
+
+export async function setNativeMobileExtensionState(
+  registryJson: string,
+  projectionJson: string,
+): Promise<void> {
+  if (!NativeLinkEngine) {
+    throw new Error('Mobile extensions require an iOS or Android development build.');
+  }
+  await NativeLinkEngine.setMobileExtensionState(registryJson, projectionJson);
+}
+
 export function subscribeToNativeLinkEngineEvents(
   listener: (event: XalletLinkEngineEvent) => void,
 ) {

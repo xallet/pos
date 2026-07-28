@@ -116,6 +116,28 @@ to Xallet storage. A `device.keyboard` event is created only when the user taps
 because Apple requires it for writing to an App Group container; the keyboard
 does not perform network requests.
 
+Installable keyboard behavior is a mobile-only concern. A
+`XalletMobileExtension` is declarative data managed by the React Native
+application, not executable code and not a backend service. Installation,
+enablement, and removal update a durable mobile registry and regenerate a
+sanitized keyboard projection in SharedPreferences on Android or App Group
+defaults on iOS. The keyboard projection contains action labels and built-in
+handler configuration, but no credentials.
+
+Version 1 keyboard handlers are:
+
+- `transform` for offline uppercase, lowercase, and title-case replacement;
+- `template` for inserting static user-visible text;
+- `app-intent` for writing a capability event and handing sensitive work back
+  to the containing Xallet application;
+- `prompt`, reserved in the manifest contract but excluded from the keyboard
+  projection until mobile credential sharing and network disclosure are
+  explicitly implemented.
+
+An app intent is persisted as `keyboard.app-intent.requested`. Wallet signing,
+payments, account mutation, and other privileged actions must not execute
+inside the keyboard process.
+
 TypeScript models live in `@xallet/runtime-core`. Swift, Kotlin, and Go models
 should be generated from or tested against the same protocol fixtures as the
 wire protocol grows.
@@ -147,11 +169,16 @@ Platform extensions remain platform appropriate:
 
 ```text
 frontend/apps/native-mobile-application/
+  extensions/
+    types.ts                  mobile extension and keyboard action contracts
+    starter-pack.ts           bundled example extension
+    mobile-extension.schema.json
   modules/
     xallet-link-engine/       stable Swift/Kotlin lifecycle boundary
     xallet-nearby-server/     Android nearby-host capability
   services/
     link-engine.ts            React Native facade
+    mobile-extensions.ts      installed registry and keyboard projection
     host-transport.ts         typed xalletd discovery, pairing, and sync client
     mobile-link-runtime.ts    application lifecycle coordinator
     mobile-pairing.ts         signed link-node pairing workflow

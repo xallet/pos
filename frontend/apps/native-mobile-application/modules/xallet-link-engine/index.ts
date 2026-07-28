@@ -47,6 +47,9 @@ export type NativeLinkEngineModule = {
   getCapabilityInbox(limit: number): Promise<XalletCapabilityEvent[]>;
   acknowledgeCapabilityEvents(eventIds: string[]): Promise<number>;
   openKeyboardSettings(): Promise<boolean>;
+  getMobileExtensionRegistry(): Promise<string | null>;
+  getKeyboardProjection(): Promise<string | null>;
+  setMobileExtensionState(registryJson: string, projectionJson: string): Promise<void>;
 };
 
 export default requireOptionalNativeModule<NativeLinkEngineModule>('XalletLinkEngine');

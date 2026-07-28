@@ -25,6 +25,7 @@ func main() {
 		log.Fatalf("load runtime state: %v", err)
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
+	supervisor.ReconcileProcesses()
 	server := runtime.NewServer(host, catalog, store, supervisor)
 	hostName, _, splitErr := net.SplitHostPort(bind)
 	if splitErr != nil {

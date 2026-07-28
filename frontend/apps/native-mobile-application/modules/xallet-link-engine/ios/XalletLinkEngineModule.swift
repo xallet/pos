@@ -143,6 +143,22 @@ public final class XalletLinkEngineModule: Module {
       return true
     }
 
+    AsyncFunction("getMobileExtensionRegistry") { () throws -> String? in
+      try XalletCapabilityInbox.mobileExtensionRegistry()
+    }
+
+    AsyncFunction("getKeyboardProjection") { () throws -> String? in
+      try XalletCapabilityInbox.keyboardProjection()
+    }
+
+    AsyncFunction("setMobileExtensionState") {
+      (registryJSON: String, projectionJSON: String) throws in
+      try XalletCapabilityInbox.setMobileExtensionState(
+        registryJSON: registryJSON,
+        projectionJSON: projectionJSON
+      )
+    }
+
     OnDestroy {
       self.state = "stopped"
       self.cachedIdentity = nil

@@ -19,7 +19,7 @@ type fakeRunner struct {
 	calls []string
 }
 
-func (f *fakeRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
+func (f *fakeRunner) Run(ctx context.Context, dir string, environment map[string]string, name string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	return []byte("ok"), nil
 }

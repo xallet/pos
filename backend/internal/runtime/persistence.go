@@ -16,6 +16,7 @@ type persistedRuntimeState struct {
 	LocalIdentity *LocalNodeIdentity  `json:"localIdentity,omitempty"`
 	Nodes         []NodeRecord        `json:"nodes"`
 	ControlEvents []ControlEvent      `json:"controlEvents"`
+	Workloads     []State             `json:"workloads,omitempty"`
 	Applications  []ApplicationRecord `json:"applications,omitempty"`
 	SyncSeq       int64               `json:"syncSeq"`
 }
@@ -115,6 +116,21 @@ func (s *Store) loadPersistedState() error {
 		}
 	}
 	s.syncSeq = maxSeq
+	for _, workload := range persisted.Workloads {
+		current, ok := s.states[workload.WorkloadID]
+		if !ok {
+			continue
+		}
+		workload.Host = s.host
+		if current.Status == StatusUnsupported {
+			workload.Status = StatusUnsupported
+			workload.Process = nil
+		}
+		if workload.Logs == nil {
+			workload.Logs = []string{}
+		}
+		s.states[workload.WorkloadID] = cloneState(workload)
+	}
 	s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
 	for _, application := range persisted.Applications {
 		if application.Status == "" {
@@ -138,12 +154,19 @@ func (s *Store) persistLocked() error {
 		LocalIdentity: s.localIdentity,
 		Nodes:         []NodeRecord{},
 		ControlEvents: []ControlEvent{},
+		Workloads:     []State{},
 		Applications:  []ApplicationRecord{},
 		SyncSeq:       s.syncSeq,
 	}
 	for _, application := range s.applications {
 		state.Applications = append(state.Applications, cloneApplicationRecord(application))
 	}
+	for _, workload := range s.states {
+		state.Workloads = append(state.Workloads, cloneState(workload))
+	}
+	sort.Slice(state.Workloads, func(i, j int) bool {
+		return state.Workloads[i].WorkloadID < state.Workloads[j].WorkloadID
+	})
 	sort.Slice(state.Applications, func(i, j int) bool {
 		return state.Applications[i].ID < state.Applications[j].ID
 	})

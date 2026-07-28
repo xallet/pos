@@ -106,6 +106,9 @@ See
 [docs/router-current-state-and-content-identity.md](docs/router-current-state-and-content-identity.md)
 for the implemented router baseline and CID-addressed identity across
 heterogeneous desktop and cloud adapters.
+See
+[docs/plans/standalone-backend-roadmap.md](docs/plans/standalone-backend-roadmap.md)
+for the active plan to make `xalletd` a complete headless operator runtime.
 
 ## Request A WhatsApp Pairing Code
 

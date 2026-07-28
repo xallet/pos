@@ -15,6 +15,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 
@@ -31,6 +32,8 @@ class XalletLinkEngineModule : Module() {
     private const val PAIRING_ENTITY_ID = "pairing_entity_id"
     private const val PAIRING_SYNC_CURSOR = "pairing_sync_cursor"
     private const val PAIRING_PAIRED_AT = "pairing_paired_at"
+    private const val MOBILE_EXTENSION_REGISTRY = "mobile_extension_registry_v1"
+    private const val KEYBOARD_PROJECTION = "keyboard_projection_v1"
   }
 
   @Volatile private var state = "stopped"
@@ -181,6 +184,31 @@ class XalletLinkEngineModule : Module() {
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       )
       true
+    }
+
+    AsyncFunction("getMobileExtensionRegistry") {
+      preferences().getString(MOBILE_EXTENSION_REGISTRY, null)
+    }
+
+    AsyncFunction("getKeyboardProjection") {
+      preferences().getString(KEYBOARD_PROJECTION, null)
+    }
+
+    AsyncFunction("setMobileExtensionState") { registryJson: String, projectionJson: String ->
+      val registry = JSONObject(registryJson)
+      val projection = JSONObject(projectionJson)
+      require(registry.optInt("version") == 1 && registry.optJSONArray("extensions") != null) {
+        "Invalid Xallet mobile extension registry"
+      }
+      require(projection.optInt("version") == 1 && projection.optJSONArray("actions") != null) {
+        "Invalid Xallet keyboard projection"
+      }
+      check(
+        preferences().edit()
+          .putString(MOBILE_EXTENSION_REGISTRY, registry.toString())
+          .putString(KEYBOARD_PROJECTION, projection.toString())
+          .commit(),
+      ) { "Unable to persist the Xallet mobile extension state" }
     }
 
     OnDestroy {

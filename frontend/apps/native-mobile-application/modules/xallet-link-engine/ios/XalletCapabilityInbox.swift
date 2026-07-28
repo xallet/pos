@@ -2,6 +2,8 @@ import Foundation
 
 public enum XalletCapabilityInbox {
   private static let inboxKey = "co.xallet.link.capability-inbox.v1"
+  private static let mobileExtensionRegistryKey = "co.xallet.mobile-extension-registry.v1"
+  private static let keyboardProjectionKey = "co.xallet.keyboard-projection.v1"
   private static let maximumEvents = 500
   private static let lock = NSLock()
 
@@ -76,6 +78,26 @@ public enum XalletCapabilityInbox {
     return "group.\(bundleIdentifier)"
   }
 
+  public static func mobileExtensionRegistry() throws -> String? {
+    try sharedDefaults().string(forKey: mobileExtensionRegistryKey)
+  }
+
+  public static func keyboardProjection() throws -> String? {
+    try sharedDefaults().string(forKey: keyboardProjectionKey)
+  }
+
+  public static func setMobileExtensionState(
+    registryJSON: String,
+    projectionJSON: String
+  ) throws {
+    try validateJSONObject(registryJSON, arrayKey: "extensions")
+    try validateJSONObject(projectionJSON, arrayKey: "actions")
+    let defaults = try sharedDefaults()
+    defaults.set(registryJSON, forKey: mobileExtensionRegistryKey)
+    defaults.set(projectionJSON, forKey: keyboardProjectionKey)
+    defaults.synchronize()
+  }
+
   private static func sharedDefaults() throws -> UserDefaults {
     let identifier = try appGroupIdentifier()
     guard let defaults = UserDefaults(suiteName: identifier) else {
@@ -86,6 +108,17 @@ public enum XalletCapabilityInbox {
 
   private static func read(_ defaults: UserDefaults) -> [[String: Any]] {
     defaults.array(forKey: inboxKey) as? [[String: Any]] ?? []
+  }
+
+  private static func validateJSONObject(_ json: String, arrayKey: String) throws {
+    guard
+      let data = json.data(using: .utf8),
+      let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      object["version"] as? Int == 1,
+      object[arrayKey] is [[String: Any]]
+    else {
+      throw XalletCapabilityInboxError.invalidMobileExtensionState
+    }
   }
 
   private static func removeOwnedAttachments(_ event: [String: Any]) {
@@ -115,6 +148,7 @@ public enum XalletCapabilityInbox {
 public enum XalletCapabilityInboxError: Error, LocalizedError {
   case missingAppGroup
   case unavailableAppGroup(String)
+  case invalidMobileExtensionState
 
   public var errorDescription: String? {
     switch self {
@@ -122,6 +156,8 @@ public enum XalletCapabilityInboxError: Error, LocalizedError {
       return "The Xallet App Group identifier is not configured."
     case .unavailableAppGroup(let identifier):
       return "The Xallet App Group \(identifier) is unavailable."
+    case .invalidMobileExtensionState:
+      return "The Xallet mobile extension state is invalid."
     }
   }
 }

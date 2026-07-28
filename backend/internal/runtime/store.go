@@ -110,6 +110,48 @@ func (s *Store) SetStatus(workloadID string, status WorkloadStatus, message stri
 	state.Message = message
 	state.UpdatedAt = time.Now().UTC()
 	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) SetProcessStarted(workloadID string, pid int, identity string, command []string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Status = StatusRunning
+	state.Message = "managed process running"
+	state.Process = &ProcessState{
+		PID:       pid,
+		Identity:  identity,
+		Command:   append([]string(nil), command...),
+		StartedAt: now,
+	}
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) SetProcessExited(workloadID string, status WorkloadStatus, message string, exitCode *int) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Status = status
+	state.Message = message
+	if state.Process != nil {
+		state.Process.ExitedAt = &now
+		if exitCode != nil {
+			value := *exitCode
+			state.Process.ExitCode = &value
+		}
+	}
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
 	return cloneState(state)
 }
 
@@ -634,6 +676,19 @@ func (s *Store) ensure(workloadID string) State {
 
 func cloneState(state State) State {
 	state.Logs = append([]string(nil), state.Logs...)
+	if state.Process != nil {
+		process := *state.Process
+		process.Command = append([]string(nil), state.Process.Command...)
+		if state.Process.ExitedAt != nil {
+			value := *state.Process.ExitedAt
+			process.ExitedAt = &value
+		}
+		if state.Process.ExitCode != nil {
+			value := *state.Process.ExitCode
+			process.ExitCode = &value
+		}
+		state.Process = &process
+	}
 	return state
 }
 

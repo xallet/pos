@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.co/schemas/mobile-extension/v1",
+  "title": "XalletMobileExtension",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "id", "name", "version", "permissions", "keyboard"],
+  "properties": {
+    "manifestVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "description": { "type": "string", "maxLength": 240 },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selection": { "type": "boolean" },
+        "networkDomains": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "appIntents": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "keyboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actions"],
+      "properties": {
+        "actions": {
+          "type": "array",
+          "maxItems": 24,
+          "items": { "$ref": "#/$defs/action" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "input", "output", "handler"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 28 },
+        "input": { "enum": ["selection", "none"] },
+        "output": { "enum": ["replace-selection", "insert", "open-app"] },
+        "handler": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "transform"],
+              "properties": {
+                "type": { "const": "transform" },
+                "transform": { "enum": ["uppercase", "lowercase", "titlecase"] }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "template"],
+              "properties": {
+                "type": { "const": "template" },
+                "template": { "type": "string", "maxLength": 4000 }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "intent"],
+              "properties": {
+                "type": { "const": "app-intent" },
+                "intent": { "type": "string", "minLength": 1 }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "prompt", "connectionId"],
+              "properties": {
+                "type": { "const": "prompt" },
+                "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+                "connectionId": { "type": "string", "minLength": 1 }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

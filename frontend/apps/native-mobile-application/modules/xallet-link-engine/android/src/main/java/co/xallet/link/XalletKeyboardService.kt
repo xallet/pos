@@ -1,19 +1,35 @@
 package co.xallet.link
 
 import android.graphics.Color
+import android.content.Context
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.view.inputmethod.EditorInfo
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.Toast
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
+import org.json.JSONObject
 
 class XalletKeyboardService : InputMethodService() {
+  companion object {
+    private const val PREFERENCES = "xallet_link_engine"
+    private const val KEYBOARD_PROJECTION = "keyboard_projection_v1"
+  }
+
   private var uppercase = false
+
+  override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+    super.onStartInputView(info, restarting)
+    setInputView(onCreateInputView())
+  }
 
   override fun onCreateInputView(): View {
     val root = LinearLayout(this).apply {
@@ -25,6 +41,9 @@ class XalletKeyboardService : InputMethodService() {
       actionKey("Save selection") { saveSelection() },
       actionKey("Next keyboard") { nextKeyboard() },
     ))
+    projectedActions().takeIf { it.isNotEmpty() }?.let { actions ->
+      root.addView(actionBar(actions))
+    }
     root.addView(letterRow("qwertyuiop"))
     root.addView(letterRow("asdfghjkl"))
     root.addView(row(
@@ -44,11 +63,81 @@ class XalletKeyboardService : InputMethodService() {
     return root
   }
 
+  private fun actionBar(actions: List<ProjectedKeyboardAction>) =
+    HorizontalScrollView(this).apply {
+      isHorizontalScrollBarEnabled = false
+      addView(
+        LinearLayout(this@XalletKeyboardService).apply {
+          orientation = LinearLayout.HORIZONTAL
+          setPadding(dp(2), 0, dp(2), 0)
+          actions.forEach { action ->
+            addView(actionKey(action.label) { execute(action) }.apply {
+              layoutParams = LinearLayout.LayoutParams(dp(116), dp(44)).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+              }
+            })
+          }
+        },
+      )
+    }
+
+  private fun execute(action: ProjectedKeyboardAction) {
+    when (action.handlerType) {
+      "transform" -> {
+        val selection = selectedText() ?: return showSelectionRequired()
+        val transformed = when (action.transform) {
+          "uppercase" -> selection.uppercase(Locale.getDefault())
+          "lowercase" -> selection.lowercase(Locale.getDefault())
+          "titlecase" -> selection.lowercase(Locale.getDefault())
+            .split(" ")
+            .joinToString(" ") { word ->
+              word.replaceFirstChar { character ->
+                if (character.isLowerCase()) character.titlecase(Locale.getDefault())
+                else character.toString()
+              }
+            }
+          else -> return showUnsupported()
+        }
+        currentInputConnection?.commitText(transformed, 1)
+      }
+      "template" -> currentInputConnection?.commitText(action.template ?: "", 1)
+      "app-intent" -> handoff(action)
+      else -> showUnsupported()
+    }
+  }
+
+  private fun handoff(action: ProjectedKeyboardAction) {
+    val selection = selectedText()
+    if (action.input == "selection" && selection == null) {
+      showSelectionRequired()
+      return
+    }
+    val eventId = UUID.randomUUID().toString()
+    XalletCapabilityInbox.enqueue(
+      applicationContext,
+      capability = "device.keyboard",
+      kind = "keyboard.app-intent.requested",
+      source = "android.ime",
+      payload = mapOf(
+        "extensionId" to action.extensionId,
+        "actionId" to action.id,
+        "intent" to action.intent,
+        "input" to selection,
+      ),
+      idempotencyKey = "android-keyboard-intent-$eventId",
+    )
+    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+      ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    if (launchIntent != null) {
+      startActivity(launchIntent)
+    } else {
+      Toast.makeText(this, "Open Xallet to continue", Toast.LENGTH_SHORT).show()
+    }
+  }
+
   private fun saveSelection() {
-    val selection = currentInputConnection
-      ?.getSelectedText(0)
-      ?.toString()
-      ?.takeIf { it.isNotBlank() }
+    val selection = selectedText()
     if (selection == null) {
       Toast.makeText(this, "Select text first", Toast.LENGTH_SHORT).show()
       return
@@ -68,6 +157,44 @@ class XalletKeyboardService : InputMethodService() {
       createdAt = Instant.now().toString(),
     )
     Toast.makeText(this, "Saved to Xallet", Toast.LENGTH_SHORT).show()
+  }
+
+  private fun selectedText() = currentInputConnection
+    ?.getSelectedText(0)
+    ?.toString()
+    ?.takeIf { it.isNotBlank() }
+
+  private fun showSelectionRequired() {
+    Toast.makeText(this, "Select text first", Toast.LENGTH_SHORT).show()
+  }
+
+  private fun showUnsupported() {
+    Toast.makeText(this, "This action needs a newer Xallet build", Toast.LENGTH_SHORT).show()
+  }
+
+  private fun projectedActions(): List<ProjectedKeyboardAction> {
+    val raw = applicationContext
+      .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+      .getString(KEYBOARD_PROJECTION, null)
+      ?: return emptyList()
+    return runCatching {
+      val actions = JSONObject(raw).getJSONArray("actions")
+      (0 until actions.length()).mapNotNull { index ->
+        val action = actions.optJSONObject(index) ?: return@mapNotNull null
+        val handler = action.optJSONObject("handler") ?: return@mapNotNull null
+        ProjectedKeyboardAction(
+          extensionId = action.getString("extensionId"),
+          id = action.getString("id"),
+          label = action.getString("label"),
+          input = action.getString("input"),
+          output = action.getString("output"),
+          handlerType = handler.getString("type"),
+          transform = handler.optString("transform").takeIf { it.isNotEmpty() },
+          template = handler.optString("template").takeIf { it.isNotEmpty() },
+          intent = handler.optString("intent").takeIf { it.isNotEmpty() },
+        )
+      }
+    }.getOrDefault(emptyList())
   }
 
   private fun nextKeyboard() {
@@ -111,3 +238,15 @@ class XalletKeyboardService : InputMethodService() {
 
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
+
+private data class ProjectedKeyboardAction(
+  val extensionId: String,
+  val id: String,
+  val label: String,
+  val input: String,
+  val output: String,
+  val handlerType: String,
+  val transform: String?,
+  val template: String?,
+  val intent: String?,
+)

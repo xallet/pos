@@ -82,20 +82,24 @@ type HealthCheck struct {
 }
 
 type Driver struct {
-	Kind           DriverKind `json:"kind"`
-	ComposeFile    string     `json:"composeFile,omitempty"`
-	Services       []string   `json:"services,omitempty"`
-	Profiles       []string   `json:"profiles,omitempty"`
-	Command        string     `json:"command,omitempty"`
-	Args           []string   `json:"args,omitempty"`
-	CWD            string     `json:"cwd,omitempty"`
-	Reason         string     `json:"reason,omitempty"`
-	Package        string     `json:"package,omitempty"`
-	Commands       []string   `json:"commands,omitempty"`
-	PreviewPort    int        `json:"previewPort,omitempty"`
-	InstallCommand string     `json:"installCommand,omitempty"`
-	StartCommand   string     `json:"startCommand,omitempty"`
-	Entry          string     `json:"entry,omitempty"`
+	Kind           DriverKind        `json:"kind"`
+	ComposeFile    string            `json:"composeFile,omitempty"`
+	Services       []string          `json:"services,omitempty"`
+	Profiles       []string          `json:"profiles,omitempty"`
+	Command        string            `json:"command,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	CWD            string            `json:"cwd,omitempty"`
+	Action         string            `json:"action,omitempty"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	Detached       bool              `json:"detached,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
+	Package        string            `json:"package,omitempty"`
+	Commands       []string          `json:"commands,omitempty"`
+	PreviewPort    int               `json:"previewPort,omitempty"`
+	InstallCommand string            `json:"installCommand,omitempty"`
+	StartCommand   string            `json:"startCommand,omitempty"`
+	Entry          string            `json:"entry,omitempty"`
 }
 
 type HostTarget struct {
@@ -124,7 +128,17 @@ type State struct {
 	Status     WorkloadStatus `json:"status"`
 	Message    string         `json:"message,omitempty"`
 	Logs       []string       `json:"logs"`
+	Process    *ProcessState  `json:"process,omitempty"`
 	UpdatedAt  time.Time      `json:"updatedAt"`
+}
+
+type ProcessState struct {
+	PID       int        `json:"pid"`
+	Identity  string     `json:"identity"`
+	Command   []string   `json:"command"`
+	StartedAt time.Time  `json:"startedAt"`
+	ExitedAt  *time.Time `json:"exitedAt,omitempty"`
+	ExitCode  *int       `json:"exitCode,omitempty"`
 }
 
 type WorkloadView struct {

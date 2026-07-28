@@ -1,0 +1,200 @@
+# Standalone Xallet Backend Roadmap
+
+Status: active implementation  
+Owner: `xalletd`
+
+## Objective
+
+`xalletd` must be useful as a headless Xallet host without Wails, React, or any
+other UI. Operators and other Xallet nodes should be able to use the same HTTP
+control plane to configure the wallet, supervise local capabilities, exchange
+events, approve deliveries, and inspect runtime state.
+
+The backend already provides the durable entity router, node identity and
+pairing, signed replication, workload registry, Compose workload control, and
+basic Docker, Podman, and Apple Container application lifecycle. This roadmap
+closes the remaining operational gaps.
+
+## Product Boundary
+
+The standalone backend owns:
+
+- durable entity, account, grant, route, delivery, and audit state;
+- node identity, pairing, discovery, and replication;
+- workload and application desired state;
+- local process and container lifecycle;
+- host-local secrets and provider-session references;
+- health, recovery, logs, and operator-facing HTTP APIs; and
+- placement decisions and remote-runner coordination.
+
+Provider-specific authentication and protocol behavior remain replaceable
+adapters. Docker, Podman, Apple Container, Ollama, provider credentials, and
+similar tools are runtime dependencies, not code that should be copied into
+`xalletd`.
+
+## Delivery Order
+
+### Milestone 1: Managed local processes
+
+Replace blocking `process` runner execution with a real managed-process
+lifecycle.
+
+Deliverables:
+
+- start long-running processes without blocking the HTTP request;
+- record PID, command identity, start time, and exit information;
+- inherit the host environment and apply manifest environment overrides;
+- capture stdout and stderr in workload logs;
+- stop the process and its child process group with a bounded graceful timeout;
+- force termination after the timeout;
+- make start and stop idempotent;
+- detect unexpected exits and mark the workload failed;
+- persist workload process state; and
+- reconcile persisted process state when `xalletd` restarts.
+
+Acceptance:
+
+- `POST /api/workloads/{id}/start` returns after the child has spawned;
+- `POST /api/workloads/{id}/stop` terminates the managed process;
+- a second start does not create a duplicate process;
+- an unexpected exit becomes visible through status and logs; and
+- unit tests cover start, stop, duplicate start, exit, and persisted recovery.
+
+### Milestone 2: Health and reconciliation
+
+Turn runtime status from an action result into observed state.
+
+Deliverables:
+
+- HTTP and command health probes from registry manifests;
+- startup readiness deadlines;
+- periodic liveness checks with bounded concurrency;
+- configurable restart policies and backoff;
+- reconciliation of desired versus observed process, Compose, and container
+  state; and
+- structured status containing readiness, health, attempts, and last failure.
+
+Acceptance:
+
+- `running` means the workload is alive and, when configured, healthy;
+- stale state is corrected after daemon or engine restart; and
+- recovery never creates duplicate provider sessions or deliveries.
+
+### Milestone 3: Standalone nearby sharing
+
+Move nearby sharing behind `xalletd` APIs so the Wails application becomes one
+client rather than the owner of the feature.
+
+Deliverables:
+
+- start, inspect, and close nearby sessions through authenticated APIs;
+- approve or reject peers;
+- offer and receive files;
+- publish the nearby capability in node discovery only when available;
+- enforce file, session, peer, address, and expiry limits; and
+- persist safe transfer receipts without persisting bootstrap secrets.
+
+Acceptance:
+
+- two headless clients can complete a file transfer through `xalletd`;
+- the desktop UI can migrate to the same API; and
+- non-loopback administration remains protected by the admin token.
+
+### Milestone 4: Complete local application runtime
+
+Implement the remaining Federated Compose host primitives described in
+`docs/plans/federated-compose.md`.
+
+Deliverables:
+
+- endpoint publication and host-side ingress;
+- stable application DNS;
+- engine-local volumes and preparation;
+- secret injection without placing secret values in plans or logs;
+- health-condition dependency waiting;
+- Docker, Podman, and Apple Container state inspection;
+- restart reconciliation and orphan cleanup; and
+- explicit reporting of unsupported engine features.
+
+Acceptance:
+
+- a multi-service application can be planned, started, reached, inspected,
+  restarted, and removed without a UI; and
+- engine differences remain explicit in the plan and audit trail.
+
+### Milestone 5: Executable remote and deploy runners
+
+Turn cloud/deploy manifest targets into controlled operations.
+
+Deliverables:
+
+- a runner interface for deploy, inspect, logs, update, and remove;
+- deployment records with target, revision, status, and audit history;
+- secret references and preflight validation;
+- idempotency keys and resumable operations;
+- generic `deploy-command` support before provider-specific drivers; and
+- callback or polling reconciliation for long-running deployments.
+
+Acceptance:
+
+- a supported deploy manifest can execute from the headless API;
+- retries do not create duplicate remote resources; and
+- unsupported targets fail during planning, not after partial deployment.
+
+### Milestone 6: Cross-host placement
+
+Extend application placement from one host's engines to the entity node graph.
+
+Deliverables:
+
+- publish host engine inventory and workload capacity;
+- match service requirements to trusted host nodes;
+- produce a deterministic cross-host placement plan;
+- send signed, idempotent workload commands to selected hosts;
+- track per-host leases, rollout state, and failure recovery; and
+- route application endpoints across hosts through explicit grants.
+
+Acceptance:
+
+- one application can place services across trusted device and remote hosts;
+- coordinator failover does not duplicate instances; and
+- every placement and lifecycle mutation is auditable.
+
+## Operator Surface
+
+HTTP remains the authoritative interface. A future `xallet` CLI should be a
+thin client over these APIs and should cover:
+
+```text
+xallet status
+xallet workload list
+xallet workload start <id>
+xallet workload stop <id>
+xallet workload logs <id>
+xallet application plan <file>
+xallet application up <id>
+xallet application down <id>
+xallet nearby start
+xallet delivery approve <id>
+```
+
+The CLI must not introduce behavior that is unavailable to other API clients.
+
+## Safety Rules
+
+- Never log secret values or persist them in application plans.
+- Never execute shell strings for process runners; use a binary and argument
+  vector.
+- Stop the process group owned by Xallet, not an unverified arbitrary PID.
+- Do not silently approximate unsupported networking, volume, or isolation
+  behavior.
+- Keep delivery and deployment operations idempotent.
+- Require explicit trust, grants, and capability matching for remote execution.
+- Preserve audit history by disabling configuration rather than deleting it.
+
+## Current Implementation Slice
+
+Milestone 1 is in progress. The first slice adds non-blocking managed process
+start, PID-backed stop/restart, output capture, persisted process metadata, and
+startup reconciliation. Health policies and automatic restart backoff remain
+in Milestone 2.

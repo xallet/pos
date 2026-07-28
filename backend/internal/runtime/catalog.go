@@ -102,6 +102,8 @@ type registryRunner struct {
 	Binary         string            `json:"binary"`
 	Args           []string          `json:"args"`
 	Env            map[string]string `json:"env"`
+	Detached       bool              `json:"detached"`
+	TimeoutSeconds int               `json:"timeoutSeconds"`
 	ComposeFile    string            `json:"composeFile"`
 	Services       []string          `json:"services"`
 	Profiles       []string          `json:"profiles"`
@@ -267,10 +269,14 @@ func driverForRunner(runner registryRunner) *Driver {
 		}
 	case DriverProcess:
 		return &Driver{
-			Kind:    DriverProcess,
-			Command: runnerCommandBinary(runner),
-			Args:    runnerCommandArgs(runner),
-			CWD:     runner.CWD,
+			Kind:           DriverProcess,
+			Command:        runnerCommandBinary(runner),
+			Args:           runnerCommandArgs(runner),
+			CWD:            runner.CWD,
+			Action:         runner.Action,
+			Environment:    cloneStringMap(runner.Env),
+			Detached:       runner.Detached,
+			TimeoutSeconds: runner.TimeoutSeconds,
 		}
 	case DriverExtensionSpoke:
 		return &Driver{
