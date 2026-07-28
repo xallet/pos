@@ -13,72 +13,14 @@ import type {
 } from '@xallet/runtime-core';
 import './styles.css';
 import { RoutingConsole } from './RoutingConsole';
-
-type DesktopPort = {
-  name: string;
-  port: number;
-  protocol: string;
-};
-
-type DesktopTarget = {
-  id: string;
-  name: string;
-  kind: string;
-  driver: string;
-  action: string;
-  command: string;
-  supported: boolean;
-  message: string;
-};
-
-type DesktopService = {
-  id: string;
-  name: string;
-  summary: string;
-  category: string;
-  features?: string[];
-  status: 'stopped' | 'running' | 'starting' | 'failed' | 'deployed';
-  message: string;
-  ports: DesktopPort[];
-  targets: DesktopTarget[];
-  logs: string[];
-  updatedAt: string;
-};
-
-type NativeApp = {
-  GetServices?: () => Promise<DesktopService[]>;
-  GetGatewayStatus?: () => Promise<string>;
-  GetNodeIdentity?: () => Promise<XalletLocalNodeIdentity>;
-  GetNodes?: () => Promise<XalletNodeRecord[]>;
-  CreatePairingToken?: (entityId: string, role: string) => Promise<XalletPairingToken>;
-  GetSyncEvents?: () => Promise<XalletControlEvent[]>;
-  StartNearbySession?: () => Promise<XalletNearbySession>;
-  StopNearbySession?: () => Promise<void>;
-  GetNearbySnapshot?: () => Promise<XalletNearbySnapshot>;
-  ApproveNearbyPeer?: (peerId: string, approve: boolean) => Promise<XalletNearbyPeer>;
-  SelectNearbyFiles?: () => Promise<XalletNearbyFile[]>;
-  OpenNearbyInbox?: () => Promise<void>;
-  NearbyQRCode?: (address: string) => Promise<string>;
-  RunTarget?: (serviceId: string, targetId: string) => Promise<DesktopService>;
-  StopLocal?: (serviceId: string) => Promise<DesktopService>;
-  RefreshService?: (serviceId: string) => Promise<DesktopService>;
-  RefreshLogs?: (serviceId: string) => Promise<DesktopService>;
-};
+import {
+  callNative,
+  nativeApp,
+  type DesktopService,
+  type DesktopTarget,
+} from './desktopBridge';
 
 type ActiveView = 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs';
-
-function nativeApp(): NativeApp | undefined {
-  return (window as any).go?.main?.App;
-}
-
-async function callNative<T>(method: keyof NativeApp, ...args: string[]): Promise<T> {
-  const app = nativeApp();
-  const fn = app?.[method] as ((...args: string[]) => Promise<T>) | undefined;
-  if (!fn) {
-    throw new Error('Native desktop bridge is unavailable. Run this app through Wails.');
-  }
-  return fn(...args);
-}
 
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
@@ -121,7 +63,7 @@ function App() {
   async function startNearby() {
     const app = nativeApp();
     if (!app?.StartNearbySession || !app.NearbyQRCode) {
-      setNearbyNotice('Run through Wails to start nearby sharing.');
+      setNearbyNotice('Run through Tauri to start nearby sharing.');
       return;
     }
     setBusyKey('nearby:start'); setNearbyNotice('');
@@ -162,7 +104,7 @@ function App() {
   async function loadServices() {
     const app = nativeApp();
     if (!app?.GetServices) {
-      setNotice('Preview mode: Wails bridge is unavailable. Run through Wails to load registry services.');
+      setNotice('Preview mode: Tauri bridge is unavailable. Run through Tauri to load registry services.');
       return;
     }
 
@@ -257,7 +199,7 @@ function App() {
   async function loadNodes() {
     const app = nativeApp();
     if (!app?.GetNodeIdentity || !app?.GetNodes || !app?.GetSyncEvents) {
-      setNodeNotice('Preview mode: Wails bridge is unavailable. Run through Wails to manage nodes.');
+      setNodeNotice('Preview mode: Tauri bridge is unavailable. Run through Tauri to manage nodes.');
       return;
     }
     setNodeNotice('');
@@ -278,7 +220,7 @@ function App() {
   async function createPairingToken() {
     const app = nativeApp();
     if (!app?.CreatePairingToken) {
-      setNodeNotice('Wails bridge is unavailable.');
+      setNodeNotice('Tauri bridge is unavailable.');
       return;
     }
     setBusyKey('nodes:pairing-token');

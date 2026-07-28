@@ -11,7 +11,7 @@
 ## Project Structure & Modules
 - `backend/xalletd/`: Go runtime daemon entrypoint.
 - `backend/internal/runtime/`: registry loading, host/workload catalog, state, supervision, and HTTP API.
-- `frontend/apps/desktop-application/`: Wails + React/Vite desktop gateway console.
+- `frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
 - `frontend/exts/web-browser-extensions/`: Xallet Hub and spoke extensions for browser capabilities and runtimes.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
@@ -25,6 +25,7 @@
 - Build all JS workspaces: `npm run build`.
 - Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
+- Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Run backend tests: `cd backend && go test ./internal/runtime ./xalletd`.
 - Docker stack: `docker compose up --build` from repo root; stop with `docker compose down`.
 - Desktop workloads:
@@ -43,6 +44,7 @@
 
 ## Coding Style & Naming
 - Go: run `gofmt`; keep runtime handlers small and table-test registry/host behavior.
+- Rust: run `cargo fmt` and `cargo clippy`; keep Tauri commands thin and delegate durable runtime behavior to `xalletd`.
 - TypeScript/React: keep strict types; components in PascalCase, hooks/utilities in camelCase.
 - Service manifests: use stable lowercase IDs, explicit capability strings, and runner messages that explain why a target is local, cloud, browser, or unsupported.
 - CSS: keep UI dense, functional, and consistent with the desktop console style.

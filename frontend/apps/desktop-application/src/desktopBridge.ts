@@ -1,0 +1,106 @@
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  XalletControlEvent,
+  XalletLocalNodeIdentity,
+  XalletNearbyFile,
+  XalletNearbyPeer,
+  XalletNearbySession,
+  XalletNearbySnapshot,
+  XalletNodeRecord,
+  XalletPairingToken,
+} from '@xallet/runtime-core';
+
+export type DesktopPort = {
+  name: string;
+  port: number;
+  protocol: string;
+};
+
+export type DesktopTarget = {
+  id: string;
+  name: string;
+  kind: string;
+  driver: string;
+  action: string;
+  command: string;
+  supported: boolean;
+  message: string;
+};
+
+export type DesktopService = {
+  id: string;
+  name: string;
+  summary: string;
+  category: string;
+  features?: string[];
+  status: 'stopped' | 'running' | 'starting' | 'failed' | 'deployed';
+  message: string;
+  ports: DesktopPort[];
+  targets: DesktopTarget[];
+  logs: string[];
+  updatedAt: string;
+};
+
+export type NativeApp = {
+  GetServices: () => Promise<DesktopService[]>;
+  GetGatewayStatus: () => Promise<string>;
+  GetNodeIdentity: () => Promise<XalletLocalNodeIdentity>;
+  GetNodes: () => Promise<XalletNodeRecord[]>;
+  CreatePairingToken: (entityId: string, role: string) => Promise<XalletPairingToken>;
+  GetSyncEvents: () => Promise<XalletControlEvent[]>;
+  StartNearbySession: () => Promise<XalletNearbySession>;
+  StopNearbySession: () => Promise<void>;
+  GetNearbySnapshot: () => Promise<XalletNearbySnapshot>;
+  ApproveNearbyPeer: (peerId: string, approve: boolean) => Promise<XalletNearbyPeer>;
+  SelectNearbyFiles: () => Promise<XalletNearbyFile[]>;
+  OpenNearbyInbox: () => Promise<void>;
+  NearbyQRCode: (address: string) => Promise<string>;
+  RunTarget: (serviceId: string, targetId: string) => Promise<DesktopService>;
+  StopLocal: (serviceId: string) => Promise<DesktopService>;
+  RefreshService: (serviceId: string) => Promise<DesktopService>;
+  RefreshLogs: (serviceId: string) => Promise<DesktopService>;
+};
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+const tauriApp: NativeApp = {
+  GetServices: () => invoke('get_services'),
+  GetGatewayStatus: () => invoke('get_gateway_status'),
+  GetNodeIdentity: () => invoke('get_node_identity'),
+  GetNodes: () => invoke('get_nodes'),
+  CreatePairingToken: (entityId, role) =>
+    invoke('create_pairing_token', { entityId, role }),
+  GetSyncEvents: () => invoke('get_sync_events'),
+  StartNearbySession: () => invoke('start_nearby_session'),
+  StopNearbySession: () => invoke('stop_nearby_session'),
+  GetNearbySnapshot: () => invoke('get_nearby_snapshot'),
+  ApproveNearbyPeer: (peerId, approve) =>
+    invoke('approve_nearby_peer', { peerId, approve }),
+  SelectNearbyFiles: () => invoke('select_nearby_files'),
+  OpenNearbyInbox: () => invoke('open_nearby_inbox'),
+  NearbyQRCode: (address) => invoke('nearby_qr_code', { address }),
+  RunTarget: (serviceId, targetId) => invoke('run_target', { serviceId, targetId }),
+  StopLocal: (serviceId) => invoke('stop_local', { serviceId }),
+  RefreshService: (serviceId) => invoke('refresh_service', { serviceId }),
+  RefreshLogs: (serviceId) => invoke('refresh_logs', { serviceId }),
+};
+
+export function nativeApp(): NativeApp | undefined {
+  return window.__TAURI_INTERNALS__ ? tauriApp : undefined;
+}
+
+export async function callNative<T>(
+  method: keyof NativeApp,
+  ...args: unknown[]
+): Promise<T> {
+  const app = nativeApp();
+  const fn = app?.[method] as ((...values: unknown[]) => Promise<T>) | undefined;
+  if (!fn) {
+    throw new Error('Native desktop bridge is unavailable. Run this app through Tauri.');
+  }
+  return fn(...args);
+}

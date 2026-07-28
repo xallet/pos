@@ -11,7 +11,7 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 
 ## Current Shape
 
-- **Account console:** Wails + React app for inspecting connected providers,
+- **Account console:** Tauri + Rust + React app for inspecting connected providers,
   approved routes, adapter services, ports, and logs.
 - **Xallet shell:** `backend/xalletd` is the backend node runtime. As a device
   peer it runs inside or beside the desktop app; as a remote peer it runs as the
@@ -38,7 +38,7 @@ serve the digital-wallet model.
 
 - `backend/xalletd/`: local runtime daemon entrypoint.
 - `backend/internal/runtime/`: registry loading, host/workload state, runtime API, and supervision.
-- `frontend/apps/desktop-application/`: Wails desktop gateway console.
+- `frontend/apps/desktop-application/`: Tauri/Rust desktop gateway console with a React/Vite frontend.
 - `frontend/exts/web-browser-extensions/`: Xallet Hub and browser/runtime spokes.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
@@ -50,10 +50,11 @@ serve the digital-wallet model.
 ## Quick Start
 
 1. Install JS workspace deps: `npm install`.
-2. Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
-3. Build shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
-4. Run the Go runtime tests: `cd backend && go test ./internal/runtime ./xalletd`.
-5. Start local adapter services as needed:
+2. Install the stable Rust toolchain from [rustup.rs](https://rustup.rs/).
+3. Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
+4. Build shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
+5. Run the Go runtime tests: `cd backend && go test ./internal/runtime ./xalletd`.
+6. Start local adapter services as needed:
    - WhatsApp: `docker compose up -d whatsapp-bot`
    - Telegram: `docker compose up -d telegram-bot`
    - Ollama: `docker compose up -d ollama`

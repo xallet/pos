@@ -7,9 +7,17 @@ dist/
 .output/
 .wxt/
 .turbo/
+target/
 chrome-mv3/
 package.json.md5
 frontend/apps/desktop-application/src/wailsjs/
+frontend/apps/desktop-application/src-tauri/gen/
+frontend/apps/desktop-application/src-tauri/icons/android/
+frontend/apps/desktop-application/src-tauri/icons/ios/
+frontend/apps/desktop-application/src-tauri/icons/64x64.png
+frontend/apps/desktop-application/src-tauri/icons/StoreLogo.png
+frontend/apps/desktop-application/src-tauri/icons/Square*Logo.png
+frontend/apps/desktop-application/src-tauri/icons/icon.png
 
 backend/tmp/
 .gocache/

@@ -50,15 +50,17 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 - `frontend/libs/runtime-core`: service manifests, host capability types, and runtime state helpers.
 - Workloads declare desktop and browser-extension drivers from the same catalog.
-- `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Wails desktop host.
+- `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Tauri desktop host and `xalletd`.
 - `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
 - `docs/node-runtime-architecture.md`: role and placement model for device and
   remote nodes with capability-driven behavior.
 
 ### Desktop
 
-- `frontend/apps/desktop-application`: Wails desktop app with a React/Vite
-  frontend and Go bridge for the device host interface.
+- `frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
+  frontend and Rust command layer for the device host interface.
+- The desktop app starts or connects to the Go `xalletd` runtime over its
+  loopback HTTP API; the Tauri shell does not embed the Go runtime.
 - Desktop services are read dynamically from the local registry and rendered as target runners.
 - `docker-compose.yml` is the first desktop runner target.
 
@@ -87,7 +89,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ## Next Decisions
 
-- Expand the Wails host bridge API for extension/mobile control.
+- Complete the Tauri host bridge and move Nearby session ownership behind the
+  `xalletd` API.
 - Define node identity, entity membership, trust level, and sync cursor storage.
 - Define the first durable profile/account/routing API shape.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.

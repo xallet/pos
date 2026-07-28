@@ -1,17 +1,18 @@
 {
   "name": "@xallet/desktop-application",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "cd wails && go run github.com/wailsapp/wails/v2/cmd/wails@v2.12.0 dev",
-    "build": "cd wails && go run github.com/wailsapp/wails/v2/cmd/wails@v2.12.0 build",
+    "dev": "tauri dev",
+    "build": "tauri build",
     "web:dev": "vite --host 0.0.0.0",
     "web:build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "compile": "tsc --noEmit"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.8.0",
     "@vitejs/plugin-react": "^4.3.1",
     "@xallet/runtime-core": "*",
     "vite": "^5.4.0",
@@ -19,6 +20,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.8.4",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "typescript": "^5.5.4"
