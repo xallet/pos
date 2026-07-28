@@ -69,6 +69,20 @@
         "command": { "type": "string" }
       }
     },
+    "restart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["never", "on-failure", "always"]
+        },
+        "maxAttempts": { "type": "integer", "minimum": 0 },
+        "baseDelaySeconds": { "type": "integer", "minimum": 1 },
+        "maxDelaySeconds": { "type": "integer", "minimum": 1 },
+        "unhealthyThreshold": { "type": "integer", "minimum": 1 }
+      }
+    },
     "secrets": {
       "type": "array",
       "items": {

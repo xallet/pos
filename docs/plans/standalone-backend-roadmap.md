@@ -36,6 +36,8 @@ similar tools are runtime dependencies, not code that should be copied into
 
 ### Milestone 1: Managed local processes
 
+Status: implemented
+
 Replace blocking `process` runner execution with a real managed-process
 lifecycle.
 
@@ -62,6 +64,8 @@ Acceptance:
 
 ### Milestone 2: Health and reconciliation
 
+Status: in progress
+
 Turn runtime status from an action result into observed state.
 
 Deliverables:
@@ -79,6 +83,29 @@ Acceptance:
 - `running` means the workload is alive and, when configured, healthy;
 - stale state is corrected after daemon or engine restart; and
 - recovery never creates duplicate provider sessions or deliveries.
+
+Implemented in the current slice:
+
+- persisted workload desired state alongside observed status;
+- HTTP and argument-vector command health probes;
+- `starting`, `healthy`, `unhealthy`, and `not-configured` health state with
+  consecutive success and failure counters;
+- configurable `never`, `on-failure`, and `always` restart modes;
+- bounded exponential restart backoff and attempt limits;
+- continuous managed-process liveness and health reconciliation;
+- Compose observation through `docker compose ps --status running --services`;
+- automatic repair of missing Compose services;
+- cancellation-aware background reconciliation in standalone and embedded
+  `xalletd`; and
+- graceful standalone HTTP shutdown.
+
+Remaining in this milestone:
+
+- container-engine inspection and reconciliation for application instances;
+- startup deadline and health-condition configuration beyond the current
+  failure threshold;
+- bounded parallel probing for large workload catalogs; and
+- structured application-instance health in addition to workload health.
 
 ### Milestone 3: Standalone nearby sharing
 
@@ -194,7 +221,7 @@ The CLI must not introduce behavior that is unavailable to other API clients.
 
 ## Current Implementation Slice
 
-Milestone 1 is in progress. The first slice adds non-blocking managed process
-start, PID-backed stop/restart, output capture, persisted process metadata, and
-startup reconciliation. Health policies and automatic restart backoff remain
-in Milestone 2.
+Milestone 1 is complete. Milestone 2 now provides desired-versus-observed
+reconciliation for managed processes and Compose workloads. The next slice
+extends the same model to Docker, Podman, and Apple Container application
+instances.

@@ -103,6 +103,9 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 	if state.Status != StatusRunning || state.Process == nil || state.Process.PID == 0 {
 		t.Fatalf("expected running process state, got %+v", state)
 	}
+	if state.DesiredStatus != StatusRunning {
+		t.Fatalf("expected running desired state, got %+v", state)
+	}
 	if len(manager.starts) != 1 {
 		t.Fatalf("expected one process start, got %d", len(manager.starts))
 	}
@@ -129,6 +132,9 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 	}
 	if state.Status != StatusStopped {
 		t.Fatalf("expected stopped state, got %+v", state)
+	}
+	if state.DesiredStatus != StatusStopped {
+		t.Fatalf("expected stopped desired state, got %+v", state)
 	}
 	process := manager.processes[state.Process.PID]
 	if process.stopCalls != 1 || process.Alive() {

@@ -88,6 +88,7 @@ type registryManifest struct {
 	Secrets      []Secret                  `json:"secrets"`
 	Ports        []Port                    `json:"ports"`
 	Health       *HealthCheck              `json:"health"`
+	Restart      RestartPolicy             `json:"restart"`
 	Runners      map[string]registryRunner `json:"runners"`
 }
 
@@ -168,6 +169,7 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 		Secrets:      registry.Secrets,
 		Ports:        registry.Ports,
 		Health:       registry.Health,
+		Restart:      registry.Restart,
 		Hosts:        registryRunnersToHosts(registry.Runners),
 	}, nil
 }

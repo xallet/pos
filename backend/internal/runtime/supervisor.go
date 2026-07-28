@@ -32,8 +32,11 @@ type Supervisor struct {
 	store          *Store
 	runner         Runner
 	processManager ProcessManager
+	healthProber   HealthProber
 	processMu      sync.Mutex
+	reconcileMu    sync.Mutex
 	processes      map[string]ManagedProcess
+	now            func() time.Time
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
@@ -46,7 +49,9 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		store:          store,
 		runner:         runner,
 		processManager: ExecProcessManager{},
+		healthProber:   NewDefaultHealthProber(runner),
 		processes:      map[string]ManagedProcess{},
+		now:            func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -59,13 +64,23 @@ func (s *Supervisor) SetProcessManager(manager ProcessManager) {
 	s.processMu.Unlock()
 }
 
+func (s *Supervisor) SetHealthProber(prober HealthProber) {
+	if prober == nil {
+		prober = NewDefaultHealthProber(s.runner)
+	}
+	s.reconcileMu.Lock()
+	s.healthProber = prober
+	s.reconcileMu.Unlock()
+}
+
 func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error) {
 	driver, err := s.driverFor(workload)
 	if err != nil {
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
 	}
+	s.store.SetDesiredStatus(workload.ID, StatusRunning)
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
-		return s.startManagedProcess(workload.ID, driver)
+		return s.startManagedProcess(workload, driver)
 	}
 
 	s.store.SetStatus(workload.ID, StatusStarting, "starting workload")
@@ -75,7 +90,18 @@ func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error
 	}
 	if err != nil {
 		s.store.AppendLog(workload.ID, "start failed: %v", err)
+		if driver.Kind == DriverProcess {
+			s.store.SetDesiredStatus(workload.ID, StatusStopped)
+		}
 		return s.store.SetStatus(workload.ID, StatusFailed, err.Error()), err
+	}
+	if driver.Kind == DriverProcess {
+		s.store.SetDesiredStatus(workload.ID, StatusStopped)
+		return s.store.SetStatus(workload.ID, StatusStopped, "one-shot process completed"), nil
+	}
+	if hasHealthProbe(workload) {
+		s.store.RecordHealth(workload.ID, HealthStarting, "waiting for health probe")
+		return s.store.SetStatus(workload.ID, StatusStarting, "workload started; waiting for health probe"), nil
 	}
 	return s.store.SetStatus(workload.ID, StatusRunning, "workload running"), nil
 }
@@ -85,6 +111,7 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 	if err != nil {
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
 	}
+	s.store.SetDesiredStatus(workload.ID, StatusStopped)
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.stopManagedProcess(ctx, workload.ID, driver)
 	}
@@ -198,7 +225,8 @@ func managesLongRunningProcess(driver *Driver) bool {
 	return driver.Detached || driver.Action == "start"
 }
 
-func (s *Supervisor) startManagedProcess(workloadID string, driver *Driver) (State, error) {
+func (s *Supervisor) startManagedProcess(workload Manifest, driver *Driver) (State, error) {
+	workloadID := workload.ID
 	if strings.TrimSpace(driver.Command) == "" {
 		err := errors.New("process driver command is required")
 		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
@@ -233,8 +261,12 @@ func (s *Supervisor) startManagedProcess(workloadID string, driver *Driver) (Sta
 	s.processMu.Unlock()
 	command := append([]string{driver.Command}, driver.Args...)
 	state := s.store.SetProcessStarted(workloadID, process.PID(), process.Identity(), command)
+	if hasHealthProbe(workload) {
+		s.store.RecordHealth(workloadID, HealthStarting, "waiting for health probe")
+		state = s.store.SetStatus(workloadID, StatusStarting, "managed process started; waiting for health probe")
+	}
 	s.store.AppendLog(workloadID, "managed process started with pid %d", process.PID())
-	go s.monitorManagedProcess(workloadID, process, stdout, stderr)
+	go s.monitorManagedProcess(workload, process, stdout, stderr)
 	return state, nil
 }
 
@@ -280,10 +312,11 @@ func (s *Supervisor) lookupManagedProcess(workloadID string) ManagedProcess {
 }
 
 func (s *Supervisor) monitorManagedProcess(
-	workloadID string,
+	workload Manifest,
 	process ManagedProcess,
 	stdout, stderr *processLogWriter,
 ) {
+	workloadID := workload.ID
 	err := process.Wait()
 	stdout.Flush()
 	stderr.Flush()
@@ -297,10 +330,65 @@ func (s *Supervisor) monitorManagedProcess(
 	if err != nil {
 		s.store.AppendLog(workloadID, "managed process exited: %v", err)
 		s.store.SetProcessExited(workloadID, StatusFailed, "managed process exited unexpectedly", exitCode)
+		current, _ := s.store.Get(workloadID)
+		if state.DesiredStatus == StatusRunning && s.restartAllowed(workload, current) {
+			s.scheduleRestart(workload, "managed process exited unexpectedly")
+		}
 		return
 	}
 	s.store.AppendLog(workloadID, "managed process exited")
 	s.store.SetProcessExited(workloadID, StatusStopped, "managed process exited", exitCode)
+	policy := effectiveRestartPolicy(workload)
+	current, _ := s.store.Get(workloadID)
+	if state.DesiredStatus == StatusRunning && policy.Mode == "always" && s.restartAllowed(workload, current) {
+		s.scheduleRestart(workload, "managed process exited")
+	} else {
+		s.store.SetDesiredStatus(workloadID, StatusStopped)
+	}
+}
+
+func hasHealthProbe(workload Manifest) bool {
+	return workload.Health != nil &&
+		(strings.TrimSpace(workload.Health.URL) != "" || strings.TrimSpace(workload.Health.Command) != "")
+}
+
+func effectiveRestartPolicy(workload Manifest) RestartPolicy {
+	policy := workload.Restart
+	if policy.Mode == "" {
+		policy.Mode = "on-failure"
+	}
+	if policy.MaxAttempts == 0 {
+		policy.MaxAttempts = 10
+	}
+	if policy.BaseDelaySeconds <= 0 {
+		policy.BaseDelaySeconds = 1
+	}
+	if policy.MaxDelaySeconds <= 0 {
+		policy.MaxDelaySeconds = 60
+	}
+	if policy.UnhealthyThreshold <= 0 {
+		policy.UnhealthyThreshold = 3
+	}
+	return policy
+}
+
+func (s *Supervisor) scheduleRestart(workload Manifest, message string) State {
+	state, _ := s.store.Get(workload.ID)
+	policy := effectiveRestartPolicy(workload)
+	attempt := state.Reconcile.RestartAttempts
+	delay := time.Duration(policy.BaseDelaySeconds) * time.Second
+	maxDelay := time.Duration(policy.MaxDelaySeconds) * time.Second
+	for index := 0; index < attempt && delay < maxDelay; index++ {
+		if delay > maxDelay/2 {
+			delay = maxDelay
+			break
+		}
+		delay *= 2
+	}
+	if maxDelay > 0 && delay > maxDelay {
+		delay = maxDelay
+	}
+	return s.store.ScheduleRestart(workload.ID, message, s.now().Add(delay))
 }
 
 func (s *Supervisor) removeManagedProcess(workloadID string, process ManagedProcess) {

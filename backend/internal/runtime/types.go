@@ -53,6 +53,7 @@ const (
 )
 
 type WorkloadStatus string
+type HealthStatus string
 
 const (
 	StatusStopped     WorkloadStatus = "stopped"
@@ -61,6 +62,12 @@ const (
 	StatusStopping    WorkloadStatus = "stopping"
 	StatusFailed      WorkloadStatus = "failed"
 	StatusUnsupported WorkloadStatus = "unsupported"
+
+	HealthUnknown       HealthStatus = "unknown"
+	HealthStarting      HealthStatus = "starting"
+	HealthHealthy       HealthStatus = "healthy"
+	HealthUnhealthy     HealthStatus = "unhealthy"
+	HealthNotConfigured HealthStatus = "not-configured"
 )
 
 type Port struct {
@@ -79,6 +86,14 @@ type Secret struct {
 type HealthCheck struct {
 	URL     string `json:"url,omitempty"`
 	Command string `json:"command,omitempty"`
+}
+
+type RestartPolicy struct {
+	Mode               string `json:"mode,omitempty"`
+	MaxAttempts        int    `json:"maxAttempts,omitempty"`
+	BaseDelaySeconds   int    `json:"baseDelaySeconds,omitempty"`
+	MaxDelaySeconds    int    `json:"maxDelaySeconds,omitempty"`
+	UnhealthyThreshold int    `json:"unhealthyThreshold,omitempty"`
 }
 
 type Driver struct {
@@ -119,17 +134,35 @@ type Manifest struct {
 	Secrets      []Secret                `json:"secrets,omitempty"`
 	Ports        []Port                  `json:"ports,omitempty"`
 	Health       *HealthCheck            `json:"health,omitempty"`
+	Restart      RestartPolicy           `json:"restart,omitempty"`
 	Hosts        map[HostKind]HostTarget `json:"hosts"`
 }
 
 type State struct {
-	WorkloadID string         `json:"workloadId"`
-	Host       HostKind       `json:"host"`
-	Status     WorkloadStatus `json:"status"`
-	Message    string         `json:"message,omitempty"`
-	Logs       []string       `json:"logs"`
-	Process    *ProcessState  `json:"process,omitempty"`
-	UpdatedAt  time.Time      `json:"updatedAt"`
+	WorkloadID    string         `json:"workloadId"`
+	Host          HostKind       `json:"host"`
+	DesiredStatus WorkloadStatus `json:"desiredStatus"`
+	Status        WorkloadStatus `json:"status"`
+	Message       string         `json:"message,omitempty"`
+	Logs          []string       `json:"logs"`
+	Process       *ProcessState  `json:"process,omitempty"`
+	Health        HealthState    `json:"health"`
+	Reconcile     ReconcileState `json:"reconcile"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
+}
+
+type HealthState struct {
+	Status               HealthStatus `json:"status"`
+	Message              string       `json:"message,omitempty"`
+	CheckedAt            *time.Time   `json:"checkedAt,omitempty"`
+	ConsecutiveSuccesses int          `json:"consecutiveSuccesses"`
+	ConsecutiveFailures  int          `json:"consecutiveFailures"`
+}
+
+type ReconcileState struct {
+	RestartAttempts int        `json:"restartAttempts"`
+	NextRestartAt   *time.Time `json:"nextRestartAt,omitempty"`
+	LastObservedAt  *time.Time `json:"lastObservedAt,omitempty"`
 }
 
 type ProcessState struct {

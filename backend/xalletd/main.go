@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/akive/xallet/backend/internal/runtime"
 )
@@ -26,6 +31,9 @@ func main() {
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
 	supervisor.ReconcileProcesses()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	supervisor.StartReconciler(ctx, catalog, 0)
 	server := runtime.NewServer(host, catalog, store, supervisor)
 	hostName, _, splitErr := net.SplitHostPort(bind)
 	if splitErr != nil {
@@ -42,7 +50,18 @@ func main() {
 	}
 
 	log.Printf("xalletd listening on %s for host=%s root=%s state=%s\n", bind, host, root, statePath)
-	if err := http.ListenAndServe(bind, server.Routes()); err != nil {
+	httpServer := &http.Server{
+		Addr:              bind,
+		Handler:           server.Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownContext)
+	}()
+	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("xalletd server error: %v", err)
 	}
 }

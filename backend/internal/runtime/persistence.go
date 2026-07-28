@@ -122,8 +122,20 @@ func (s *Store) loadPersistedState() error {
 			continue
 		}
 		workload.Host = s.host
+		if workload.DesiredStatus == "" {
+			switch workload.Status {
+			case StatusStarting, StatusRunning, StatusStopping:
+				workload.DesiredStatus = StatusRunning
+			default:
+				workload.DesiredStatus = StatusStopped
+			}
+		}
+		if workload.Health.Status == "" {
+			workload.Health = current.Health
+		}
 		if current.Status == StatusUnsupported {
 			workload.Status = StatusUnsupported
+			workload.DesiredStatus = StatusStopped
 			workload.Process = nil
 		}
 		if workload.Logs == nil {

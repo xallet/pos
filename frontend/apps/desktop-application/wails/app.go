@@ -343,6 +343,8 @@ func (a *App) startGateway() {
 		a.controlPlane.StartWorker()
 	}
 	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
+	supervisor.ReconcileProcesses()
+	supervisor.StartReconciler(a.ctx, catalog, 0)
 	identity, err := store.LocalIdentity()
 	if err != nil {
 		a.setGatewayStatus("failed to load local identity: " + err.Error())

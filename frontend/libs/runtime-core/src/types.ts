@@ -37,6 +37,10 @@ export type DesktopDriver =
       command: string;
       args?: string[];
       cwd?: string;
+      action?: string;
+      environment?: Record<string, string>;
+      detached?: boolean;
+      timeoutSeconds?: number;
     };
 
 export type BrowserDriver =
@@ -96,16 +100,52 @@ export type XalletServiceManifest = {
     url?: string;
     command?: string;
   };
+  restart?: XalletRestartPolicy;
   hosts: Partial<Record<XalletHostKind, XalletHostTarget>>;
 };
 
-export type XalletServiceStatus = 'stopped' | 'starting' | 'running' | 'failed' | 'unsupported';
+export type XalletRestartPolicy = {
+  mode?: 'never' | 'on-failure' | 'always';
+  maxAttempts?: number;
+  baseDelaySeconds?: number;
+  maxDelaySeconds?: number;
+  unhealthyThreshold?: number;
+};
+
+export type XalletHealthStatus =
+  | 'unknown'
+  | 'starting'
+  | 'healthy'
+  | 'unhealthy'
+  | 'not-configured';
+
+export type XalletServiceStatus =
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'failed'
+  | 'unsupported';
 
 export type XalletServiceRuntimeState = {
   serviceId: string;
+  workloadId?: string;
+  desiredStatus?: XalletServiceStatus;
   status: XalletServiceStatus;
   host: XalletHostKind;
   logs: string[];
+  health?: {
+    status: XalletHealthStatus;
+    message?: string;
+    checkedAt?: string;
+    consecutiveSuccesses: number;
+    consecutiveFailures: number;
+  };
+  reconcile?: {
+    restartAttempts: number;
+    nextRestartAt?: string;
+    lastObservedAt?: string;
+  };
   updatedAt: string;
 };
 
@@ -525,6 +565,7 @@ export type XalletRegistryServiceManifest = {
     url?: string;
     command?: string;
   };
+  restart?: XalletRestartPolicy;
   secrets?: XalletSecret[];
   runners: Record<string, XalletRegistryRunner>;
   dependsOn?: string[];

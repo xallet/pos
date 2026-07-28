@@ -46,15 +46,21 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 	now := time.Now().UTC()
 	for _, workload := range catalog.List() {
 		status := StatusStopped
+		healthStatus := HealthNotConfigured
+		if workload.Health != nil && (workload.Health.URL != "" || workload.Health.Command != "") {
+			healthStatus = HealthUnknown
+		}
 		if target, ok := workload.Hosts[host]; !ok || !target.Enabled {
 			status = StatusUnsupported
 		}
 		states[workload.ID] = State{
-			WorkloadID: workload.ID,
-			Host:       host,
-			Status:     status,
-			Logs:       []string{},
-			UpdatedAt:  now,
+			WorkloadID:    workload.ID,
+			Host:          host,
+			DesiredStatus: StatusStopped,
+			Status:        status,
+			Logs:          []string{},
+			Health:        HealthState{Status: healthStatus},
+			UpdatedAt:     now,
 		}
 	}
 	return &Store{
@@ -108,6 +114,75 @@ func (s *Store) SetStatus(workloadID string, status WorkloadStatus, message stri
 	state := s.ensure(workloadID)
 	state.Status = status
 	state.Message = message
+	state.UpdatedAt = time.Now().UTC()
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) SetDesiredStatus(workloadID string, status WorkloadStatus) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state := s.ensure(workloadID)
+	state.DesiredStatus = status
+	state.UpdatedAt = time.Now().UTC()
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) RecordHealth(workloadID string, status HealthStatus, message string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Health.Status = status
+	state.Health.Message = message
+	state.Health.CheckedAt = &now
+	switch status {
+	case HealthHealthy:
+		state.Health.ConsecutiveSuccesses++
+		state.Health.ConsecutiveFailures = 0
+	case HealthUnhealthy:
+		state.Health.ConsecutiveFailures++
+		state.Health.ConsecutiveSuccesses = 0
+	default:
+		state.Health.ConsecutiveFailures = 0
+		state.Health.ConsecutiveSuccesses = 0
+	}
+	state.Reconcile.LastObservedAt = &now
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) ScheduleRestart(workloadID string, message string, next time.Time) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Status = StatusFailed
+	state.Message = message
+	state.Reconcile.RestartAttempts++
+	state.Reconcile.NextRestartAt = &next
+	state.Reconcile.LastObservedAt = &now
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) ResetRestart(workloadID string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state := s.ensure(workloadID)
+	state.Reconcile.RestartAttempts = 0
+	state.Reconcile.NextRestartAt = nil
 	state.UpdatedAt = time.Now().UTC()
 	s.states[workloadID] = state
 	_ = s.persistLocked()
@@ -664,11 +739,13 @@ func (s *Store) ensure(workloadID string) State {
 	state, ok := s.states[workloadID]
 	if !ok {
 		state = State{
-			WorkloadID: workloadID,
-			Host:       s.host,
-			Status:     StatusStopped,
-			Logs:       []string{},
-			UpdatedAt:  time.Now().UTC(),
+			WorkloadID:    workloadID,
+			Host:          s.host,
+			DesiredStatus: StatusStopped,
+			Status:        StatusStopped,
+			Logs:          []string{},
+			Health:        HealthState{Status: HealthNotConfigured},
+			UpdatedAt:     time.Now().UTC(),
 		}
 	}
 	return state
@@ -688,6 +765,18 @@ func cloneState(state State) State {
 			process.ExitCode = &value
 		}
 		state.Process = &process
+	}
+	if state.Health.CheckedAt != nil {
+		value := *state.Health.CheckedAt
+		state.Health.CheckedAt = &value
+	}
+	if state.Reconcile.NextRestartAt != nil {
+		value := *state.Reconcile.NextRestartAt
+		state.Reconcile.NextRestartAt = &value
+	}
+	if state.Reconcile.LastObservedAt != nil {
+		value := *state.Reconcile.LastObservedAt
+		state.Reconcile.LastObservedAt = &value
 	}
 	return state
 }
