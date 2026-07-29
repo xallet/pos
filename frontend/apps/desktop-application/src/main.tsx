@@ -395,7 +395,7 @@ function App() {
                   </div>
                 )}
 
-                {service.targets.some((target) => target.id === 'local' && target.driver === 'compose') && (
+                {service.targets.some((target) => target.id === 'local' && target.driver === 'oci') && (
                   <div className="card-actions">
                     <button
                       type="button"

@@ -1,7 +1,7 @@
-# Federated Compose for Xallet
+# Managed OCI Applications for Xallet
 
-Status: design proposal  
-Working name: Federated Compose  
+Status: active implementation
+Former working name: Federated Compose
 Owner: `xalletd`
 
 ## Implementation Status
@@ -19,22 +19,28 @@ The control-plane foundation is implemented:
 - persisted application/instance lifecycle state;
 - dependency-ordered startup and reverse-order shutdown;
 - rollback when a service fails during pull, create, or start;
+- direct image builds, published host ports, and named/bind volume mounts;
+- desired-versus-observed inspection and repair for registry OCI workloads;
 - `POST /api/applications/{id}/up` and
   `POST /api/applications/{id}/down`;
 - `GET /api/applications/{id}/instances` and
   `GET /api/applications/{id}/logs/{serviceId}`; and
-- a three-engine example at `examples/federated-compose.xallet.json`.
+- a three-engine example at `examples/federated-compose.xallet.yaml`.
 
-Endpoint publishing/gateways, application DNS, health-condition waiting,
-volume preparation, secret delivery, and engine-state reconciliation remain
-future slices. The lifecycle controller currently pulls images and creates,
-starts, stops, removes, and reads logs from explicitly planned instances.
+Cross-engine gateways, application DNS, health-condition waiting, secret
+delivery, and orphan discovery remain future slices. The lifecycle controller
+currently builds or pulls images and creates, starts, inspects, stops, removes,
+and reads logs from explicitly planned instances.
 
 ## Summary
 
-Federated Compose lets one Xallet application place OCI workloads across
+Managed OCI Applications let one Xallet application place OCI workloads across
 Docker, Podman, and Apple Container while retaining one lifecycle, service
 catalog, dependency graph, and connectivity model.
+
+`xalletd` is the cluster controller. User-facing clients submit specifications
+and desired state, then observe status. They do not invoke Docker, Podman, or
+Apple Container directly and are not responsible for keeping workloads alive.
 
 OCI makes an image portable. It does not make an engine's networks, volumes,
 secrets, lifecycle, or service discovery portable. A Docker bridge, Podman
@@ -61,11 +67,11 @@ available capabilities.
 The operator experience should look like:
 
 ```text
-xallet workload plan ./xallet-compose.yaml
-xallet workload up ./xallet-compose.yaml
+xallet workload plan ./xallet-application.yaml
+xallet workload up ./xallet-application.yaml
 xallet workload ps
 xallet workload logs api
-xallet workload down ./xallet-compose.yaml
+xallet workload down ./xallet-application.yaml
 ```
 
 The desktop application should expose the same operations as a visual plan:
@@ -101,15 +107,14 @@ Before applying a plan, Xallet should explain:
 - **Application domain:** a stable DNS suffix assigned to an application, such
   as `dev.myapp.xallet`.
 
-Use `engine` for Docker/Podman/Apple selection. Do not reuse the Compose
-`runtime` property: in Compose, `runtime` refers to a platform-specific
-low-level OCI runtime such as `runc`, not to selection between container
-engines.
+Use `engine` for Docker/Podman/Apple selection. Xallet's application format is
+owned by Xallet and is not delegated to another orchestration parser.
 
 ## Goals
 
 - Run services from one application on Docker, Podman, and Apple Container.
-- Preserve familiar Compose concepts where they are portable.
+- Keep portable image, command, environment, endpoint, dependency, and volume
+  concepts explicit.
 - Support explicit placement and capability-based automatic placement.
 - Give services stable endpoint names independent of their selected engine.
 - Provide deterministic `plan`, `up`, `down`, `ps`, `logs`, and health
@@ -121,7 +126,7 @@ engines.
 ## Non-goals for the MVP
 
 - A shared cross-engine layer-2 network.
-- Transparent support for every Compose property.
+- Compatibility with every third-party orchestration property.
 - Cross-engine Unix sockets, shared PID/IPC namespaces, or `network_mode:
   service:...`.
 - Live migration of a running container between engines.
@@ -134,9 +139,8 @@ never be silently approximated when that changes isolation or security.
 
 ## Proposed Application Specification
 
-Xallet should consume a Compose-shaped document with namespaced extensions.
-Keeping extensions under `x-xallet` allows existing Compose parsers to ignore
-them without treating them as standard Compose behavior.
+Xallet consumes its own strict application document. The `x-xallet` namespace
+holds Xallet-specific placement, endpoint, and policy extensions.
 
 ```yaml
 name: mixed-runtime-demo
@@ -229,7 +233,7 @@ or incompatible makes the plan invalid.
 ## Relationship to Service Registry Manifests
 
 The application specification and current
-`registry/services/*.xallet.json` files serve different purposes:
+`registry/services/*.xallet.yaml` files serve different purposes:
 
 - a registry manifest describes a reusable workload and its eligible runners;
 - an application specification composes workload instances and their
@@ -244,7 +248,7 @@ requirements to a local runner:
 {
   "runners": {
     "local": {
-      "driver": "oci-container",
+      "driver": "oci",
       "image": "example/service:1.0.0",
       "engine": {
         "prefer": ["docker", "podman", "apple-container"],
@@ -255,8 +259,8 @@ requirements to a local runner:
 }
 ```
 
-The current `compose` driver remains supported as a Docker-specific legacy
-runner during migration. It should not be expanded to mean multiple engines.
+There is no legacy Docker-specific orchestration driver. Registry container
+targets use `driver: "oci"` and are always owned by `xalletd`.
 
 ## Architecture
 
@@ -699,10 +703,9 @@ No cross-engine networking is required yet.
 
 ### Slice 4: Registry Integration
 
-- Add the `oci-container` registry runner.
+- Add the `oci` registry runner.
 - Allow registry services to declare engine requirements.
-- Migrate one stateless local workload from the Docker-specific `compose`
-  driver.
+- Migrate local container workloads to direct managed OCI lifecycle.
 - Show plan reasons and engine health in the desktop console.
 
 ### Slice 5: Policy and Multiple Nodes

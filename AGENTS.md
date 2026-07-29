@@ -18,7 +18,8 @@
 - `registry/services/`: service manifests loaded by the desktop/runtime hosts.
 - `registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
-- `docker-compose.yml`: local adapter/runtime stack for WhatsApp, Telegram Bot API, Ollama, and helper scripts.
+- Managed OCI workloads are declared directly in `registry/services/` and are
+  executed by `xalletd` through Docker, Podman, or Apple Container adapters.
 
 ## Build, Test, And Development Commands
 - Install JS workspace deps: `npm install`.
@@ -27,14 +28,12 @@
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Run backend tests: `cd backend && go test ./internal/runtime ./xalletd`.
-- Docker stack: `docker compose up --build` from repo root; stop with `docker compose down`.
-- Desktop workloads:
-  - WhatsApp runtime: `docker compose up -d whatsapp-bot`
-  - Telegram runtime: `docker compose up -d telegram-bot`
-  - Ollama runtime: `docker compose up -d ollama`
+- Managed OCI workloads are activated by submitting desired state through a
+  Xallet client or the `xalletd` control-plane API. Do not add Make targets or
+  shell scripts that directly own workload lifecycle.
 
 ## Service And Routing Conventions
-- Registry manifests in `registry/services/*.xallet.json` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
+- Registry manifests in `registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
 - Do not hardcode cloud provider host names in runtime code. Use manifest runner keys as dynamic host targets; prefer the generic `deploy-command` driver for new cloud providers unless a provider-specific driver is truly needed.
 - Keep node semantics explicit: desktop/cloud runtimes use `role=host`, browser extensions and iOS use `role=link`, and sync providers use `role=sync`.
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.
@@ -54,12 +53,13 @@
 - Add Go unit tests alongside runtime code (`*_test.go`), preferably table-driven.
 - For runtime/service manifest changes, compile `@xallet/runtime-core` and run `cd backend && go test ./internal/runtime ./xalletd`.
 - For frontend console changes, run the owning workspace build or compile script.
-- Before pushing infrastructure-facing changes, verify `docker compose config` and run relevant `docker compose up` targets when practical.
+- Before pushing infrastructure-facing changes, run the relevant managed OCI
+  workload through `xalletd` when a compatible local engine is available.
 
 ## Commit & PR Guidelines
 - Use Conventional Commit prefixes (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`). Scope when clear, for example `feat(runtime): add gateway route metadata`.
 - Keep commits small and focused; include notes on manifest schema or runtime API changes in the body.
-- PRs should describe intent, list main changes, and mention verification commands such as `npm run build`, `go test ./...`, or `docker compose config`.
+- PRs should describe intent, list main changes, and mention verification commands such as `npm run build` or `go test ./...`.
 
 ## Environment & Operations
 - Copy `.env.example` to `.env` when present and fill only local/dev values. Never commit real tokens, private sessions, or QR exports.

@@ -1,0 +1,56 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: xallet.policy-index
+name: Policy Index
+version: 0.1.0
+publisher: xallet
+summary: Browser-local index of visited sites and their privacy, terms, and cookie
+  policy pages.
+category: privacy
+capabilities:
+- browser.history
+- browser.index
+features:
+- policy.index
+- site.policy-discovery
+- privacy.policy-monitor
+commands:
+- scan_active_tab
+- open_policy_page
+- export_index
+- clear_index
+runners:
+  web-extension:
+    driver: extension-spoke
+    package: "@xallet/xallet-spoke-policy-index"
+    permissions:
+    - storage
+    - tabs
+    - activeTab
+    - scripting
+    commands:
+    - scan_active_tab
+    - open_policy_page
+    - export_index
+    - clear_index
+    uiPath: entrypoints/policy-index-ui/index.html
+    message: Runs locally in the browser so visited-site history stays on the user's
+      device.
+  safari:
+    driver: extension-spoke
+    package: "@xallet/xallet-spoke-policy-index"
+    permissions:
+    - storage
+    - tabs
+    - activeTab
+    - scripting
+    commands:
+    - scan_active_tab
+    - open_policy_page
+    - export_index
+    - clear_index
+    uiPath: entrypoints/policy-index-ui/index.html
+    message: Package this WebExtension into a Safari app extension for macOS and iOS.
+  desktop:
+    driver: remote-control
+    target: web-extension
+    message: Desktop should read this through the browser policy-index spoke.

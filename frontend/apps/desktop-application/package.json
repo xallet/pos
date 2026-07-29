@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "daemon:build": "node scripts/build-desktop-daemon.mjs",
     "web:dev": "vite --host 0.0.0.0",
     "web:build": "tsc --noEmit && vite build",
     "preview": "vite preview",

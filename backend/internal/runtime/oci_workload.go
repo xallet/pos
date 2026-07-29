@@ -1,0 +1,121 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const ociWorkloadServiceID = "main"
+
+func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
+	spec := ociApplicationSpec(workload, driver)
+	inventories := s.engines.List()
+	if len(inventories) == 0 {
+		inventories = s.engines.ProbeAll(ctx)
+	}
+	plan, err := s.planner.Plan(spec, inventories)
+	if err != nil {
+		return s.failOCIWorkload(workload.ID, "plan managed OCI workload", err)
+	}
+	if _, err := s.store.SaveApplication(spec, plan); err != nil {
+		return s.failOCIWorkload(workload.ID, "save managed OCI workload", err)
+	}
+	if _, err := s.store.SetApplicationDesired(workload.ID, ApplicationRunning); err != nil {
+		return s.failOCIWorkload(workload.ID, "set managed OCI desired state", err)
+	}
+
+	s.store.SetStatus(workload.ID, StatusStarting, "creating managed OCI container")
+	record, err := s.applicationController.Up(ctx, workload.ID)
+	if err != nil {
+		return s.failOCIWorkload(workload.ID, "start managed OCI workload", err)
+	}
+	s.store.AppendLog(workload.ID, "managed OCI service %s is running on %s", ociWorkloadServiceID, applicationEngineSummary(record))
+	if hasHealthProbe(workload) {
+		s.store.RecordHealth(workload.ID, HealthStarting, "waiting for health probe")
+		return s.store.SetStatus(workload.ID, StatusStarting, "managed OCI container started; waiting for health probe"), nil
+	}
+	return s.store.SetStatus(workload.ID, StatusRunning, "managed OCI container running"), nil
+}
+
+func (s *Supervisor) stopOCIWorkload(ctx context.Context, workload Manifest) (State, error) {
+	if _, err := s.store.GetApplication(workload.ID); err != nil {
+		if errors.Is(err, ErrApplicationNotFound) {
+			return s.store.SetStatus(workload.ID, StatusStopped, "managed OCI container is not running"), nil
+		}
+		return s.failOCIWorkload(workload.ID, "load managed OCI workload", err)
+	}
+	s.store.SetStatus(workload.ID, StatusStopping, "stopping managed OCI container")
+	if _, err := s.store.SetApplicationDesired(workload.ID, ApplicationStopped); err != nil {
+		return s.failOCIWorkload(workload.ID, "set managed OCI desired state", err)
+	}
+	if _, err := s.applicationController.Down(ctx, workload.ID); err != nil {
+		return s.failOCIWorkload(workload.ID, "stop managed OCI workload", err)
+	}
+	return s.store.SetStatus(workload.ID, StatusStopped, "managed OCI container stopped"), nil
+}
+
+func (s *Supervisor) ociLogs(ctx context.Context, workloadID string, tail int) (string, error) {
+	return s.applicationController.Logs(ctx, workloadID, ociWorkloadServiceID, tail)
+}
+
+func (s *Supervisor) failOCIWorkload(workloadID, action string, cause error) (State, error) {
+	err := fmt.Errorf("%s: %w", action, cause)
+	s.store.AppendLog(workloadID, "%v", err)
+	return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+}
+
+func ociApplicationSpec(workload Manifest, driver *Driver) ApplicationSpec {
+	service := ApplicationService{
+		Image:       driver.Image,
+		Build:       cloneImageBuildSpec(driver.Build),
+		Platform:    driver.Platform,
+		Command:     append([]string(nil), driver.Args...),
+		Environment: cloneStringMap(driver.Environment),
+		Secrets:     cloneSecretReferences(driver.Secrets),
+		Volumes:     append([]VolumeSpec(nil), driver.Volumes...),
+		Networks:    append([]string(nil), driver.Networks...),
+		Resources:   driver.Resources,
+		Devices:     append([]DeviceSpec(nil), driver.Devices...),
+		Health:      cloneContainerHealthSpec(driver.ContainerHealth),
+		User:        driver.User,
+		WorkingDir:  driver.WorkingDir,
+		ReadOnly:    driver.ReadOnly,
+		Replicas:    driver.Replicas,
+		Extension: ApplicationServiceExtension{
+			Engine:    cloneEnginePlacement(driver.Engine),
+			Endpoints: cloneEndpointSpecs(driver.Endpoints),
+		},
+	}
+	networks := make(map[string]NetworkSpec, len(driver.Networks))
+	for _, network := range driver.Networks {
+		networks[network] = NetworkSpec{}
+	}
+	return ApplicationSpec{
+		Name:     workload.ID,
+		Networks: networks,
+		Services: map[string]ApplicationService{
+			ociWorkloadServiceID: service,
+		},
+	}
+}
+
+func applicationEngineSummary(record ApplicationRecord) string {
+	engines := make([]string, 0, len(record.Instances))
+	for _, instance := range record.Instances {
+		engines = append(engines, string(instance.EngineID))
+	}
+	if len(engines) == 0 {
+		return "unknown engine"
+	}
+	return strings.Join(engines, ", ")
+}
+
+func cloneImageBuildSpec(build *ImageBuildSpec) *ImageBuildSpec {
+	if build == nil {
+		return nil
+	}
+	cloned := *build
+	return &cloned
+}

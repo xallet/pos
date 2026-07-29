@@ -11,8 +11,8 @@ control plane to configure the wallet, supervise local capabilities, exchange
 events, approve deliveries, and inspect runtime state.
 
 The backend already provides the durable entity router, node identity and
-pairing, signed replication, workload registry, Compose workload control, and
-basic Docker, Podman, and Apple Container application lifecycle. This roadmap
+pairing, signed replication, workload registry, and managed Docker, Podman, and
+Apple Container application lifecycle. This roadmap
 closes the remaining operational gaps.
 
 ## Product Boundary
@@ -31,6 +31,26 @@ Provider-specific authentication and protocol behavior remain replaceable
 adapters. Docker, Podman, Apple Container, Ollama, provider credentials, and
 similar tools are runtime dependencies, not code that should be copied into
 `xalletd`.
+
+## Cluster Control Model
+
+`xalletd` is the container control plane, not a wrapper around operator-run
+container commands. Its behavior is intentionally cluster-like:
+
+1. clients submit workload or application desired state;
+2. the planner selects an eligible engine for each service;
+3. the controller creates or removes OCI instances;
+4. observers inspect engine-native state and health; and
+5. reconcilers continuously converge observed state back to desired state.
+
+Desired state survives client exit and daemon restart. Desktop, CLI, mobile,
+and remote clients are control-plane clients only; none of them should take
+ownership of OCI process lifecycle.
+
+The canonical workload mutation is
+`PUT /api/workloads/{id}/desired`. It persists `running` or `stopped`, wakes
+the reconciler, and returns before engine convergence is required. Status and
+logs expose the observed result.
 
 ## Delivery Order
 
@@ -74,7 +94,7 @@ Deliverables:
 - startup readiness deadlines;
 - periodic liveness checks with bounded concurrency;
 - configurable restart policies and backoff;
-- reconciliation of desired versus observed process, Compose, and container
+- reconciliation of desired versus observed process and managed OCI container
   state; and
 - structured status containing readiness, health, attempts, and last failure.
 
@@ -93,15 +113,16 @@ Implemented in the current slice:
 - configurable `never`, `on-failure`, and `always` restart modes;
 - bounded exponential restart backoff and attempt limits;
 - continuous managed-process liveness and health reconciliation;
-- Compose observation through `docker compose ps --status running --services`;
-- automatic repair of missing Compose services;
+- direct OCI instance inspection through the selected Docker, Podman, or Apple
+  Container adapter;
+- automatic repair of missing or stopped managed OCI containers;
 - cancellation-aware background reconciliation in standalone and embedded
   `xalletd`; and
 - graceful standalone HTTP shutdown.
 
 Remaining in this milestone:
 
-- container-engine inspection and reconciliation for application instances;
+- per-service health inspection for multi-service application instances;
 - startup deadline and health-condition configuration beyond the current
   failure threshold;
 - bounded parallel probing for large workload catalogs; and
@@ -129,7 +150,7 @@ Acceptance:
 
 ### Milestone 4: Complete local application runtime
 
-Implement the remaining Federated Compose host primitives described in
+Implement the remaining Managed OCI Application host primitives described in
 `docs/plans/federated-compose.md`.
 
 Deliverables:
@@ -222,6 +243,7 @@ The CLI must not introduce behavior that is unavailable to other API clients.
 ## Current Implementation Slice
 
 Milestone 1 is complete. Milestone 2 now provides desired-versus-observed
-reconciliation for managed processes and Compose workloads. The next slice
-extends the same model to Docker, Podman, and Apple Container application
-instances.
+reconciliation for managed processes and OCI workloads. Registry workloads
+share the application controller used by multi-service applications, including
+engine placement, inspection, repair, logs, published ports, and volumes. The
+next slice adds startup deadlines and richer per-instance health.

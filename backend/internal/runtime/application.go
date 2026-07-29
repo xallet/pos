@@ -21,6 +21,7 @@ type ApplicationSpec struct {
 	Schema    string                        `json:"$schema,omitempty"`
 	Name      string                        `json:"name"`
 	Extension ApplicationExtension          `json:"x-xallet,omitempty"`
+	Networks  map[string]NetworkSpec        `json:"networks,omitempty"`
 	Services  map[string]ApplicationService `json:"services"`
 }
 
@@ -34,9 +35,20 @@ type ApplicationExtension struct {
 
 type ApplicationService struct {
 	Image       string                      `json:"image"`
+	Build       *ImageBuildSpec             `json:"build,omitempty"`
 	Platform    string                      `json:"platform,omitempty"`
+	Replicas    int                         `json:"replicas,omitempty"`
 	Command     []string                    `json:"command,omitempty"`
 	Environment map[string]string           `json:"environment,omitempty"`
+	Secrets     map[string]SecretReference  `json:"secrets,omitempty"`
+	Volumes     []VolumeSpec                `json:"volumes,omitempty"`
+	Networks    []string                    `json:"networks,omitempty"`
+	Resources   ResourceSpec                `json:"resources,omitempty"`
+	Devices     []DeviceSpec                `json:"devices,omitempty"`
+	Health      *ContainerHealthSpec        `json:"health,omitempty"`
+	User        string                      `json:"user,omitempty"`
+	WorkingDir  string                      `json:"workingDir,omitempty"`
+	ReadOnly    bool                        `json:"readOnly,omitempty"`
 	DependsOn   map[string]Dependency       `json:"depends_on,omitempty"`
 	Extension   ApplicationServiceExtension `json:"x-xallet"`
 }
@@ -59,8 +71,55 @@ type EnginePlacement struct {
 
 type EndpointSpec struct {
 	Target     int    `json:"target"`
+	Published  int    `json:"published,omitempty"`
 	Protocol   string `json:"protocol"`
 	Visibility string `json:"visibility,omitempty"`
+}
+
+type ImageBuildSpec struct {
+	Context string `json:"context"`
+	File    string `json:"file,omitempty"`
+}
+
+type SecretReference struct {
+	Environment string `json:"environment,omitempty"`
+	File        string `json:"file,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+type ResourceSpec struct {
+	CPUs      string   `json:"cpus,omitempty"`
+	Memory    string   `json:"memory,omitempty"`
+	PIDsLimit int      `json:"pidsLimit,omitempty"`
+	GPUs      []string `json:"gpus,omitempty"`
+}
+
+type DeviceSpec struct {
+	Source      string `json:"source"`
+	Target      string `json:"target,omitempty"`
+	Permissions string `json:"permissions,omitempty"`
+}
+
+type ContainerHealthSpec struct {
+	Command            []string `json:"command"`
+	IntervalSeconds    int      `json:"intervalSeconds,omitempty"`
+	TimeoutSeconds     int      `json:"timeoutSeconds,omitempty"`
+	Retries            int      `json:"retries,omitempty"`
+	StartPeriodSeconds int      `json:"startPeriodSeconds,omitempty"`
+}
+
+type NetworkSpec struct {
+	Driver   string            `json:"driver,omitempty"`
+	Internal bool              `json:"internal,omitempty"`
+	Labels   map[string]string `json:"labels,omitempty"`
+}
+
+type VolumeSpec struct {
+	Source    string `json:"source"`
+	Target    string `json:"target"`
+	Type      string `json:"type,omitempty"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
+	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
 type ApplicationPlan struct {
@@ -76,6 +135,7 @@ type ApplicationPlan struct {
 type PlannedService struct {
 	ServiceID    string            `json:"serviceId"`
 	InstanceID   string            `json:"instanceId"`
+	Replicas     int               `json:"replicas"`
 	EngineID     EngineID          `json:"engineId"`
 	Reason       string            `json:"reason"`
 	Image        string            `json:"image"`
@@ -87,6 +147,7 @@ type PlannedService struct {
 type PlannedEndpoint struct {
 	Name       string `json:"name"`
 	Target     int    `json:"target"`
+	Published  int    `json:"published,omitempty"`
 	Protocol   string `json:"protocol"`
 	Visibility string `json:"visibility"`
 	Hostname   string `json:"hostname"`
@@ -98,6 +159,7 @@ type ApplicationRecord struct {
 	Spec      ApplicationSpec       `json:"spec"`
 	Plan      ApplicationPlan       `json:"plan"`
 	Status    ApplicationStatus     `json:"status"`
+	Desired   ApplicationStatus     `json:"desiredStatus"`
 	Instances []ApplicationInstance `json:"instances"`
 	LastError string                `json:"lastError,omitempty"`
 	CreatedAt time.Time             `json:"createdAt"`
@@ -127,6 +189,7 @@ const (
 type ApplicationInstance struct {
 	ID             string                    `json:"id"`
 	ServiceID      string                    `json:"serviceId"`
+	Replica        int                       `json:"replica"`
 	EngineID       EngineID                  `json:"engineId"`
 	EngineNativeID string                    `json:"engineNativeId"`
 	Status         ApplicationInstanceStatus `json:"status"`
@@ -168,6 +231,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 		planned = append(planned, PlannedService{
 			ServiceID:    serviceID,
 			InstanceID:   spec.Name + "." + serviceID + ".1",
+			Replicas:     effectiveReplicas(service),
 			EngineID:     inventory.EngineID,
 			Reason:       reason,
 			Image:        service.Image,
@@ -215,6 +279,39 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 		if strings.TrimSpace(service.Image) == "" {
 			return fmt.Errorf("service %s requires image", serviceID)
 		}
+		if service.Build != nil && strings.TrimSpace(service.Build.Context) == "" {
+			return fmt.Errorf("service %s build requires context", serviceID)
+		}
+		if service.Build != nil && strings.TrimSpace(service.Build.File) == "" {
+			return fmt.Errorf("service %s build must explicitly name its Containerfile with build.file", serviceID)
+		}
+		if service.Replicas < 0 || service.Replicas > 100 {
+			return fmt.Errorf("service %s replicas must be between 0 and 100", serviceID)
+		}
+		for secretName, secret := range service.Secrets {
+			if strings.TrimSpace(secretName) == "" {
+				return fmt.Errorf("service %s has an empty secret environment key", serviceID)
+			}
+			if (secret.Environment == "") == (secret.File == "") {
+				return fmt.Errorf("service %s secret %s must set exactly one of environment or file", serviceID, secretName)
+			}
+		}
+		for _, network := range service.Networks {
+			if _, ok := spec.Networks[network]; !ok {
+				return fmt.Errorf("service %s references unknown network %s", serviceID, network)
+			}
+		}
+		for index, device := range service.Devices {
+			if strings.TrimSpace(device.Source) == "" {
+				return fmt.Errorf("service %s device %d requires source", serviceID, index)
+			}
+			if device.Permissions != "" && !regexp.MustCompile(`^[rwm]+$`).MatchString(device.Permissions) {
+				return fmt.Errorf("service %s device %d permissions must contain only r, w, or m", serviceID, index)
+			}
+		}
+		if service.Health != nil && len(service.Health.Command) == 0 {
+			return fmt.Errorf("service %s health command is required", serviceID)
+		}
 		placement := service.Extension.Engine
 		if placement.Pin != "" && len(placement.Prefer) > 0 {
 			return fmt.Errorf("service %s engine pin and prefer are mutually exclusive", serviceID)
@@ -242,15 +339,32 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if endpoint.Target < 1 || endpoint.Target > 65535 {
 				return fmt.Errorf("service %s endpoint %s target must be between 1 and 65535", serviceID, endpointName)
 			}
+			if endpoint.Published < 0 || endpoint.Published > 65535 {
+				return fmt.Errorf("service %s endpoint %s published port must be between 1 and 65535", serviceID, endpointName)
+			}
+			if effectiveReplicas(service) > 1 && endpoint.Published > 0 {
+				return fmt.Errorf("service %s cannot publish a fixed host port with multiple replicas; use an application network or ingress", serviceID)
+			}
 			switch endpoint.Protocol {
-			case "http", "ws", "tcp":
+			case "http", "ws", "tcp", "udp":
 			default:
-				return fmt.Errorf("service %s endpoint %s protocol must be http, ws, or tcp", serviceID, endpointName)
+				return fmt.Errorf("service %s endpoint %s protocol must be http, ws, tcp, or udp", serviceID, endpointName)
 			}
 			switch endpoint.Visibility {
 			case "", "private", "application", "host", "entity":
 			default:
 				return fmt.Errorf("service %s endpoint %s has invalid visibility", serviceID, endpointName)
+			}
+		}
+		for index, volume := range service.Volumes {
+			if strings.TrimSpace(volume.Source) == "" || strings.TrimSpace(volume.Target) == "" {
+				return fmt.Errorf("service %s volume %d requires source and target", serviceID, index)
+			}
+			if volume.Type != "" && volume.Type != "named" && volume.Type != "bind" {
+				return fmt.Errorf("service %s volume %d type must be named or bind", serviceID, index)
+			}
+			if volume.Lifecycle != "" && volume.Lifecycle != "retain" && volume.Lifecycle != "application" {
+				return fmt.Errorf("service %s volume %d lifecycle must be retain or application", serviceID, index)
 			}
 		}
 	}
@@ -267,18 +381,44 @@ func validateEngineIDs(placement EnginePlacement) error {
 		ids = append(ids, placement.Pin)
 	}
 	for _, id := range ids {
-		switch id {
-		case EngineDocker, EnginePodman, EngineAppleContainer:
-		default:
-			return fmt.Errorf("unknown engine %q", id)
+		if !applicationNamePattern.MatchString(string(id)) {
+			return fmt.Errorf("engine id %q must match ^[a-z0-9][a-z0-9.-]*$", id)
 		}
 	}
 	return nil
 }
 
+func effectiveReplicas(service ApplicationService) int {
+	if service.Replicas <= 0 {
+		return 1
+	}
+	return service.Replicas
+}
+
 func selectEngine(service ApplicationService, available map[EngineID]EngineInventory) (EngineInventory, string, error) {
 	placement := service.Extension.Engine
 	requirements := append([]string(nil), placement.Require...)
+	if service.Resources.CPUs != "" || service.Resources.Memory != "" || service.Resources.PIDsLimit > 0 {
+		requirements = append(requirements, "resource.limits")
+	}
+	if len(service.Resources.GPUs) > 0 {
+		requirements = append(requirements, "device.gpu")
+	}
+	if len(service.Devices) > 0 {
+		requirements = append(requirements, "device.mount")
+	}
+	if len(service.Networks) > 0 {
+		requirements = append(requirements, "network.user")
+	}
+	if service.Health != nil {
+		requirements = append(requirements, "health.container")
+	}
+	for _, volume := range service.Volumes {
+		if volume.Lifecycle == "application" {
+			requirements = append(requirements, "volume.lifecycle")
+			break
+		}
+	}
 	if service.Platform != "" {
 		platformRequirement, err := platformCapability(service.Platform)
 		if err != nil {
@@ -379,6 +519,7 @@ func plannedEndpoints(serviceID, domain string, endpoints map[string]EndpointSpe
 		planned = append(planned, PlannedEndpoint{
 			Name:       name,
 			Target:     endpoint.Target,
+			Published:  endpoint.Published,
 			Protocol:   endpoint.Protocol,
 			Visibility: visibility,
 			Hostname:   serviceID + "." + domain,
@@ -433,6 +574,7 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 			ID:        spec.Name,
 			Revision:  1,
 			Status:    ApplicationPlanned,
+			Desired:   ApplicationStopped,
 			Instances: []ApplicationInstance{},
 			CreatedAt: now,
 		}
@@ -440,6 +582,9 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 		record.Revision++
 		if record.Status == "" {
 			record.Status = ApplicationPlanned
+		}
+		if record.Desired == "" {
+			record.Desired = ApplicationStopped
 		}
 	}
 	record.Spec = spec
@@ -467,6 +612,25 @@ func (s *Store) SetApplicationRuntime(
 	record.Status = status
 	record.Instances = append([]ApplicationInstance(nil), instances...)
 	record.LastError = lastError
+	record.UpdatedAt = time.Now().UTC()
+	s.applications[id] = cloneApplicationRecord(record)
+	if err := s.persistLocked(); err != nil {
+		return ApplicationRecord{}, err
+	}
+	return cloneApplicationRecord(record), nil
+}
+
+func (s *Store) SetApplicationDesired(id string, desired ApplicationStatus) (ApplicationRecord, error) {
+	if desired != ApplicationRunning && desired != ApplicationStopped {
+		return ApplicationRecord{}, errors.New("application desired status must be running or stopped")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.applications[id]
+	if !ok {
+		return ApplicationRecord{}, ErrApplicationNotFound
+	}
+	record.Desired = desired
 	record.UpdatedAt = time.Now().UTC()
 	s.applications[id] = cloneApplicationRecord(record)
 	if err := s.persistLocked(); err != nil {

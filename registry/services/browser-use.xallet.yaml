@@ -1,0 +1,46 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: xallet.browser-use
+name: Browser Use
+version: 0.1.0
+publisher: xallet
+summary: Browser capability adapter for Xallet routes that need tabs, page observation,
+  DOM actions, extraction, or screenshots.
+capabilities:
+- browser.tabs
+- browser.dom
+- browser.screenshot
+commands:
+- open_url
+- get_active_tab
+- observe_page
+- click
+- type
+- extract_text
+- run_script
+- screenshot
+runners:
+  web-extension:
+    driver: browser-hub
+    package: xallet-hub
+    permissions:
+    - tabs
+    - activeTab
+    - scripting
+    commands:
+    - open_url
+    - get_active_tab
+    - observe_page
+    - click
+    - type
+    - extract_text
+    - run_script
+    - screenshot
+    message: Built into the browser hub because tabs, page context, scripting, and
+      screenshots are default browser link-node capabilities.
+  desktop:
+    driver: remote-control
+    target: web-extension
+    message: Desktop should control this through the paired browser hub link node.
+  cloudflare:
+    driver: remote-control
+    target: browser-host

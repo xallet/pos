@@ -50,7 +50,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 - `frontend/libs/runtime-core`: service manifests, host capability types, and runtime state helpers.
 - Workloads declare desktop and browser-extension drivers from the same catalog.
-- `registry/services/*.xallet.json`: local registry entries loaded dynamically by the Tauri desktop host and `xalletd`.
+- `registry/services/*.xallet.yaml`: local registry entries loaded dynamically by the Tauri desktop host and `xalletd`.
 - `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
 - `docs/node-runtime-architecture.md`: role and placement model for device and
   remote nodes with capability-driven behavior.
@@ -62,7 +62,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 - The desktop app starts or connects to the Go `xalletd` runtime over its
   loopback HTTP API; the Tauri shell does not embed the Go runtime.
 - Desktop services are read dynamically from the local registry and rendered as target runners.
-- `docker-compose.yml` is the first desktop runner target.
+- `xalletd` directly manages OCI workload lifecycle across Docker, Podman, and
+  Apple Container; there is no Compose execution layer.
 
 ### Browser Extensions
 
@@ -79,8 +80,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ## Initial Workloads
 
-- WhatsApp Headless: desktop Compose adapter for local WhatsApp session state and event routing.
-- Telegram Headless: desktop Compose adapter for Telegram bot/account automation.
+- WhatsApp Headless: managed OCI adapter for local WhatsApp session state and event routing.
+- Telegram Headless: managed OCI adapter for Telegram bot/account automation.
 - Browser Use: browser capability adapter for tab, DOM, extraction, script, and screenshot actions.
 - Browser Route Handler Starter: browser WebContainer starter for lightweight action handlers.
 - Telegram Webhook Adapter: Cloudflare Worker and Vercel deployment target.

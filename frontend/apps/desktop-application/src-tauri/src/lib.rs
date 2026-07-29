@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    env, fs,
+    env,
+    fs::{self, OpenOptions},
     io::Cursor,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -103,12 +104,6 @@ struct TargetConfig {
     #[serde(default)]
     env: HashMap<String, String>,
     #[serde(default)]
-    compose_file: String,
-    #[serde(default)]
-    services: Vec<String>,
-    #[serde(default)]
-    profiles: Vec<String>,
-    #[serde(default)]
     install: InstallConfig,
 }
 
@@ -136,6 +131,8 @@ struct DesktopState {
     catalog: Mutex<Vec<ServiceConfig>>,
     services: Mutex<HashMap<String, DesktopService>>,
     daemon: Mutex<Option<Child>>,
+    #[allow(dead_code)]
+    daemon_status: Mutex<String>,
 }
 
 impl DesktopState {
@@ -151,12 +148,13 @@ impl DesktopState {
                 )
             })
             .collect();
-        let daemon = start_daemon_if_needed(&root);
+        let (daemon, daemon_status) = start_daemon_if_needed(&root);
         Self {
             root,
             catalog: Mutex::new(catalog),
             services: Mutex::new(services),
             daemon: Mutex::new(daemon),
+            daemon_status: Mutex::new(daemon_status),
         }
     }
 }
@@ -261,7 +259,7 @@ fn target_action(target: &TargetConfig) -> String {
 fn target_supported(target: &TargetConfig) -> bool {
     target.supported.unwrap_or(matches!(
         target.driver.as_str(),
-        "compose" | "process" | "deploy-command" | "cloudflare-worker" | "vercel"
+        "oci" | "process" | "deploy-command" | "cloudflare-worker" | "vercel"
     ))
 }
 
@@ -280,31 +278,12 @@ fn target_command(target: &TargetConfig) -> String {
     if !target.command.is_empty() {
         return target.command.clone();
     }
-    if target.driver == "compose" {
-        return format!("docker {}", compose_args(target, "up", &["-d"]).join(" "));
+    if target.driver == "oci" {
+        return "desired state: running".into();
     }
     format!("{} {}", target.binary, target.args.join(" "))
         .trim()
         .to_string()
-}
-
-fn compose_args(target: &TargetConfig, action: &str, extra: &[&str]) -> Vec<String> {
-    let mut args = vec!["compose".into()];
-    for profile in &target.profiles {
-        args.extend(["--profile".into(), profile.clone()]);
-    }
-    args.extend([
-        "-f".into(),
-        if target.compose_file.is_empty() {
-            "docker-compose.yml".into()
-        } else {
-            target.compose_file.clone()
-        },
-        action.into(),
-    ]);
-    args.extend(extra.iter().map(|value| (*value).into()));
-    args.extend(target.services.clone());
-    args
 }
 
 fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
@@ -316,7 +295,9 @@ fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(".xallet.json"))
+                .is_some_and(|name| {
+                    name.ends_with(".xallet.yaml") || name.ends_with(".xallet.yml")
+                })
         })
         .collect::<Vec<_>>();
     paths.sort();
@@ -326,7 +307,7 @@ fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
         .map(|path| {
             let payload =
                 fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
-            let mut config: ServiceConfig = serde_json::from_slice(&payload)
+            let mut config: ServiceConfig = serde_yaml::from_slice(&payload)
                 .map_err(|error| format!("parse {}: {error}", path.display()))?;
             if config.id.is_empty() || config.name.is_empty() || config.runners.is_empty() {
                 return Err(format!(
@@ -404,42 +385,136 @@ fn gateway_available() -> bool {
         .is_ok_and(|response| response.status().is_success())
 }
 
-fn start_daemon_if_needed(root: &Path) -> Option<Child> {
+fn daemon_log_tail(path: &Path) -> String {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|contents| {
+            contents
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .map(str::trim)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_default()
+}
+
+fn start_daemon_if_needed(root: &Path) -> (Option<Child>, String) {
     if gateway_available() {
-        return None;
+        return (None, format!("gateway already listening on {GATEWAY_URL}"));
     }
 
-    let mut command = if let Ok(binary) = env::var("XALLET_DAEMON") {
-        Command::new(binary)
+    let executable_name = if cfg!(windows) {
+        "xalletd.exe"
+    } else {
+        "xalletd"
+    };
+    let development_binary = root
+        .join("frontend/apps/desktop-application/src-tauri/bin")
+        .join(executable_name);
+    let (mut command, description) = if let Ok(binary) = env::var("XALLET_DAEMON") {
+        let description = binary.clone();
+        (Command::new(binary), description)
+    } else if development_binary.is_file() {
+        (
+            Command::new(&development_binary),
+            development_binary.display().to_string(),
+        )
     } else {
         let sibling = env::current_exe()
             .ok()
-            .and_then(|path| path.parent().map(|parent| parent.join("xalletd")));
+            .and_then(|path| path.parent().map(|parent| parent.join(executable_name)));
         if let Some(binary) = sibling.filter(|path| path.is_file()) {
-            Command::new(binary)
+            let description = binary.display().to_string();
+            (Command::new(binary), description)
         } else if root.join("backend/xalletd").is_dir() {
-            let mut command = Command::new("go");
+            let go = [
+                env::var_os("GO_BINARY").map(PathBuf::from),
+                Some(PathBuf::from("/usr/local/go/bin/go")),
+                Some(PathBuf::from("/opt/homebrew/bin/go")),
+                Some(PathBuf::from("go")),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|path| path.is_file() || path.components().count() == 1)
+            .unwrap_or_else(|| PathBuf::from("go"));
+            let mut command = Command::new(&go);
             command.args(["run", "./xalletd"]);
             command.current_dir(root.join("backend"));
-            command
+            (command, format!("{} run ./xalletd", go.to_string_lossy()))
         } else {
-            return None;
+            return (
+                None,
+                "xalletd was not found; run npm run daemon:build in the desktop workspace".into(),
+            );
         }
     };
-    let child = command
+
+    let log_path = root.join(".xallet/xalletd-desktop.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let log = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(log) => log,
+        Err(error) => {
+            return (
+                None,
+                format!("cannot open daemon log {}: {error}", log_path.display()),
+            )
+        }
+    };
+    let stderr = match log.try_clone() {
+        Ok(stderr) => stderr,
+        Err(error) => return (None, format!("cannot clone daemon log: {error}")),
+    };
+
+    let mut child = match command
         .env("XALLET_ROOT", root)
         .env("XALLET_BIND", "127.0.0.1:8090")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr))
         .spawn()
-        .ok()?;
+    {
+        Ok(child) => child,
+        Err(error) => return (None, format!("failed to start {description}: {error}")),
+    };
+
     for _ in 0..50 {
         if gateway_available() {
-            break;
+            return (
+                Some(child),
+                format!("gateway listening on {GATEWAY_URL} via {description}"),
+            );
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let detail = daemon_log_tail(&log_path);
+                return (
+                    None,
+                    format!(
+                        "xalletd exited with {status}{}; log: {}",
+                        if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {detail}")
+                        },
+                        log_path.display()
+                    ),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => return (None, format!("could not inspect xalletd process: {error}")),
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Some(child)
+
+    (
+        Some(child),
+        format!(
+            "xalletd started via {description}, but {GATEWAY_URL} did not become ready; log: {}",
+            log_path.display()
+        ),
+    )
 }
 
 fn config_for(state: &DesktopState, service_id: &str) -> Result<ServiceConfig, String> {
@@ -509,16 +584,6 @@ fn execute(
 }
 
 fn run_target_process(root: &Path, target: &TargetConfig) -> Result<String, String> {
-    if target.driver == "compose" {
-        return execute(
-            root,
-            "",
-            "docker",
-            &compose_args(target, "up", &["-d"]),
-            &HashMap::new(),
-            false,
-        );
-    }
     if !matches!(
         target.driver.as_str(),
         "process" | "deploy-command" | "cloudflare-worker" | "vercel"
@@ -580,35 +645,48 @@ fn update_service(
     Ok(service.clone())
 }
 
+fn sync_gateway_workload(
+    state: &DesktopState,
+    config: &ServiceConfig,
+    payload: &Value,
+) -> Result<DesktopService, String> {
+    let runtime = payload.get("state").unwrap_or(payload);
+    let status = runtime
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("stopped");
+    let message = runtime
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("managed by xalletd");
+    let mut service = update_service(state, config, status, message, None)?;
+    if let Some(logs) = runtime.get("logs").and_then(Value::as_array) {
+        service.logs = logs
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect();
+    }
+    if let Some(updated_at) = runtime.get("updatedAt").and_then(Value::as_str) {
+        service.updated_at = updated_at.to_owned();
+    }
+    state
+        .services
+        .lock()
+        .map_err(|_| "service lock is poisoned".to_string())?
+        .insert(config.id.clone(), service.clone());
+    Ok(service)
+}
+
 fn refresh_one(state: &DesktopState, config: &ServiceConfig) -> Result<DesktopService, String> {
     if let Some(local) = config.runners.get("local") {
-        if local.driver == "compose" {
-            let result = execute(
-                &state.root,
-                "",
-                "docker",
-                &compose_args(local, "ps", &["--status", "running", "--services"]),
-                &HashMap::new(),
-                false,
-            );
-            return match result {
-                Ok(output)
-                    if local
-                        .services
-                        .iter()
-                        .any(|name| output.lines().any(|line| line.trim() == name)) =>
-                {
-                    update_service(state, config, "running", "local container running", None)
-                }
-                Ok(_) => update_service(
-                    state,
-                    config,
-                    "stopped",
-                    "local container not running",
-                    None,
-                ),
-                Err(error) => update_service(state, config, "failed", &error, Some(&error)),
-            };
+        if local.driver == "oci" {
+            return gateway_request(
+                reqwest::Method::GET,
+                &format!("/api/workloads/{}", config.id),
+                None,
+            )
+            .and_then(|payload| sync_gateway_workload(state, config, &payload));
         }
     }
     if !config.health.url.is_empty()
@@ -651,10 +729,22 @@ fn get_services(state: State<'_, DesktopState>) -> Result<Vec<DesktopService>, S
 fn get_gateway_status(state: State<'_, DesktopState>) -> String {
     if gateway_available() {
         format!("gateway listening on {GATEWAY_URL}")
-    } else if state.daemon.lock().is_ok_and(|daemon| daemon.is_some()) {
-        format!("xalletd is starting on {GATEWAY_URL}")
     } else {
-        format!("gateway unavailable on {GATEWAY_URL}")
+        if let Ok(mut daemon) = state.daemon.lock() {
+            if let Some(child) = daemon.as_mut() {
+                if let Ok(Some(status)) = child.try_wait() {
+                    *daemon = None;
+                    if let Ok(mut message) = state.daemon_status.lock() {
+                        *message = format!("xalletd exited with {status}");
+                    }
+                }
+            }
+        }
+        state
+            .daemon_status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| format!("gateway unavailable on {GATEWAY_URL}"))
     }
 }
 
@@ -713,6 +803,14 @@ fn run_target(
         &format!("executing {}", target_name(&target_id, &target)),
         None,
     )?;
+    if target_id == "local" && target.driver == "oci" {
+        return gateway_request(
+            reqwest::Method::PUT,
+            &format!("/api/workloads/{service_id}/desired"),
+            Some(json!({ "status": "running" })),
+        )
+        .and_then(|payload| sync_gateway_workload(&state, &config, &payload));
+    }
     match run_target_process(&state.root, &target) {
         Ok(output) => {
             let status = match target_action(&target).as_str() {
@@ -741,27 +839,15 @@ fn stop_local(
     service_id: String,
 ) -> Result<DesktopService, String> {
     let (config, target) = target_for(&state, &service_id, "local")?;
-    if target.driver != "compose" {
-        return Err(format!(
-            "{} has no local compose runner to stop",
-            config.name
-        ));
+    if target.driver != "oci" {
+        return Err(format!("{} has no managed OCI runner to stop", config.name));
     }
-    match execute(
-        &state.root,
-        "",
-        "docker",
-        &compose_args(&target, "stop", &[]),
-        &HashMap::new(),
-        false,
+    match gateway_request(
+        reqwest::Method::PUT,
+        &format!("/api/workloads/{service_id}/desired"),
+        Some(json!({ "status": "stopped" })),
     ) {
-        Ok(output) => update_service(
-            &state,
-            &config,
-            "stopped",
-            "local service stopped",
-            Some(&output),
-        ),
+        Ok(payload) => sync_gateway_workload(&state, &config, &payload),
         Err(error) => {
             let _ = update_service(&state, &config, "failed", &error, Some(&error));
             Err(error)
@@ -787,18 +873,15 @@ fn refresh_logs(
     let Some(target) = config.runners.get("local") else {
         return update_service(&state, &config, "stopped", "no local runner", None);
     };
-    if target.driver != "compose" {
-        return update_service(&state, &config, "stopped", "no local compose logs", None);
+    if target.driver != "oci" {
+        return update_service(&state, &config, "stopped", "no managed OCI logs", None);
     }
-    match execute(
-        &state.root,
-        "",
-        "docker",
-        &compose_args(target, "logs", &["--tail", "80"]),
-        &HashMap::new(),
-        false,
+    match gateway_request(
+        reqwest::Method::GET,
+        &format!("/api/workloads/{service_id}/logs"),
+        None,
     ) {
-        Ok(output) => {
+        Ok(payload) => {
             let status = state
                 .services
                 .lock()
@@ -810,10 +893,12 @@ fn refresh_logs(
                 })
                 .unwrap_or_else(|| "stopped".into());
             let mut service = update_service(&state, &config, &status, "logs refreshed", None)?;
-            service.logs = output
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
+            service.logs = payload
+                .get("logs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
                 .map(ToOwned::to_owned)
                 .collect();
             state

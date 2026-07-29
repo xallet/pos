@@ -1,0 +1,76 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: telegram-headless
+name: Telegram Headless
+version: 0.1.0
+publisher: xallet
+category: messaging
+summary: Local Telegram adapter for routing bot events and account automation through
+  Xallet.
+capabilities:
+- oci-container
+- account-session
+- persistent-storage
+- network-listener
+ports:
+- name: Bot API
+  port: 3002
+  protocol: http
+- name: Stats
+  port: 8082
+  protocol: http
+secrets:
+- key: TELEGRAM_BOT_TOKEN
+  label: Bot token
+  required: false
+runners:
+  local:
+    name: Managed OCI
+    driver: oci
+    image: xallet/telegram-bot-api:local
+    build:
+      context: infra/docker/telegram
+      file: Containerfile
+    env:
+      TELEGRAM_LOCAL: 'true'
+      TELEGRAM_STAT: 'true'
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        environment: TELEGRAM_BOT_TOKEN
+        required: false
+    engine:
+      pin: docker
+      require:
+      - image.oci
+      - network.tcp
+      - volume.named
+    endpoints:
+      api:
+        target: 8081
+        published: 3002
+        protocol: http
+        visibility: host
+      stats:
+        target: 8082
+        published: 8082
+        protocol: http
+        visibility: host
+    volumes:
+    - source: xallet-telegram-data
+      target: "/var/lib/telegram-bot-api"
+      type: named
+    command: 'desired state: running'
+    message: Xallet builds and directly manages the Telegram OCI container.
+  cloudflare:
+    name: Cloudflare Worker
+    driver: remote-control
+    supported: false
+    command: Use Telegram Webhook Adapter instead
+    message: Telegram Bot API is a long-running native/container service; deploy webhook
+      bots to Workers instead.
+  vercel:
+    name: Vercel
+    driver: remote-control
+    supported: false
+    command: Use Telegram Webhook Adapter instead
+    message: Telegram Bot API is a long-running native/container service; deploy webhook
+      bots to Vercel instead.

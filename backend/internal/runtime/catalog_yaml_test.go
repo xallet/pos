@@ -1,0 +1,133 @@
+package runtime
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadRegistryManifestsUsesCanonicalYAML(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "registry", "services")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("create registry directory: %v", err)
+	}
+	payload := []byte(`
+id: yaml-service
+name: YAML Service
+version: 0.1.0
+summary: Native YAML manifest
+category: test
+capabilities:
+  - oci-container
+runners:
+  local:
+    driver: oci
+    image: example/yaml:latest
+    engine:
+      pin: docker
+    replicas: 2
+    resources:
+      cpus: "1.5"
+      memory: 512m
+    secrets:
+      API_TOKEN:
+        environment: YAML_SERVICE_TOKEN
+        required: true
+`)
+	path := filepath.Join(directory, "yaml-service.xallet.yaml")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		t.Fatalf("write YAML manifest: %v", err)
+	}
+
+	manifests, err := LoadRegistryManifests(root)
+	if err != nil {
+		t.Fatalf("load YAML registry: %v", err)
+	}
+	if len(manifests) != 1 {
+		t.Fatalf("expected one manifest, got %d", len(manifests))
+	}
+	driver := manifests[0].Hosts[HostDesktop].Driver
+	if driver == nil || driver.Kind != DriverOCI || driver.Replicas != 2 {
+		t.Fatalf("unexpected OCI driver: %+v", driver)
+	}
+	if driver.Resources.CPUs != "1.5" || driver.Secrets["API_TOKEN"].Environment != "YAML_SERVICE_TOKEN" {
+		t.Fatalf("advanced YAML fields were not decoded: %+v", driver)
+	}
+}
+
+func TestOCIRegistryRunnerRequiresExplicitEngineAndContainerfile(t *testing.T) {
+	tests := []struct {
+		name   string
+		runner registryRunner
+		want   string
+	}{
+		{
+			name:   "engine",
+			runner: registryRunner{Driver: "oci", Image: "example/api:1"},
+			want:   "engine.pin",
+		},
+		{
+			name: "containerfile",
+			runner: registryRunner{
+				Driver: "oci",
+				Image:  "example/api:1",
+				Engine: EnginePlacement{Pin: EngineDocker},
+				Build:  &ImageBuildSpec{Context: "workloads/api"},
+			},
+			want: "build.file",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateRegistryRunner("local", test.runner)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %s validation error, got %v", test.want, err)
+			}
+		})
+	}
+}
+
+func TestApplicationPlannerAcceptsRegisteredCustomEngineID(t *testing.T) {
+	spec := ApplicationSpec{
+		Name: "custom-oci",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1",
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineID("crun-host")},
+				},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+		EngineID:     EngineID("crun-host"),
+		Available:    true,
+		Capabilities: []string{"image.oci"},
+	}})
+	if err != nil {
+		t.Fatalf("plan custom OCI adapter: %v", err)
+	}
+	if plan.Services[0].EngineID != EngineID("crun-host") {
+		t.Fatalf("unexpected custom engine placement: %+v", plan.Services[0])
+	}
+}
+
+func TestLoadRegistryManifestsRejectsLegacyJSONOnlyRegistry(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "registry", "services")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("create registry directory: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(directory, "legacy.xallet.json"),
+		[]byte(`{"id":"legacy","name":"Legacy","runners":{"local":{"driver":"process"}}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write legacy manifest: %v", err)
+	}
+	if _, err := LoadRegistryManifests(root); err == nil {
+		t.Fatal("expected JSON-only registry to be rejected after YAML migration")
+	}
+}

@@ -12,6 +12,7 @@ chrome-mv3/
 package.json.md5
 frontend/apps/desktop-application/src/wailsjs/
 frontend/apps/desktop-application/src-tauri/gen/
+frontend/apps/desktop-application/src-tauri/bin/
 frontend/apps/desktop-application/src-tauri/icons/android/
 frontend/apps/desktop-application/src-tauri/icons/ios/
 frontend/apps/desktop-application/src-tauri/icons/64x64.png

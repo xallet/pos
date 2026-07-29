@@ -16,11 +16,11 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 - **Xallet shell:** `backend/xalletd` is the backend node runtime. As a device
   peer it runs inside or beside the desktop app; as a remote peer it runs as the
   cloud/server runtime for durable webhooks, public APIs, routes, and sync.
-- **Registry:** `registry/services/*.xallet.json` declares provider adapters,
+- **Registry:** `registry/services/*.xallet.yaml` declares provider adapters,
   capabilities, ports, secrets, health checks, and runner targets.
-- **Local adapter stack:** `docker-compose.yml` runs only the adapter/runtime
-  services Xallet needs now: WhatsApp, Telegram Bot API, Ollama, and helper
-  scripts.
+- **Managed OCI runtime:** `xalletd` directly builds, pulls, creates, starts,
+  observes, logs, stops, and removes adapter containers through Docker, Podman,
+  or Apple Container. Docker Compose is not part of the runtime path.
 - **Entity nodes:** desktop apps, cloud runtimes, Chrome/Firefox/Safari extensions, iOS apps, and
   sync providers join the entity graph with device or remote placement and
   capability-specific behavior.
@@ -54,10 +54,10 @@ serve the digital-wallet model.
 3. Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 4. Build shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
 5. Run the Go runtime tests: `cd backend && go test ./internal/runtime ./xalletd`.
-6. Start local adapter services as needed:
-   - WhatsApp: `docker compose up -d whatsapp-bot`
-   - Telegram: `docker compose up -d telegram-bot`
-   - Ollama: `docker compose up -d ollama`
+6. Use the desktop or another Xallet client to enable the workloads the entity
+   needs. The client submits desired state to `xalletd`; it never invokes an
+   OCI engine itself. Desired state is persisted and continuously reconciled
+   across daemon and engine restarts.
 
 Default local ports:
 
@@ -69,7 +69,7 @@ Default local ports:
 
 ## Service Registry
 
-Dynamic service discovery reads `registry/services/*.xallet.json`.
+Dynamic service discovery reads `registry/services/*.xallet.yaml`.
 
 Manifest runners are runtime targets:
 
@@ -78,6 +78,29 @@ Manifest runners are runtime targets:
 - cloud/deploy keys such as `cloudflare`, `vercel`, `render`, `fly`, or `aws-lambda` are dynamic host targets, not hardcoded runtime constants.
 
 Prefer the generic `deploy-command` runner for new cloud providers unless a provider-specific driver is genuinely needed.
+
+## Managed OCI Control Plane
+
+`xalletd` behaves like a small, host-scoped container cluster. Clients declare
+that a workload or application should be running or stopped. The daemon owns:
+
+- engine discovery and per-service placement;
+- image pull/build, container creation, ports, and volumes;
+- observed-state inspection, health, logs, and restart backoff;
+- convergence from persisted desired state after process or engine failure; and
+- cleanup when desired state changes to stopped.
+
+Docker, Podman, and Apple Container are node runtime adapters beneath Xallet.
+They are not operator-facing lifecycle tools in the Xallet workflow.
+Each OCI workload explicitly pins its engine adapter, and source-built
+workloads explicitly name their `Containerfile`. The application definition is
+Compose-like, while persisted desired state and reconciliation are
+Kubernetes-like.
+
+Control-plane clients update a workload through
+`PUT /api/workloads/{id}/desired` with `{"status":"running"}` or
+`{"status":"stopped"}`. The API persists the request, wakes the controller,
+and returns `202 Accepted`; convergence is reported through workload status.
 
 ## Node Model
 
@@ -110,6 +133,9 @@ heterogeneous desktop and cloud adapters.
 See
 [docs/plans/standalone-backend-roadmap.md](docs/plans/standalone-backend-roadmap.md)
 for the active plan to make `xalletd` a complete headless operator runtime.
+See [docs/managed-oci-runtime.md](docs/managed-oci-runtime.md) for the current
+YAML manifest shape, application API, engine operations, and capability
+boundaries.
 
 ## Request A WhatsApp Pairing Code
 
@@ -119,13 +145,13 @@ Use the GoWA REST API to login a WhatsApp number with a pairing code:
 python infra/scripts/gowa_pair_code.py --phone 628912345678 --base-url ${WHATSAPP_BOT_BASE_URL:-http://localhost:3003}
 ```
 
-Or via Docker/Make:
+Or via Make:
 
 ```sh
 make gowa-pair-code PHONE=628912345678
 ```
 
-Inside Compose, the helper uses `http://whatsapp-bot:3000`; from the host, use `http://localhost:3003`.
+The helper reaches the Xallet-published host endpoint at `http://localhost:3003`.
 
 ## Development Notes
 

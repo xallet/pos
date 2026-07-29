@@ -76,14 +76,19 @@ Examples:
 Xallet workloads are implementation units behind provider adapters, route
 destinations, or local capabilities. They are described as service manifests in
 `@xallet/runtime-core`. The desktop host reads local registry manifests from
-`registry/services/*.xallet.json`; the same shape can later be backed by a
+`registry/services/*.xallet.yaml`; the same shape can later be backed by a
 remote registry or marketplace.
 
 Each manifest declares:
 
 - the workload identity, category, capabilities, secrets, ports, and health checks;
 - which runners/targets can run it;
-- the driver each target should use, such as Docker Compose, local process, WebContainer, NodePod, Cloudflare Workers, Vercel, or remote control.
+- the driver each target should use, such as managed OCI, local process, WebContainer, NodePod, Cloudflare Workers, Vercel, or remote control.
+
+For OCI workloads, Xallet is the cluster control plane. A desktop, CLI, mobile,
+or remote client changes desired state; it does not run container commands.
+`xalletd` schedules each service onto an eligible local engine and continuously
+reconciles desired state against inspected container state.
 
 Initial workloads include:
 
@@ -105,8 +110,8 @@ under `xalletd`.
 The desktop app is the primary device `host` interface. It should launch,
 embed, or supervise local `xalletd`, then use the local gateway API to provide:
 
-- service catalog and workload install/start/stop flows;
-- Docker/Compose orchestration;
+- service catalog and desired-state controls;
+- direct managed OCI orchestration across Docker, Podman, and Apple Container;
 - provider deploy targets such as Cloudflare Workers and Vercel for serverless webhook services;
 - local process supervision;
 - account session management for WhatsApp, Telegram, and similar services;

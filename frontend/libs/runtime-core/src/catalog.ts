@@ -42,6 +42,7 @@ export function registryServiceToCatalogManifest(service: XalletRegistryServiceM
     secrets: service.secrets,
     ports: service.ports,
     health: service.health,
+    restart: service.restart,
     hosts: registryRunnersToHosts(service.runners),
   };
 }
@@ -114,7 +115,7 @@ function hostForRunner(runnerId: string, runner: XalletRegistryRunner): XalletHo
   if (isDeployRunner(runner) || runner.driver === 'remote-control') {
     return runnerId;
   }
-  if (runner.driver === 'process' || runner.driver === 'compose') {
+  if (runner.driver === 'process' || runner.driver === 'oci') {
     return 'desktop';
   }
   return undefined;
@@ -135,12 +136,26 @@ function defaultEnabledForRunner(runner: XalletRegistryRunner) {
 
 function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserDriver | CloudDriver | undefined {
   switch (runner.driver) {
-    case 'compose':
+    case 'oci':
       return {
-        kind: 'compose',
-        composeFile: runner.composeFile ?? 'docker-compose.yml',
-        services: runner.services ?? [],
-        profiles: runner.profiles,
+        kind: 'oci',
+        image: runner.image ?? '',
+        platform: runner.platform,
+        build: runner.build,
+        command: runner.args,
+        environment: runner.env,
+        engine: runner.engine,
+        endpoints: runner.endpoints,
+        volumes: runner.volumes,
+        secrets: runner.secrets,
+        networks: runner.networks,
+        resources: runner.resources,
+        devices: runner.devices,
+        containerHealth: runner.containerHealth,
+        user: runner.user,
+        workingDir: runner.workingDir,
+        readOnly: runner.readOnly,
+        replicas: runner.replicas,
       };
     case 'process':
       return {

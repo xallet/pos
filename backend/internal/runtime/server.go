@@ -33,14 +33,14 @@ func (s *Server) RequireAdminToken(token string) error {
 
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
 	server := &Server{
-		host:             host,
-		catalog:          catalog,
-		store:            store,
-		supervisor:       supervisor,
-		engines:          NewEngineRegistry(),
-		containerEngines: NewContainerEngineRegistry(),
+		host:                  host,
+		catalog:               catalog,
+		store:                 store,
+		supervisor:            supervisor,
+		engines:               supervisor.engines,
+		containerEngines:      supervisor.containerEngines,
+		applicationController: supervisor.applicationController,
 	}
-	server.applicationController = NewApplicationController(store, server.containerEngines)
 	return server
 }
 
@@ -49,7 +49,8 @@ func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {
 		engines = NewContainerEngineRegistry()
 	}
 	s.containerEngines = engines
-	s.applicationController = NewApplicationController(s.store, engines)
+	s.supervisor.SetOCIRuntime(s.engines, engines)
+	s.applicationController = s.supervisor.applicationController
 }
 
 func (s *Server) Routes() http.Handler {
@@ -86,6 +87,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
 	mux.HandleFunc("/api/engines", s.handleEngines)
+	mux.HandleFunc("/api/engines/", s.handleEngineOperation)
 	mux.HandleFunc("/api/engines/probe", s.handleEngineProbe)
 	mux.HandleFunc("/api/applications/plan", s.handleApplicationPlan)
 	mux.HandleFunc("/api/applications", s.handleApplications)
@@ -496,6 +498,8 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 		s.handleStatus(w, r, workload)
 	case "logs":
 		s.handleLogs(w, r, workload)
+	case "desired":
+		s.handleDesired(w, r, workload)
 	case "start":
 		s.handleAction(w, r, workload, "start")
 	case "stop":
@@ -505,6 +509,26 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, workload Manifest) {
+	if r.Method != http.MethodPut {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var input struct {
+		Status WorkloadStatus `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
+		return
+	}
+	state, err := s.supervisor.SetDesired(workload, input.Status)
+	if err != nil {
+		writeJSON(w, map[string]any{"state": state, "error": err.Error()}, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, state, http.StatusAccepted)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, workload Manifest) {
@@ -522,7 +546,13 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, workload Man
 		return
 	}
 	state, _ := s.store.Get(workload.ID)
-	writeJSON(w, map[string]any{"workloadId": workload.ID, "logs": state.Logs}, http.StatusOK)
+	logs := append([]string(nil), state.Logs...)
+	if driver, err := s.supervisor.driverFor(workload); err == nil && driver.Kind == DriverOCI {
+		if output, err := s.supervisor.ociLogs(r.Context(), workload.ID, 200); err == nil && strings.TrimSpace(output) != "" {
+			logs = append(logs, output)
+		}
+	}
+	writeJSON(w, map[string]any{"workloadId": workload.ID, "logs": logs}, http.StatusOK)
 }
 
 func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, workload Manifest, action string) {

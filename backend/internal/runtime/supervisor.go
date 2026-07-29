@@ -27,31 +27,69 @@ func (ExecRunner) Run(ctx context.Context, dir string, environment map[string]st
 }
 
 type Supervisor struct {
-	root           string
-	host           HostKind
-	store          *Store
-	runner         Runner
-	processManager ProcessManager
-	healthProber   HealthProber
-	processMu      sync.Mutex
-	reconcileMu    sync.Mutex
-	processes      map[string]ManagedProcess
-	now            func() time.Time
+	root                  string
+	host                  HostKind
+	store                 *Store
+	runner                Runner
+	processManager        ProcessManager
+	healthProber          HealthProber
+	engines               *EngineRegistry
+	containerEngines      *ContainerEngineRegistry
+	applicationController *ApplicationController
+	planner               ApplicationPlanner
+	processMu             sync.Mutex
+	reconcileMu           sync.Mutex
+	reconcileWake         chan struct{}
+	processes             map[string]ManagedProcess
+	now                   func() time.Time
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
 	if runner == nil {
 		runner = ExecRunner{}
 	}
-	return &Supervisor{
+	supervisor := &Supervisor{
 		root:           root,
 		host:           host,
 		store:          store,
 		runner:         runner,
 		processManager: ExecProcessManager{},
 		healthProber:   NewDefaultHealthProber(runner),
+		reconcileWake:  make(chan struct{}, 1),
 		processes:      map[string]ManagedProcess{},
 		now:            func() time.Time { return time.Now().UTC() },
+	}
+	supervisor.engines = NewEngineRegistry()
+	supervisor.containerEngines = NewContainerEngineRegistry()
+	supervisor.applicationController = NewApplicationController(store, supervisor.containerEngines)
+	supervisor.applicationController.SetRoot(root)
+	return supervisor
+}
+
+func (s *Supervisor) SetDesired(workload Manifest, desired WorkloadStatus) (State, error) {
+	if desired != StatusRunning && desired != StatusStopped {
+		return State{}, fmt.Errorf("desired status must be running or stopped")
+	}
+	if _, err := s.driverFor(workload); err != nil {
+		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
+	}
+	state := s.store.SetDesiredStatus(workload.ID, desired)
+	state = s.store.SetStatus(
+		workload.ID,
+		state.Status,
+		fmt.Sprintf("desired state is %s; awaiting reconciliation", desired),
+	)
+	select {
+	case s.reconcileWake <- struct{}{}:
+	default:
+	}
+	return state, nil
+}
+
+func (s *Supervisor) WakeReconciler() {
+	select {
+	case s.reconcileWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -73,12 +111,30 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 	s.reconcileMu.Unlock()
 }
 
+func (s *Supervisor) SetOCIRuntime(engines *EngineRegistry, containers *ContainerEngineRegistry) {
+	if engines == nil {
+		engines = NewEngineRegistry()
+	}
+	if containers == nil {
+		containers = NewContainerEngineRegistry()
+	}
+	s.reconcileMu.Lock()
+	s.engines = engines
+	s.containerEngines = containers
+	s.applicationController = NewApplicationController(s.store, containers)
+	s.applicationController.SetRoot(s.root)
+	s.reconcileMu.Unlock()
+}
+
 func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error) {
 	driver, err := s.driverFor(workload)
 	if err != nil {
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
 	}
 	s.store.SetDesiredStatus(workload.ID, StatusRunning)
+	if driver.Kind == DriverOCI {
+		return s.startOCIWorkload(ctx, workload, driver)
+	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.startManagedProcess(workload, driver)
 	}
@@ -114,6 +170,9 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 	s.store.SetDesiredStatus(workload.ID, StatusStopped)
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.stopManagedProcess(ctx, workload.ID, driver)
+	}
+	if driver.Kind == DriverOCI {
+		return s.stopOCIWorkload(ctx, workload)
 	}
 	if driver.Kind == DriverProcess {
 		return s.store.SetStatus(workload.ID, StatusStopped, "one-shot process is not running"), nil
@@ -175,35 +234,11 @@ func (s *Supervisor) driverFor(workload Manifest) (*Driver, error) {
 
 func (s *Supervisor) runDriver(ctx context.Context, driver *Driver, action string) (string, error) {
 	switch driver.Kind {
-	case DriverCompose:
-		return s.runCompose(ctx, driver, action)
 	case DriverProcess:
 		return s.runProcess(ctx, driver, action)
 	default:
 		return "", fmt.Errorf("%w: %s", ErrUnsupportedDriver, driver.Kind)
 	}
-}
-
-func (s *Supervisor) runCompose(ctx context.Context, driver *Driver, action string) (string, error) {
-	args := []string{"compose"}
-	for _, profile := range driver.Profiles {
-		args = append(args, "--profile", profile)
-	}
-	if driver.ComposeFile != "" {
-		args = append(args, "-f", driver.ComposeFile)
-	}
-	switch action {
-	case "start":
-		args = append(args, "up", "-d")
-	case "stop":
-		args = append(args, "stop")
-	default:
-		return "", fmt.Errorf("unknown compose action: %s", action)
-	}
-	args = append(args, driver.Services...)
-
-	out, err := s.runner.Run(ctx, s.root, nil, "docker", args...)
-	return string(out), err
 }
 
 func (s *Supervisor) runProcess(ctx context.Context, driver *Driver, action string) (string, error) {

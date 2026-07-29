@@ -105,7 +105,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     publisher: 'xallet',
     category: 'messaging',
     summary: 'Local WhatsApp account adapter with persisted session storage for routing messages and actions through Xallet.',
-    capabilities: ['compose', 'headless-browser', 'account-session', 'persistent-storage', 'network-listener'],
+    capabilities: ['oci-container', 'headless-browser', 'account-session', 'persistent-storage', 'network-listener'],
     ports: [{ name: 'REST API', port: 3003, protocol: 'http' }],
     health: {
       url: 'http://localhost:3003/healthz',
@@ -120,12 +120,20 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     ],
     runners: {
       local: {
-        name: 'Local Docker',
-        driver: 'compose',
-        composeFile: 'docker-compose.yml',
-        services: ['whatsapp-bot'],
-        command: 'docker compose up -d whatsapp-bot',
-        message: 'Runs locally because WhatsApp routing needs durable browser/account session state.',
+        name: 'Managed OCI',
+        driver: 'oci',
+        image: 'aldinokemal2104/go-whatsapp-web-multidevice:latest',
+        args: ['rest', '--basic-auth=admin:admin', '--port=3000', '--debug=true', '--os=Chrome', '--account-validation=false'],
+        engine: {
+          pin: 'docker',
+          require: ['image.oci', 'network.tcp', 'volume.named'],
+        },
+        endpoints: {
+          api: { target: 3000, published: 3003, protocol: 'http', visibility: 'host' },
+        },
+        volumes: [{ source: 'xallet-whatsapp-data', target: '/app/storages', type: 'named' }],
+        command: 'desired state: running',
+        message: 'Xallet directly manages the OCI container and its durable account-session volume.',
       },
       cloudflare: {
         name: 'Cloudflare Worker',
@@ -151,7 +159,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     publisher: 'xallet',
     category: 'messaging',
     summary: 'Local Telegram adapter for routing bot events and account automation through Xallet.',
-    capabilities: ['compose', 'account-session', 'persistent-storage', 'network-listener'],
+    capabilities: ['oci-container', 'account-session', 'persistent-storage', 'network-listener'],
     ports: [
       { name: 'Bot API', port: 3002, protocol: 'http' },
       { name: 'Stats', port: 8082, protocol: 'http' },
@@ -165,12 +173,22 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     ],
     runners: {
       local: {
-        name: 'Local Docker',
-        driver: 'compose',
-        composeFile: 'docker-compose.yml',
-        services: ['telegram-bot'],
-        command: 'docker compose up -d telegram-bot',
-        message: 'Runs as a local Docker Compose service.',
+        name: 'Managed OCI',
+        driver: 'oci',
+        image: 'xallet/telegram-bot-api:local',
+        build: { context: 'infra/docker/telegram', file: 'Containerfile' },
+        env: { TELEGRAM_LOCAL: 'true', TELEGRAM_STAT: 'true' },
+        engine: {
+          pin: 'docker',
+          require: ['image.oci', 'network.tcp', 'volume.named'],
+        },
+        endpoints: {
+          api: { target: 8081, published: 3002, protocol: 'http', visibility: 'host' },
+          stats: { target: 8082, published: 8082, protocol: 'http', visibility: 'host' },
+        },
+        volumes: [{ source: 'xallet-telegram-data', target: '/var/lib/telegram-bot-api', type: 'named' }],
+        command: 'desired state: running',
+        message: 'Xallet builds and directly manages the Telegram OCI container.',
       },
       cloudflare: {
         name: 'Cloudflare Worker',
@@ -279,24 +297,31 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     publisher: 'xallet',
     category: 'model-runtime',
     summary: 'Runs Ollama as a local model capability for private profile-aware Xallet routes.',
-    capabilities: ['local-inference', 'model-pull', 'openai-compatible-api', 'ollama-api'],
+    capabilities: ['oci-container', 'local-inference', 'model-pull', 'openai-compatible-api', 'ollama-api'],
     ports: [{ name: 'Ollama API', port: 11434, protocol: 'http' }],
     health: { url: 'http://localhost:11434/api/tags' },
     runners: {
       local: {
-        name: 'Start Ollama',
-        driver: 'process',
-        action: 'start',
-        binary: 'ollama',
+        name: 'Managed OCI',
+        driver: 'oci',
+        image: 'ollama/ollama:latest',
         args: ['serve'],
-        detached: true,
-        command: 'ollama serve',
+        env: { OLLAMA_HOST: '0.0.0.0' },
+        engine: {
+          pin: 'docker',
+          require: ['image.oci', 'network.tcp', 'volume.named'],
+        },
+        endpoints: {
+          api: { target: 11434, published: 11434, protocol: 'http', visibility: 'host' },
+        },
+        volumes: [{ source: 'xallet-ollama-data', target: '/root/.ollama', type: 'named' }],
+        command: 'desired state: running',
         endpoint: {
           url: 'http://localhost:11434',
           protocol: 'ollama',
           openAICompatible: true,
         },
-        message: 'Starts the local Ollama API as a detached desktop process.',
+        message: 'Xallet directly manages the Ollama OCI container and model volume.',
       },
       'pull-llama32-3b': {
         name: 'Pull Llama 3.2 3B',

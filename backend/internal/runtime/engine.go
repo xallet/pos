@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -41,10 +43,38 @@ type ProbeCommandRunner interface {
 	Run(context.Context, string, ...string) ([]byte, error)
 }
 
+type InputProbeCommandRunner interface {
+	RunInput(context.Context, []byte, string, ...string) ([]byte, error)
+}
+
+type EnvironmentProbeCommandRunner interface {
+	RunEnvironment(context.Context, map[string]string, string, ...string) ([]byte, error)
+}
+
 type ExecProbeCommandRunner struct{}
 
 func (ExecProbeCommandRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func (ExecProbeCommandRunner) RunInput(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	command.Stdin = bytes.NewReader(input)
+	return command.CombinedOutput()
+}
+
+func (ExecProbeCommandRunner) RunEnvironment(
+	ctx context.Context,
+	environment map[string]string,
+	name string,
+	args ...string,
+) ([]byte, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	command.Env = os.Environ()
+	for key, value := range environment {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	return command.CombinedOutput()
 }
 
 type CLIEngineProbe struct {
@@ -147,9 +177,26 @@ func availableEngine(id EngineID, version, platform string, rootless bool, obser
 		"image.oci",
 		"network.tcp",
 		"network.udp",
+		"registry.auth",
 		"secret.env",
 		"volume.bind",
 		"volume.named",
+	}
+	if id == EngineDocker || id == EnginePodman {
+		capabilities = append(capabilities,
+			"container.exec",
+			"container.metrics",
+			"device.mount",
+			"events.container",
+			"health.container",
+			"image.prune",
+			"network.user",
+			"resource.limits",
+			"volume.lifecycle",
+		)
+	}
+	if id == EngineDocker {
+		capabilities = append(capabilities, "device.gpu")
 	}
 	if platform != "" {
 		capabilities = append(capabilities, "platform."+strings.ReplaceAll(platform, "/", "."))

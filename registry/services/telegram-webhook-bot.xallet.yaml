@@ -1,0 +1,45 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: telegram-webhook-bot
+name: Telegram Webhook Adapter
+version: 0.1.0
+publisher: xallet
+category: bot
+summary: Portable Telegram webhook adapter for routing cloud events into Xallet services.
+capabilities:
+- cloudflare-worker
+- vercel
+- serverless
+- network-listener
+runners:
+  local:
+    name: Local Preview
+    driver: process
+    supported: false
+    cwd: workloads/telegram-webhook-bot
+    binary: npm
+    args:
+    - run
+    - dev
+    command: npm run dev
+    message: Requires long-running process supervision; deploy targets are enabled
+      first.
+  cloudflare:
+    name: Cloudflare Worker
+    driver: cloudflare-worker
+    cwd: workloads/telegram-webhook-bot
+    binary: npm
+    args:
+    - run
+    - deploy:cloudflare
+    command: npm run deploy:cloudflare
+    message: Deploys the Worker using the Cloudflare Wrangler CLI.
+  vercel:
+    name: Vercel
+    driver: vercel
+    cwd: workloads/telegram-webhook-bot
+    binary: npm
+    args:
+    - run
+    - deploy:vercel
+    command: npm run deploy:vercel
+    message: Deploys the Vercel function project using the Vercel CLI.

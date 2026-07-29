@@ -43,7 +43,7 @@ const (
 type DriverKind string
 
 const (
-	DriverCompose        DriverKind = "compose"
+	DriverOCI            DriverKind = "oci"
 	DriverProcess        DriverKind = "process"
 	DriverExtensionSpoke DriverKind = "extension-spoke"
 	DriverWebContainer   DriverKind = "webcontainer"
@@ -97,24 +97,36 @@ type RestartPolicy struct {
 }
 
 type Driver struct {
-	Kind           DriverKind        `json:"kind"`
-	ComposeFile    string            `json:"composeFile,omitempty"`
-	Services       []string          `json:"services,omitempty"`
-	Profiles       []string          `json:"profiles,omitempty"`
-	Command        string            `json:"command,omitempty"`
-	Args           []string          `json:"args,omitempty"`
-	CWD            string            `json:"cwd,omitempty"`
-	Action         string            `json:"action,omitempty"`
-	Environment    map[string]string `json:"environment,omitempty"`
-	Detached       bool              `json:"detached,omitempty"`
-	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
-	Reason         string            `json:"reason,omitempty"`
-	Package        string            `json:"package,omitempty"`
-	Commands       []string          `json:"commands,omitempty"`
-	PreviewPort    int               `json:"previewPort,omitempty"`
-	InstallCommand string            `json:"installCommand,omitempty"`
-	StartCommand   string            `json:"startCommand,omitempty"`
-	Entry          string            `json:"entry,omitempty"`
+	Kind            DriverKind                 `json:"kind"`
+	Command         string                     `json:"command,omitempty"`
+	Args            []string                   `json:"args,omitempty"`
+	CWD             string                     `json:"cwd,omitempty"`
+	Action          string                     `json:"action,omitempty"`
+	Environment     map[string]string          `json:"environment,omitempty"`
+	Detached        bool                       `json:"detached,omitempty"`
+	TimeoutSeconds  int                        `json:"timeoutSeconds,omitempty"`
+	Reason          string                     `json:"reason,omitempty"`
+	Package         string                     `json:"package,omitempty"`
+	Commands        []string                   `json:"commands,omitempty"`
+	PreviewPort     int                        `json:"previewPort,omitempty"`
+	InstallCommand  string                     `json:"installCommand,omitempty"`
+	StartCommand    string                     `json:"startCommand,omitempty"`
+	Entry           string                     `json:"entry,omitempty"`
+	Image           string                     `json:"image,omitempty"`
+	Platform        string                     `json:"platform,omitempty"`
+	Build           *ImageBuildSpec            `json:"build,omitempty"`
+	Engine          EnginePlacement            `json:"engine,omitempty"`
+	Endpoints       map[string]EndpointSpec    `json:"endpoints,omitempty"`
+	Volumes         []VolumeSpec               `json:"volumes,omitempty"`
+	Secrets         map[string]SecretReference `json:"secrets,omitempty"`
+	Networks        []string                   `json:"networks,omitempty"`
+	Resources       ResourceSpec               `json:"resources,omitempty"`
+	Devices         []DeviceSpec               `json:"devices,omitempty"`
+	ContainerHealth *ContainerHealthSpec       `json:"containerHealth,omitempty"`
+	User            string                     `json:"user,omitempty"`
+	WorkingDir      string                     `json:"workingDir,omitempty"`
+	ReadOnly        bool                       `json:"readOnly,omitempty"`
+	Replicas        int                        `json:"replicas,omitempty"`
 }
 
 type HostTarget struct {

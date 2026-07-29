@@ -4,10 +4,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 )
+
+func TestApplicationControllerResolvesSecretsWithoutPersistingValues(t *testing.T) {
+	t.Setenv("XALLET_TEST_SECRET", "from-environment")
+	root := t.TempDir()
+	secretPath := filepath.Join(root, "token")
+	if err := os.WriteFile(secretPath, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	controller := NewApplicationController(NewStore(HostDesktop, NewCatalog(nil)), nil)
+	controller.SetRoot(root)
+	service := ApplicationService{
+		Environment: map[string]string{"PLAIN": "value"},
+		Secrets: map[string]SecretReference{
+			"ENV_SECRET":  {Environment: "XALLET_TEST_SECRET", Required: true},
+			"FILE_SECRET": {File: "token", Required: true},
+		},
+	}
+	environment, err := controller.resolveEnvironment(service)
+	if err != nil {
+		t.Fatalf("resolve environment: %v", err)
+	}
+	if environment["ENV_SECRET"] != "from-environment" || environment["FILE_SECRET"] != "from-file" {
+		t.Fatalf("unexpected resolved secrets: %+v", environment)
+	}
+	if service.Environment["ENV_SECRET"] != "" || service.Environment["FILE_SECRET"] != "" {
+		t.Fatalf("secret values must not be written back into the persisted service spec")
+	}
+}
 
 type fakeContainerEngine struct {
 	id      EngineID
@@ -22,6 +52,11 @@ func (e *fakeContainerEngine) ID() EngineID { return e.id }
 func (e *fakeContainerEngine) Pull(_ context.Context, image, _ string) error {
 	e.record("pull " + image)
 	return e.failure("pull")
+}
+
+func (e *fakeContainerEngine) Build(_ context.Context, image string, _ ImageBuildSpec, _ string) error {
+	e.record("build " + image)
+	return e.failure("build")
 }
 
 func (e *fakeContainerEngine) Create(_ context.Context, spec InstanceSpec) (EngineInstance, error) {
@@ -50,6 +85,34 @@ func (e *fakeContainerEngine) Remove(_ context.Context, instance EngineInstance)
 func (e *fakeContainerEngine) Logs(_ context.Context, instance EngineInstance, tail int) (string, error) {
 	e.record(fmt.Sprintf("logs %s %d", instance.ID, tail))
 	return e.logText, e.failure("logs")
+}
+
+func (e *fakeContainerEngine) Inspect(_ context.Context, instance EngineInstance) (EngineInstanceState, error) {
+	e.record("inspect " + instance.ID)
+	if err := e.failure("inspect"); err != nil {
+		return EngineInstanceState{}, err
+	}
+	return EngineInstanceState{Exists: true, Running: true, Status: "running"}, nil
+}
+
+func (e *fakeContainerEngine) EnsureNetwork(_ context.Context, name string, _ NetworkSpec) error {
+	e.record("ensure-network " + name)
+	return e.failure("ensure-network")
+}
+
+func (e *fakeContainerEngine) ConnectNetwork(
+	_ context.Context,
+	instance EngineInstance,
+	network string,
+	_ []string,
+) error {
+	e.record("connect-network " + network + " " + instance.ID)
+	return e.failure("connect-network")
+}
+
+func (e *fakeContainerEngine) RemoveNetwork(_ context.Context, name string) error {
+	e.record("remove-network " + name)
+	return e.failure("remove-network")
 }
 
 func (e *fakeContainerEngine) record(operation string) {
@@ -102,6 +165,9 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 		"podman pull ghcr.io/example/worker:1.4.0",
 		"podman create worker",
 		"podman start xallet-mixed-runtime-demo-worker-1",
+		"apple-container inspect xallet-mixed-runtime-demo-database-1",
+		"docker inspect xallet-mixed-runtime-demo-api-1",
+		"podman inspect xallet-mixed-runtime-demo-worker-1",
 		"podman stop xallet-mixed-runtime-demo-worker-1",
 		"podman remove xallet-mixed-runtime-demo-worker-1",
 		"docker stop xallet-mixed-runtime-demo-api-1",
@@ -166,6 +232,107 @@ func TestApplicationControllerReturnsServiceLogs(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(*operations, "\n"), "docker logs xallet-mixed-runtime-demo-api-1 75") {
 		t.Fatalf("expected logs operation in %v", *operations)
+	}
+}
+
+func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{
+		Name: "replica-demo",
+		Services: map[string]ApplicationService{
+			"worker": {
+				Image:    "example/worker:1",
+				Replicas: 3,
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+				},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Capabilities: []string{"image.oci"},
+	}})
+	if err != nil {
+		t.Fatalf("plan replicas: %v", err)
+	}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatalf("save replicas: %v", err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+
+	record, err := controller.Up(context.Background(), spec.Name)
+	if err != nil {
+		t.Fatalf("start replicas: %v", err)
+	}
+	if len(record.Instances) != 3 {
+		t.Fatalf("expected three replicas, got %+v", record.Instances)
+	}
+	for replica, instance := range record.Instances {
+		if instance.Replica != replica+1 {
+			t.Fatalf("unexpected replica identity: %+v", instance)
+		}
+	}
+}
+
+func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevision(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{
+		Name:     "rolling-demo",
+		Networks: map[string]NetworkSpec{"app": {}},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image:    "example/api:1",
+				Networks: []string{"app"},
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+				},
+			},
+		},
+	}
+	inventory := []EngineInventory{{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Capabilities: []string{"image.oci", "network.user"},
+	}}
+	plan, err := (ApplicationPlanner{}).Plan(spec, inventory)
+	if err != nil {
+		t.Fatalf("plan initial revision: %v", err)
+	}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatalf("save initial revision: %v", err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
+		t.Fatalf("start initial revision: %v", err)
+	}
+
+	updated := spec
+	updated.Services = map[string]ApplicationService{"api": spec.Services["api"]}
+	api := updated.Services["api"]
+	api.Image = "example/api:2"
+	updated.Services["api"] = api
+	updatedPlan, err := (ApplicationPlanner{}).Plan(updated, inventory)
+	if err != nil {
+		t.Fatalf("plan updated revision: %v", err)
+	}
+	record, err := controller.Update(context.Background(), updated, updatedPlan)
+	if err != nil {
+		t.Fatalf("rolling update: %v", err)
+	}
+	if record.Status != ApplicationRunning || record.Spec.Services["api"].Image != "example/api:2" {
+		t.Fatalf("unexpected updated record: %+v", record)
+	}
+	joined := strings.Join(*operations, "\n")
+	startNew := strings.Index(joined, "docker start xallet-rolling-demo-api-r2-1")
+	stopOld := strings.Index(joined, "docker stop xallet-rolling-demo-api-1")
+	if startNew < 0 || stopOld < 0 || startNew > stopOld {
+		t.Fatalf("new revision must start before old revision stops:\n%s", joined)
 	}
 }
 

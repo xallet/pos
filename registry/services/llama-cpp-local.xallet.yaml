@@ -1,0 +1,53 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: llama-cpp-local
+name: llama.cpp Local Server
+version: 0.1.0
+publisher: xallet
+category: model-runtime
+summary: Runs a local GGUF model capability through llama.cpp's OpenAI-compatible
+  HTTP server.
+capabilities:
+- local-inference
+- gguf
+- openai-compatible-api
+ports:
+- name: OpenAI-compatible API
+  port: 8088
+  protocol: http
+health:
+  url: http://localhost:8088/health
+runners:
+  local:
+    name: Start GGUF Server
+    driver: process
+    action: start
+    binary: llama-server
+    args:
+    - "-m"
+    - models/llama.cpp/model.gguf
+    - "--host"
+    - 127.0.0.1
+    - "--port"
+    - '8088'
+    detached: true
+    command: llama-server -m models/llama.cpp/model.gguf --host 127.0.0.1 --port 8088
+    endpoint:
+      url: http://localhost:8088/v1
+      protocol: openai
+      openAICompatible: true
+    model:
+      provider: llama.cpp
+      id: local-gguf
+      source: models/llama.cpp/model.gguf
+      file: models/llama.cpp/model.gguf
+      format: gguf
+    message: Requires llama.cpp's llama-server binary and a GGUF model at models/llama.cpp/model.gguf.
+  check-binary:
+    name: Check llama-server
+    driver: process
+    action: check
+    binary: llama-server
+    args:
+    - "--version"
+    command: llama-server --version
+    message: Checks whether llama.cpp's server binary is available on PATH.

@@ -1,12 +1,15 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Catalog struct {
@@ -78,13 +81,16 @@ func (c Catalog) Hosts(active HostKind) []HostKind {
 }
 
 type registryManifest struct {
+	Schema       string                    `json:"$schema"`
 	ID           string                    `json:"id"`
 	Name         string                    `json:"name"`
 	Version      string                    `json:"version"`
+	Publisher    string                    `json:"publisher"`
 	Summary      string                    `json:"summary"`
 	Category     string                    `json:"category"`
 	Capabilities []string                  `json:"capabilities"`
 	Features     []string                  `json:"features"`
+	Commands     []string                  `json:"commands"`
 	Secrets      []Secret                  `json:"secrets"`
 	Ports        []Port                    `json:"ports"`
 	Health       *HealthCheck              `json:"health"`
@@ -93,36 +99,55 @@ type registryManifest struct {
 }
 
 type registryRunner struct {
-	Name           string            `json:"name"`
-	Driver         string            `json:"driver"`
-	Supported      *bool             `json:"supported"`
-	Message        string            `json:"message"`
-	Action         string            `json:"action"`
-	Command        string            `json:"command"`
-	CWD            string            `json:"cwd"`
-	Binary         string            `json:"binary"`
-	Args           []string          `json:"args"`
-	Env            map[string]string `json:"env"`
-	Detached       bool              `json:"detached"`
-	TimeoutSeconds int               `json:"timeoutSeconds"`
-	ComposeFile    string            `json:"composeFile"`
-	Services       []string          `json:"services"`
-	Profiles       []string          `json:"profiles"`
-	Package        string            `json:"package"`
-	Permissions    []string          `json:"permissions"`
-	Commands       []string          `json:"commands"`
-	Target         string            `json:"target"`
-	Files          map[string]string `json:"files"`
-	InstallCommand string            `json:"installCommand"`
-	StartCommand   string            `json:"startCommand"`
-	PreviewPort    int               `json:"previewPort"`
-	Entry          string            `json:"entry"`
+	Name            string                     `json:"name"`
+	Driver          string                     `json:"driver"`
+	Supported       *bool                      `json:"supported"`
+	Message         string                     `json:"message"`
+	Action          string                     `json:"action"`
+	Command         string                     `json:"command"`
+	CWD             string                     `json:"cwd"`
+	Binary          string                     `json:"binary"`
+	Args            []string                   `json:"args"`
+	Env             map[string]string          `json:"env"`
+	Detached        bool                       `json:"detached"`
+	TimeoutSeconds  int                        `json:"timeoutSeconds"`
+	Package         string                     `json:"package"`
+	Permissions     []string                   `json:"permissions"`
+	Commands        []string                   `json:"commands"`
+	UIPath          string                     `json:"uiPath"`
+	Target          string                     `json:"target"`
+	Files           map[string]string          `json:"files"`
+	InstallCommand  string                     `json:"installCommand"`
+	StartCommand    string                     `json:"startCommand"`
+	PreviewPort     int                        `json:"previewPort"`
+	Entry           string                     `json:"entry"`
+	Image           string                     `json:"image"`
+	Platform        string                     `json:"platform"`
+	Build           *ImageBuildSpec            `json:"build"`
+	Engine          EnginePlacement            `json:"engine"`
+	Endpoints       map[string]EndpointSpec    `json:"endpoints"`
+	Volumes         []VolumeSpec               `json:"volumes"`
+	Secrets         map[string]SecretReference `json:"secrets"`
+	Networks        []string                   `json:"networks"`
+	Resources       ResourceSpec               `json:"resources"`
+	Devices         []DeviceSpec               `json:"devices"`
+	ContainerHealth *ContainerHealthSpec       `json:"containerHealth"`
+	User            string                     `json:"user"`
+	WorkingDir      string                     `json:"workingDir"`
+	ReadOnly        bool                       `json:"readOnly"`
+	Replicas        int                        `json:"replicas"`
+	Model           json.RawMessage            `json:"model"`
+	Endpoint        json.RawMessage            `json:"endpoint"`
 }
 
 func LoadRegistryManifests(root string) ([]Manifest, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "registry", "services", "*.xallet.json"))
-	if err != nil {
-		return nil, err
+	matches := []string{}
+	for _, pattern := range []string{"*.xallet.yaml", "*.xallet.yml"} {
+		found, err := filepath.Glob(filepath.Join(root, "registry", "services", pattern))
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, found...)
 	}
 	sort.Strings(matches)
 	if len(matches) == 0 {
@@ -136,8 +161,18 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 			return nil, err
 		}
 
+		var document any
+		if err := yaml.Unmarshal(payload, &document); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		normalized, err := json.Marshal(document)
+		if err != nil {
+			return nil, fmt.Errorf("%s: normalize YAML: %w", path, err)
+		}
 		var registry registryManifest
-		if err := json.Unmarshal(payload, &registry); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(normalized))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&registry); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		manifest, err := registryToManifest(registry)
@@ -157,6 +192,11 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 	if len(registry.Runners) == 0 {
 		return Manifest{}, fmt.Errorf("registry service %s requires at least one runner", registry.ID)
 	}
+	for runnerID, runner := range registry.Runners {
+		if err := validateRegistryRunner(runnerID, runner); err != nil {
+			return Manifest{}, fmt.Errorf("registry service %s: %w", registry.ID, err)
+		}
+	}
 
 	return Manifest{
 		ID:           registry.ID,
@@ -172,6 +212,30 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 		Restart:      registry.Restart,
 		Hosts:        registryRunnersToHosts(registry.Runners),
 	}, nil
+}
+
+func validateRegistryRunner(id string, runner registryRunner) error {
+	if DriverKind(runner.Driver) != DriverOCI {
+		return nil
+	}
+	if strings.TrimSpace(runner.Image) == "" {
+		return fmt.Errorf("OCI runner %s requires image", id)
+	}
+	if strings.TrimSpace(string(runner.Engine.Pin)) == "" {
+		return fmt.Errorf("OCI runner %s must explicitly set engine.pin", id)
+	}
+	if len(runner.Engine.Prefer) > 0 {
+		return fmt.Errorf("OCI runner %s cannot combine explicit engine.pin with engine.prefer", id)
+	}
+	if runner.Build != nil {
+		if strings.TrimSpace(runner.Build.Context) == "" {
+			return fmt.Errorf("OCI runner %s build requires context", id)
+		}
+		if strings.TrimSpace(runner.Build.File) == "" {
+			return fmt.Errorf("OCI runner %s build must explicitly name its Containerfile with build.file", id)
+		}
+	}
+	return nil
 }
 
 func registryRunnersToHosts(runners map[string]registryRunner) map[HostKind]HostTarget {
@@ -235,7 +299,7 @@ func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
 		return HostMobile, true
 	case isDeployRunner(runner) || runner.Driver == string(DriverRemoteControl):
 		return HostKind(id), true
-	case runner.Driver == string(DriverCompose) || runner.Driver == string(DriverProcess):
+	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess):
 		return HostDesktop, true
 	default:
 		return "", false
@@ -258,16 +322,27 @@ func isDeployRunner(runner registryRunner) bool {
 
 func driverForRunner(runner registryRunner) *Driver {
 	switch DriverKind(runner.Driver) {
-	case DriverCompose:
-		composeFile := runner.ComposeFile
-		if composeFile == "" {
-			composeFile = "docker-compose.yml"
-		}
+	case DriverOCI:
 		return &Driver{
-			Kind:        DriverCompose,
-			ComposeFile: composeFile,
-			Services:    runner.Services,
-			Profiles:    runner.Profiles,
+			Kind:            DriverOCI,
+			Image:           runner.Image,
+			Platform:        runner.Platform,
+			Build:           runner.Build,
+			Command:         runnerCommandBinary(runner),
+			Args:            runnerCommandArgs(runner),
+			Environment:     cloneStringMap(runner.Env),
+			Engine:          cloneEnginePlacement(runner.Engine),
+			Endpoints:       cloneEndpointSpecs(runner.Endpoints),
+			Volumes:         append([]VolumeSpec(nil), runner.Volumes...),
+			Secrets:         cloneSecretReferences(runner.Secrets),
+			Networks:        append([]string(nil), runner.Networks...),
+			Resources:       runner.Resources,
+			Devices:         append([]DeviceSpec(nil), runner.Devices...),
+			ContainerHealth: cloneContainerHealthSpec(runner.ContainerHealth),
+			User:            runner.User,
+			WorkingDir:      runner.WorkingDir,
+			ReadOnly:        runner.ReadOnly,
+			Replicas:        runner.Replicas,
 		}
 	case DriverProcess:
 		return &Driver{

@@ -22,15 +22,29 @@ export type XalletSecret = {
 export type XalletPort = {
   name: string;
   port: number;
-  protocol: 'http' | 'ws' | 'tcp';
+  protocol: 'http' | 'ws' | 'tcp' | 'udp';
 };
 
 export type DesktopDriver =
   | {
-      kind: 'compose';
-      composeFile: string;
-      services: string[];
-      profiles?: string[];
+      kind: 'oci';
+      image: string;
+      platform?: string;
+      build?: XalletImageBuild;
+      command?: string[];
+      environment?: Record<string, string>;
+      engine?: XalletEnginePlacement;
+      endpoints?: Record<string, XalletEndpoint>;
+      volumes?: XalletVolume[];
+      secrets?: Record<string, XalletSecretReference>;
+      networks?: string[];
+      resources?: XalletResources;
+      devices?: XalletDevice[];
+      containerHealth?: XalletContainerHealth;
+      user?: string;
+      workingDir?: string;
+      readOnly?: boolean;
+      replicas?: number;
     }
   | {
       kind: 'process';
@@ -529,9 +543,21 @@ export type XalletRegistryRunner = {
     protocol?: string;
     openAICompatible?: boolean;
   };
-  composeFile?: string;
-  services?: string[];
-  profiles?: string[];
+  image?: string;
+  platform?: string;
+  build?: XalletImageBuild;
+  engine?: XalletEnginePlacement;
+  endpoints?: Record<string, XalletEndpoint>;
+  volumes?: XalletVolume[];
+  secrets?: Record<string, XalletSecretReference>;
+  networks?: string[];
+  resources?: XalletResources;
+  devices?: XalletDevice[];
+  containerHealth?: XalletContainerHealth;
+  user?: string;
+  workingDir?: string;
+  readOnly?: boolean;
+  replicas?: number;
   install?: {
     command?: string;
     binary?: string;
@@ -547,6 +573,66 @@ export type XalletRegistryRunner = {
   startCommand?: string;
   previewPort?: number;
   entry?: string;
+};
+
+export type XalletImageBuild = {
+  context: string;
+  file?: string;
+};
+
+export type XalletEngineId =
+  | 'docker'
+  | 'podman'
+  | 'apple-container'
+  | (string & {});
+
+export type XalletEnginePlacement = {
+  pin?: XalletEngineId;
+  prefer?: XalletEngineId[];
+  avoid?: XalletEngineId[];
+  require?: string[];
+};
+
+export type XalletEndpoint = {
+  target: number;
+  published?: number;
+  protocol: 'http' | 'ws' | 'tcp' | 'udp';
+  visibility?: 'private' | 'application' | 'host' | 'entity';
+};
+
+export type XalletVolume = {
+  source: string;
+  target: string;
+  type?: 'named' | 'bind';
+  readOnly?: boolean;
+  lifecycle?: 'retain' | 'application';
+};
+
+export type XalletSecretReference = {
+  environment?: string;
+  file?: string;
+  required?: boolean;
+};
+
+export type XalletResources = {
+  cpus?: string;
+  memory?: string;
+  pidsLimit?: number;
+  gpus?: string[];
+};
+
+export type XalletDevice = {
+  source: string;
+  target?: string;
+  permissions?: string;
+};
+
+export type XalletContainerHealth = {
+  command: string[];
+  intervalSeconds?: number;
+  timeoutSeconds?: number;
+  retries?: number;
+  startPeriodSeconds?: number;
 };
 
 export type XalletRegistryServiceManifest = {

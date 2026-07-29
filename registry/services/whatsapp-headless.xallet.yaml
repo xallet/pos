@@ -1,0 +1,74 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: whatsapp-headless
+name: WhatsApp Headless
+version: 0.1.0
+publisher: xallet
+category: messaging
+summary: Local WhatsApp account adapter with persisted session storage for routing
+  messages and actions through Xallet.
+capabilities:
+- oci-container
+- headless-browser
+- account-session
+- persistent-storage
+- network-listener
+ports:
+- name: REST API
+  port: 3003
+  protocol: http
+health:
+  url: http://localhost:3003/healthz
+secrets:
+- key: WHATSAPP_WEBHOOK_SECRET
+  label: Webhook secret
+  required: false
+  description: Shared secret used when forwarding WhatsApp events into Xallet services.
+runners:
+  local:
+    name: Managed OCI
+    driver: oci
+    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    args:
+    - rest
+    - "--basic-auth=admin:admin"
+    - "--port=3000"
+    - "--debug=true"
+    - "--os=Chrome"
+    - "--account-validation=false"
+    secrets:
+      WHATSAPP_WEBHOOK_SECRET:
+        environment: WHATSAPP_WEBHOOK_SECRET
+        required: false
+    engine:
+      pin: docker
+      require:
+      - image.oci
+      - network.tcp
+      - volume.named
+    endpoints:
+      api:
+        target: 3000
+        published: 3003
+        protocol: http
+        visibility: host
+    volumes:
+    - source: xallet-whatsapp-data
+      target: "/app/storages"
+      type: named
+    command: 'desired state: running'
+    message: Xallet directly manages the OCI container and its durable account-session
+      volume.
+  cloudflare:
+    name: Cloudflare Worker
+    driver: remote-control
+    supported: false
+    command: Not supported
+    message: WhatsApp headless needs native browser/session storage, not a serverless
+      Worker runtime.
+  vercel:
+    name: Vercel
+    driver: remote-control
+    supported: false
+    command: Not supported
+    message: WhatsApp headless needs native browser/session storage, not a serverless
+      function runtime.

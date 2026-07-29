@@ -7,7 +7,19 @@ import (
 )
 
 type recordingCommandRunner struct {
-	calls []string
+	calls        []string
+	environments []map[string]string
+}
+
+func (r *recordingCommandRunner) RunEnvironment(
+	_ context.Context,
+	environment map[string]string,
+	name string,
+	args ...string,
+) ([]byte, error) {
+	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	r.environments = append(r.environments, cloneStringMap(environment))
+	return []byte("ok"), nil
 }
 
 func (r *recordingCommandRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -26,8 +38,34 @@ func TestDockerContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 		Platform:      "linux/arm64",
 		Command:       []string{"serve", "--port", "8080"},
 		Environment:   map[string]string{"ZED": "last", "ALPHA": "first"},
+		Endpoints: map[string]EndpointSpec{
+			"api": {Target: 8080, Published: 18080, Protocol: "http"},
+		},
+		Volumes: []VolumeSpec{
+			{Source: "demo-data", Target: "/var/lib/demo"},
+			{Source: "/tmp/demo-config", Target: "/etc/demo", Type: "bind", ReadOnly: true},
+		},
+		Networks:       []string{"xallet-demo"},
+		NetworkAliases: []string{"api"},
+		Resources: ResourceSpec{
+			CPUs:      "1.5",
+			Memory:    "512m",
+			PIDsLimit: 256,
+			GPUs:      []string{"device=0"},
+		},
+		Devices:    []DeviceSpec{{Source: "/dev/video0", Target: "/dev/video0", Permissions: "rw"}},
+		Health:     &ContainerHealthSpec{Command: []string{"curl", "-f", "http://localhost:8080/health"}, IntervalSeconds: 10, TimeoutSeconds: 2, Retries: 3, StartPeriodSeconds: 5},
+		User:       "1000:1000",
+		WorkingDir: "/srv",
+		ReadOnly:   true,
 	}
 
+	if err := engine.Build(context.Background(), instanceSpec.Image, ImageBuildSpec{
+		Context: "/workspace/api",
+		File:    "/workspace/api/Containerfile",
+	}, instanceSpec.Platform); err != nil {
+		t.Fatalf("build: %v", err)
+	}
 	if err := engine.Pull(context.Background(), instanceSpec.Image, instanceSpec.Platform); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
@@ -37,6 +75,9 @@ func TestDockerContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	}
 	if err := engine.Start(context.Background(), instance); err != nil {
 		t.Fatalf("start: %v", err)
+	}
+	if _, err := engine.Inspect(context.Background(), instance); err != nil {
+		t.Fatalf("inspect: %v", err)
 	}
 	if _, err := engine.Logs(context.Background(), instance, 50); err != nil {
 		t.Fatalf("logs: %v", err)
@@ -49,9 +90,11 @@ func TestDockerContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	}
 
 	want := []string{
+		"docker build --tag example/api:1 --label co.xallet.managed=true --file /workspace/api/Containerfile --platform linux/arm64 /workspace/api",
 		"docker pull --platform linux/arm64 example/api:1",
-		"docker create --name xallet-demo-api-1 --label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=api --platform linux/arm64 --env ALPHA=first --env ZED=last example/api:1 serve --port 8080",
+		"docker create --name xallet-demo-api-1 --label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=api --platform linux/arm64 --env ALPHA=first --env ZED=last --publish 18080:8080 --volume /tmp/demo-config:/etc/demo:ro --volume demo-data:/var/lib/demo --network xallet-demo --network-alias api --cpus 1.5 --memory 512m --pids-limit 256 --gpus device=0 --device /dev/video0:/dev/video0:rw --health-cmd curl -f http://localhost:8080/health --health-interval 10s --health-timeout 2s --health-retries 3 --health-start-period 5s --user 1000:1000 --workdir /srv --read-only example/api:1 serve --port 8080",
 		"docker start xallet-demo-api-1",
+		"docker inspect --format {{json .State}} xallet-demo-api-1",
 		"docker logs --tail 50 xallet-demo-api-1",
 		"docker stop --time 7 xallet-demo-api-1",
 		"docker rm xallet-demo-api-1",
@@ -97,5 +140,29 @@ func TestAppleContainerEngineUsesCurrentLifecycleCommands(t *testing.T) {
 	}
 	if runner.calls[3] != "container delete xallet-demo-db-1" {
 		t.Fatalf("unexpected apple delete command %q", runner.calls[3])
+	}
+}
+
+func TestContainerEngineInjectsSecretsWithoutCommandLineValues(t *testing.T) {
+	runner := &recordingCommandRunner{}
+	engine := NewCLIContainerEngine(EngineDocker, runner)
+	_, err := engine.Create(context.Background(), InstanceSpec{
+		Name:                 "xallet-secret-api-1",
+		ApplicationID:        "secret",
+		ServiceID:            "api",
+		Image:                "example/api:1",
+		SensitiveEnvironment: map[string]string{"API_TOKEN": "do-not-log-this"},
+	})
+	if err != nil {
+		t.Fatalf("create with secret: %v", err)
+	}
+	if len(runner.environments) != 1 || runner.environments[0]["API_TOKEN"] != "do-not-log-this" {
+		t.Fatalf("secret was not passed through the child process environment")
+	}
+	if strings.Contains(runner.calls[0], "do-not-log-this") {
+		t.Fatalf("secret value leaked into command arguments: %s", runner.calls[0])
+	}
+	if !strings.Contains(runner.calls[0], "--env API_TOKEN") {
+		t.Fatalf("container environment reference missing: %s", runner.calls[0])
 	}
 }

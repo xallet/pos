@@ -1,0 +1,51 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: xallet.acp-bridge
+name: Xallet ACP Bridge
+version: 0.1.0
+publisher: xallet
+category: agent-interop
+summary: Stdio ACP bridge that owns Xallet sessions and emits generic activity payloads
+  to configured services.
+capabilities:
+- acp
+- agent-session
+- xallet-activity-payload
+- stdio-json-rpc
+commands:
+- initialize
+- authenticate
+- session/new
+- session/list
+- session/load
+- session/prompt
+- session/cancel
+secrets:
+- key: XALLET_ACP_EVENT_SINK_URL
+  label: Event sink URL
+  required: false
+  description: Optional HTTP endpoint that receives xallet.acp.activity.v1 payloads.
+- key: XALLET_ACP_EVENT_SINK_TOKEN
+  label: Event sink bearer token
+  required: false
+  description: Optional bearer token for the configured event sink.
+- key: XALLET_ACP_SOURCE_NODE_ID
+  label: Source node ID
+  required: false
+  description: Optional Xallet node identifier included in emitted activity payloads.
+- key: XALLET_ACP_DEFAULT_WORKSPACE_ID
+  label: Default workspace ID
+  required: false
+  description: Optional default workspace identifier for new ACP sessions.
+runners:
+  desktop:
+    name: Run ACP Bridge
+    driver: process
+    action: run
+    cwd: backend
+    binary: go
+    args:
+    - run
+    - "./xallet-acp-bridge"
+    command: go run ./xallet-acp-bridge
+    message: Runs on a desktop or host node so local ACP clients can publish generic
+      Xallet activity payloads.

@@ -23,6 +23,7 @@ import (
 	xalletruntime "github.com/akive/xallet/backend/internal/runtime"
 	qrcode "github.com/skip2/go-qrcode"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"gopkg.in/yaml.v3"
 )
 
 type App struct {
@@ -97,23 +98,20 @@ type installConfig struct {
 }
 
 type targetConfig struct {
-	ID          string            `json:"-"`
-	Name        string            `json:"name"`
-	Driver      string            `json:"driver"`
-	Supported   *bool             `json:"supported"`
-	Message     string            `json:"message"`
-	Action      string            `json:"action"`
-	Command     string            `json:"command"`
-	CWD         string            `json:"cwd"`
-	Binary      string            `json:"binary"`
-	Args        []string          `json:"args"`
-	Detached    bool              `json:"detached"`
-	Timeout     int               `json:"timeoutSeconds"`
-	Env         map[string]string `json:"env"`
-	ComposeFile string            `json:"composeFile"`
-	Services    []string          `json:"services"`
-	Profiles    []string          `json:"profiles"`
-	Install     installConfig     `json:"install"`
+	ID        string            `json:"-"`
+	Name      string            `json:"name"`
+	Driver    string            `json:"driver"`
+	Supported *bool             `json:"supported"`
+	Message   string            `json:"message"`
+	Action    string            `json:"action"`
+	Command   string            `json:"command"`
+	CWD       string            `json:"cwd"`
+	Binary    string            `json:"binary"`
+	Args      []string          `json:"args"`
+	Detached  bool              `json:"detached"`
+	Timeout   int               `json:"timeoutSeconds"`
+	Env       map[string]string `json:"env"`
+	Install   installConfig     `json:"install"`
 }
 
 type serviceConfig struct {
@@ -479,6 +477,20 @@ func (a *App) RunTarget(serviceID string, targetID string) (DesktopService, erro
 	a.setStatusLocked(config, "running", "executing "+targetName(targetID, target))
 	a.mu.Unlock()
 
+	if targetID == "local" && target.Driver == "oci" {
+		var runtimeState xalletruntime.State
+		if err := a.gatewayJSON(
+			http.MethodPut,
+			"/api/workloads/"+serviceID+"/desired",
+			map[string]string{"status": "running"},
+			&runtimeState,
+		); err != nil {
+			return DesktopService{}, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.applyRuntimeStateLocked(config, runtimeState), nil
+	}
 	out, err := a.runTarget(target)
 
 	a.mu.Lock()
@@ -497,21 +509,24 @@ func (a *App) StopLocal(serviceID string) (DesktopService, error) {
 	if err != nil {
 		return DesktopService{}, err
 	}
-	if target.Driver != "compose" {
-		return DesktopService{}, fmt.Errorf("%s has no local compose runner to stop", config.Name)
+	if target.Driver != "oci" {
+		return DesktopService{}, fmt.Errorf("%s has no managed OCI runner to stop", config.Name)
 	}
-
-	args := composeArgs(target, "stop")
-	out, err := a.runCommand("", "docker", args...)
+	var runtimeState xalletruntime.State
+	err = a.gatewayJSON(
+		http.MethodPut,
+		"/api/workloads/"+serviceID+"/desired",
+		map[string]string{"status": "stopped"},
+		&runtimeState,
+	)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.appendLogLocked(config, out)
 	if err != nil {
 		a.appendLogLocked(config, err.Error())
 		return a.setStatusLocked(config, "failed", err.Error()), err
 	}
-	return a.setStatusLocked(config, "stopped", "local service stopped"), nil
+	return a.applyRuntimeStateLocked(config, runtimeState), nil
 }
 
 func (a *App) RefreshService(serviceID string) (DesktopService, error) {
@@ -532,14 +547,15 @@ func (a *App) RefreshLogs(serviceID string) (DesktopService, error) {
 	}
 
 	target, ok := config.Runners["local"]
-	if !ok || target.Driver != "compose" {
+	if !ok || target.Driver != "oci" {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		return a.ensureServiceLocked(config), nil
 	}
-
-	args := composeArgs(target, "logs", "--tail", "80")
-	out, err := a.runCommand("", "docker", args...)
+	var response struct {
+		Logs []string `json:"logs"`
+	}
+	err = a.gatewayJSON(http.MethodGet, "/api/workloads/"+serviceID+"/logs", nil, &response)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -548,7 +564,7 @@ func (a *App) RefreshLogs(serviceID string) (DesktopService, error) {
 		return a.setStatusLocked(config, "failed", err.Error()), err
 	}
 	state := a.ensureServiceLocked(config)
-	state.Logs = splitLines(out)
+	state.Logs = response.Logs
 	state.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	a.services[config.ID] = state
 	return state, nil
@@ -556,7 +572,7 @@ func (a *App) RefreshLogs(serviceID string) (DesktopService, error) {
 
 func (a *App) refreshLocked(config serviceConfig) DesktopService {
 	target, ok := config.Runners["local"]
-	if !ok || target.Driver != "compose" {
+	if !ok || target.Driver != "oci" {
 		state := a.ensureServiceLocked(config)
 		if config.Health.URL != "" {
 			if err := checkHTTP(config.Health.URL); err == nil {
@@ -573,22 +589,12 @@ func (a *App) refreshLocked(config serviceConfig) DesktopService {
 		return state
 	}
 
-	args := composeArgs(target, "ps", "--status", "running", "--services")
-	out, err := a.runCommand("", "docker", args...)
+	var view xalletruntime.WorkloadView
+	err := a.gatewayJSON(http.MethodGet, "/api/workloads/"+config.ID, nil, &view)
 	if err != nil {
 		return a.setStatusLocked(config, "failed", err.Error())
 	}
-	if anyComposeServiceIsRunning(out, target.Services) {
-		message := "local container running"
-		if config.Health.URL != "" {
-			if err := checkHTTP(config.Health.URL); err != nil {
-				return a.setStatusLocked(config, "starting", fmt.Sprintf("container running; health pending: %v", err))
-			}
-			message = "local container running; health check passed"
-		}
-		return a.setStatusLocked(config, "running", message)
-	}
-	return a.setStatusLocked(config, "stopped", "local container not running")
+	return a.applyRuntimeStateLocked(config, view.State)
 }
 
 func (a *App) setStatusLocked(config serviceConfig, status string, message string) DesktopService {
@@ -614,6 +620,16 @@ func (a *App) appendLogLocked(config serviceConfig, output string) {
 	a.services[config.ID] = state
 }
 
+func (a *App) applyRuntimeStateLocked(config serviceConfig, runtimeState xalletruntime.State) DesktopService {
+	state := a.ensureServiceLocked(config)
+	state.Status = string(runtimeState.Status)
+	state.Message = runtimeState.Message
+	state.Logs = append([]string(nil), runtimeState.Logs...)
+	state.UpdatedAt = runtimeState.UpdatedAt.Format(time.RFC3339)
+	a.services[config.ID] = state
+	return state
+}
+
 func (a *App) ensureServiceLocked(config serviceConfig) DesktopService {
 	state, ok := a.services[config.ID]
 	if !ok {
@@ -634,8 +650,6 @@ func (a *App) ensureServiceLocked(config serviceConfig) DesktopService {
 
 func (a *App) runTarget(target targetConfig) (string, error) {
 	switch target.Driver {
-	case "compose":
-		return a.runCommand("", "docker", composeArgs(target, "up", "-d")...)
 	case "process", "deploy-command", "cloudflare-worker", "vercel":
 		if target.Binary == "" {
 			return "", fmt.Errorf("runner %s has no binary", targetName(target.ID, target))
@@ -738,9 +752,13 @@ func (a *App) findTarget(serviceID string, targetID string) (serviceConfig, targ
 }
 
 func loadRegistry(root string) ([]serviceConfig, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "registry", "services", "*.xallet.json"))
-	if err != nil {
-		return nil, err
+	matches := []string{}
+	for _, pattern := range []string{"*.xallet.yaml", "*.xallet.yml"} {
+		found, err := filepath.Glob(filepath.Join(root, "registry", "services", pattern))
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, found...)
 	}
 	sort.Strings(matches)
 
@@ -751,8 +769,16 @@ func loadRegistry(root string) ([]serviceConfig, error) {
 			return nil, err
 		}
 
+		var document any
+		if err := yaml.Unmarshal(payload, &document); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		normalized, err := json.Marshal(document)
+		if err != nil {
+			return nil, fmt.Errorf("%s: normalize YAML: %w", path, err)
+		}
 		var config serviceConfig
-		if err := json.Unmarshal(payload, &config); err != nil {
+		if err := json.Unmarshal(normalized, &config); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		if config.ID == "" || config.Name == "" {
@@ -792,21 +818,6 @@ func publicTargets(targets map[string]targetConfig) []DesktopTarget {
 	return result
 }
 
-func composeArgs(target targetConfig, action string, extra ...string) []string {
-	args := []string{"compose"}
-	for _, profile := range target.Profiles {
-		args = append(args, "--profile", profile)
-	}
-	composeFile := target.ComposeFile
-	if composeFile == "" {
-		composeFile = "docker-compose.yml"
-	}
-	args = append(args, "-f", composeFile, action)
-	args = append(args, extra...)
-	args = append(args, target.Services...)
-	return args
-}
-
 func targetName(id string, target targetConfig) string {
 	if target.Name != "" {
 		return target.Name
@@ -841,7 +852,7 @@ func targetAction(target targetConfig) string {
 func targetSupported(target targetConfig) bool {
 	if target.Supported == nil {
 		switch target.Driver {
-		case "compose", "process", "deploy-command", "cloudflare-worker", "vercel":
+		case "oci", "process", "deploy-command", "cloudflare-worker", "vercel":
 			return true
 		default:
 			return false
@@ -864,8 +875,8 @@ func targetCommand(target targetConfig) string {
 	if target.Command != "" {
 		return target.Command
 	}
-	if target.Driver == "compose" {
-		return "docker " + strings.Join(composeArgs(target, "up", "-d"), " ")
+	if target.Driver == "oci" {
+		return "desired state: running"
 	}
 	if target.Binary != "" {
 		return strings.TrimSpace(target.Binary + " " + strings.Join(target.Args, " "))
@@ -882,7 +893,7 @@ func statusAfterRun(target targetConfig) string {
 	case "deploy":
 		return "deployed"
 	}
-	if target.Driver == "compose" || targetKind(target.ID, target) == "local" || target.Detached {
+	if target.Driver == "oci" || targetKind(target.ID, target) == "local" || target.Detached {
 		return "running"
 	}
 	return "deployed"
@@ -916,9 +927,6 @@ func findWorkspaceRootFrom(dir string) (string, bool) {
 		if _, err := os.Stat(filepath.Join(dir, "registry", "services")); err == nil {
 			return dir, true
 		}
-		if _, err := os.Stat(filepath.Join(dir, "docker-compose.yml")); err == nil {
-			return dir, true
-		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", false
@@ -937,19 +945,6 @@ func splitLines(output string) []string {
 		}
 	}
 	return lines
-}
-
-func anyComposeServiceIsRunning(output string, services []string) bool {
-	running := map[string]bool{}
-	for _, line := range splitLines(output) {
-		running[line] = true
-	}
-	for _, service := range services {
-		if running[service] {
-			return true
-		}
-	}
-	return false
 }
 
 func checkHTTP(url string) error {

@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -20,6 +20,8 @@ func (s *Supervisor) StartReconciler(ctx context.Context, catalog Catalog, inter
 		for {
 			select {
 			case <-ticker.C:
+				s.ReconcileOnce(ctx, catalog)
+			case <-s.reconcileWake:
 				s.ReconcileOnce(ctx, catalog)
 			case <-ctx.Done():
 				return
@@ -44,6 +46,34 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		s.reconcileWorkload(probeContext, workload, driver)
 		cancel()
 	}
+	s.reconcileApplications(ctx)
+}
+
+func (s *Supervisor) reconcileApplications(ctx context.Context) {
+	for _, record := range s.store.ListApplications() {
+		if ctx.Err() != nil {
+			return
+		}
+		switch record.Desired {
+		case ApplicationRunning:
+			observeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+			observed, err := s.applicationController.Observe(observeContext, record.ID)
+			cancel()
+			if err == nil && observed.Status == ApplicationRunning {
+				continue
+			}
+			startContext, startCancel := context.WithTimeout(ctx, 2*time.Minute)
+			_, _ = s.applicationController.Up(startContext, record.ID)
+			startCancel()
+		case ApplicationStopped:
+			if len(record.Instances) == 0 && record.Status == ApplicationStopped {
+				continue
+			}
+			stopContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_, _ = s.applicationController.Down(stopContext, record.ID)
+			cancel()
+		}
+	}
 }
 
 func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, driver *Driver) {
@@ -61,8 +91,8 @@ func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, d
 			return
 		}
 		s.reconcileManagedProcess(ctx, workload, driver, state)
-	case DriverCompose:
-		s.reconcileCompose(ctx, workload, driver, state)
+	case DriverOCI:
+		s.reconcileOCI(ctx, workload, driver, state)
 	}
 }
 
@@ -94,7 +124,7 @@ func (s *Supervisor) reconcileManagedProcess(
 	})
 }
 
-func (s *Supervisor) reconcileCompose(
+func (s *Supervisor) reconcileOCI(
 	ctx context.Context,
 	workload Manifest,
 	driver *Driver,
@@ -102,66 +132,33 @@ func (s *Supervisor) reconcileCompose(
 ) {
 	if state.DesiredStatus == StatusStopped {
 		if state.Status == StatusRunning || state.Status == StatusStarting || state.Status == StatusFailed {
-			_, _ = s.runCompose(ctx, driver, "stop")
-			s.store.SetStatus(workload.ID, StatusStopped, "Compose workload matches stopped desired state")
+			_, _ = s.stopOCIWorkload(ctx, workload)
 		}
 		return
 	}
 
-	running, observation, err := s.composeRunning(ctx, driver)
-	if err != nil {
-		s.store.AppendLog(workload.ID, "observe Compose workload: %v", err)
-		if s.restartAllowed(workload, state) && s.restartDue(state) {
-			s.scheduleRestart(workload, "observe Compose workload: "+err.Error())
-		}
+	record, err := s.applicationController.Observe(ctx, workload.ID)
+	if err == nil && record.Status == ApplicationRunning {
+		s.observeHealth(ctx, workload, driver, state, func() {
+			if _, downErr := s.applicationController.Down(ctx, workload.ID); downErr != nil {
+				s.store.AppendLog(workload.ID, "stop unhealthy managed OCI workload: %v", downErr)
+			}
+		})
 		return
 	}
-	if !running {
-		if !s.restartAllowed(workload, state) || !s.restartDue(state) {
-			return
+	if err != nil {
+		if !errors.Is(err, ErrApplicationNotFound) {
+			s.store.AppendLog(workload.ID, "observe managed OCI workload: %v", err)
 		}
-		output, startErr := s.runCompose(ctx, driver, "start")
-		if strings.TrimSpace(output) != "" {
-			s.store.AppendLog(workload.ID, "%s", output)
-		}
-		if startErr != nil {
-			s.scheduleRestart(workload, "restart Compose workload: "+startErr.Error())
-			return
-		}
-		s.store.SetStatus(workload.ID, StatusStarting, "Compose workload restarted")
+	}
+	if !s.restartAllowed(workload, state) || !s.restartDue(state) {
 		return
 	}
-	if observation != "" && state.Message != observation {
-		s.store.SetStatus(workload.ID, state.Status, observation)
+	if _, startErr := s.startOCIWorkload(ctx, workload, driver); startErr != nil {
+		s.scheduleRestart(workload, "restart managed OCI workload: "+startErr.Error())
+		return
 	}
-	s.observeHealth(ctx, workload, driver, state, func() {
-		_, _ = s.runCompose(ctx, driver, "stop")
-	})
-}
-
-func (s *Supervisor) composeRunning(ctx context.Context, driver *Driver) (bool, string, error) {
-	args := []string{"compose"}
-	for _, profile := range driver.Profiles {
-		args = append(args, "--profile", profile)
-	}
-	if driver.ComposeFile != "" {
-		args = append(args, "-f", driver.ComposeFile)
-	}
-	args = append(args, "ps", "--status", "running", "--services")
-	output, err := s.runner.Run(ctx, s.root, nil, "docker", args...)
-	if err != nil {
-		return false, "", err
-	}
-	running := map[string]bool{}
-	for _, service := range strings.Fields(string(output)) {
-		running[service] = true
-	}
-	for _, service := range driver.Services {
-		if !running[service] {
-			return false, "Compose service " + service + " is not running", nil
-		}
-	}
-	return true, "Compose services are running", nil
+	s.store.SetStatus(workload.ID, StatusStarting, "managed OCI workload restarted")
 }
 
 func (s *Supervisor) observeHealth(

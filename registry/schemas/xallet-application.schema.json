@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xallet.local/schemas/xallet-application.schema.json",
-  "title": "Xallet Federated Application",
+  "title": "Xallet Managed OCI Application",
   "type": "object",
   "required": ["name", "services"],
   "additionalProperties": false,
@@ -14,6 +14,11 @@
     },
     "x-xallet": {
       "$ref": "#/$defs/applicationExtension"
+    },
+    "networks": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/network" }
     },
     "services": {
       "type": "object",
@@ -33,7 +38,7 @@
     },
     "engineId": {
       "type": "string",
-      "enum": ["docker", "podman", "apple-container"]
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
     },
     "applicationExtension": {
       "type": "object",
@@ -68,9 +73,17 @@
           "type": "string",
           "minLength": 1
         },
+        "build": {
+          "$ref": "#/$defs/build"
+        },
         "platform": {
           "type": "string",
           "pattern": "^[a-z0-9]+/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)?$"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
         },
         "command": {
           "type": "array",
@@ -84,6 +97,30 @@
             "type": "string"
           }
         },
+        "secrets": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/secretReference" }
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/volume"
+          }
+        },
+        "networks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        },
+        "resources": { "$ref": "#/$defs/resources" },
+        "devices": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/device" }
+        },
+        "health": { "$ref": "#/$defs/containerHealth" },
+        "user": { "type": "string" },
+        "workingDir": { "type": "string" },
+        "readOnly": { "type": "boolean" },
         "depends_on": {
           "type": "object",
           "additionalProperties": {
@@ -102,6 +139,111 @@
         "condition": {
           "type": "string",
           "enum": ["service_started", "service_healthy"]
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "required": ["context", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "type": "string"
+        }
+      }
+    },
+    "volume": {
+      "type": "object",
+      "required": ["source", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "enum": ["named", "bind"]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "lifecycle": {
+          "type": "string",
+          "enum": ["retain", "application"]
+        }
+      }
+    },
+    "secretReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "environment": { "type": "string", "minLength": 1 },
+        "file": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" }
+      },
+      "oneOf": [
+        { "required": ["environment"] },
+        { "required": ["file"] }
+      ]
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpus": { "type": "string", "minLength": 1 },
+        "memory": { "type": "string", "minLength": 1 },
+        "pidsLimit": { "type": "integer", "minimum": 1 },
+        "gpus": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["source"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "target": { "type": "string" },
+        "permissions": { "type": "string", "pattern": "^[rwm]+$" }
+      }
+    },
+    "containerHealth": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "intervalSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "retries": { "type": "integer", "minimum": 1 },
+        "startPeriodSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": { "type": "string" },
+        "internal": { "type": "boolean" },
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
         }
       }
     },
@@ -167,9 +309,14 @@
           "minimum": 1,
           "maximum": 65535
         },
+        "published": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
         "protocol": {
           "type": "string",
-          "enum": ["http", "ws", "tcp"]
+          "enum": ["http", "ws", "tcp", "udp"]
         },
         "visibility": {
           "type": "string",

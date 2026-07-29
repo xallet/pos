@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.akive.xallet",
   "build": {
-    "beforeDevCommand": "npm run web:dev",
+    "beforeDevCommand": "npm run daemon:build && npm run web:dev",
     "devUrl": "http://localhost:5190",
-    "beforeBuildCommand": "npm run web:build",
+    "beforeBuildCommand": "npm run daemon:build && npm run web:build",
     "frontendDist": "../dist"
   },
   "app": {

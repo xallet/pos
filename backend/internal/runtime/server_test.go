@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -46,6 +47,20 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
 	supervisor := NewSupervisor(root, HostDesktop, store, runner)
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	supervisor.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
+			EngineID:     EngineDocker,
+			Available:    true,
+			Capabilities: []string{"image.oci"},
+		}}),
+		NewContainerEngineRegistry(&fakeContainerEngine{
+			id:  EngineDocker,
+			mu:  mu,
+			ops: operations,
+		}),
+	)
 	server := NewServer(HostDesktop, catalog, store, supervisor)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/catalog?host=desktop", nil)
@@ -63,6 +78,14 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	if len(catalogResponse) == 0 {
 		t.Fatal("expected desktop catalog entries")
 	}
+	telegram, ok := catalog.Get("telegram-headless")
+	if !ok {
+		t.Fatal("expected telegram registry workload")
+	}
+	driver := telegram.Hosts[HostDesktop].Driver
+	if driver == nil || driver.Kind != DriverOCI || driver.Image != "ghcr.io/xallet/telegram-bot-api:latest" {
+		t.Fatalf("expected managed OCI registry driver, got %+v", driver)
+	}
 
 	req = httptest.NewRequest(http.MethodPost, "/api/workloads/telegram-headless/start", bytes.NewReader(nil))
 	res = httptest.NewRecorder()
@@ -71,12 +94,16 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("expected start status 200, got %d: %s", res.Code, res.Body.String())
 	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("expected one runner call, got %d", len(runner.calls))
+	if len(runner.calls) != 0 {
+		t.Fatalf("expected managed OCI start to bypass the process runner, got %v", runner.calls)
 	}
-	want := "docker compose -f docker-compose.yml up -d telegram-bot"
-	if runner.calls[0] != want {
-		t.Fatalf("unexpected runner call\nwant: %s\n got: %s", want, runner.calls[0])
+	want := []string{
+		"docker pull ghcr.io/xallet/telegram-bot-api:latest",
+		"docker create main",
+		"docker start xallet-telegram-headless-main-1",
+	}
+	if strings.Join(*operations, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("unexpected OCI lifecycle\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(*operations, "\n"))
 	}
 
 	state, ok := store.Get("telegram-headless")
@@ -85,6 +112,40 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	}
 	if state.Status != StatusRunning {
 		t.Fatalf("expected telegram running, got %s", state.Status)
+	}
+}
+
+func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(
+		HostDesktop,
+		catalog,
+		store,
+		NewSupervisor(root, HostDesktop, store, &fakeRunner{}),
+	)
+
+	req := httptest.NewRequest(
+		http.MethodPut,
+		"/api/workloads/telegram-headless/desired",
+		strings.NewReader(`{"status":"running"}`),
+	)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusAccepted {
+		t.Fatalf("expected desired-state status 202, got %d: %s", res.Code, res.Body.String())
+	}
+	state, ok := store.Get("telegram-headless")
+	if !ok {
+		t.Fatal("missing telegram state")
+	}
+	if state.DesiredStatus != StatusRunning || state.Status != StatusStopped {
+		t.Fatalf("expected running desired state without client-owned execution, got %+v", state)
 	}
 }
 
@@ -1260,37 +1321,37 @@ func writeTestRegistry(t *testing.T) string {
 		t.Fatalf("mkdir registry: %v", err)
 	}
 
-	writeManifest(t, dir, "telegram-headless.xallet.json", `{
+	writeManifest(t, dir, "telegram-headless.xallet.yaml", `{
   "id": "telegram-headless",
   "name": "Telegram Headless",
   "version": "0.1.0",
   "summary": "Local Telegram adapter for tests.",
   "category": "messaging",
-  "capabilities": ["compose", "account-session"],
+  "capabilities": ["oci-container", "account-session"],
   "runners": {
     "local": {
-      "driver": "compose",
-      "composeFile": "docker-compose.yml",
-      "services": ["telegram-bot"]
+      "driver": "oci",
+      "image": "ghcr.io/xallet/telegram-bot-api:latest",
+      "engine": {"pin": "docker"}
     }
   }
 }`)
-	writeManifest(t, dir, "whatsapp-headless.xallet.json", `{
+	writeManifest(t, dir, "whatsapp-headless.xallet.yaml", `{
   "id": "whatsapp-headless",
   "name": "WhatsApp Headless",
   "version": "0.1.0",
   "summary": "Local WhatsApp adapter for tests.",
   "category": "messaging",
-  "capabilities": ["compose", "account-session"],
+  "capabilities": ["oci-container", "account-session"],
   "runners": {
     "local": {
-      "driver": "compose",
-      "composeFile": "docker-compose.yml",
-      "services": ["whatsapp-bot"]
+      "driver": "oci",
+      "image": "aldinokemal2104/go-whatsapp-web-multidevice:latest",
+      "engine": {"pin": "docker"}
     }
   }
 }`)
-	writeManifest(t, dir, "render-webhook.xallet.json", `{
+	writeManifest(t, dir, "render-webhook.xallet.yaml", `{
   "id": "render-webhook",
   "name": "Render Webhook",
   "version": "0.1.0",

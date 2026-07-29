@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,38 +22,6 @@ func (p *fakeHealthProber) Probe(context.Context, string, Manifest, *Driver) Hea
 		index = len(p.results) - 1
 	}
 	return p.results[index]
-}
-
-type composeRunner struct {
-	mu      sync.Mutex
-	running bool
-	calls   []string
-}
-
-func (r *composeRunner) Run(
-	ctx context.Context,
-	dir string,
-	environment map[string]string,
-	name string,
-	args ...string,
-) ([]byte, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	call := name + " " + strings.Join(args, " ")
-	r.calls = append(r.calls, call)
-	if strings.Contains(call, " ps --status running --services") {
-		if r.running {
-			return []byte("api\n"), nil
-		}
-		return nil, nil
-	}
-	if strings.Contains(call, " up -d") {
-		r.running = true
-	}
-	if strings.Contains(call, " stop") {
-		r.running = false
-	}
-	return []byte("ok"), nil
 }
 
 func TestReconcilerMarksHealthyManagedProcessRunning(t *testing.T) {
@@ -137,18 +104,19 @@ func TestReconcilerRestartsAfterHealthFailureThreshold(t *testing.T) {
 	}
 }
 
-func TestReconcilerRestartsMissingComposeServices(t *testing.T) {
-	runner := &composeRunner{}
+func TestReconcilerRestartsMissingManagedOCIWorkload(t *testing.T) {
 	workload := Manifest{
-		ID:   "compose-test",
-		Name: "Compose Test",
+		ID:   "oci-test",
+		Name: "OCI Test",
 		Hosts: map[HostKind]HostTarget{
 			HostDesktop: {
 				Enabled: true,
 				Driver: &Driver{
-					Kind:        DriverCompose,
-					ComposeFile: "docker-compose.yml",
-					Services:    []string{"api"},
+					Kind:  DriverOCI,
+					Image: "ghcr.io/example/api:1",
+					Engine: EnginePlacement{
+						Pin: EngineDocker,
+					},
 				},
 			},
 		},
@@ -157,19 +125,135 @@ func TestReconcilerRestartsMissingComposeServices(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	store.SetDesiredStatus(workload.ID, StatusRunning)
 	store.SetStatus(workload.ID, StatusFailed, "service disappeared")
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	containers := NewContainerEngineRegistry(&fakeContainerEngine{
+		id:  EngineDocker,
+		mu:  mu,
+		ops: operations,
+	})
+	supervisor.SetOCIRuntime(NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Capabilities: []string{"image.oci"},
+	}}), containers)
 	supervisor.SetHealthProber(&fakeHealthProber{results: []HealthProbeResult{
 		{Configured: false, Healthy: true, Message: "no health probe configured"},
 	}})
 
 	supervisor.ReconcileOnce(context.Background(), catalog)
 	state, _ := store.Get(workload.ID)
-	if !runner.running || state.Status != StatusStarting {
-		t.Fatalf("expected missing Compose service to restart, running=%v state=%+v calls=%v", runner.running, state, runner.calls)
+	if state.Status != StatusStarting {
+		t.Fatalf("expected missing managed OCI workload to restart, state=%+v operations=%v", state, *operations)
 	}
 	supervisor.ReconcileOnce(context.Background(), catalog)
 	state, _ = store.Get(workload.ID)
 	if state.Status != StatusRunning || state.Health.Status != HealthNotConfigured {
-		t.Fatalf("expected observed Compose service running, got %+v", state)
+		t.Fatalf("expected observed managed OCI workload running, got %+v", state)
+	}
+}
+
+func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
+	workload := Manifest{
+		ID:   "desired-oci-test",
+		Name: "Desired OCI Test",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {
+				Enabled: true,
+				Driver: &Driver{
+					Kind:  DriverOCI,
+					Image: "ghcr.io/example/api:1",
+					Engine: EnginePlacement{
+						Pin: EngineDocker,
+					},
+				},
+			},
+		},
+	}
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	supervisor.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
+			EngineID:     EngineDocker,
+			Available:    true,
+			Capabilities: []string{"image.oci"},
+		}}),
+		NewContainerEngineRegistry(&fakeContainerEngine{
+			id:  EngineDocker,
+			mu:  mu,
+			ops: operations,
+		}),
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	supervisor.StartReconciler(ctx, catalog, time.Hour)
+	if _, err := supervisor.SetDesired(workload, StatusRunning); err != nil {
+		t.Fatalf("set desired state: %v", err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		state, _ := store.Get(workload.ID)
+		if state.Status == StatusRunning {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	state, _ := store.Get(workload.ID)
+	t.Fatalf("expected wake-driven OCI convergence, got %+v operations=%v", state, *operations)
+}
+
+func TestReconcilerConvergesStandaloneApplicationDesiredState(t *testing.T) {
+	catalog := NewCatalog(nil)
+	store := NewStore(HostDesktop, catalog)
+	spec := ApplicationSpec{
+		Name: "standalone-app",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1",
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+				},
+			},
+		},
+	}
+	inventory := EngineInventory{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Capabilities: []string{"image.oci"},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{inventory})
+	if err != nil {
+		t.Fatalf("plan application: %v", err)
+	}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatalf("save application: %v", err)
+	}
+	if _, err := store.SetApplicationDesired(spec.Name, ApplicationRunning); err != nil {
+		t.Fatalf("set application desired state: %v", err)
+	}
+	operations := &[]string{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: inventory}),
+		NewContainerEngineRegistry(&fakeContainerEngine{
+			id:  EngineDocker,
+			mu:  &sync.Mutex{},
+			ops: operations,
+		}),
+	)
+
+	supervisor.ReconcileOnce(context.Background(), catalog)
+	record, err := store.GetApplication(spec.Name)
+	if err != nil {
+		t.Fatalf("get application: %v", err)
+	}
+	if record.Status != ApplicationRunning || len(record.Instances) != 1 {
+		t.Fatalf("expected standalone application convergence, got %+v operations=%v", record, *operations)
 	}
 }
