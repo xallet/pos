@@ -48,9 +48,10 @@ and remote clients are control-plane clients only; none of them should take
 ownership of OCI process lifecycle.
 
 The canonical workload mutation is
-`PUT /api/workloads/{id}/desired`. It persists `running` or `stopped`, wakes
-the reconciler, and returns before engine convergence is required. Status and
-logs expose the observed result.
+`PUT /api/workloads/{workloadId}/desired`, where `workloadId` is the
+server-created UUID rather than the YAML service `id`. It persists `running`
+or `stopped`, wakes the reconciler, and returns before engine convergence is
+required. Status and logs expose the observed result.
 
 ## Delivery Order
 
@@ -128,25 +129,27 @@ Remaining in this milestone:
 - bounded parallel probing for large workload catalogs; and
 - structured application-instance health in addition to workload health.
 
-### Milestone 3: Standalone nearby sharing
+### Milestone 3: Client-owned nearby capability routing
 
-Move nearby sharing behind `xalletd` APIs so the Wails application becomes one
-client rather than the owner of the feature.
+Keep nearby discovery and byte transfer in link-node clients while making the
+capability routable through Xallet's existing node control plane.
 
 Deliverables:
 
-- start, inspect, and close nearby sessions through authenticated APIs;
-- approve or reject peers;
-- offer and receive files;
-- publish the nearby capability in node discovery only when available;
-- enforce file, session, peer, address, and expiry limits; and
-- persist safe transfer receipts without persisting bootstrap secrets.
+- clients publish `nearby.file.send` and `nearby.file.receive` endpoints only
+  while their platform transport is available;
+- grants and approvals authorize transfer intents;
+- routes select an eligible trusted link node;
+- clients enforce file, session, peer, address, and expiry limits; and
+- Xallet persists only safe intent/status metadata and audit records, never
+  file bytes or bootstrap secrets.
 
 Acceptance:
 
-- two headless clients can complete a file transfer through `xalletd`;
-- the desktop UI can migrate to the same API; and
-- non-loopback administration remains protected by the admin token.
+- two clients can complete a direct transfer after Xallet authorizes and routes
+  the intent;
+- disabling the client capability removes it from endpoint selection; and
+- `xalletd` does not open a nearby listener or read transferred file contents.
 
 ### Milestone 4: Complete local application runtime
 
@@ -191,6 +194,8 @@ Acceptance:
 
 ### Milestone 6: Cross-host placement
 
+Status: in progress
+
 Extend application placement from one host's engines to the entity node graph.
 
 Deliverables:
@@ -208,6 +213,28 @@ Acceptance:
 - coordinator failover does not duplicate instances; and
 - every placement and lifecycle mutation is auditable.
 
+Implemented in the current slice:
+
+- replicated per-host OCI engine inventories with freshness filtering;
+- deterministic selection of a trusted compatible host and engine;
+- durable, revisioned workload placement records;
+- signed, coordinator-aware, idempotent remote start/stop commands;
+- target-side UUID registration and normal desired-state reconciliation; and
+- runtime endpoint capability publication for remote dispatch;
+- service/action/target-scoped workload grants and coordinator approvals;
+- replicated observed workload health and approved remote log reads;
+- renewable workload leases and stale-host failover planning;
+- distinct-UUID cross-host replica sets; and
+- health-aware entity ingress with operator-provided TLS certificates.
+
+Remaining in this milestone:
+
+- automatic safe scale-down and richer replica rollout policy;
+- stateful volume migration;
+- capacity-aware placement beyond engine compatibility;
+- automatic ACME certificate provisioning and entity DNS; and
+- remote exec/removal with the same approval boundary used by logs.
+
 ## Operator Surface
 
 HTTP remains the authoritative interface. A future `xallet` CLI should be a
@@ -222,7 +249,6 @@ xallet workload logs <id>
 xallet application plan <file>
 xallet application up <id>
 xallet application down <id>
-xallet nearby start
 xallet delivery approve <id>
 ```
 

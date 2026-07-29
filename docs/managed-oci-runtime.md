@@ -37,6 +37,7 @@ runners:
       pidsLimit: 256
     endpoints:
       http:
+        capability: example.request
         target: 8080
         published: 18080
         protocol: http
@@ -47,6 +48,13 @@ runners:
         type: named
         lifecycle: retain
 ```
+
+An HTTP endpoint is published into the trusted node capability graph only when
+it explicitly declares `capability`. Starting the workload enables the node
+endpoint; stopping it disables the endpoint. `entity` visibility additionally
+requires a non-loopback `XALLET_ADVERTISE_HOST`. Ports without a capability
+remain ordinary container ports and are never assumed to accept Xallet
+delivery envelopes.
 
 Secret references persist only the environment-variable name or file path.
 The resolved value is read immediately before container creation and is not
@@ -62,6 +70,56 @@ Source-built workloads must explicitly provide both `build.context` and
 `build.file`. Image-only workloads provide `image` and do not need a
 `Containerfile`.
 
+### Service definitions and workload identity
+
+The YAML file declares a portable service definition. Its `id` is stable and
+human-readable, but it is not a workload identifier and the file must not
+declare a workload UUID.
+
+When `xalletd` first registers the definition, it generates a UUID and persists
+the association:
+
+```json
+{
+  "workloadId": "550e8400-e29b-41d4-a716-446655440000",
+  "id": "example-api"
+}
+```
+
+Canonical workload operations use that UUID:
+
+- `GET /api/workloads/{workloadId}`
+- `PUT /api/workloads/{workloadId}/desired`
+- `POST /api/workloads/{workloadId}/start`
+- `POST /api/workloads/{workloadId}/stop`
+- `GET /api/workloads/{workloadId}/logs`
+
+Clients can discover workload IDs through `GET /api/workloads` or resolve one
+service definition with `GET /api/workloads/by-service-id/{id}`. The resolver
+returns `Content-Location: /api/workloads/{workloadId}`. A service-definition
+ID is rejected when used in the canonical UUID path.
+
+For distributed planning, `PUT /api/runtime-inventory/local` publishes the
+current host's OCI engine observations into the signed entity replication
+stream. `PUT /api/workloads/{workloadId}/placement` then records a compatible
+trusted host and engine. Placement is currently planning state; remote
+lifecycle commands can be signed and dispatched with
+`POST /api/workloads/{workloadId}/placement/dispatch`. A validated target
+registers that workload UUID, records desired state, and lets its normal
+reconciler perform the OCI lifecycle.
+
+Off-device actions require a workload grant. Grants declare the service ID,
+optional target host, allowed `start`, `stop`, `logs`, and `exec` actions, and
+either `automatic` or `every-time` approval. Every-time grants return a pending
+approval from the first dispatch attempt; after approval, retrying with its
+`approvalId` performs the signed operation.
+
+`POST /api/workloads/{workloadId}/replicas` creates cross-host members with
+separate workload UUIDs. The returned members can be dispatched independently
+through their canonical UUID paths.
+`GET /api/workloads/{workloadId}/observations` exposes replicated health and
+observed state.
+
 ## Control-plane model
 
 Xallet combines the useful operational model of Docker Compose and Kubernetes:
@@ -76,9 +134,10 @@ Xallet combines the useful operational model of Docker Compose and Kubernetes:
   constraints, and durable observed state belong to `xalletd`, not to a shell
   script wrapping an OCI CLI.
 
-The current controller is host-scoped. It is therefore closer to a
-single-node Kubernetes control plane than a distributed cluster. Entity-node
-scheduling will extend this model rather than replacing the workload format.
+Each controller remains host-scoped, while the entity control plane can now
+select a trusted host and dispatch signed desired state to it. Replicas,
+failover, migration, and entity ingress are not yet coordinated across hosts.
+Those additions extend this model without changing the workload format.
 
 ## Applications
 
@@ -132,8 +191,11 @@ stop/remove path.
 ## Current boundary
 
 Continuous desired-state convergence now applies to registry workloads and
-standalone multi-service applications on one Xallet host. Networked services
-can roll to a new revision before the previous instances are removed.
-Cross-node scheduling, workload migration, ingress/TLS, and rolling replacement
-of fixed-host-port services require the next distributed placement and routing
-layer; they are not silently emulated by the single-host controller.
+standalone multi-service applications on one Xallet host. The distributed
+control plane now publishes runtime inventory, selects a trusted compatible
+host, and dispatches signed start/stop intent for a UUID-addressed workload.
+Networked services can roll to a new revision before the previous instances
+are removed. Cross-host replica placement, conservative stale-host failover,
+and health-aware entity ingress are implemented. Automatic scale-down,
+stateful volume migration, ACME certificate provisioning, and rolling
+replacement of fixed-host-port services remain future work.

@@ -36,6 +36,19 @@ an explicit address to expose it elsewhere. A non-loopback bind requires
 `XALLET_ADMIN_TOKEN`; control-plane requests must then send that value as a
 Bearer token.
 
+Set `XALLET_ADVERTISE_URL` to the externally reachable base URL for a paired
+host. Once an entity is configured, startup engine probing publishes both
+`sync.control` and `runtime.workload.control` endpoints at that URL. Remote
+node placements require HTTPS. `XALLET_ADVERTISE_HOST` separately controls the
+host used for declared workload ports.
+
+Configure `XALLET_TLS_CERT_FILE` and `XALLET_TLS_KEY_FILE` together to make
+`xalletd` serve HTTPS. Entity ingress declarations are managed through
+`POST /api/ingress` and reached at `/ingress/{ingressId}`. A declaration with
+`tls: required` rejects plaintext requests. Ingress only selects trusted
+workload endpoints with fresh running observations and distributes requests
+across the healthy set.
+
 The desktop application's **Router** view manages the entity, accounts, node
 endpoints, grants, routes, quarantine, approvals, retries, deliveries, and
 audit history. Configuration is disabled rather than deleted so its audit

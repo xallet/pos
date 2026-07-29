@@ -175,7 +175,7 @@ frontend/apps/native-mobile-application/
     mobile-extension.schema.json
   modules/
     xallet-link-engine/       stable Swift/Kotlin lifecycle boundary
-    xallet-nearby-server/     Android nearby-host capability
+    xallet-nearby-server/     Kotlin/Swift nearby-host capability
   services/
     link-engine.ts            React Native facade
     mobile-extensions.ts      installed registry and keyboard projection
@@ -199,8 +199,10 @@ behind the link engine without changing screens.
 
 1. Establish the versioned envelope and native lifecycle boundary.
 2. Move stable mobile node identity behind the native engine.
-3. Adapt the existing Android nearby server as a link capability.
-4. Implement the corresponding Swift nearby capability.
+3. Adapt the existing Android nearby server as a link capability. Implemented.
+4. Implement the corresponding Swift nearby capability. Implemented with an
+   iOS Network.framework listener, direct file streams, approval, quotas, and
+   client-owned inbox storage.
 5. Add engine events and durable native queues. Implemented with lifecycle
    events, the shared `XalletCapabilityEvent` contract, native inbox
    persistence, explicit acknowledgement, and foreground replay.

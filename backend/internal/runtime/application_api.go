@@ -23,6 +23,7 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(r.Context())
 	}
+	s.publishRuntimeInventory(inventories)
 	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
 }
 
@@ -81,7 +82,18 @@ func (s *Server) handleEngineProbe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeJSON(w, map[string]any{"engines": s.engines.ProbeAll(r.Context())}, http.StatusOK)
+	inventories := s.engines.ProbeAll(r.Context())
+	s.publishRuntimeInventory(inventories)
+	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
+}
+
+func (s *Server) publishRuntimeInventory(inventories []EngineInventory) {
+	if control := s.store.ControlPlane(); control != nil {
+		value, err := control.PublishLocalRuntimeInventory(inventories)
+		if err == nil {
+			_ = s.publishRemoteWorkloadEndpoint(control, value.NodeID)
+		}
+	}
 }
 
 func (s *Server) handleEngineOperation(w http.ResponseWriter, r *http.Request) {

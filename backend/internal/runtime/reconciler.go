@@ -34,7 +34,7 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
 
-	for _, workload := range catalog.ForHost(s.host) {
+	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -45,6 +45,16 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		s.reconcileWorkload(probeContext, workload, driver)
 		cancel()
+		if control := s.store.ControlPlane(); control != nil {
+			if state, ok := s.store.Get(workload.ID); ok {
+				_, _, _ = control.PublishLocalWorkloadObservation(state)
+				if state.DesiredStatus == StatusRunning {
+					_, _, _ = control.AcquireWorkloadLease(workload.ID)
+				} else if state.Status == StatusStopped {
+					_ = control.ReleaseWorkloadLease(workload.ID)
+				}
+			}
+		}
 	}
 	s.reconcileApplications(ctx)
 }

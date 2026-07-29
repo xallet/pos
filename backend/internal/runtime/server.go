@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type Server struct {
@@ -19,6 +21,9 @@ type Server struct {
 	planner               ApplicationPlanner
 	containerEngines      *ContainerEngineRegistry
 	applicationController *ApplicationController
+	controlAdvertiseURL   string
+	ingressCounter        uint64
+	ingressTransport      http.RoundTripper
 	adminToken            string
 	requireAdmin          bool
 }
@@ -40,6 +45,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		engines:               supervisor.engines,
 		containerEngines:      supervisor.containerEngines,
 		applicationController: supervisor.applicationController,
+		ingressTransport:      http.DefaultTransport,
 	}
 	return server
 }
@@ -51,6 +57,10 @@ func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {
 	s.containerEngines = engines
 	s.supervisor.SetOCIRuntime(s.engines, engines)
 	s.applicationController = s.supervisor.applicationController
+}
+
+func (s *Server) SetControlAdvertiseURL(value string) {
+	s.controlAdvertiseURL = strings.TrimRight(strings.TrimSpace(value), "/")
 }
 
 func (s *Server) Routes() http.Handler {
@@ -80,6 +90,15 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/audit", s.handleAudit)
 	mux.HandleFunc("/api/replication/events", s.handleReplication)
 	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
+	mux.HandleFunc("/api/runtime-inventories", s.handleRuntimeInventories)
+	mux.HandleFunc("/api/runtime-inventory/local", s.handleLocalRuntimeInventory)
+	mux.HandleFunc("/api/remote-workloads", s.handleRemoteWorkloadCommand)
+	mux.HandleFunc("/api/remote-workloads/", s.handleRemoteWorkloadCommand)
+	mux.HandleFunc("/api/workload-grants", s.handleWorkloadGrants)
+	mux.HandleFunc("/api/workload-approvals", s.handleWorkloadApprovals)
+	mux.HandleFunc("/api/workload-approvals/", s.handleWorkloadApprovals)
+	mux.HandleFunc("/api/ingress", s.handleEntityIngresses)
+	mux.HandleFunc("/ingress/", s.handleEntityIngressProxy)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
 	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
@@ -109,7 +128,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/workloads", "/api/events", "/api/engines", "/api/applications"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -182,7 +201,7 @@ func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := make([]WorkloadView, 0)
-	for _, workload := range s.catalog.List() {
+	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
 		state, _ := s.store.Get(workload.ID)
 		views = append(views, WorkloadView{Manifest: workload, State: state})
 	}
@@ -477,7 +496,27 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	workload, ok := s.catalog.Get(parts[0])
+	if parts[0] == "by-service-id" {
+		if len(parts) != 2 || parts[1] == "" || r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		workload, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
+		if !ok {
+			http.Error(w, "workload not found", http.StatusNotFound)
+			return
+		}
+		state, _ := s.store.Get(workload.ID)
+		w.Header().Set("Content-Location", "/api/workloads/"+workload.ID)
+		writeJSON(w, WorkloadView{Manifest: workload, State: state}, http.StatusOK)
+		return
+	}
+
+	if _, err := uuid.Parse(parts[0]); err != nil {
+		http.Error(w, "workload id must be a UUID", http.StatusBadRequest)
+		return
+	}
+	workload, ok := s.store.GetRuntimeManifest(parts[0])
 	if !ok {
 		http.Error(w, "workload not found", http.StatusNotFound)
 		return
@@ -486,6 +525,26 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		state, _ := s.store.Get(workload.ID)
 		writeJSON(w, WorkloadView{Manifest: workload, State: state}, http.StatusOK)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "dispatch" {
+		s.handleWorkloadPlacementDispatch(w, r, workload)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "logs" {
+		s.handleWorkloadPlacementLogs(w, r, workload)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
+		s.handleWorkloadFailover(w, r, workload)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "observations" {
+		s.handleWorkloadObservations(w, r, workload)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "replicas" {
+		s.handleWorkloadReplicas(w, r, workload)
 		return
 	}
 	if len(parts) != 2 {
@@ -500,6 +559,8 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 		s.handleLogs(w, r, workload)
 	case "desired":
 		s.handleDesired(w, r, workload)
+	case "placement":
+		s.handleWorkloadPlacement(w, r, workload)
 	case "start":
 		s.handleAction(w, r, workload, "start")
 	case "stop":
@@ -693,6 +754,10 @@ func (s *Server) discovery() NodeDiscovery {
 		Capabilities: []string{
 			"core.runtime",
 			"workload.supervision",
+			"workload.remoteControl",
+			"workload.replication",
+			"workload.failover",
+			"entity.ingress",
 			"local.secrets",
 			"approval.authority",
 			"route.execution",
@@ -711,13 +776,17 @@ func (s *Server) discovery() NodeDiscovery {
 			"sync.deliveryRetry",
 		},
 		Endpoints: map[string]string{
-			"discovery":    "/api/discovery",
-			"identity":     "/api/identity",
-			"pairingToken": "/api/pairing/tokens",
-			"pairingClaim": "/api/pairing/claim",
-			"nodes":        "/api/nodes",
-			"syncEvents":   "/api/sync/events",
-			"replication":  "/api/replication/events",
+			"discovery":         "/api/discovery",
+			"identity":          "/api/identity",
+			"pairingToken":      "/api/pairing/tokens",
+			"pairingClaim":      "/api/pairing/claim",
+			"nodes":             "/api/nodes",
+			"syncEvents":        "/api/sync/events",
+			"replication":       "/api/replication/events",
+			"remoteWorkloads":   "/api/remote-workloads",
+			"workloadGrants":    "/api/workload-grants",
+			"workloadApprovals": "/api/workload-approvals",
+			"ingress":           "/api/ingress",
 		},
 	}
 }

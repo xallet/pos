@@ -35,10 +35,28 @@ func main() {
 	defer stop()
 	supervisor.StartReconciler(ctx, catalog, 0)
 	server := runtime.NewServer(host, catalog, store, supervisor)
-	hostName, _, splitErr := net.SplitHostPort(bind)
+	hostName, bindPort, splitErr := net.SplitHostPort(bind)
 	if splitErr != nil {
 		log.Fatalf("invalid XALLET_BIND: %v", splitErr)
 	}
+	advertiseHost := envOr("XALLET_ADVERTISE_HOST", hostName)
+	if advertiseHost == "" || advertiseHost == "0.0.0.0" || advertiseHost == "::" {
+		advertiseHost = "127.0.0.1"
+	}
+	tlsCertFile := os.Getenv("XALLET_TLS_CERT_FILE")
+	tlsKeyFile := os.Getenv("XALLET_TLS_KEY_FILE")
+	if (tlsCertFile == "") != (tlsKeyFile == "") {
+		log.Fatal("XALLET_TLS_CERT_FILE and XALLET_TLS_KEY_FILE must be configured together")
+	}
+	advertiseScheme := "http"
+	if tlsCertFile != "" {
+		advertiseScheme = "https"
+	}
+	supervisor.SetEndpointAdvertiseHost(advertiseHost)
+	server.SetControlAdvertiseURL(envOr(
+		"XALLET_ADVERTISE_URL",
+		advertiseScheme+"://"+net.JoinHostPort(advertiseHost, bindPort),
+	))
 	if ip := net.ParseIP(hostName); hostName != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		if err := server.RequireAdminToken(os.Getenv("XALLET_ADMIN_TOKEN")); err != nil {
 			log.Fatal(err)
@@ -46,6 +64,29 @@ func main() {
 	}
 	if controlPlane := store.ControlPlane(); controlPlane != nil {
 		defer controlPlane.Close()
+		publishRuntimeInventory := func() {
+			if _, entityErr := controlPlane.GetEntity(); entityErr != nil {
+				return
+			}
+			publishContext, cancelPublish := context.WithTimeout(ctx, 15*time.Second)
+			defer cancelPublish()
+			if _, publishErr := server.PublishLocalRuntimeInventory(publishContext); publishErr != nil {
+				log.Printf("publish local runtime inventory: %v", publishErr)
+			}
+		}
+		publishRuntimeInventory()
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					publishRuntimeInventory()
+				}
+			}
+		}()
 		controlPlane.StartWorker()
 	}
 
@@ -61,8 +102,14 @@ func main() {
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownContext)
 	}()
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("xalletd server error: %v", err)
+	var serveErr error
+	if tlsCertFile != "" {
+		serveErr = httpServer.ListenAndServeTLS(tlsCertFile, tlsKeyFile)
+	} else {
+		serveErr = httpServer.ListenAndServe()
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		log.Fatalf("xalletd server error: %v", serveErr)
 	}
 }
 

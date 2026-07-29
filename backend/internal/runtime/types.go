@@ -136,7 +136,8 @@ type HostTarget struct {
 }
 
 type Manifest struct {
-	ID           string                  `json:"id"`
+	ID           string                  `json:"workloadId"`
+	ServiceID    string                  `json:"id"`
 	Name         string                  `json:"name"`
 	Version      string                  `json:"version"`
 	Summary      string                  `json:"summary"`
@@ -152,6 +153,7 @@ type Manifest struct {
 
 type State struct {
 	WorkloadID    string         `json:"workloadId"`
+	ServiceID     string         `json:"serviceId"`
 	Host          HostKind       `json:"host"`
 	DesiredStatus WorkloadStatus `json:"desiredStatus"`
 	Status        WorkloadStatus `json:"status"`

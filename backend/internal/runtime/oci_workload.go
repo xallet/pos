@@ -31,6 +31,10 @@ func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, dr
 	if err != nil {
 		return s.failOCIWorkload(workload.ID, "start managed OCI workload", err)
 	}
+	if _, err := s.store.PublishWorkloadEndpoints(workload, driver.Endpoints, s.endpointAdvertiseHost, true); err != nil &&
+		!errors.Is(err, ErrControlPlaneNotConfigured) {
+		s.store.AppendLog(workload.ID, "publish workload endpoints: %v", err)
+	}
 	s.store.AppendLog(workload.ID, "managed OCI service %s is running on %s", ociWorkloadServiceID, applicationEngineSummary(record))
 	if hasHealthProbe(workload) {
 		s.store.RecordHealth(workload.ID, HealthStarting, "waiting for health probe")
@@ -52,6 +56,12 @@ func (s *Supervisor) stopOCIWorkload(ctx context.Context, workload Manifest) (St
 	}
 	if _, err := s.applicationController.Down(ctx, workload.ID); err != nil {
 		return s.failOCIWorkload(workload.ID, "stop managed OCI workload", err)
+	}
+	if driver, driverErr := s.driverFor(workload); driverErr == nil {
+		if _, err := s.store.PublishWorkloadEndpoints(workload, driver.Endpoints, s.endpointAdvertiseHost, false); err != nil &&
+			!errors.Is(err, ErrControlPlaneNotConfigured) {
+			s.store.AppendLog(workload.ID, "disable workload endpoints: %v", err)
+		}
 	}
 	return s.store.SetStatus(workload.ID, StatusStopped, "managed OCI container stopped"), nil
 }

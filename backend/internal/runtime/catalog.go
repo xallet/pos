@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,7 +18,16 @@ type Catalog struct {
 }
 
 func NewCatalog(workloads []Manifest) Catalog {
-	return Catalog{workloads: append([]Manifest(nil), workloads...)}
+	cloned := append([]Manifest(nil), workloads...)
+	for index := range cloned {
+		if cloned[index].ServiceID == "" {
+			cloned[index].ServiceID = cloned[index].ID
+		}
+		if cloned[index].ID == "" {
+			cloned[index].ID = uuid.NewString()
+		}
+	}
+	return Catalog{workloads: cloned}
 }
 
 func NewCatalogFromRegistry(root string) (Catalog, error) {
@@ -39,6 +49,25 @@ func (c Catalog) Get(id string) (Manifest, bool) {
 		}
 	}
 	return Manifest{}, false
+}
+
+func (c Catalog) GetByServiceID(serviceID string) (Manifest, bool) {
+	for _, workload := range c.workloads {
+		if workload.ServiceID == serviceID {
+			return workload, true
+		}
+	}
+	return Manifest{}, false
+}
+
+func (c Catalog) SetWorkloadID(serviceID, workloadID string) bool {
+	for index := range c.workloads {
+		if c.workloads[index].ServiceID == serviceID {
+			c.workloads[index].ID = workloadID
+			return true
+		}
+	}
+	return false
 }
 
 func (c Catalog) ForHost(host HostKind) []Manifest {
@@ -155,6 +184,7 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 	}
 
 	workloads := make([]Manifest, 0, len(matches))
+	serviceIDs := make(map[string]string, len(matches))
 	for _, path := range matches {
 		payload, err := os.ReadFile(path)
 		if err != nil {
@@ -179,6 +209,10 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		if previous, exists := serviceIDs[manifest.ServiceID]; exists {
+			return nil, fmt.Errorf("%s: duplicate service id %q (already declared by %s)", path, manifest.ServiceID, previous)
+		}
+		serviceIDs[manifest.ServiceID] = path
 		workloads = append(workloads, manifest)
 	}
 
@@ -188,6 +222,9 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 func registryToManifest(registry registryManifest) (Manifest, error) {
 	if registry.ID == "" || registry.Name == "" {
 		return Manifest{}, fmt.Errorf("registry service requires id and name")
+	}
+	if !applicationNamePattern.MatchString(registry.ID) {
+		return Manifest{}, fmt.Errorf("registry service id %q must match %s", registry.ID, applicationNamePattern)
 	}
 	if len(registry.Runners) == 0 {
 		return Manifest{}, fmt.Errorf("registry service %s requires at least one runner", registry.ID)
@@ -199,7 +236,7 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 	}
 
 	return Manifest{
-		ID:           registry.ID,
+		ServiceID:    registry.ID,
 		Name:         registry.Name,
 		Version:      registry.Version,
 		Summary:      registry.Summary,

@@ -36,6 +36,7 @@ type Supervisor struct {
 	engines               *EngineRegistry
 	containerEngines      *ContainerEngineRegistry
 	applicationController *ApplicationController
+	endpointAdvertiseHost string
 	planner               ApplicationPlanner
 	processMu             sync.Mutex
 	reconcileMu           sync.Mutex
@@ -49,21 +50,29 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		runner = ExecRunner{}
 	}
 	supervisor := &Supervisor{
-		root:           root,
-		host:           host,
-		store:          store,
-		runner:         runner,
-		processManager: ExecProcessManager{},
-		healthProber:   NewDefaultHealthProber(runner),
-		reconcileWake:  make(chan struct{}, 1),
-		processes:      map[string]ManagedProcess{},
-		now:            func() time.Time { return time.Now().UTC() },
+		root:                  root,
+		host:                  host,
+		store:                 store,
+		runner:                runner,
+		processManager:        ExecProcessManager{},
+		healthProber:          NewDefaultHealthProber(runner),
+		reconcileWake:         make(chan struct{}, 1),
+		processes:             map[string]ManagedProcess{},
+		now:                   func() time.Time { return time.Now().UTC() },
+		endpointAdvertiseHost: "127.0.0.1",
 	}
 	supervisor.engines = NewEngineRegistry()
 	supervisor.containerEngines = NewContainerEngineRegistry()
 	supervisor.applicationController = NewApplicationController(store, supervisor.containerEngines)
 	supervisor.applicationController.SetRoot(root)
 	return supervisor
+}
+
+func (s *Supervisor) SetEndpointAdvertiseHost(host string) {
+	host = strings.TrimSpace(host)
+	if host != "" {
+		s.endpointAdvertiseHost = host
+	}
 }
 
 func (s *Supervisor) SetDesired(workload Manifest, desired WorkloadStatus) (State, error) {

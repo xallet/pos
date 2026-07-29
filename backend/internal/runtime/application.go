@@ -70,6 +70,7 @@ type EnginePlacement struct {
 }
 
 type EndpointSpec struct {
+	Capability string `json:"capability,omitempty"`
 	Target     int    `json:"target"`
 	Published  int    `json:"published,omitempty"`
 	Protocol   string `json:"protocol"`

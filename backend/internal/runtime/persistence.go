@@ -7,18 +7,23 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 1
+const persistedStateVersion = 4
 
 type persistedRuntimeState struct {
-	Version       int                 `json:"version"`
-	LocalIdentity *LocalNodeIdentity  `json:"localIdentity,omitempty"`
-	Nodes         []NodeRecord        `json:"nodes"`
-	ControlEvents []ControlEvent      `json:"controlEvents"`
-	Workloads     []State             `json:"workloads,omitempty"`
-	Applications  []ApplicationRecord `json:"applications,omitempty"`
-	SyncSeq       int64               `json:"syncSeq"`
+	Version          int                 `json:"version"`
+	LocalIdentity    *LocalNodeIdentity  `json:"localIdentity,omitempty"`
+	Nodes            []NodeRecord        `json:"nodes"`
+	ControlEvents    []ControlEvent      `json:"controlEvents"`
+	Workloads        []State             `json:"workloads,omitempty"`
+	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
+	Applications     []ApplicationRecord `json:"applications,omitempty"`
+	PairingTokens    []PairingToken      `json:"pairingTokens,omitempty"`
+	SyncSeq          int64               `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -88,7 +93,7 @@ func (s *Store) loadPersistedState() error {
 	if err := json.Unmarshal(payload, &persisted); err != nil {
 		return fmt.Errorf("decode xallet runtime state %s: %w", s.statePath, err)
 	}
-	if persisted.Version != 0 && persisted.Version != persistedStateVersion {
+	if persisted.Version < 0 || persisted.Version > persistedStateVersion {
 		return fmt.Errorf("unsupported xallet runtime state version %d in %s", persisted.Version, s.statePath)
 	}
 
@@ -116,42 +121,114 @@ func (s *Store) loadPersistedState() error {
 		}
 	}
 	s.syncSeq = maxSeq
-	for _, workload := range persisted.Workloads {
-		current, ok := s.states[workload.WorkloadID]
-		if !ok {
-			continue
+	s.pairingTokens = map[string]PairingToken{}
+	if persisted.Version >= 3 {
+		now := time.Now().UTC()
+		for _, token := range persisted.PairingTokens {
+			if token.Token == "" || token.EntityID == "" || !token.UsedAt.IsZero() || !token.ExpiresAt.After(now) {
+				continue
+			}
+			s.pairingTokens[token.Token] = clonePairingToken(token)
 		}
-		workload.Host = s.host
-		if workload.DesiredStatus == "" {
-			switch workload.Status {
-			case StatusStarting, StatusRunning, StatusStopping:
-				workload.DesiredStatus = StatusRunning
-			default:
-				workload.DesiredStatus = StatusStopped
+	}
+	if persisted.Version >= 4 {
+		persistedIDs := make(map[string]bool, len(persisted.RuntimeManifests))
+		persistedServices := make(map[string]bool, len(persisted.RuntimeManifests))
+		for _, manifest := range persisted.RuntimeManifests {
+			persistedIDs[manifest.ID] = true
+			persistedServices[manifest.ServiceID] = true
+		}
+		for workloadID, existing := range s.manifests {
+			if persistedServices[existing.ServiceID] && !persistedIDs[workloadID] {
+				delete(s.manifests, workloadID)
+				delete(s.states, workloadID)
 			}
 		}
-		if workload.Health.Status == "" {
-			workload.Health = current.Health
+		catalogBound := map[string]bool{}
+		for _, manifest := range persisted.RuntimeManifests {
+			if manifest.ID == "" || manifest.ServiceID == "" {
+				continue
+			}
+			s.manifests[manifest.ID] = manifest
+			s.states[manifest.ID] = newWorkloadState(s.host, manifest, time.Now().UTC())
+			if !catalogBound[manifest.ServiceID] {
+				s.catalog.SetWorkloadID(manifest.ServiceID, manifest.ID)
+				catalogBound[manifest.ServiceID] = true
+			}
 		}
-		if current.Status == StatusUnsupported {
-			workload.Status = StatusUnsupported
-			workload.DesiredStatus = StatusStopped
-			workload.Process = nil
-		}
-		if workload.Logs == nil {
-			workload.Logs = []string{}
-		}
-		s.states[workload.WorkloadID] = cloneState(workload)
 	}
-	s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
-	for _, application := range persisted.Applications {
-		if application.Status == "" {
-			application.Status = ApplicationPlanned
+	if persisted.Version >= 2 {
+		for _, workload := range persisted.Workloads {
+			if workload.ServiceID == "" {
+				continue
+			}
+			if _, err := uuid.Parse(workload.WorkloadID); err != nil {
+				continue
+			}
+			manifest, ok := s.manifests[workload.WorkloadID]
+			if !ok {
+				manifest, ok = s.catalog.GetByServiceID(workload.ServiceID)
+			}
+			if !ok {
+				continue
+			}
+			current, ok := s.states[manifest.ID]
+			if !ok {
+				for workloadID, candidate := range s.states {
+					if candidate.ServiceID == workload.ServiceID {
+						current = candidate
+						delete(s.states, workloadID)
+						ok = true
+						break
+					}
+				}
+			}
+			if !ok {
+				continue
+			}
+			delete(s.states, manifest.ID)
+			if manifest.ID != workload.WorkloadID {
+				delete(s.manifests, manifest.ID)
+			}
+			if persisted.Version < 4 {
+				s.catalog.SetWorkloadID(workload.ServiceID, workload.WorkloadID)
+			}
+			manifest.ID = workload.WorkloadID
+			s.manifests[workload.WorkloadID] = manifest
+			workload.Host = s.host
+			if workload.DesiredStatus == "" {
+				switch workload.Status {
+				case StatusStarting, StatusRunning, StatusStopping:
+					workload.DesiredStatus = StatusRunning
+				default:
+					workload.DesiredStatus = StatusStopped
+				}
+			}
+			if workload.Health.Status == "" {
+				workload.Health = current.Health
+			}
+			if current.Status == StatusUnsupported {
+				workload.Status = StatusUnsupported
+				workload.DesiredStatus = StatusStopped
+				workload.Process = nil
+			}
+			if workload.Logs == nil {
+				workload.Logs = []string{}
+			}
+			s.states[workload.WorkloadID] = cloneState(workload)
 		}
-		if application.Instances == nil {
-			application.Instances = []ApplicationInstance{}
+		s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
+		for _, application := range persisted.Applications {
+			if application.Status == "" {
+				application.Status = ApplicationPlanned
+			}
+			if application.Instances == nil {
+				application.Instances = []ApplicationInstance{}
+			}
+			s.applications[application.ID] = cloneApplicationRecord(application)
 		}
-		s.applications[application.ID] = cloneApplicationRecord(application)
+	} else {
+		s.applications = map[string]ApplicationRecord{}
 	}
 	return nil
 }
@@ -162,16 +239,29 @@ func (s *Store) persistLocked() error {
 	}
 
 	state := persistedRuntimeState{
-		Version:       persistedStateVersion,
-		LocalIdentity: s.localIdentity,
-		Nodes:         []NodeRecord{},
-		ControlEvents: []ControlEvent{},
-		Workloads:     []State{},
-		Applications:  []ApplicationRecord{},
-		SyncSeq:       s.syncSeq,
+		Version:          persistedStateVersion,
+		LocalIdentity:    s.localIdentity,
+		Nodes:            []NodeRecord{},
+		ControlEvents:    []ControlEvent{},
+		Workloads:        []State{},
+		RuntimeManifests: []Manifest{},
+		Applications:     []ApplicationRecord{},
+		PairingTokens:    []PairingToken{},
+		SyncSeq:          s.syncSeq,
+	}
+	now := time.Now().UTC()
+	for tokenValue, token := range s.pairingTokens {
+		if !token.UsedAt.IsZero() || !token.ExpiresAt.After(now) {
+			delete(s.pairingTokens, tokenValue)
+			continue
+		}
+		state.PairingTokens = append(state.PairingTokens, clonePairingToken(token))
 	}
 	for _, application := range s.applications {
 		state.Applications = append(state.Applications, cloneApplicationRecord(application))
+	}
+	for _, manifest := range s.manifests {
+		state.RuntimeManifests = append(state.RuntimeManifests, manifest)
 	}
 	for _, workload := range s.states {
 		state.Workloads = append(state.Workloads, cloneState(workload))
@@ -181,6 +271,12 @@ func (s *Store) persistLocked() error {
 	})
 	sort.Slice(state.Applications, func(i, j int) bool {
 		return state.Applications[i].ID < state.Applications[j].ID
+	})
+	sort.Slice(state.RuntimeManifests, func(i, j int) bool {
+		return state.RuntimeManifests[i].ID < state.RuntimeManifests[j].ID
+	})
+	sort.Slice(state.PairingTokens, func(i, j int) bool {
+		return state.PairingTokens[i].Token < state.PairingTokens[j].Token
 	})
 	if err := writeJSONAtomically(s.statePath, state); err != nil {
 		return err

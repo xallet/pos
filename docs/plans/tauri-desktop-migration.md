@@ -35,14 +35,14 @@ the Tauri bundle and place it beside the desktop executable as `xalletd`
 (`xalletd.exe` on Windows). The Rust shell first honors `XALLET_DAEMON`, then
 looks for that sibling binary, and only uses `go run` in a source checkout.
 
-## Remaining parity work
+## Client-owned Nearby transport
 
-The old Wails bridge constructed `NearbyService` in-process. The initial Tauri
-shell deliberately reports Nearby as unavailable rather than duplicating the
-protocol in Rust. Complete parity by exposing Nearby lifecycle, approval, file
-offer, snapshot, and inbox operations from `xalletd`; the Tauri commands can
-then become loopback API adapters like the node and sync commands.
+The Tauri shell owns Nearby transfer in-process as a Rust desktop link-node
+capability. It creates the local listener, temporary credentials, approval
+state, inbox, offered files, and byte streams. It uses the local node identity
+from `xalletd` only as the capability owner; file bytes and temporary Nearby
+credentials never pass through the daemon.
 
-The `wails/` directory remains temporarily as a reference for that final parity
-work. Remove it after the Nearby API and packaged sidecar pipeline are verified
-on macOS, Windows, and Linux.
+The obsolete Wails bridge no longer contains a Nearby implementation. The
+remaining cross-platform work is packaging and runtime verification of the
+Tauri transport on macOS, Windows, and Linux.

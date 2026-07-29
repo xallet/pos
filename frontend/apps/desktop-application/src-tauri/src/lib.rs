@@ -1,6 +1,9 @@
+mod nearby;
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use image::{DynamicImage, ImageFormat, Luma};
+use nearby::{NearbyFile, NearbyPeer, NearbyService, NearbySession, NearbySnapshot};
 use qrcode::QrCode;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -12,10 +15,12 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 const GATEWAY_URL: &str = "http://127.0.0.1:8090";
 
@@ -133,6 +138,7 @@ struct DesktopState {
     daemon: Mutex<Option<Child>>,
     #[allow(dead_code)]
     daemon_status: Mutex<String>,
+    nearby: Arc<NearbyService>,
 }
 
 impl DesktopState {
@@ -149,18 +155,21 @@ impl DesktopState {
             })
             .collect();
         let (daemon, daemon_status) = start_daemon_if_needed(&root);
+        let nearby = NearbyService::new(client_config_root());
         Self {
             root,
             catalog: Mutex::new(catalog),
             services: Mutex::new(services),
             daemon: Mutex::new(daemon),
             daemon_status: Mutex::new(daemon_status),
+            nearby,
         }
     }
 }
 
 impl Drop for DesktopState {
     fn drop(&mut self) {
+        let _ = self.nearby.stop();
         if let Ok(child) = self.daemon.get_mut() {
             if let Some(child) = child.as_mut() {
                 let _ = child.kill();
@@ -168,6 +177,30 @@ impl Drop for DesktopState {
             }
         }
     }
+}
+
+fn client_config_root() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        if let Some(path) = env::var_os("APPDATA") {
+            return PathBuf::from(path).join("Xallet");
+        }
+    }
+    if cfg!(target_os = "macos") {
+        if let Some(path) = env::var_os("HOME") {
+            return PathBuf::from(path)
+                .join("Library")
+                .join("Application Support")
+                .join("Xallet");
+        }
+    }
+    if let Some(path) = env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(path).join("xallet");
+    }
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config")
+        .join("xallet")
 }
 
 fn now() -> String {
@@ -295,9 +328,7 @@ fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.ends_with(".xallet.yaml") || name.ends_with(".xallet.yml")
-                })
+                .is_some_and(|name| name.ends_with(".xallet.yaml") || name.ends_with(".xallet.yml"))
         })
         .collect::<Vec<_>>();
     paths.sort();
@@ -683,7 +714,7 @@ fn refresh_one(state: &DesktopState, config: &ServiceConfig) -> Result<DesktopSe
         if local.driver == "oci" {
             return gateway_request(
                 reqwest::Method::GET,
-                &format!("/api/workloads/{}", config.id),
+                &format!("/api/workloads/by-service-id/{}", config.id),
                 None,
             )
             .and_then(|payload| sync_gateway_workload(state, config, &payload));
@@ -804,9 +835,10 @@ fn run_target(
         None,
     )?;
     if target_id == "local" && target.driver == "oci" {
+        let workload_id = workload_id_for_service_id(&service_id)?;
         return gateway_request(
             reqwest::Method::PUT,
-            &format!("/api/workloads/{service_id}/desired"),
+            &format!("/api/workloads/{workload_id}/desired"),
             Some(json!({ "status": "running" })),
         )
         .and_then(|payload| sync_gateway_workload(&state, &config, &payload));
@@ -842,9 +874,10 @@ fn stop_local(
     if target.driver != "oci" {
         return Err(format!("{} has no managed OCI runner to stop", config.name));
     }
+    let workload_id = workload_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::PUT,
-        &format!("/api/workloads/{service_id}/desired"),
+        &format!("/api/workloads/{workload_id}/desired"),
         Some(json!({ "status": "stopped" })),
     ) {
         Ok(payload) => sync_gateway_workload(&state, &config, &payload),
@@ -876,9 +909,10 @@ fn refresh_logs(
     if target.driver != "oci" {
         return update_service(&state, &config, "stopped", "no managed OCI logs", None);
     }
+    let workload_id = workload_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::GET,
-        &format!("/api/workloads/{service_id}/logs"),
+        &format!("/api/workloads/{workload_id}/logs"),
         None,
     ) {
         Ok(payload) => {
@@ -915,6 +949,21 @@ fn refresh_logs(
     }
 }
 
+fn workload_id_for_service_id(service_id: &str) -> Result<String, String> {
+    let payload = gateway_request(
+        reqwest::Method::GET,
+        &format!("/api/workloads/by-service-id/{service_id}"),
+        None,
+    )?;
+    payload
+        .get("manifest")
+        .and_then(|manifest| manifest.get("workloadId"))
+        .and_then(Value::as_str)
+        .filter(|workload_id| !workload_id.is_empty())
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| format!("xalletd returned no workloadId for service id {service_id}"))
+}
+
 #[tauri::command]
 fn nearby_qr_code(address: String) -> Result<String, String> {
     if !address.starts_with("http://") {
@@ -932,38 +981,62 @@ fn nearby_qr_code(address: String) -> Result<String, String> {
     ))
 }
 
-fn nearby_migration_error() -> String {
-    "Nearby sharing is temporarily unavailable while it moves behind the xalletd API.".into()
+#[tauri::command]
+fn start_nearby_session(state: State<'_, DesktopState>) -> Result<NearbySession, String> {
+    let identity = gateway_request(reqwest::Method::GET, "/api/identity", None)?;
+    let node_id = identity
+        .get("nodeId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "xalletd returned no local node identity".to_string())?;
+    state.nearby.start(node_id.to_string())
 }
 
 #[tauri::command]
-fn start_nearby_session() -> Result<Value, String> {
-    Err(nearby_migration_error())
+fn stop_nearby_session(state: State<'_, DesktopState>) -> Result<(), String> {
+    state.nearby.stop()
 }
 
 #[tauri::command]
-fn stop_nearby_session() -> Result<(), String> {
-    Err(nearby_migration_error())
+fn get_nearby_snapshot(state: State<'_, DesktopState>) -> Result<NearbySnapshot, String> {
+    state.nearby.snapshot()
 }
 
 #[tauri::command]
-fn get_nearby_snapshot() -> Result<Value, String> {
-    Ok(json!({ "peers": [], "files": [] }))
+fn approve_nearby_peer(
+    state: State<'_, DesktopState>,
+    peer_id: String,
+    approve: bool,
+) -> Result<NearbyPeer, String> {
+    state.nearby.approve(&peer_id, approve)
 }
 
 #[tauri::command]
-fn approve_nearby_peer(_peer_id: String, _approve: bool) -> Result<Value, String> {
-    Err(nearby_migration_error())
+fn select_nearby_files(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<NearbyFile>, String> {
+    let files = app
+        .dialog()
+        .file()
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    state.nearby.offer_files(files)
 }
 
 #[tauri::command]
-fn select_nearby_files() -> Result<Value, String> {
-    Err(nearby_migration_error())
-}
-
-#[tauri::command]
-fn open_nearby_inbox() -> Result<(), String> {
-    Err(nearby_migration_error())
+fn open_nearby_inbox(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
+    let inbox = state.nearby.inbox_root().join("Nearby Inbox");
+    fs::create_dir_all(&inbox).map_err(|error| error.to_string())?;
+    app.opener()
+        .open_path(inbox.to_string_lossy(), None::<String>)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

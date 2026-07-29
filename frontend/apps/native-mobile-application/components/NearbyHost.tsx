@@ -60,7 +60,7 @@ export default function NearbyHost() {
   }
 
   if (!supported) {
-    return <View style={styles.card}><Text style={styles.title}>Android development build required</Text><Text style={styles.body}>Phone-hosted sharing uses Xallet’s native streaming server. Rebuild the Android app after adding the local module; Expo Go cannot load it.</Text></View>;
+    return <View style={styles.card}><Text style={styles.title}>Native development build required</Text><Text style={styles.body}>Phone-hosted sharing uses Xallet’s native iOS or Android streaming server. Rebuild the app after adding the local module; Expo Go cannot load it.</Text></View>;
   }
 
   if (!active || !snapshot.session) {

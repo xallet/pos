@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -84,7 +85,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, value any) bool {
 
 func routingError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrRoutingResourceNotFound), errors.Is(err, ErrNodeNotFound):
+	case errors.Is(err, ErrRoutingResourceNotFound), errors.Is(err, ErrNodeNotFound), errors.Is(err, sql.ErrNoRows):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, ErrNodeNotTrusted):
 		http.Error(w, err.Error(), http.StatusForbidden)

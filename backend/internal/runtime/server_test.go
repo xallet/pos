@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 type fakeRunner struct {
@@ -78,16 +80,22 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	if len(catalogResponse) == 0 {
 		t.Fatal("expected desktop catalog entries")
 	}
-	telegram, ok := catalog.Get("telegram-headless")
+	telegram, ok := catalog.GetByServiceID("telegram-headless")
 	if !ok {
 		t.Fatal("expected telegram registry workload")
+	}
+	if _, err := uuid.Parse(telegram.ID); err != nil {
+		t.Fatalf("expected generated workload UUID, got %q: %v", telegram.ID, err)
+	}
+	if telegram.ID == telegram.ServiceID {
+		t.Fatalf("workload UUID must be separate from service id %q", telegram.ServiceID)
 	}
 	driver := telegram.Hosts[HostDesktop].Driver
 	if driver == nil || driver.Kind != DriverOCI || driver.Image != "ghcr.io/xallet/telegram-bot-api:latest" {
 		t.Fatalf("expected managed OCI registry driver, got %+v", driver)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/workloads/telegram-headless/start", bytes.NewReader(nil))
+	req = httptest.NewRequest(http.MethodPost, "/api/workloads/"+telegram.ID+"/start", bytes.NewReader(nil))
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
@@ -100,13 +108,13 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	want := []string{
 		"docker pull ghcr.io/xallet/telegram-bot-api:latest",
 		"docker create main",
-		"docker start xallet-telegram-headless-main-1",
+		"docker start xallet-" + telegram.ID + "-main-1",
 	}
 	if strings.Join(*operations, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("unexpected OCI lifecycle\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(*operations, "\n"))
 	}
 
-	state, ok := store.Get("telegram-headless")
+	state, ok := store.Get(telegram.ID)
 	if !ok {
 		t.Fatal("missing telegram state")
 	}
@@ -128,10 +136,14 @@ func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
 		store,
 		NewSupervisor(root, HostDesktop, store, &fakeRunner{}),
 	)
+	telegram, ok := catalog.GetByServiceID("telegram-headless")
+	if !ok {
+		t.Fatal("expected telegram registry workload")
+	}
 
 	req := httptest.NewRequest(
 		http.MethodPut,
-		"/api/workloads/telegram-headless/desired",
+		"/api/workloads/"+telegram.ID+"/desired",
 		strings.NewReader(`{"status":"running"}`),
 	)
 	res := httptest.NewRecorder()
@@ -140,7 +152,7 @@ func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
 	if res.Code != http.StatusAccepted {
 		t.Fatalf("expected desired-state status 202, got %d: %s", res.Code, res.Body.String())
 	}
-	state, ok := store.Get("telegram-headless")
+	state, ok := store.Get(telegram.ID)
 	if !ok {
 		t.Fatal("missing telegram state")
 	}
@@ -162,13 +174,101 @@ func TestUnsupportedHostStartReturnsBadGateway(t *testing.T) {
 		store,
 		NewSupervisor(root, HostWebExtension, store, &fakeRunner{}),
 	)
+	whatsapp, ok := catalog.GetByServiceID("whatsapp-headless")
+	if !ok {
+		t.Fatal("expected whatsapp registry workload")
+	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/workloads/whatsapp-headless/start", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/workloads/"+whatsapp.ID+"/start", nil)
 	res := httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
 	if res.Code != http.StatusBadGateway {
 		t.Fatalf("expected unsupported workload to return 502, got %d", res.Code)
+	}
+}
+
+func TestServerResolvesWorkloadByServiceID(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/workloads/by-service-id/telegram-headless", nil)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected service id resolver status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var view WorkloadView
+	if err := json.NewDecoder(res.Body).Decode(&view); err != nil {
+		t.Fatalf("decode workload view: %v", err)
+	}
+	if view.Manifest.ServiceID != "telegram-headless" {
+		t.Fatalf("expected service id in response, got %+v", view.Manifest)
+	}
+	if _, err := uuid.Parse(view.Manifest.ID); err != nil {
+		t.Fatalf("expected generated workload UUID, got %q: %v", view.Manifest.ID, err)
+	}
+	if got := res.Header().Get("Content-Location"); got != "/api/workloads/"+view.Manifest.ID {
+		t.Fatalf("expected canonical workload location, got %q", got)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/workloads/telegram-headless", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected service id to be rejected as a non-UUID workload path, got %d", res.Code)
+	}
+}
+
+func TestPersistentStoreKeepsGeneratedWorkloadIDAcrossRestart(t *testing.T) {
+	root := writeTestRegistry(t)
+	firstCatalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load first registry catalog: %v", err)
+	}
+	firstWorkload, ok := firstCatalog.GetByServiceID("telegram-headless")
+	if !ok {
+		t.Fatal("expected telegram registry workload")
+	}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	firstStore, err := NewPersistentStore(HostDesktop, firstCatalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	if err := firstStore.ControlPlane().Close(); err != nil {
+		t.Fatalf("close first control plane: %v", err)
+	}
+
+	reloadedCatalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("reload registry catalog: %v", err)
+	}
+	beforeRestore, _ := reloadedCatalog.GetByServiceID("telegram-headless")
+	if beforeRestore.ID == firstWorkload.ID {
+		t.Fatal("fresh catalog unexpectedly reused an unpersisted generated UUID")
+	}
+	restartedStore, err := NewPersistentStore(HostDesktop, reloadedCatalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	defer restartedStore.ControlPlane().Close()
+
+	restored, ok := reloadedCatalog.GetByServiceID("telegram-headless")
+	if !ok {
+		t.Fatal("expected restored telegram registry workload")
+	}
+	if restored.ID != firstWorkload.ID {
+		t.Fatalf("expected stable workload UUID %q, got %q", firstWorkload.ID, restored.ID)
+	}
+	state, ok := restartedStore.Get(restored.ID)
+	if !ok || state.ServiceID != restored.ServiceID {
+		t.Fatalf("expected restored workload state keyed by UUID, got %+v", state)
 	}
 }
 
@@ -296,6 +396,52 @@ func TestPersistentStoreRestoresLocalIdentity(t *testing.T) {
 	}
 	if restoredIdentity.PublicKey != identity.PublicKey {
 		t.Fatal("expected restored public key to match original")
+	}
+}
+
+func TestPersistentStoreRestoresActivePairingToken(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	token, err := store.CreatePairingToken(PairingTokenInput{
+		EntityID:     "entity-main",
+		AllowedRoles: []NodeRole{NodeRoleLink},
+		TTLSeconds:   600,
+	})
+	if err != nil {
+		t.Fatalf("create pairing token: %v", err)
+	}
+	if err := store.ControlPlane().Close(); err != nil {
+		t.Fatalf("close first control plane: %v", err)
+	}
+
+	restarted, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	defer restarted.ControlPlane().Close()
+	key := newTestNodeKey(t)
+	claim := signedPairingClaim(t, token.Token, key, NodeRecordInput{
+		NodeID:    "link-after-restart",
+		EntityID:  "entity-main",
+		Role:      NodeRoleLink,
+		Placement: NodePlacementDevice,
+		Platform:  "ios",
+		PublicKey: key.publicKey,
+	})
+	node, err := restarted.ClaimPairingToken(claim)
+	if err != nil {
+		t.Fatalf("claim restored pairing token: %v", err)
+	}
+	if node.NodeID != "link-after-restart" || node.TrustLevel != NodeTrustPaired {
+		t.Fatalf("unexpected paired node: %+v", node)
 	}
 }
 

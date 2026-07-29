@@ -98,7 +98,7 @@ Compose-like, while persisted desired state and reconciliation are
 Kubernetes-like.
 
 Control-plane clients update a workload through
-`PUT /api/workloads/{id}/desired` with `{"status":"running"}` or
+`PUT /api/workloads/{workloadId}/desired` with `{"status":"running"}` or
 `{"status":"stopped"}`. The API persists the request, wakes the controller,
 and returns `202 Accepted`; convergence is reported through workload status.
 

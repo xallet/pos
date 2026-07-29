@@ -594,6 +594,7 @@ export type XalletEnginePlacement = {
 };
 
 export type XalletEndpoint = {
+  capability?: string;
   target: number;
   published?: number;
   protocol: 'http' | 'ws' | 'tcp' | 'udp';

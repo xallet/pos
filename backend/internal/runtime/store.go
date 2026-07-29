@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +27,10 @@ var (
 
 type Store struct {
 	host          HostKind
+	catalog       Catalog
 	mu            sync.RWMutex
 	states        map[string]State
+	manifests     map[string]Manifest
 	events        []ChannelEvent
 	nodes         map[string]NodeRecord
 	control       []ControlEvent
@@ -43,35 +46,116 @@ type Store struct {
 
 func NewStore(host HostKind, catalog Catalog) *Store {
 	states := make(map[string]State)
+	manifests := make(map[string]Manifest)
 	now := time.Now().UTC()
 	for _, workload := range catalog.List() {
-		status := StatusStopped
-		healthStatus := HealthNotConfigured
-		if workload.Health != nil && (workload.Health.URL != "" || workload.Health.Command != "") {
-			healthStatus = HealthUnknown
-		}
-		if target, ok := workload.Hosts[host]; !ok || !target.Enabled {
-			status = StatusUnsupported
-		}
-		states[workload.ID] = State{
-			WorkloadID:    workload.ID,
-			Host:          host,
-			DesiredStatus: StatusStopped,
-			Status:        status,
-			Logs:          []string{},
-			Health:        HealthState{Status: healthStatus},
-			UpdatedAt:     now,
-		}
+		states[workload.ID] = newWorkloadState(host, workload, now)
+		manifests[workload.ID] = workload
 	}
 	return &Store{
 		host:          host,
+		catalog:       catalog,
 		states:        states,
+		manifests:     manifests,
 		events:        []ChannelEvent{},
 		nodes:         map[string]NodeRecord{},
 		control:       []ControlEvent{},
 		applications:  map[string]ApplicationRecord{},
 		pairingTokens: map[string]PairingToken{},
 	}
+}
+
+func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
+	if workload.ID == "" || workload.ServiceID == "" {
+		return State{}, errors.New("runtime manifest requires workloadId and service id")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, hadPrevious := s.manifests[workload.ID]
+	s.manifests[workload.ID] = workload
+	if existing, ok := s.states[workload.ID]; ok {
+		if err := s.persistLocked(); err != nil {
+			if hadPrevious {
+				s.manifests[workload.ID] = previous
+			} else {
+				delete(s.manifests, workload.ID)
+			}
+			return State{}, err
+		}
+		return cloneState(existing), nil
+	}
+	state := newWorkloadState(s.host, workload, time.Now().UTC())
+	s.states[workload.ID] = state
+	if err := s.persistLocked(); err != nil {
+		delete(s.states, workload.ID)
+		if hadPrevious {
+			s.manifests[workload.ID] = previous
+		} else {
+			delete(s.manifests, workload.ID)
+		}
+		return State{}, err
+	}
+	return cloneState(state), nil
+}
+
+func newWorkloadState(host HostKind, workload Manifest, now time.Time) State {
+	status := StatusStopped
+	healthStatus := HealthNotConfigured
+	if workload.Health != nil && (workload.Health.URL != "" || workload.Health.Command != "") {
+		healthStatus = HealthUnknown
+	}
+	if target, ok := workload.Hosts[host]; !ok || !target.Enabled {
+		status = StatusUnsupported
+	}
+	return State{
+		WorkloadID:    workload.ID,
+		ServiceID:     workload.ServiceID,
+		Host:          host,
+		DesiredStatus: StatusStopped,
+		Status:        status,
+		Logs:          []string{},
+		Health:        HealthState{Status: healthStatus},
+		UpdatedAt:     now,
+	}
+}
+
+func (s *Store) GetRuntimeManifest(workloadID string) (Manifest, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	value, ok := s.manifests[workloadID]
+	return value, ok
+}
+
+func (s *Store) GetRuntimeManifestByServiceID(serviceID string) (Manifest, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var fallback Manifest
+	for workloadID, manifest := range s.manifests {
+		if manifest.ServiceID != serviceID {
+			continue
+		}
+		state := s.states[workloadID]
+		if state.DesiredStatus == StatusRunning || state.Status == StatusRunning || state.Status == StatusStarting {
+			return manifest, true
+		}
+		if fallback.ID == "" || manifest.ID < fallback.ID {
+			fallback = manifest
+		}
+	}
+	return fallback, fallback.ID != ""
+}
+
+func (s *Store) ListRuntimeManifestsForHost(host HostKind) []Manifest {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	values := []Manifest{}
+	for _, manifest := range s.manifests {
+		if target, ok := manifest.Hosts[host]; ok && target.Enabled {
+			values = append(values, manifest)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
+	return values
 }
 
 func (s *Store) LocalIdentity() (LocalNodeIdentityView, error) {
@@ -436,6 +520,10 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 		ExpiresAt:    now.Add(ttl),
 	}
 	s.pairingTokens[token.Token] = token
+	if err := s.persistLocked(); err != nil {
+		delete(s.pairingTokens, token.Token)
+		return PairingToken{}, err
+	}
 	return clonePairingToken(token), nil
 }
 
@@ -738,8 +826,13 @@ func nodeRolesAllowed(roles, allowed []NodeRole) bool {
 func (s *Store) ensure(workloadID string) State {
 	state, ok := s.states[workloadID]
 	if !ok {
+		serviceID := ""
+		if workload, found := s.catalog.Get(workloadID); found {
+			serviceID = workload.ServiceID
+		}
 		state = State{
 			WorkloadID:    workloadID,
+			ServiceID:     serviceID,
 			Host:          s.host,
 			DesiredStatus: StatusStopped,
 			Status:        StatusStopped,

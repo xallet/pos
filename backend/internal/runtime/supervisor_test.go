@@ -195,8 +195,9 @@ func TestSupervisorReconcilesPersistedManagedProcess(t *testing.T) {
 
 func managedProcessTestWorkload() Manifest {
 	return Manifest{
-		ID:   "managed-test",
-		Name: "Managed Test",
+		ID:        "11111111-1111-4111-8111-111111111111",
+		ServiceID: "managed-test",
+		Name:      "Managed Test",
 		Hosts: map[HostKind]HostTarget{
 			HostDesktop: {
 				Enabled: true,

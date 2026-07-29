@@ -304,6 +304,10 @@
       "required": ["target", "protocol"],
       "additionalProperties": false,
       "properties": {
+        "capability": {
+          "type": "string",
+          "minLength": 1
+        },
         "target": {
           "type": "integer",
           "minimum": 1,

@@ -7,13 +7,13 @@ import {
 } from '@/services/link-engine';
 
 export function canHostNearby() {
-  return Platform.OS === 'android'
+  return (Platform.OS === 'android' || Platform.OS === 'ios')
     && isNativeLinkEngineSupported()
     && NearbyServer?.isSupported() === true;
 }
 
 export async function startMobileNearbyHost() {
-  if (!NearbyServer) throw new Error('Mobile hosting requires an Android development build.');
+  if (!NearbyServer) throw new Error('Mobile hosting requires an iOS or Android development build.');
   const link = await startNativeLinkEngine();
   return NearbyServer.startSession(link.nodeId);
 }

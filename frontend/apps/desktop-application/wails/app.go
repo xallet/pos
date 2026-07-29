@@ -3,14 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +19,6 @@ import (
 	"time"
 
 	xalletruntime "github.com/akive/xallet/backend/internal/runtime"
-	qrcode "github.com/skip2/go-qrcode"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,8 +30,6 @@ type App struct {
 	services      map[string]DesktopService
 	gateway       *http.Server
 	gatewayStatus string
-	nearby        *xalletruntime.NearbyService
-	inboxRoot     string
 	controlPlane  *xalletruntime.ControlPlane
 }
 
@@ -175,11 +169,6 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
-	if a.nearby != nil {
-		if err := a.nearby.Close(); err != nil {
-			log.Printf("xallet nearby shutdown error: %v", err)
-		}
-	}
 	if a.controlPlane != nil {
 		_ = a.controlPlane.Close()
 	}
@@ -191,70 +180,6 @@ func (a *App) shutdown(ctx context.Context) {
 	if err := a.gateway.Shutdown(shutdownCtx); err != nil {
 		log.Printf("xallet gateway shutdown error: %v", err)
 	}
-}
-
-func (a *App) StartNearbySession() (xalletruntime.NearbySession, error) {
-	if a.nearby == nil {
-		return xalletruntime.NearbySession{}, errors.New("nearby sharing is unavailable")
-	}
-	return a.nearby.Start()
-}
-
-func (a *App) StopNearbySession() error {
-	if a.nearby == nil {
-		return nil
-	}
-	return a.nearby.Close()
-}
-
-func (a *App) NearbyQRCode(address string) (string, error) {
-	if !strings.HasPrefix(address, "http://") {
-		return "", errors.New("invalid nearby address")
-	}
-	png, err := qrcode.Encode(address, qrcode.Medium, 256)
-	if err != nil {
-		return "", err
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
-}
-
-func (a *App) GetNearbySnapshot() xalletruntime.NearbySnapshot {
-	if a.nearby == nil {
-		return xalletruntime.NearbySnapshot{}
-	}
-	return a.nearby.Snapshot()
-}
-
-func (a *App) ApproveNearbyPeer(peerID string, approve bool) (xalletruntime.NearbyPeer, error) {
-	if a.nearby == nil {
-		return xalletruntime.NearbyPeer{}, errors.New("nearby sharing is unavailable")
-	}
-	return a.nearby.ApprovePeer(peerID, approve)
-}
-
-func (a *App) SelectNearbyFiles() ([]xalletruntime.NearbyFile, error) {
-	if a.nearby == nil {
-		return nil, errors.New("nearby sharing is unavailable")
-	}
-	paths, err := wailsruntime.OpenMultipleFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Choose files to share nearby",
-	})
-	if err != nil || len(paths) == 0 {
-		return nil, err
-	}
-	return a.nearby.OfferFiles(paths)
-}
-
-func (a *App) OpenNearbyInbox() error {
-	if a.inboxRoot == "" {
-		return errors.New("nearby inbox is unavailable")
-	}
-	path := filepath.Join(a.inboxRoot, "Nearby Inbox")
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		return err
-	}
-	wailsruntime.BrowserOpenURL(a.ctx, (&url.URL{Scheme: "file", Path: path}).String())
-	return nil
 }
 
 func (a *App) GetHostInfo() HostInfo {
@@ -343,19 +268,6 @@ func (a *App) startGateway() {
 	supervisor := xalletruntime.NewSupervisor(a.root, xalletruntime.HostDesktop, store, nil)
 	supervisor.ReconcileProcesses()
 	supervisor.StartReconciler(a.ctx, catalog, 0)
-	identity, err := store.LocalIdentity()
-	if err != nil {
-		a.setGatewayStatus("failed to load local identity: " + err.Error())
-		return
-	}
-	configRoot, err := os.UserConfigDir()
-	if err != nil {
-		configRoot = filepath.Join(a.root, ".xallet")
-	} else {
-		configRoot = filepath.Join(configRoot, "Xallet")
-	}
-	a.inboxRoot = configRoot
-	a.nearby = xalletruntime.NewNearbyService(identity.NodeID, configRoot)
 	server := xalletruntime.NewServer(xalletruntime.HostDesktop, catalog, store, supervisor)
 	httpServer := &http.Server{
 		Addr:              "127.0.0.1:8090",
@@ -478,10 +390,14 @@ func (a *App) RunTarget(serviceID string, targetID string) (DesktopService, erro
 	a.mu.Unlock()
 
 	if targetID == "local" && target.Driver == "oci" {
+		workloadID, err := a.resolveWorkloadID(serviceID)
+		if err != nil {
+			return DesktopService{}, err
+		}
 		var runtimeState xalletruntime.State
 		if err := a.gatewayJSON(
 			http.MethodPut,
-			"/api/workloads/"+serviceID+"/desired",
+			"/api/workloads/"+workloadID+"/desired",
 			map[string]string{"status": "running"},
 			&runtimeState,
 		); err != nil {
@@ -512,10 +428,14 @@ func (a *App) StopLocal(serviceID string) (DesktopService, error) {
 	if target.Driver != "oci" {
 		return DesktopService{}, fmt.Errorf("%s has no managed OCI runner to stop", config.Name)
 	}
+	workloadID, err := a.resolveWorkloadID(serviceID)
+	if err != nil {
+		return DesktopService{}, err
+	}
 	var runtimeState xalletruntime.State
 	err = a.gatewayJSON(
 		http.MethodPut,
-		"/api/workloads/"+serviceID+"/desired",
+		"/api/workloads/"+workloadID+"/desired",
 		map[string]string{"status": "stopped"},
 		&runtimeState,
 	)
@@ -552,10 +472,14 @@ func (a *App) RefreshLogs(serviceID string) (DesktopService, error) {
 		defer a.mu.Unlock()
 		return a.ensureServiceLocked(config), nil
 	}
+	workloadID, err := a.resolveWorkloadID(serviceID)
+	if err != nil {
+		return DesktopService{}, err
+	}
 	var response struct {
 		Logs []string `json:"logs"`
 	}
-	err = a.gatewayJSON(http.MethodGet, "/api/workloads/"+serviceID+"/logs", nil, &response)
+	err = a.gatewayJSON(http.MethodGet, "/api/workloads/"+workloadID+"/logs", nil, &response)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -590,11 +514,22 @@ func (a *App) refreshLocked(config serviceConfig) DesktopService {
 	}
 
 	var view xalletruntime.WorkloadView
-	err := a.gatewayJSON(http.MethodGet, "/api/workloads/"+config.ID, nil, &view)
+	err := a.gatewayJSON(http.MethodGet, "/api/workloads/by-service-id/"+config.ID, nil, &view)
 	if err != nil {
 		return a.setStatusLocked(config, "failed", err.Error())
 	}
 	return a.applyRuntimeStateLocked(config, view.State)
+}
+
+func (a *App) resolveWorkloadID(serviceID string) (string, error) {
+	var view xalletruntime.WorkloadView
+	if err := a.gatewayJSON(http.MethodGet, "/api/workloads/by-service-id/"+serviceID, nil, &view); err != nil {
+		return "", err
+	}
+	if view.Manifest.ID == "" {
+		return "", fmt.Errorf("xalletd returned no workloadId for service id %s", serviceID)
+	}
+	return view.Manifest.ID, nil
 }
 
 func (a *App) setStatusLocked(config serviceConfig, status string, message string) DesktopService {

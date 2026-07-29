@@ -277,3 +277,190 @@ type ReplicationPeerState struct {
 	LastError  string     `json:"lastError,omitempty"`
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 }
+
+type HostRuntimeInventory struct {
+	NodeID     string            `json:"nodeId"`
+	EntityID   string            `json:"entityId"`
+	Engines    []EngineInventory `json:"engines"`
+	ObservedAt time.Time         `json:"observedAt"`
+}
+
+type WorkloadPlacementStatus string
+
+const (
+	WorkloadPlacementPlanned WorkloadPlacementStatus = "planned"
+)
+
+type WorkloadPlacement struct {
+	WorkloadID   string                  `json:"workloadId"`
+	ServiceID    string                  `json:"serviceId"`
+	EntityID     string                  `json:"entityId"`
+	TargetNodeID string                  `json:"targetNodeId"`
+	EngineID     EngineID                `json:"engineId"`
+	Revision     int                     `json:"revision"`
+	Status       WorkloadPlacementStatus `json:"status"`
+	Reason       string                  `json:"reason"`
+	CreatedAt    time.Time               `json:"createdAt"`
+	UpdatedAt    time.Time               `json:"updatedAt"`
+}
+
+type WorkloadPlacementInput struct {
+	PreferredNodeID string   `json:"preferredNodeId,omitempty"`
+	ExcludeNodeID   string   `json:"-"`
+	ExcludeNodeIDs  []string `json:"-"`
+}
+
+type WorkloadReplicaMember struct {
+	Ordinal    int               `json:"ordinal"`
+	WorkloadID string            `json:"workloadId"`
+	Placement  WorkloadPlacement `json:"placement"`
+}
+
+type WorkloadReplicaSet struct {
+	ParentWorkloadID string                  `json:"parentWorkloadId"`
+	ServiceID        string                  `json:"serviceId"`
+	DesiredReplicas  int                     `json:"desiredReplicas"`
+	Members          []WorkloadReplicaMember `json:"members"`
+	UpdatedAt        time.Time               `json:"updatedAt"`
+}
+
+type EntityIngressTLSMode string
+
+const (
+	EntityIngressTLSOptional EntityIngressTLSMode = "optional"
+	EntityIngressTLSRequired EntityIngressTLSMode = "required"
+)
+
+type EntityIngress struct {
+	ID               string               `json:"id"`
+	EntityID         string               `json:"entityId"`
+	Name             string               `json:"name"`
+	Hostname         string               `json:"hostname,omitempty"`
+	PathPrefix       string               `json:"pathPrefix"`
+	TargetCapability string               `json:"targetCapability"`
+	TLS              EntityIngressTLSMode `json:"tls"`
+	Enabled          bool                 `json:"enabled"`
+	CreatedAt        time.Time            `json:"createdAt"`
+	UpdatedAt        time.Time            `json:"updatedAt"`
+}
+
+type EntityIngressInput struct {
+	ID               string               `json:"id,omitempty"`
+	Name             string               `json:"name"`
+	Hostname         string               `json:"hostname,omitempty"`
+	PathPrefix       string               `json:"pathPrefix,omitempty"`
+	TargetCapability string               `json:"targetCapability"`
+	TLS              EntityIngressTLSMode `json:"tls,omitempty"`
+	Enabled          *bool                `json:"enabled,omitempty"`
+}
+
+type WorkloadGrant struct {
+	ID           string         `json:"id"`
+	EntityID     string         `json:"entityId"`
+	Name         string         `json:"name"`
+	ServiceID    string         `json:"serviceId"`
+	TargetNodeID string         `json:"targetNodeId,omitempty"`
+	Actions      []string       `json:"actions"`
+	Approval     ApprovalPolicy `json:"approval"`
+	Enabled      bool           `json:"enabled"`
+	CreatedAt    time.Time      `json:"createdAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+}
+
+type WorkloadGrantInput struct {
+	ID           string         `json:"id,omitempty"`
+	Name         string         `json:"name"`
+	ServiceID    string         `json:"serviceId"`
+	TargetNodeID string         `json:"targetNodeId,omitempty"`
+	Actions      []string       `json:"actions"`
+	Approval     ApprovalPolicy `json:"approval"`
+	Enabled      *bool          `json:"enabled,omitempty"`
+}
+
+type WorkloadApprovalStatus string
+
+const (
+	WorkloadApprovalPending  WorkloadApprovalStatus = "pending"
+	WorkloadApprovalApproved WorkloadApprovalStatus = "approved"
+	WorkloadApprovalRejected WorkloadApprovalStatus = "rejected"
+)
+
+type WorkloadApproval struct {
+	ID                string                 `json:"id"`
+	EntityID          string                 `json:"entityId"`
+	GrantID           string                 `json:"grantId"`
+	WorkloadID        string                 `json:"workloadId"`
+	ServiceID         string                 `json:"serviceId"`
+	TargetNodeID      string                 `json:"targetNodeId"`
+	PlacementRevision int                    `json:"placementRevision"`
+	Action            string                 `json:"action"`
+	Status            WorkloadApprovalStatus `json:"status"`
+	RequestedByNodeID string                 `json:"requestedByNodeId"`
+	ApprovedByNodeID  string                 `json:"approvedByNodeId,omitempty"`
+	CreatedAt         time.Time              `json:"createdAt"`
+	UpdatedAt         time.Time              `json:"updatedAt"`
+}
+
+type WorkloadObservation struct {
+	WorkloadID        string         `json:"workloadId"`
+	ServiceID         string         `json:"serviceId"`
+	EntityID          string         `json:"entityId"`
+	NodeID            string         `json:"nodeId"`
+	PlacementRevision int            `json:"placementRevision"`
+	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
+	Status            WorkloadStatus `json:"status"`
+	Message           string         `json:"message,omitempty"`
+	Health            HealthState    `json:"health"`
+	ObservedAt        time.Time      `json:"observedAt"`
+}
+
+type WorkloadLease struct {
+	WorkloadID   string    `json:"workloadId"`
+	EntityID     string    `json:"entityId"`
+	HolderNodeID string    `json:"holderNodeId"`
+	Token        string    `json:"token"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type RemoteWorkloadCommandInput struct {
+	SourceNodeID      string         `json:"sourceNodeId"`
+	WorkloadID        string         `json:"workloadId"`
+	PlacementRevision int            `json:"placementRevision"`
+	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
+	ApprovalID        string         `json:"approvalId,omitempty"`
+	IdempotencyKey    string         `json:"idempotencyKey"`
+	Signature         string         `json:"signature"`
+}
+
+type RemoteWorkloadCommandRecord struct {
+	ID                string         `json:"id"`
+	SourceNodeID      string         `json:"sourceNodeId"`
+	TargetNodeID      string         `json:"targetNodeId"`
+	WorkloadID        string         `json:"workloadId"`
+	ServiceID         string         `json:"serviceId"`
+	EngineID          EngineID       `json:"engineId"`
+	PlacementRevision int            `json:"placementRevision"`
+	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
+	ApprovalID        string         `json:"approvalId,omitempty"`
+	IdempotencyKey    string         `json:"idempotencyKey"`
+	Status            string         `json:"status"`
+	AcceptedAt        time.Time      `json:"acceptedAt"`
+}
+
+type RemoteWorkloadLogInput struct {
+	SourceNodeID      string `json:"sourceNodeId"`
+	WorkloadID        string `json:"workloadId"`
+	PlacementRevision int    `json:"placementRevision"`
+	ApprovalID        string `json:"approvalId"`
+	Tail              int    `json:"tail"`
+	Nonce             string `json:"nonce"`
+	Signature         string `json:"signature"`
+}
+
+type RemoteWorkloadLogResult struct {
+	WorkloadID string    `json:"workloadId"`
+	NodeID     string    `json:"nodeId"`
+	Logs       []string  `json:"logs"`
+	ObservedAt time.Time `json:"observedAt"`
+}
