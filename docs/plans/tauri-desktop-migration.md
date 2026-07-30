@@ -43,6 +43,5 @@ state, inbox, offered files, and byte streams. It uses the local node identity
 from `xalletd` only as the capability owner; file bytes and temporary Nearby
 credentials never pass through the daemon.
 
-The obsolete Wails bridge no longer contains a Nearby implementation. The
-remaining cross-platform work is packaging and runtime verification of the
+The remaining cross-platform work is packaging and runtime verification of the
 Tauri transport on macOS, Windows, and Linux.

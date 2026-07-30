@@ -82,7 +82,7 @@ The first implementation should stay small:
 
 ### 6. Desktop Node Console
 
-- Add Wails bridge methods for local node identity, registered nodes, pairing
+- Add Tauri commands for local node identity, registered nodes, pairing
   token creation, and recent sync control events.
 - Add a desktop `Nodes` view that shows the durable local public identity,
   creates scoped pairing tokens, lists paired nodes with sync cursors, and

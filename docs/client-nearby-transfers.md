@@ -36,6 +36,6 @@ actual bytes directly.
 
 The active Tauri desktop client implements the transport in Rust. The mobile
 client implements the same host contract through Expo native modules backed by
-Kotlin on Android and Swift/Network.framework on iOS. Wails no longer owns a
-Nearby transport. Future clients should expose the same capability through
-their platform link engines rather than adding a nearby server to the backend.
+Kotlin on Android and Swift/Network.framework on iOS. Future clients should
+expose the same capability through their platform link engines rather than
+adding a nearby server to the backend.

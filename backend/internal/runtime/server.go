@@ -676,7 +676,6 @@ func allowedCORSOrigin(origin string) bool {
 	}
 	return strings.HasPrefix(origin, "http://localhost:") ||
 		strings.HasPrefix(origin, "http://127.0.0.1:") ||
-		strings.HasPrefix(origin, "wails://") ||
 		strings.HasPrefix(origin, "chrome-extension://") ||
 		strings.HasPrefix(origin, "moz-extension://") ||
 		strings.HasPrefix(origin, "safari-web-extension://")

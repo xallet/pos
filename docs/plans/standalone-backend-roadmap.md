@@ -5,7 +5,7 @@ Owner: `xalletd`
 
 ## Objective
 
-`xalletd` must be useful as a headless Xallet host without Wails, React, or any
+`xalletd` must be useful as a headless Xallet host without React or any
 other UI. Operators and other Xallet nodes should be able to use the same HTTP
 control plane to configure the wallet, supervise local capabilities, exchange
 events, approve deliveries, and inspect runtime state.
