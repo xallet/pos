@@ -1,9 +1,9 @@
 "$schema": "../schemas/xallet-service.schema.json"
 id: jangolova.engine-provider.oci
-name: Jangolova OCI Display Engine Provider
+name: Jangolova OCI Interaction Engine Provider
 version: 0.1.0
 publisher: akive
-category: display-engine
+category: interaction-engine
 summary: Connects Jangolova interaction engines to Xallet-owned targets from a managed OCI workload.
 capabilities:
 - interaction.engine.provider
@@ -27,7 +27,7 @@ ports:
   protocol: http
 secrets:
 - key: JANGOLOVA_PROVIDER_TOKEN
-  label: Engine provider session token
+  label: Interaction provider session token
   required: true
   description: Bearer credential used by xalletd to call the selected engine provider.
 health:

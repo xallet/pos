@@ -35,8 +35,8 @@ This gate precedes richer display capabilities because it proves that a real
 target can consume the surface contract and a separate interaction provider
 can connect to that target end to end.
 
-- [x] Align Xallet and Jangolova on
-  `jangolova.interaction/v1alpha1` target-in lifecycle semantics.
+- [x] Align Xallet and Jangolova on the provider-neutral
+  `interaction.engine/v1alpha1` target-in lifecycle semantics.
 - [x] Separate the target workload from the interaction-provider workload in
   OCI session composition.
 - [ ] Publish or locally supply compatible target and interaction-provider OCI

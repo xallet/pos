@@ -84,12 +84,26 @@ func TestDisplayEngineProviderClientConnect(t *testing.T) {
 	}
 }
 
-func TestDisplayEngineProviderClientCallAndEvents(t *testing.T) {
+func TestDisplayEngineProviderClientLifecycle(t *testing.T) {
 	t.Parallel()
 
 	observedAt := time.Now().UTC().Truncate(time.Second)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/engines":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"apiVersion": DisplayEngineProviderAPIVersion,
+				"engines": []DisplayEngineDescriptor{{
+					Adapter: "playwright", Available: true,
+					Capabilities: []string{"browser.click"},
+				}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/instances/browser-one":
+			_ = json.NewEncoder(w).Encode(DisplayEngineInstance{
+				APIVersion: DisplayEngineProviderAPIVersion,
+				InstanceID: "browser-one", Adapter: "playwright", Status: "connected",
+				Health: DisplayEngineHealth{Status: "connected", ObservedAt: observedAt},
+			})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/instances/browser-one/call":
 			_ = json.NewEncoder(w).Encode(DisplayEngineCallResponse{
 				APIVersion: DisplayEngineProviderAPIVersion,
@@ -109,6 +123,8 @@ func TestDisplayEngineProviderClientCallAndEvents(t *testing.T) {
 					OccurredAt: observedAt,
 				}},
 			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/instances/browser-one":
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
 		}
@@ -120,6 +136,14 @@ func TestDisplayEngineProviderClientCallAndEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	engines, err := client.Engines(context.Background())
+	if err != nil || len(engines) != 1 || engines[0].Adapter != "playwright" {
+		t.Fatalf("engines = %#v, %v", engines, err)
+	}
+	instance, err := client.Instance(context.Background(), "browser-one")
+	if err != nil || instance.Health.Status != "connected" {
+		t.Fatalf("instance = %#v, %v", instance, err)
+	}
 	response, err := client.Call(context.Background(), "browser-one", DisplayEngineCallRequest{
 		Method: "act", Params: json.RawMessage(`{"name":"browser.click"}`),
 	})
@@ -129,6 +153,9 @@ func TestDisplayEngineProviderClientCallAndEvents(t *testing.T) {
 	events, err := client.Events(context.Background(), "browser-one", "4", 10)
 	if err != nil || events.Cursor != "5" || len(events.Events) != 1 {
 		t.Fatalf("events = %#v, %v", events, err)
+	}
+	if err := client.Disconnect(context.Background(), "browser-one"); err != nil {
+		t.Fatalf("disconnect: %v", err)
 	}
 }
 
@@ -170,5 +197,8 @@ func TestDisplayEngineProviderSchemaMatchesClientVersion(t *testing.T) {
 			"provider schema does not contain API version %q",
 			DisplayEngineProviderAPIVersion,
 		)
+	}
+	if strings.Contains(strings.ToLower(string(raw)), "jangolova") {
+		t.Fatal("provider-neutral schema names a specific implementation")
 	}
 }

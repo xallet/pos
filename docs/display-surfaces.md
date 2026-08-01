@@ -149,7 +149,7 @@ Content-Type: application/json
 ```
 
 Xallet starts the surface and target, waits for the target and provider to be
-healthy, and then sends a `jangolova.interaction/v1alpha1` connect request.
+healthy, and then sends an `interaction.engine/v1alpha1` connect request.
 The session response contains the Xallet-owned target plus the connected
 Jangolova interaction instance and its semantic capabilities.
 

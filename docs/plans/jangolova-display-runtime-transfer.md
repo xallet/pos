@@ -55,15 +55,17 @@ capabilities, not a newly launched browser or a display endpoint.
 | Target endpoints and native/runtime handles | Adapter health, capabilities, calls, and events |
 | Identity, grants, approvals, routing, and audit | Engine-specific interaction behavior |
 
-Xallet must not import Jangolova packages or hardcode a Jangolova image. Both
-the interaction provider and target are selected from registry manifests.
+Xallet must not import Jangolova packages or hardcode a Jangolova image in
+runtime code. Both the interaction provider and target are selected from
+registry manifests, where their deployable images or builds belong.
 Jangolova must not own surfaces, VNC, OCI placement, target processes, or
 Xallet authorization policy.
 
 ## Boundary protocol
 
-The current protocol version is `jangolova.interaction/v1alpha1`. The Xallet
-schema is [`protocol/display-engine/v1/provider.schema.json`](../../protocol/display-engine/v1/provider.schema.json).
+The provider-neutral protocol version is `interaction.engine/v1alpha1`. The
+Xallet schema is [`protocol/display-engine/v1/provider.schema.json`](../../protocol/display-engine/v1/provider.schema.json).
+Jangolova implements this contract but does not own its namespace.
 
 The operations are:
 
@@ -79,7 +81,7 @@ target:
 
 ```json
 {
-  "apiVersion": "jangolova.interaction/v1alpha1",
+  "apiVersion": "interaction.engine/v1alpha1",
   "instanceId": "session-browser-one",
   "engine": {
     "adapter": "playwright",
@@ -114,8 +116,8 @@ consume, such as `display.surface.consume.x11` or
 `display.surface.consume.wayland`. Its runner declares the image or build,
 command, environment, health check, volumes, devices, and private endpoints.
 The session request maps typed target endpoint URLs to those declared runner
-endpoints. Xallet rejects undeclared ports, non-`target` hostnames, and
-published target endpoints.
+endpoints. Xallet rejects undeclared ports and non-`target` hostnames, and
+forces target endpoints to application-only visibility.
 
 ## Migration from the launch model
 
@@ -134,7 +136,8 @@ implement only the target-in model.
 
 ## Alignment status
 
-- [x] Xallet client and schema use `jangolova.interaction/v1alpha1`.
+- [x] Xallet client and schema use the provider-neutral
+  `interaction.engine/v1alpha1` contract.
 - [x] OCI sessions compose surface, target, interaction provider, and optional
   authenticated X11 viewer gateway as separate services.
 - [x] Surface environment and Wayland socket volumes attach to the target only.

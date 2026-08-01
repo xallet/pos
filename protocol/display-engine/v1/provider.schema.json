@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://xallet.local/protocol/display-engine/v1/provider.schema.json",
-  "title": "Jangolova Interaction Engine Provider",
-  "description": "Xallet-owned targets connected to Jangolova interaction engines.",
+  "$id": "urn:interaction-engine:provider:v1alpha1",
+  "title": "Interaction Engine Provider",
+  "description": "Provider-neutral interaction engines connected to caller-owned display targets.",
   "$defs": {
     "engineSpec": {
       "type": "object",
@@ -34,7 +34,7 @@
       "required": ["apiVersion", "engines"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "apiVersion": {"const": "interaction.engine/v1alpha1"},
         "engines": {
           "type": "array",
           "items": {"$ref": "#/$defs/engineDescriptor"}
@@ -73,7 +73,7 @@
       "required": ["apiVersion", "instanceId", "engine", "target"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "apiVersion": {"const": "interaction.engine/v1alpha1"},
         "instanceId": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{0,62}$"
@@ -97,7 +97,7 @@
       "required": ["apiVersion", "instanceId", "adapter", "status", "health"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "apiVersion": {"const": "interaction.engine/v1alpha1"},
         "instanceId": {"type": "string"},
         "adapter": {"type": "string"},
         "status": {"type": "string", "minLength": 1},
@@ -123,7 +123,7 @@
       "required": ["apiVersion", "instanceId", "result"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "apiVersion": {"const": "interaction.engine/v1alpha1"},
         "instanceId": {"type": "string", "minLength": 1},
         "result": {}
       }
@@ -145,7 +145,7 @@
       "required": ["apiVersion", "instanceId", "events", "cursor"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "apiVersion": {"const": "interaction.engine/v1alpha1"},
         "instanceId": {"type": "string", "minLength": 1},
         "events": {
           "type": "array",

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const DisplayEngineProviderAPIVersion = "jangolova.interaction/v1alpha1"
+const DisplayEngineProviderAPIVersion = "interaction.engine/v1alpha1"
 
 type DisplayEngineDescriptor struct {
 	Adapter      string   `json:"adapter"`
