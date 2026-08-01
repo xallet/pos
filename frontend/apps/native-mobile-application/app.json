@@ -17,6 +17,10 @@
       },
       "infoPlist": {
         "XalletAppGroupIdentifier": "group.com.anonymous.xallet",
+        "XalletBrowserPassportEnabled": false,
+        "NSUserActivityTypes": [
+          "BEBrowserDataExchangeImportActivity"
+        ],
         "NSLocalNetworkUsageDescription": "Xallet uses your local network to connect directly to nearby devices.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true

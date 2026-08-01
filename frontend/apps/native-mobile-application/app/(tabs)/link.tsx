@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -8,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
 } from 'react-native';
 import { pairMobileLinkHost } from '@/services/mobile-pairing';
 import {
@@ -17,6 +19,7 @@ import {
 } from '@/services/mobile-link-runtime';
 
 export default function LinkScreen() {
+  const router = useRouter();
   const runtime = useSyncExternalStore(
     subscribeToMobileLinkRuntime,
     getMobileLinkRuntimeSnapshot,
@@ -85,6 +88,23 @@ export default function LinkScreen() {
               <LabelValue label="Paired" value={new Date(runtime.pairing.pairedAt).toLocaleString()} />
             </>
           )}
+        </View>
+
+        <View style={styles.passportCard}>
+          <Text style={styles.passportEyebrow}>MOBILE CAPABILITY · IOS</Text>
+          <Text style={styles.cardTitle}>Browser Passport</Text>
+          <Text style={styles.muted}>
+            Import browser history, bookmarks, Reading List items, and extension metadata through
+            Apple&apos;s private system transfer sheet.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/browser-passport')}
+            style={styles.passportButton}>
+            <Text style={styles.passportButtonText}>
+              {Platform.OS === 'ios' ? 'Open Browser Passport' : 'View iOS availability'}
+            </Text>
+          </Pressable>
         </View>
 
         {!runtime.pairing ? (
@@ -170,6 +190,24 @@ const styles = StyleSheet.create({
     padding: 20,
     gap: 14,
   },
+  passportCard: {
+    backgroundColor: '#11231f',
+    borderColor: '#285d50',
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 20,
+    gap: 12,
+  },
+  passportEyebrow: { color: '#70e1b2', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  passportButton: {
+    alignItems: 'center',
+    backgroundColor: '#70e1b2',
+    borderRadius: 12,
+    minHeight: 46,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  passportButtonText: { color: '#07120e', fontWeight: '800' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   online: { backgroundColor: '#70e1b2' },

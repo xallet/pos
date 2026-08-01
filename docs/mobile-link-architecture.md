@@ -213,13 +213,18 @@ behind the link engine without changing screens.
    hardening.
 7. Add share, notification, Safari, and Android intent integrations. Android
    share intents and the iOS Share Extension are implemented on the capability
-   inbox foundation. Notification actions and Safari integration remain.
+   inbox foundation. The first iOS-only Browser Passport import slice is in
+   progress using BrowserKit; notification actions and broader Safari
+   integration remain.
 8. Add the shared Incoming screen. Implemented for inbox inspection and
    acknowledgement on iOS and Android.
 9. Add keyboard capabilities. Implemented as Android and iOS custom keyboards
    with normal local text entry, explicit selection capture, platform setup
    links, and no passive keystroke persistence.
 10. Add cross-language protocol fixtures and compatibility tests.
+
+The iOS-first Browser Passport delivery sequence, privacy boundary, and future
+Android discovery work are tracked in `docs/plans/mobile-browser-passport.md`.
 
 ## Constraints
 

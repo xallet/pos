@@ -18,6 +18,10 @@ export default function RootLayout() {
       <LinkEngineLifecycle />
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="browser-passport"
+          options={{ title: 'Browser Passport', headerBackTitle: 'Mobile' }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
       </Stack>
       <StatusBar style="auto" />

@@ -14,11 +14,22 @@ public final class XalletLinkEngineModule: Module {
   private var lastError: String?
   private var sequence = 0
   private var cachedIdentity: StoredLinkIdentity?
+  private var browserPassportObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("XalletLinkEngine")
 
     Events("onLinkEvent", "onCapabilityEvent")
+
+    OnCreate {
+      self.browserPassportObserver = NotificationCenter.default.addObserver(
+        forName: .xalletBrowserPassportCapabilityEvent,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        self?.sendEvent("onCapabilityEvent", notification.userInfo ?? [:])
+      }
+    }
 
     Function("isSupported") {
       true
@@ -159,9 +170,36 @@ public final class XalletLinkEngineModule: Module {
       )
     }
 
+    Function("getBrowserPassportStatus") {
+      XalletBrowserPassport.shared.status()
+    }
+
+    AsyncFunction("requestBrowserPassportImport") { (promise: Promise) in
+      Task { @MainActor in
+        do {
+          promise.resolve(try await XalletBrowserPassport.shared.requestImport())
+        } catch {
+          promise.reject(error)
+        }
+      }
+    }
+
+    AsyncFunction("getBrowserPassportSnapshot") { () throws -> [String: Any] in
+      try XalletBrowserPassportStore.snapshot()
+    }
+
+    AsyncFunction("listBrowserPassportRecords") {
+      (kind: String?, limit: Int) throws -> [[String: Any]] in
+      try XalletBrowserPassportStore.list(kind: kind, limit: limit)
+    }
+
     OnDestroy {
       self.state = "stopped"
       self.cachedIdentity = nil
+      if let observer = self.browserPassportObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.browserPassportObserver = nil
+      }
     }
 
     OnAppEntersForeground {
@@ -322,21 +360,25 @@ public final class XalletLinkEngineModule: Module {
   }
 
   private func snapshot(_ nodeID: String) -> [String: Any?] {
-    [
+    var capabilities = [
+      "link.lifecycle",
+      "link.identity",
+      "link.pairing",
+      "link.sync",
+      "link.inbox",
+      "device.share",
+      "device.keyboard",
+    ]
+    if XalletBrowserPassport.shared.status()["supported"] as? Bool == true {
+      capabilities.append("device.browser-passport")
+    }
+    return [
       "protocolVersion": Self.protocolVersion,
       "nodeId": nodeID,
       "role": "link",
       "platform": "ios",
       "state": state,
-      "capabilities": [
-        "link.lifecycle",
-        "link.identity",
-        "link.pairing",
-        "link.sync",
-        "link.inbox",
-        "device.share",
-        "device.keyboard",
-      ],
+      "capabilities": capabilities,
       "updatedAt": ISO8601DateFormatter().string(from: Date()),
       "lastError": lastError,
     ]

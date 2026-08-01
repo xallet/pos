@@ -4,6 +4,7 @@
     "modules": ["co.xallet.link.XalletLinkEngineModule"]
   },
   "apple": {
-    "modules": ["XalletLinkEngineModule"]
+    "modules": ["XalletLinkEngineModule"],
+    "appDelegateSubscribers": ["XalletBrowserPassportAppDelegateSubscriber"]
   }
 }

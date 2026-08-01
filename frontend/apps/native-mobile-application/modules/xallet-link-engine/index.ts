@@ -7,6 +7,12 @@ import type {
   XalletLinkPairing,
   XalletLocalNodeIdentity,
 } from '@xallet/runtime-core';
+import type {
+  BrowserPassportImportResult,
+  BrowserPassportRecord,
+  BrowserPassportSnapshot,
+  BrowserPassportStatus,
+} from '@/services/browser-passport';
 
 export type NativeLinkEngineModule = {
   addListener(
@@ -50,6 +56,10 @@ export type NativeLinkEngineModule = {
   getMobileExtensionRegistry(): Promise<string | null>;
   getKeyboardProjection(): Promise<string | null>;
   setMobileExtensionState(registryJson: string, projectionJson: string): Promise<void>;
+  getBrowserPassportStatus(): BrowserPassportStatus;
+  requestBrowserPassportImport(): Promise<BrowserPassportImportResult>;
+  getBrowserPassportSnapshot(): Promise<BrowserPassportSnapshot>;
+  listBrowserPassportRecords(kind: string | null, limit: number): Promise<BrowserPassportRecord[]>;
 };
 
 export default requireOptionalNativeModule<NativeLinkEngineModule>('XalletLinkEngine');
