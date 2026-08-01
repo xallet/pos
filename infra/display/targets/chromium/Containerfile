@@ -1,0 +1,25 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        curl \
+        fonts-liberation \
+        nginx-light \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY infra/display/targets/chromium/entrypoint.sh /usr/local/bin/xallet-chromium-target
+COPY infra/display/targets/chromium/nginx.conf.template /usr/local/share/xallet-chromium-target/nginx.conf.template
+RUN chmod 0755 /usr/local/bin/xallet-chromium-target
+
+ENV CHROMIUM_CDP_PORT=9222 \
+    CHROMIUM_INTERNAL_CDP_PORT=9223 \
+    CHROMIUM_PROFILE_DIR=/data/chromium
+
+EXPOSE 9222
+
+ENTRYPOINT ["/usr/local/bin/xallet-chromium-target"]
+CMD ["about:blank"]

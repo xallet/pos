@@ -1,0 +1,49 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: xallet.chromium-target.oci
+name: Chromium OCI Display Target
+version: 0.1.0
+publisher: xallet
+category: display-target
+summary: Runs a caller-owned Chromium target on an Xallet-managed X11 or Wayland surface.
+capabilities:
+- display.target.oci
+- display.target.browser.chromium
+- display.surface.consume.x11
+- display.surface.consume.wayland
+- browser.cdp
+ports:
+- name: cdp
+  port: 9222
+  protocol: http
+restart:
+  mode: on-failure
+  maxAttempts: 3
+  baseDelaySeconds: 1
+  maxDelaySeconds: 10
+runners:
+  oci:
+    name: Start Chromium display target
+    driver: oci
+    image: xallet/chromium-target:local
+    pullPolicy: never
+    build:
+      context: .
+      file: infra/display/targets/chromium/Containerfile
+    engine:
+      pin: docker
+    endpoints:
+      cdp:
+        capability: browser.cdp
+        target: 9222
+        protocol: http
+        visibility: application
+    containerHealth:
+      command:
+      - curl
+      - --fail
+      - --silent
+      - http://127.0.0.1:9222/json/version
+      intervalSeconds: 2
+      timeoutSeconds: 2
+      retries: 30
+    message: Builds and runs the local Chromium reference target for managed display sessions.

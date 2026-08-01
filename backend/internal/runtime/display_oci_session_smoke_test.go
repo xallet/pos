@@ -14,23 +14,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/akive/xallet/backend/internal/display"
 )
 
 // TestOCIDisplaySessionSmoke exercises the real Xallet application planner,
-// Docker runtime, Jangolova provider, Chromium endpoint, and authenticated VNC
-// gateway. It is opt-in because it builds and starts local OCI workloads.
+// Docker runtime, registry-selected interaction provider, Chromium target,
+// X11/Wayland surfaces, and authenticated X11 VNC gateway. It is opt-in because
+// it builds and starts local OCI workloads.
 func TestOCIDisplaySessionSmoke(t *testing.T) {
 	if os.Getenv("XALLET_OCI_DISPLAY_SMOKE") != "1" {
 		t.Skip("set XALLET_OCI_DISPLAY_SMOKE=1 to run the Docker-backed display session smoke test")
 	}
 
-	providerPort := availableLoopbackPort(t)
-	gatewayPort := availableLoopbackPort(t)
 	targetWorkload := strings.TrimSpace(os.Getenv("XALLET_OCI_DISPLAY_TARGET_WORKLOAD"))
 	if targetWorkload == "" {
-		t.Skip("set XALLET_OCI_DISPLAY_TARGET_WORKLOAD to a registered OCI target workload")
+		targetWorkload = "xallet.chromium-target.oci"
 	}
-	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetWorkload)
 	t.Setenv("XALLET_DISPLAY_PROVIDER_TOKEN", "xallet-smoke-provider-token")
 	t.Setenv(defaultVNCGatewayTokenEnv, "xallet-smoke-viewer-token")
 
@@ -48,16 +48,38 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	api := httptest.NewServer(server.Routes())
 	defer api.Close()
 
-	id := fmt.Sprintf("oci-smoke-%d", time.Now().Unix())
+	for _, placement := range []display.SurfacePlacement{
+		display.SurfaceOCIX11,
+		display.SurfaceOCIWayland,
+	} {
+		t.Run(string(placement), func(t *testing.T) {
+			runOCIDisplaySessionSmoke(t, api, targetWorkload, placement)
+		})
+	}
+}
+
+func runOCIDisplaySessionSmoke(
+	t *testing.T,
+	api *httptest.Server,
+	targetWorkload string,
+	placement display.SurfacePlacement,
+) {
+	t.Helper()
+	providerPort := availableLoopbackPort(t)
+	gatewayPort := 0
+	if placement == display.SurfaceOCIX11 {
+		gatewayPort = availableLoopbackPort(t)
+	}
+	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetWorkload)
+	id := fmt.Sprintf("oci-smoke-%s-%d", strings.TrimPrefix(string(placement), "oci-"), time.Now().UnixNano())
 	spec := OCIDisplaySessionSpec{
 		ID:               id,
+		Surface:          display.SurfaceSpec{Placement: placement},
 		ProviderPort:     providerPort,
 		GatewayPort:      gatewayPort,
 		ProviderWorkload: "jangolova.engine-provider.oci",
 		TargetWorkload:   targetWorkload,
-		Engine: DisplayEngineSpec{
-			Adapter: "playwright",
-		},
+		Engine:           DisplayEngineSpec{Adapter: "playwright"},
 		Target: DisplayInteractionTarget{
 			Kind: "browser",
 			Endpoints: []DisplayInteractionTargetEndpoint{{
@@ -70,7 +92,7 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	request, err := http.NewRequestWithContext(
 		ctx,
@@ -100,12 +122,46 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	if session.Interaction == nil || session.Interaction.Status != "connected" {
 		t.Fatalf("interaction did not reach connected: %#v", session.Interaction)
 	}
+	if session.Surface.Placement != placement {
+		t.Fatalf("surface placement = %q, want %q", session.Surface.Placement, placement)
+	}
 	if endpoint, ok := session.Target.Endpoint("cdp"); !ok || endpoint.URL != "http://target:9222" {
 		t.Fatalf("session target = %#v", session.Target)
 	}
+	provider, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
+		BaseURL: session.ProviderBaseURL,
+		Token:   "xallet-smoke-provider-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	semantic, err := provider.Call(ctx, session.Interaction.InstanceID, DisplayEngineCallRequest{
+		Method: "describe",
+		Params: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("describe browser through interaction provider: %v", err)
+	}
+	var description struct {
+		Pages []json.RawMessage `json:"pages"`
+	}
+	if err := json.Unmarshal(semantic.Result, &description); err != nil || description.Pages == nil {
+		t.Fatalf("semantic browser description = %s, %v", semantic.Result, err)
+	}
+	if placement == display.SurfaceOCIX11 {
+		assertAuthenticatedSmokeVNC(t, ctx, api.Client(), gatewayPort)
+	}
+}
 
+func assertAuthenticatedSmokeVNC(
+	t *testing.T,
+	ctx context.Context,
+	client *http.Client,
+	gatewayPort int,
+) {
+	t.Helper()
 	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d/v1/vnc", gatewayPort)
-	unauthorized, err := api.Client().Get(gatewayURL)
+	unauthorized, err := client.Get(gatewayURL)
 	if err != nil {
 		t.Fatalf("call VNC gateway without token: %v", err)
 	}
@@ -122,7 +178,7 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	upgrade.Header.Set("Upgrade", "websocket")
 	upgrade.Header.Set("Sec-WebSocket-Version", "13")
 	upgrade.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString([]byte("xallet-smoke-key")))
-	upgraded, err := api.Client().Do(upgrade)
+	upgraded, err := client.Do(upgrade)
 	if err != nil {
 		t.Fatalf("upgrade authenticated VNC gateway: %v", err)
 	}
