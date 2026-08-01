@@ -43,6 +43,21 @@ position, scale metadata, and primary selection; transforms are rejected
 because Xvfb's RandR logical-monitor interface cannot apply them. Wayland
 supports the full transform set in the schema.
 
+Acceleration requests use an explicit policy:
+
+- `software` (the default) uses the available software renderer;
+- `auto` delegates a GPU only when the selected OCI-engine inventory actively
+  advertises `device.gpu`, otherwise it falls back to software;
+- `required` adds `device.gpu` to placement requirements and fails planning
+  before networks, volumes, or containers are created when it is unavailable.
+
+The target receives the explicit GPU assignment when selected. After startup,
+Xallet runs EGL, OpenGL, and Vulkan probes inside the target and returns the
+effective mode, renderer/device/driver details, supported APIs, observation
+time, and fallback reason. A required request is rolled back if the active
+probe does not observe a hardware renderer. Requested policy and effective
+renderer state are therefore never treated as the same fact.
+
 ## Standalone surfaces
 
 Create a native attachment:

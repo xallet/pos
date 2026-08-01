@@ -156,7 +156,7 @@ embedding a transport or operating-system implementation.
 | Target surface capability matching | Implemented |
 | Target-in interaction-provider protocol | Implemented and live-tested on OCI X11 and Wayland |
 | Multi-monitor | Planned |
-| GPU/EGL/Vulkan delegation and probes | Planned |
+| GPU/EGL/Vulkan delegation and probes | Implemented; real-GPU smoke pending |
 | Audio | Planned |
 | WebRTC | Planned |
 | Screenshot and recording artifacts | Planned |

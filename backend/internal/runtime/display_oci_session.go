@@ -1127,9 +1127,9 @@ func observeOCIDisplaySessionAcceleration(
 	}
 	outputs := map[string]string{}
 	for api, command := range map[string][]string{
-		"egl":    {"eglinfo", "-B"},
-		"opengl": {"glxinfo", "-B"},
-		"vulkan": {"vulkaninfo", "--summary"},
+		"egl":    {"sh", "-c", "eglinfo -B 2>&1 || true"},
+		"opengl": {"sh", "-c", "glxinfo -B 2>&1 || true"},
+		"vulkan": {"sh", "-c", "vulkaninfo --summary 2>&1 || true"},
 	} {
 		if output, err := controller.Exec(ctx, record.ID, instanceID, command); err == nil {
 			outputs[api] = output
@@ -1172,7 +1172,9 @@ func parseDisplayAcceleration(outputs map[string]string) display.AccelerationObs
 			switch {
 			case observation.Renderer == "" && (strings.Contains(key, "renderer") || key == "devicename"):
 				observation.Renderer = value
-			case observation.Driver == "" && (strings.Contains(key, "vendor") || strings.Contains(key, "driver")):
+			case strings.Contains(key, "driver"):
+				observation.Driver = value
+			case observation.Driver == "" && strings.Contains(key, "vendor"):
 				observation.Driver = value
 			case observation.Device == "" && strings.Contains(key, "device"):
 				observation.Device = value
@@ -1182,15 +1184,16 @@ func parseDisplayAcceleration(outputs map[string]string) display.AccelerationObs
 	if len(observation.APIs) == 0 {
 		return observation
 	}
-	if observation.Renderer == "" && observation.Device == "" {
+	if observation.Renderer == "" && observation.Device == "" && observation.Driver == "" {
 		observation.APIs = nil
 		return observation
 	}
 	softwareText := strings.ToLower(strings.Join([]string{
 		observation.Renderer, observation.Device, observation.Driver,
+		outputs["egl"], outputs["opengl"], outputs["vulkan"],
 	}, " "))
 	observation.Mode = "gpu"
-	for _, marker := range []string{"llvmpipe", "softpipe", "swiftshader", "software rasterizer", "lavapipe"} {
+	for _, marker := range []string{"llvmpipe", "softpipe", "swiftshader", "software rasterizer", "lavapipe", "swrast"} {
 		if strings.Contains(softwareText, marker) {
 			observation.Mode = "software"
 			break

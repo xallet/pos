@@ -135,6 +135,10 @@ func runOCIDisplaySessionSmoke(
 		!containsString(session.Surface.Capabilities, "display.surface.multi-monitor") {
 		t.Fatalf("effective multi-monitor surface = %#v", session.Surface)
 	}
+	if session.Surface.Acceleration.Mode == "" || session.Surface.Acceleration.Mode == "unavailable" ||
+		len(session.Surface.Acceleration.APIs) == 0 || session.Surface.Acceleration.ObservedAt.IsZero() {
+		t.Fatalf("effective acceleration observation = %#v", session.Surface.Acceleration)
+	}
 	if endpoint, ok := session.Target.Endpoint("cdp"); !ok || endpoint.URL != "http://target:9222" {
 		t.Fatalf("session target = %#v", session.Target)
 	}

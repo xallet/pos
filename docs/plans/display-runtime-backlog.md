@@ -78,19 +78,23 @@ and Xallet returns their observed geometry, scale, and primary selection.
 
 ## D2: GPU acceleration
 
-- [ ] Add `software`, `auto`, and `required` acceleration policies to the
+- [x] Add `software`, `auto`, and `required` acceleration policies to the
   surface contract.
-- [ ] Discover host and OCI-engine GPU/device capabilities.
-- [ ] Add explicit render-device and GPU delegation to session workloads.
-- [ ] Support software fallback only for `auto`; never silently downgrade
+- [~] Discover host and OCI-engine GPU/device capabilities. Docker NVIDIA and
+  generic GPU resources are detected conservatively; render-node discovery
+  and non-Docker hardware inventories remain.
+- [x] Add explicit render-device and GPU delegation to session workloads.
+- [x] Support software fallback only for `auto`; never silently downgrade
   `required`.
-- [ ] Probe effective EGL, OpenGL, and Vulkan support inside the target runtime.
-- [ ] Return renderer, device, API, and driver observations as effective
+- [x] Probe effective EGL, OpenGL, and Vulkan support inside the target runtime.
+- [x] Return renderer, device, API, and driver observations as effective
   capabilities.
-- [ ] Fail planning before workload startup when required acceleration cannot
+- [x] Fail planning before workload startup when required acceleration cannot
   be placed.
-- [ ] Add tests for software-only, successful GPU, automatic fallback, and
-  required-GPU failure paths.
+- [~] Add tests for software-only, successful GPU, automatic fallback, and
+  required-GPU failure paths. Software rendering is live-tested on X11 and
+  Wayland; hardware parsing/delegation and required-placement failure are unit
+  tested. A real delegated-GPU smoke remains hardware-dependent.
 
 Acceptance: Xallet can distinguish requested from effective acceleration and a
 required GPU request never starts on an incompatible host or OCI engine.
