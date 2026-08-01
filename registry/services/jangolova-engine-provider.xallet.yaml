@@ -1,0 +1,45 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: jangolova.engine-provider
+name: Jangolova Display Engine Provider
+version: 0.1.0
+publisher: akive
+category: display-engine
+summary: Launches and supervises browser and native display engines selected by Xallet.
+capabilities:
+- display.engine.discovery
+- display.engine.launch
+- display.engine.health
+- display.engine.stop
+commands:
+- engines.discover
+- engine.launch
+- engine.health
+- engine.stop
+ports:
+- name: provider
+  port: 7391
+  protocol: http
+secrets:
+- key: JANGOLOVA_PROVIDER_TOKEN
+  label: Engine provider session token
+  required: true
+  description: Bearer credential used by xalletd to call the local Jangolova provider.
+health:
+  url: http://127.0.0.1:7391/healthz
+restart:
+  mode: on-failure
+  maxAttempts: 5
+  baseDelaySeconds: 1
+  maxDelaySeconds: 30
+runners:
+  local:
+    name: Start local engine provider
+    driver: process
+    action: start
+    binary: jangolova
+    args:
+    - serve-engine-provider
+    env:
+      JANGOLOVA_PROVIDER_BIND: 127.0.0.1:7391
+    detached: true
+    message: Runs Jangolova as a Xallet-managed local display-engine provider.

@@ -38,6 +38,9 @@ serve the digital-wallet model.
 
 - `backend/xalletd/`: local runtime daemon entrypoint.
 - `backend/internal/runtime/`: registry loading, host/workload state, runtime API, and supervision.
+- `backend/internal/display/`: Xallet-owned display protocols, CDP transport,
+  semantic controllers, observation, input, capture, and authenticated VNC
+  gateway contracts.
 - `frontend/apps/desktop-application/`: Tauri/Rust desktop gateway console with a React/Vite frontend.
 - `frontend/exts/web-browser-extensions/`: Xallet Hub and browser/runtime spokes.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
@@ -136,6 +139,12 @@ for the active plan to make `xalletd` a complete headless operator runtime.
 See [docs/managed-oci-runtime.md](docs/managed-oci-runtime.md) for the current
 YAML manifest shape, application API, engine operations, and capability
 boundaries.
+See
+[docs/plans/jangolova-display-runtime-transfer.md](docs/plans/jangolova-display-runtime-transfer.md)
+for the boundary between Xallet's display runtime and Jangolova's display
+engines.
+See [docs/display-surfaces.md](docs/display-surfaces.md) for native, host-X11,
+and OCI-X11 display placement.
 
 ## Request A WhatsApp Pairing Code
 

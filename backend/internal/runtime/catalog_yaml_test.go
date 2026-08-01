@@ -131,3 +131,20 @@ func TestLoadRegistryManifestsRejectsLegacyJSONOnlyRegistry(t *testing.T) {
 		t.Fatal("expected JSON-only registry to be rejected after YAML migration")
 	}
 }
+
+func TestRepositoryRegistryManifestsAreValid(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifests, err := LoadRegistryManifests(root)
+	if err != nil {
+		t.Fatalf("load repository registry: %v", err)
+	}
+	for _, manifest := range manifests {
+		if manifest.ServiceID == "jangolova.engine-provider" {
+			return
+		}
+	}
+	t.Fatal("repository registry is missing jangolova.engine-provider")
+}

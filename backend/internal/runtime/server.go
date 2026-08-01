@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,9 @@ type Server struct {
 	ingressTransport      http.RoundTripper
 	adminToken            string
 	requireAdmin          bool
+	surfaceRuntime        *DisplaySurfaceRuntime
+	surfaceMu             sync.Mutex
+	surfaces              map[string]*DisplaySurfaceHandle
 }
 
 func (s *Server) RequireAdminToken(token string) error {
@@ -46,6 +50,8 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		containerEngines:      supervisor.containerEngines,
 		applicationController: supervisor.applicationController,
 		ingressTransport:      http.DefaultTransport,
+		surfaceRuntime:        NewDisplaySurfaceRuntime(store, supervisor),
+		surfaces:              map[string]*DisplaySurfaceHandle{},
 	}
 	return server
 }
@@ -111,6 +117,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/applications/plan", s.handleApplicationPlan)
 	mux.HandleFunc("/api/applications", s.handleApplications)
 	mux.HandleFunc("/api/applications/", s.handleApplication)
+	mux.HandleFunc("/api/display/surfaces", s.handleDisplaySurfaces)
+	mux.HandleFunc("/api/display/surfaces/", s.handleDisplaySurface)
+	mux.HandleFunc("/api/display/sessions", s.handleOCIDisplaySessions)
+	mux.HandleFunc("/api/display/sessions/", s.handleOCIDisplaySession)
 	return withCORS(s.withControlAuth(mux))
 }
 
@@ -128,7 +138,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/display"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}

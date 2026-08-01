@@ -1,0 +1,22 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        x11-utils \
+        x11vnc \
+        xvfb \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY entrypoint.sh /usr/local/bin/xallet-display-x11
+RUN chmod 0755 /usr/local/bin/xallet-display-x11
+
+ENV DISPLAY_NUMBER=99 \
+    GEOMETRY=1920x1080x24 \
+    VNC_PORT=5999
+
+EXPOSE 5999 6099
+
+ENTRYPOINT ["/usr/local/bin/xallet-display-x11"]

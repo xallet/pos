@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.local/protocol/display-engine/v1/provider.schema.json",
+  "title": "Jangolova Display Engine Provider",
+  "$defs": {
+    "engineSpec": {
+      "type": "object",
+      "required": ["adapter"],
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {"type": "string", "minLength": 1},
+        "source": {"type": "string"},
+        "options": {"type": "object"}
+      }
+    },
+    "launchRequest": {
+      "type": "object",
+      "required": ["apiVersion", "instanceId", "engine"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.engine/v1alpha1"},
+        "instanceId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "engine": {"$ref": "#/$defs/engineSpec"},
+        "environment": {
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "required": ["name", "protocol", "visibility"],
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["url"]},
+        {"required": ["targetPort"]}
+      ],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "protocol": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "format": "uri"},
+        "targetPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "host", "entity"]
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "required": [
+        "apiVersion",
+        "instanceId",
+        "adapter",
+        "status",
+        "endpoints"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.engine/v1alpha1"},
+        "instanceId": {"type": "string"},
+        "adapter": {"type": "string"},
+        "status": {
+          "type": "string",
+          "enum": ["starting", "running", "stopping"]
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/endpoint"}
+        }
+      }
+    }
+  }
+}

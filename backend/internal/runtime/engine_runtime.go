@@ -515,6 +515,9 @@ func (e *CLIContainerEngine) createCommand(spec InstanceSpec) (string, []string,
 		endpoint := spec.Endpoints[endpointName]
 		if endpoint.Published > 0 {
 			publish := strconv.Itoa(endpoint.Published) + ":" + strconv.Itoa(endpoint.Target)
+			if endpoint.Visibility == "private" {
+				publish = "127.0.0.1:" + publish
+			}
 			if endpoint.Protocol == "udp" {
 				publish += "/udp"
 			}

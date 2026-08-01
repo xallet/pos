@@ -143,6 +143,24 @@ func TestAppleContainerEngineUsesCurrentLifecycleCommands(t *testing.T) {
 	}
 }
 
+func TestContainerEngineBindsPrivateEndpointToLoopback(t *testing.T) {
+	runner := &recordingCommandRunner{}
+	engine := NewCLIContainerEngine(EngineDocker, runner)
+	_, err := engine.Create(context.Background(), InstanceSpec{
+		Name: "xallet-private-display-1", ApplicationID: "display", ServiceID: "surface",
+		Image: "xallet/display-x11:local",
+		Endpoints: map[string]EndpointSpec{
+			"vnc": {Target: 5999, Published: 5999, Protocol: "tcp", Visibility: "private"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(runner.calls[0], "--publish 127.0.0.1:5999:5999") {
+		t.Fatalf("private endpoint was not loopback-bound: %s", runner.calls[0])
+	}
+}
+
 func TestContainerEngineInjectsSecretsWithoutCommandLineValues(t *testing.T) {
 	runner := &recordingCommandRunner{}
 	engine := NewCLIContainerEngine(EngineDocker, runner)

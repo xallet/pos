@@ -1,0 +1,13 @@
+FROM golang:1.25-bookworm AS builder
+
+WORKDIR /src/backend
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend ./
+RUN CGO_ENABLED=0 go build -o /out/xallet-vnc-gateway ./cmd/xallet-vnc-gateway
+
+FROM scratch
+COPY --from=builder /out/xallet-vnc-gateway /usr/local/bin/xallet-vnc-gateway
+EXPOSE 6080
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/xallet-vnc-gateway"]
