@@ -12,10 +12,29 @@
     "surface": {
       "type": "object",
       "properties": {
+        "placement": {
+          "enum": ["oci-x11", "oci-wayland"],
+          "description": "Defaults to oci-x11 for backward compatibility."
+        },
         "displayNumber": { "type": "integer", "minimum": 1, "maximum": 999 },
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
-        "depth": { "type": "integer", "minimum": 1 }
+        "depth": { "type": "integer", "minimum": 1 },
+        "waylandDisplay": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*$"
+        },
+        "runtimeDirectory": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "monitors": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/monitor" }
+        },
+        "ociImage": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },
@@ -69,11 +88,56 @@
       }
     },
     "providerPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-    "gatewayPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-    "gatewayTokenEnvironment": { "type": "string" },
+    "gatewayPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Authenticated VNC-WebSocket port for oci-x11; unavailable for oci-wayland."
+    },
+    "gatewayTokenEnvironment": {
+      "type": "string",
+      "description": "VNC gateway bearer-token environment for oci-x11; unavailable for oci-wayland."
+    },
     "containerEngine": {
       "enum": ["docker", "podman", "apple-container"]
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "surface": {
+            "required": ["placement"],
+            "properties": { "placement": { "const": "oci-wayland" } }
+          }
+        },
+        "required": ["surface"]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["gatewayPort"] },
+            { "required": ["gatewayTokenEnvironment"] }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "monitor": {
+      "type": "object",
+      "required": ["id", "width", "height"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "scale": { "type": "number", "exclusiveMinimum": 0 },
+        "primary": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    }
+  }
 }

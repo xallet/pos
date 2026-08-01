@@ -47,6 +47,24 @@ type fakeContainerEngine struct {
 	logText string
 }
 
+type fakeVolumeContainerEngine struct {
+	*fakeContainerEngine
+}
+
+func (e *fakeVolumeContainerEngine) EnsureVolume(
+	_ context.Context,
+	name string,
+	_ map[string]string,
+) error {
+	e.record("ensure-volume " + name)
+	return nil
+}
+
+func (e *fakeVolumeContainerEngine) RemoveVolume(_ context.Context, name string) error {
+	e.record("remove-volume " + name)
+	return nil
+}
+
 func (e *fakeContainerEngine) ID() EngineID { return e.id }
 
 func (e *fakeContainerEngine) Pull(_ context.Context, image, _ string) error {
@@ -126,6 +144,44 @@ func (e *fakeContainerEngine) failure(operation string) error {
 		return nil
 	}
 	return e.fail[operation]
+}
+
+func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
+	t.Parallel()
+
+	operations := &[]string{}
+	engine := &fakeVolumeContainerEngine{fakeContainerEngine: &fakeContainerEngine{
+		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
+	}}
+	controller := NewApplicationController(
+		NewStore(HostDesktop, NewCatalog(nil)),
+		NewContainerEngineRegistry(engine),
+	)
+	shared := VolumeSpec{
+		Source: "shared-wayland-runtime", Target: "/run/xallet-wayland",
+		Type: "named", Lifecycle: "application",
+	}
+	record := ApplicationRecord{
+		ID: "shared-volume",
+		Spec: ApplicationSpec{Services: map[string]ApplicationService{
+			"surface":         {Volumes: []VolumeSpec{shared}},
+			"engine-provider": {Volumes: []VolumeSpec{shared}},
+		}},
+		Plan: ApplicationPlan{Services: []PlannedService{
+			{ServiceID: "surface", EngineID: EngineDocker},
+			{ServiceID: "engine-provider", EngineID: EngineDocker},
+		}},
+	}
+	if err := controller.ensureVolumes(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	if failures := controller.cleanupVolumes(context.Background(), record); len(failures) != 0 {
+		t.Fatalf("cleanup shared volume: %v", failures)
+	}
+	want := "docker ensure-volume shared-wayland-runtime\ndocker remove-volume shared-wayland-runtime"
+	if got := strings.Join(*operations, "\n"); got != want {
+		t.Fatalf("shared volume operations\nwant:\n%s\n\ngot:\n%s", want, got)
+	}
 }
 
 func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) {

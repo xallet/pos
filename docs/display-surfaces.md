@@ -101,8 +101,8 @@ container:
 
 Wayland cannot be consumed through `connectHost`. The engine workload must
 mount the returned `wayland.runtime.volume` at the returned runtime directory.
-Generalized display-session composition will perform that attachment from
-surface capabilities and handles.
+OCI display-session composition performs that attachment automatically for the
+registered engine-provider workload.
 
 For an engine in another Docker/Podman container, use the runtime's host alias,
 for example `host.docker.internal`, as `connectHost`. A later display-session
@@ -121,7 +121,8 @@ the authenticated gateway described below.
 
 ## Private OCI display sessions
 
-`POST /api/display/sessions` creates one managed application containing:
+`POST /api/display/sessions` creates one managed application. Omitting
+`surface.placement` preserves the original `oci-x11` behavior and includes:
 
 1. an X11 surface service;
 2. a registered engine-provider workload that launches the selected browser
@@ -133,6 +134,17 @@ surface joins only that network, so raw X11 and VNC remain application-only.
 The provider and authenticated gateway additionally join an `ingress` network
 for outbound engine traffic and loopback host publication. The provider,
 gateway, and any caller-declared engine endpoints remain bound to host loopback.
+
+Selecting `oci-wayland` instead creates two services: the headless Weston
+surface and the registered engine provider. Both mount the same
+application-lifecycle Wayland runtime volume. Xallet injects
+`WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` into the provider and publishes no raw
+Wayland or VNC endpoint.
+
+All services in a display session are pinned to one OCI engine because private
+application networks and named socket volumes are local to that engine. Set
+`containerEngine` explicitly, or select a provider workload whose OCI runner
+pins an engine.
 
 Set independent provider and gateway secrets before starting `xalletd`:
 
@@ -184,8 +196,33 @@ Xallet waits for the surface and provider, launches the engine through the
 authenticated provider API, and returns its typed endpoints with declared
 container ports resolved to host loopback. Engine options and volumes are
 explicit request data: Xallet does not inject Chromium, CDP, profile, sandbox,
-or adapter-specific defaults. The VNC-WebSocket endpoint is owned by Xallet's
-surface runtime and is always returned separately.
+or adapter-specific defaults. For X11, the VNC-WebSocket endpoint is owned by
+Xallet's surface runtime and returned separately.
+
+Create a headless Wayland session:
+
+```json
+{
+  "id": "scene-one",
+  "surface": {
+    "placement": "oci-wayland",
+    "width": 1920,
+    "height": 1080
+  },
+  "providerWorkload": "jangolova.engine-provider.oci",
+  "engine": {
+    "adapter": "scene-engine",
+    "source": "/workspace/scene"
+  },
+  "providerPort": 7391,
+  "containerEngine": "docker"
+}
+```
+
+Do not provide `gatewayPort` or `gatewayTokenEnvironment` for Wayland. A
+Wayland session returns its private socket-volume handles and effective
+capabilities, but no viewer endpoint. An authenticated Wayland-capable viewer
+will be supplied by the later WebRTC transport layer.
 
 The session contains no provider image, command, health-check, or credential
 mapping. `providerWorkload` selects a registry service that owns those details.
@@ -194,6 +231,11 @@ When it is omitted, Xallet resolves exactly one workload advertising
 supplying the service ID explicitly. Provider endpoint and bearer-secret
 purposes are declared by the workload, so Xallet core does not know which
 provider implementation is selected.
+
+Provider workloads may declare supported surface backends with
+`display.surface.consume.x11` and `display.surface.consume.wayland`. Wayland
+sessions require the explicit Wayland capability. Providers without any
+surface-consumption declaration retain legacy X11 compatibility only.
 
 Connect to `ws://127.0.0.1:6080/v1/vnc` with:
 

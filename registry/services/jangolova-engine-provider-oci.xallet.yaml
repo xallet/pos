@@ -12,6 +12,8 @@ capabilities:
 - display.engine.launch
 - display.engine.health
 - display.engine.stop
+- display.surface.consume.x11
+- display.surface.consume.wayland
 commands:
 - engines.discover
 - engine.launch

@@ -866,7 +866,9 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 	for _, planned := range record.Plan.Services {
 		plans[planned.ServiceID] = planned
 	}
-	for serviceID, service := range record.Spec.Services {
+	ensured := map[string]bool{}
+	for _, serviceID := range sortedServiceIDs(record.Spec.Services) {
+		service := record.Spec.Services[serviceID]
 		planned, ok := plans[serviceID]
 		if !ok {
 			continue
@@ -883,6 +885,10 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 			if volume.Type == "bind" {
 				continue
 			}
+			key := string(planned.EngineID) + "\x00" + volume.Source
+			if ensured[key] {
+				continue
+			}
 			labels := map[string]string{
 				"co.xallet.application": record.ID,
 				"co.xallet.service":     serviceID,
@@ -890,6 +896,7 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 			if err := manager.EnsureVolume(ctx, volume.Source, labels); err != nil {
 				return fmt.Errorf("ensure volume %s on %s: %w", volume.Source, planned.EngineID, err)
 			}
+			ensured[key] = true
 		}
 	}
 	return nil
@@ -901,7 +908,9 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 		plans[planned.ServiceID] = planned
 	}
 	failures := []string{}
-	for serviceID, service := range record.Spec.Services {
+	removed := map[string]bool{}
+	for _, serviceID := range sortedServiceIDs(record.Spec.Services) {
+		service := record.Spec.Services[serviceID]
 		planned, ok := plans[serviceID]
 		if !ok {
 			continue
@@ -919,6 +928,11 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 			if volume.Type == "bind" || volume.Lifecycle != "application" {
 				continue
 			}
+			key := string(planned.EngineID) + "\x00" + volume.Source
+			if removed[key] {
+				continue
+			}
+			removed[key] = true
 			if err := manager.RemoveVolume(ctx, volume.Source); err != nil {
 				failures = append(failures, fmt.Sprintf("remove volume %s for %s: %v", volume.Source, serviceID, err))
 			}

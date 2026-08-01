@@ -19,6 +19,7 @@ const (
 	defaultEngineProviderCapability  = "display.engine.provider.oci"
 	engineProviderEndpointCapability = "display.engine.provider"
 	engineProviderBearerPurpose      = "display.engine.provider.bearer"
+	engineProviderSurfacePrefix      = "display.surface.consume."
 	defaultVNCGatewayTokenEnv        = "XALLET_VNC_GATEWAY_TOKEN"
 )
 
@@ -47,16 +48,18 @@ type OCIDisplaySession struct {
 }
 
 func (s OCIDisplaySessionSpec) withDefaults() OCIDisplaySessionSpec {
-	s.Surface = s.Surface.WithDefaults()
+	if s.Surface.Placement == "" {
+		s.Surface.Placement = display.SurfaceOCIX11
+	}
 	s.Surface.ID = s.ID + "-surface"
-	s.Surface.Placement = display.SurfaceOCIX11
+	s.Surface = s.Surface.WithDefaults()
 	if s.ProviderCapability == "" {
 		s.ProviderCapability = defaultEngineProviderCapability
 	}
-	if s.GatewayPort == 0 {
+	if s.Surface.Placement == display.SurfaceOCIX11 && s.GatewayPort == 0 {
 		s.GatewayPort = 6080
 	}
-	if s.GatewayTokenEnvironment == "" {
+	if s.Surface.Placement == display.SurfaceOCIX11 && s.GatewayTokenEnvironment == "" {
 		s.GatewayTokenEnvironment = defaultVNCGatewayTokenEnv
 	}
 	return s
@@ -70,6 +73,10 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if err := s.Surface.Validate(); err != nil {
 		return err
 	}
+	if s.Surface.Placement != display.SurfaceOCIX11 &&
+		s.Surface.Placement != display.SurfaceOCIWayland {
+		return errors.New("OCI display sessions require oci-x11 or oci-wayland surface placement")
+	}
 	if strings.TrimSpace(s.ProviderWorkload) == "" &&
 		strings.TrimSpace(s.ProviderCapability) == "" {
 		return errors.New("display engine provider workload or capability is required")
@@ -77,14 +84,26 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if strings.TrimSpace(s.Engine.Adapter) == "" {
 		return errors.New("display engine adapter is required")
 	}
-	if s.ProviderPort < 0 || s.ProviderPort > 65535 ||
-		s.GatewayPort < 1 || s.GatewayPort > 65535 {
+	if s.ProviderPort < 0 || s.ProviderPort > 65535 {
 		return errors.New("display session ports must be between 1 and 65535")
 	}
-	if s.ProviderPort > 0 && s.ProviderPort == s.GatewayPort {
+	usesVNCGateway := s.Surface.Placement == display.SurfaceOCIX11
+	if usesVNCGateway && (s.GatewayPort < 1 || s.GatewayPort > 65535) {
+		return errors.New("display session gateway port must be between 1 and 65535")
+	}
+	if !usesVNCGateway && s.GatewayPort != 0 {
+		return errors.New("VNC gateway is unavailable for oci-wayland surfaces")
+	}
+	if !usesVNCGateway && strings.TrimSpace(s.GatewayTokenEnvironment) != "" {
+		return errors.New("VNC gateway token is unavailable for oci-wayland surfaces")
+	}
+	if usesVNCGateway && s.ProviderPort > 0 && s.ProviderPort == s.GatewayPort {
 		return errors.New("display session published ports must be unique")
 	}
-	publishedPorts := map[int]string{s.GatewayPort: "vnc-websocket"}
+	publishedPorts := map[int]string{}
+	if usesVNCGateway {
+		publishedPorts[s.GatewayPort] = "vnc-websocket"
+	}
 	if s.ProviderPort > 0 {
 		publishedPorts[s.ProviderPort] = "provider"
 	}
@@ -117,8 +136,18 @@ func (s OCIDisplaySessionSpec) validate() error {
 		publishedPorts[endpoint.Published] = name
 		targetPorts[endpoint.Target] = name
 	}
-	if strings.TrimSpace(s.GatewayTokenEnvironment) == "" {
+	if usesVNCGateway && strings.TrimSpace(s.GatewayTokenEnvironment) == "" {
 		return errors.New("VNC gateway token environment is required")
+	}
+	if s.Surface.Placement == display.SurfaceOCIWayland {
+		for _, volume := range s.EngineVolumes {
+			if volume.Target == s.Surface.RuntimeDirectory {
+				return fmt.Errorf(
+					"engine volume target %s is reserved for the Wayland runtime",
+					s.Surface.RuntimeDirectory,
+				)
+			}
+		}
 	}
 	return nil
 }
@@ -245,19 +274,22 @@ func buildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
 	provider displayEngineProviderWorkload,
 ) (ApplicationSpec, error) {
-	displayValue := "surface:" + strconv.Itoa(spec.Surface.DisplayNumber)
-	geometry := fmt.Sprintf(
-		"%dx%dx%d",
-		spec.Surface.Width,
-		spec.Surface.Height,
-		spec.Surface.Depth,
-	)
-	placement := EnginePlacement{
-		Prefer: []EngineID{EngineDocker, EnginePodman, EngineAppleContainer},
+	if err := validateDisplayProviderSurfaceCapability(
+		provider.Manifest,
+		spec.Surface.Backend(),
+	); err != nil {
+		return ApplicationSpec{}, err
 	}
-	if spec.ContainerEngine != "" {
-		placement = EnginePlacement{Pin: spec.ContainerEngine}
+	sessionEngine := spec.ContainerEngine
+	if sessionEngine == "" {
+		sessionEngine = provider.Driver.Engine.Pin
 	}
+	if sessionEngine == "" {
+		return ApplicationSpec{}, errors.New(
+			"display session requires containerEngine or a provider workload pinned to one OCI engine",
+		)
+	}
+	placement := EnginePlacement{Pin: sessionEngine}
 	providerEndpoints := cloneEndpointSpecs(provider.Driver.Endpoints)
 	providerEndpoint := providerEndpoints[provider.EndpointName]
 	if spec.ProviderPort > 0 {
@@ -266,7 +298,8 @@ func buildOCIDisplaySessionApplication(
 	if providerEndpoint.Published == 0 {
 		return ApplicationSpec{}, errors.New("display engine provider endpoint requires a published port")
 	}
-	if providerEndpoint.Published == spec.GatewayPort {
+	if spec.Surface.Placement == display.SurfaceOCIX11 &&
+		providerEndpoint.Published == spec.GatewayPort {
 		return ApplicationSpec{}, errors.New("display engine provider and gateway published ports must be unique")
 	}
 	providerEndpoint.Visibility = "private"
@@ -286,105 +319,231 @@ func buildOCIDisplaySessionApplication(
 		}
 		providerEndpoints[name] = endpoint
 	}
-	providerPlacement := cloneEnginePlacement(provider.Driver.Engine)
-	if spec.ContainerEngine != "" {
-		providerPlacement = EnginePlacement{Pin: spec.ContainerEngine}
+	providerPlacement := EnginePlacement{
+		Pin:     sessionEngine,
+		Require: append([]string(nil), provider.Driver.Engine.Require...),
 	}
+	surfaceService, surface := buildOCIDisplaySessionSurface(spec, placement)
 	providerEnvironment := cloneStringMap(provider.Driver.Environment)
-	providerEnvironment["DISPLAY"] = displayValue
+	for key, value := range surface.Environment {
+		providerEnvironment[key] = value
+	}
 	providerVolumes := append([]VolumeSpec(nil), provider.Driver.Volumes...)
 	providerVolumes = append(providerVolumes, spec.EngineVolumes...)
+	if spec.Surface.Placement == display.SurfaceOCIWayland {
+		waylandVolume := surfaceService.Volumes[0]
+		var err error
+		providerVolumes, err = attachDisplaySurfaceVolume(providerVolumes, waylandVolume)
+		if err != nil {
+			return ApplicationSpec{}, err
+		}
+	}
+	services := map[string]ApplicationService{
+		"surface": surfaceService,
+		"engine-provider": {
+			Image:       provider.Driver.Image,
+			Build:       cloneImageBuildSpec(provider.Driver.Build),
+			PullPolicy:  provider.Driver.PullPolicy,
+			Platform:    provider.Driver.Platform,
+			Command:     append([]string(nil), provider.Driver.Args...),
+			Environment: providerEnvironment,
+			Volumes:     providerVolumes,
+			Secrets:     cloneSecretReferences(provider.Driver.Secrets),
+			Networks:    []string{"display", "ingress"},
+			DependsOn: map[string]Dependency{
+				"surface": {Condition: "service_healthy"},
+			},
+			Resources:  provider.Driver.Resources,
+			Devices:    append([]DeviceSpec(nil), provider.Driver.Devices...),
+			Health:     cloneContainerHealthSpec(provider.Driver.ContainerHealth),
+			User:       provider.Driver.User,
+			WorkingDir: provider.Driver.WorkingDir,
+			ReadOnly:   provider.Driver.ReadOnly,
+			Replicas:   provider.Driver.Replicas,
+			Extension: ApplicationServiceExtension{
+				Engine:    providerPlacement,
+				Endpoints: providerEndpoints,
+			},
+		},
+	}
+	if spec.Surface.Placement == display.SurfaceOCIX11 {
+		services["vnc-gateway"] = buildOCIDisplaySessionVNCGateway(spec, placement)
+	}
 	return ApplicationSpec{
 		Name: "display-session-" + spec.ID,
 		Networks: map[string]NetworkSpec{
 			"display": {Internal: true},
 			"ingress": {},
 		},
-		Services: map[string]ApplicationService{
-			"surface": {
-				Image: "xallet/display-x11:local",
-				Build: &ImageBuildSpec{
-					Context: "infra/display/x11",
-					File:    "Containerfile",
-				},
-				Environment: map[string]string{
-					"DISPLAY_NUMBER": strconv.Itoa(spec.Surface.DisplayNumber),
-					"GEOMETRY":       geometry,
-					"VNC_PORT":       strconv.Itoa(5900 + spec.Surface.DisplayNumber),
-				},
-				Networks: []string{"display"},
-				Health: &ContainerHealthSpec{
-					Command:         []string{"xdpyinfo", "-display", ":" + strconv.Itoa(spec.Surface.DisplayNumber)},
-					IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
-				},
-				Extension: ApplicationServiceExtension{
-					Engine: placement,
-					Endpoints: map[string]EndpointSpec{
-						"x11": {Target: 6000 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
-						"vnc": {Target: 5900 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
-					},
-				},
+		Services: services,
+	}, nil
+}
+
+func validateDisplayProviderSurfaceCapability(
+	manifest Manifest,
+	backend display.SurfaceBackend,
+) error {
+	required := engineProviderSurfacePrefix + string(backend)
+	declaresSurfaceSupport := false
+	for _, capability := range manifest.Capabilities {
+		if strings.HasPrefix(capability, engineProviderSurfacePrefix) {
+			declaresSurfaceSupport = true
+		}
+		if capability == required {
+			return nil
+		}
+	}
+	if backend == display.SurfaceBackendX11 && !declaresSurfaceSupport {
+		return nil
+	}
+	return fmt.Errorf(
+		"display engine provider workload %q does not advertise capability %q",
+		manifest.ServiceID,
+		required,
+	)
+}
+
+func buildOCIDisplaySessionSurface(
+	spec OCIDisplaySessionSpec,
+	placement EnginePlacement,
+) (ApplicationService, display.Surface) {
+	surface := display.Surface{
+		ID: spec.Surface.ID, Placement: spec.Surface.Placement,
+		Backend: spec.Surface.Backend(), WorkloadID: "display-session-" + spec.ID,
+		Monitors: append([]display.Monitor(nil), spec.Surface.Monitors...),
+	}
+	if spec.Surface.Placement == display.SurfaceOCIWayland {
+		runtimeVolume := displaySurfaceWorkloadID(spec.Surface.ID) + "-wayland-runtime"
+		runtimeMount := VolumeSpec{
+			Source: runtimeVolume, Target: spec.Surface.RuntimeDirectory,
+			Type: "named", Lifecycle: "application",
+		}
+		surface.Environment = map[string]string{
+			"WAYLAND_DISPLAY": spec.Surface.WaylandDisplay,
+			"XDG_RUNTIME_DIR": spec.Surface.RuntimeDirectory,
+		}
+		surface.Handles = map[string]string{
+			"wayland.runtime.volume":    runtimeVolume,
+			"wayland.runtime.directory": spec.Surface.RuntimeDirectory,
+			"wayland.socket":            spec.Surface.WaylandDisplay,
+		}
+		surface.Capabilities = []string{
+			"display.surface", "display.surface.wayland", "display.acceleration.software",
+			"display.handle.wayland-socket-volume",
+		}
+		return ApplicationService{
+			Image: spec.Surface.OCIImage,
+			Build: &ImageBuildSpec{Context: "infra/display/wayland", File: "Containerfile"},
+			Environment: map[string]string{
+				"WAYLAND_DISPLAY": spec.Surface.WaylandDisplay,
+				"XDG_RUNTIME_DIR": spec.Surface.RuntimeDirectory,
+				"SURFACE_WIDTH":   strconv.Itoa(spec.Surface.Width),
+				"SURFACE_HEIGHT":  strconv.Itoa(spec.Surface.Height),
 			},
-			"engine-provider": {
-				Image:       provider.Driver.Image,
-				Build:       cloneImageBuildSpec(provider.Driver.Build),
-				PullPolicy:  provider.Driver.PullPolicy,
-				Platform:    provider.Driver.Platform,
-				Command:     append([]string(nil), provider.Driver.Args...),
-				Environment: providerEnvironment,
-				Volumes:     providerVolumes,
-				Secrets:     cloneSecretReferences(provider.Driver.Secrets),
-				Networks:    []string{"display", "ingress"},
-				DependsOn: map[string]Dependency{
-					"surface": {Condition: "service_healthy"},
-				},
-				Resources:  provider.Driver.Resources,
-				Devices:    append([]DeviceSpec(nil), provider.Driver.Devices...),
-				Health:     cloneContainerHealthSpec(provider.Driver.ContainerHealth),
-				User:       provider.Driver.User,
-				WorkingDir: provider.Driver.WorkingDir,
-				ReadOnly:   provider.Driver.ReadOnly,
-				Replicas:   provider.Driver.Replicas,
-				Extension: ApplicationServiceExtension{
-					Engine:    providerPlacement,
-					Endpoints: providerEndpoints,
-				},
+			Volumes:  []VolumeSpec{runtimeMount},
+			Networks: []string{"display"},
+			Health: &ContainerHealthSpec{
+				Command:         []string{"wayland-info"},
+				IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
 			},
-			"vnc-gateway": {
-				Image: "xallet/vnc-gateway:local",
-				Build: &ImageBuildSpec{
-					Context: ".",
-					File:    "infra/display/vnc-gateway/Containerfile",
-				},
-				Environment: map[string]string{
-					"XALLET_VNC_GATEWAY_BIND": "0.0.0.0:6080",
-					"XALLET_VNC_UPSTREAM":     "surface:" + strconv.Itoa(5900+spec.Surface.DisplayNumber),
-				},
-				Secrets: map[string]SecretReference{
-					"XALLET_VNC_GATEWAY_TOKEN": {
-						Environment: spec.GatewayTokenEnvironment,
-						Required:    true,
-					},
-				},
-				Networks: []string{"display", "ingress"},
-				DependsOn: map[string]Dependency{
-					"surface": {Condition: "service_healthy"},
-				},
-				Extension: ApplicationServiceExtension{
-					Engine: placement,
-					Endpoints: map[string]EndpointSpec{
-						"vnc-websocket": {
-							Capability: "display.vnc.connect",
-							Target:     6080,
-							Published:  spec.GatewayPort,
-							Protocol:   "ws",
-							Visibility: "private",
-						},
-					},
+			Extension: ApplicationServiceExtension{Engine: placement},
+		}, surface
+	}
+
+	displayValue := "surface:" + strconv.Itoa(spec.Surface.DisplayNumber)
+	geometry := fmt.Sprintf(
+		"%dx%dx%d",
+		spec.Surface.Width,
+		spec.Surface.Height,
+		spec.Surface.Depth,
+	)
+	surface.Environment = map[string]string{"DISPLAY": displayValue}
+	surface.Endpoints = []display.Endpoint{{
+		Name: "vnc-websocket", Protocol: "vnc.websocket",
+		URL:        fmt.Sprintf("ws://127.0.0.1:%d/v1/vnc", spec.GatewayPort),
+		Visibility: "private",
+	}}
+	surface.Capabilities = []string{
+		"display.surface", "display.surface.x11", "display.acceleration.software",
+		"display.transport.vnc.websocket.authenticated",
+	}
+	return ApplicationService{
+		Image: spec.Surface.OCIImage,
+		Build: &ImageBuildSpec{Context: "infra/display/x11", File: "Containerfile"},
+		Environment: map[string]string{
+			"DISPLAY_NUMBER": strconv.Itoa(spec.Surface.DisplayNumber),
+			"GEOMETRY":       geometry,
+			"VNC_PORT":       strconv.Itoa(5900 + spec.Surface.DisplayNumber),
+		},
+		Networks: []string{"display"},
+		Health: &ContainerHealthSpec{
+			Command:         []string{"xdpyinfo", "-display", ":" + strconv.Itoa(spec.Surface.DisplayNumber)},
+			IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
+		},
+		Extension: ApplicationServiceExtension{
+			Engine: placement,
+			Endpoints: map[string]EndpointSpec{
+				"x11": {Target: 6000 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
+				"vnc": {Target: 5900 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
+			},
+		},
+	}, surface
+}
+
+func buildOCIDisplaySessionVNCGateway(
+	spec OCIDisplaySessionSpec,
+	placement EnginePlacement,
+) ApplicationService {
+	return ApplicationService{
+		Image: "xallet/vnc-gateway:local",
+		Build: &ImageBuildSpec{
+			Context: ".",
+			File:    "infra/display/vnc-gateway/Containerfile",
+		},
+		Environment: map[string]string{
+			"XALLET_VNC_GATEWAY_BIND": "0.0.0.0:6080",
+			"XALLET_VNC_UPSTREAM":     "surface:" + strconv.Itoa(5900+spec.Surface.DisplayNumber),
+		},
+		Secrets: map[string]SecretReference{
+			"XALLET_VNC_GATEWAY_TOKEN": {
+				Environment: spec.GatewayTokenEnvironment,
+				Required:    true,
+			},
+		},
+		Networks: []string{"display", "ingress"},
+		DependsOn: map[string]Dependency{
+			"surface": {Condition: "service_healthy"},
+		},
+		Extension: ApplicationServiceExtension{
+			Engine: placement,
+			Endpoints: map[string]EndpointSpec{
+				"vnc-websocket": {
+					Capability: "display.vnc.connect",
+					Target:     6080, Published: spec.GatewayPort,
+					Protocol: "ws", Visibility: "private",
 				},
 			},
 		},
-	}, nil
+	}
+}
+
+func attachDisplaySurfaceVolume(
+	volumes []VolumeSpec,
+	surface VolumeSpec,
+) ([]VolumeSpec, error) {
+	for _, volume := range volumes {
+		if volume.Target != surface.Target {
+			continue
+		}
+		if volume == surface {
+			return volumes, nil
+		}
+		return nil, fmt.Errorf(
+			"display engine provider volume target %s conflicts with the surface runtime",
+			surface.Target,
+		)
+	}
+	return append(volumes, surface), nil
 }
 
 func (s *Server) startOCIDisplaySession(
@@ -407,7 +566,8 @@ func (s *Server) startOCIDisplaySession(
 			provider.CredentialEnvironment,
 		)
 	}
-	if os.Getenv(spec.GatewayTokenEnvironment) == "" {
+	if spec.Surface.Placement == display.SurfaceOCIX11 &&
+		os.Getenv(spec.GatewayTokenEnvironment) == "" {
 		return OCIDisplaySession{}, fmt.Errorf(
 			"VNC gateway token environment %s is not set",
 			spec.GatewayTokenEnvironment,
@@ -435,21 +595,12 @@ func (s *Server) startOCIDisplaySession(
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
+	_, sessionSurface := buildOCIDisplaySessionSurface(spec, EnginePlacement{})
 	session := OCIDisplaySession{
 		ID: spec.ID, ApplicationID: application.Name, Status: record.Status,
 		ProviderWorkload: provider.Manifest.ServiceID,
 		ProviderBaseURL:  fmt.Sprintf("http://127.0.0.1:%d", providerPort),
-		Surface: display.Surface{
-			ID: spec.Surface.ID, Placement: display.SurfaceOCIX11,
-			WorkloadID:  application.Name,
-			Environment: map[string]string{"DISPLAY": "surface:" + strconv.Itoa(spec.Surface.DisplayNumber)},
-			Endpoints: []display.Endpoint{{
-				Name:       "vnc-websocket",
-				Protocol:   "vnc.websocket",
-				URL:        fmt.Sprintf("ws://127.0.0.1:%d/v1/vnc", spec.GatewayPort),
-				Visibility: "private",
-			}},
-		},
+		Surface:          sessionSurface,
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -497,12 +648,11 @@ func launchOCIDisplaySessionEngine(
 	if err != nil {
 		return DisplayEngineInstance{}, err
 	}
+	_, surface := buildOCIDisplaySessionSurface(spec, EnginePlacement{})
 	request := DisplayEngineLaunchRequest{
-		InstanceID: spec.ID + "-engine",
-		Engine:     spec.Engine,
-		Environment: map[string]string{
-			"DISPLAY": "surface:" + strconv.Itoa(spec.Surface.DisplayNumber),
-		},
+		InstanceID:  spec.ID + "-engine",
+		Engine:      spec.Engine,
+		Environment: cloneStringMap(surface.Environment),
 	}
 	instance, err := client.Launch(ctx, request)
 	if err != nil {

@@ -82,10 +82,14 @@ Wayland OCI surfaces through the existing managed workload runtime.
 
 ### Phase 2: session composition
 
-- Generalize OCI display sessions so the selected surface workload is registry
-  data rather than an X11-specific hardcode.
+- Generalize OCI display sessions so the selected X11 or Wayland backend is
+  request data rather than an X11-only assumption.
 - Attach provider workloads to X11 through the private application network or
   to Wayland through the scoped runtime volume.
+- Pin every session service to one OCI engine so application-private networks
+  and named socket volumes cannot be split across incompatible runtimes.
+- Allow surface implementations to move into registry workloads when more than
+  the built-in X11 and Wayland backends require independent packaging.
 - Add surface capability matching to workload placement.
 - Add logical multi-monitor layout and report the effective layout.
 
@@ -136,6 +140,8 @@ embedding a transport or operating-system implementation.
 | Authenticated VNC-WebSocket gateway | Implemented for OCI X11 sessions |
 | OCI Wayland/Weston | Implemented and container-smoke-tested |
 | Typed backend, handles, and capabilities | Implemented |
+| X11/Wayland OCI session composition | Implemented |
+| Provider surface capability matching | Implemented |
 | Multi-monitor | Planned |
 | GPU/EGL/Vulkan delegation and probes | Planned |
 | Audio | Planned |
