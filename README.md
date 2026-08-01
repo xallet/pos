@@ -143,8 +143,9 @@ See
 [docs/plans/jangolova-display-runtime-transfer.md](docs/plans/jangolova-display-runtime-transfer.md)
 for the boundary between Xallet's display runtime and Jangolova's display
 engines.
-See [docs/display-surfaces.md](docs/display-surfaces.md) for native, host-X11,
-and OCI-X11 display placement.
+See [docs/display-surfaces.md](docs/display-surfaces.md) for display placement
+and [docs/plans/display-runtime-expansion.md](docs/plans/display-runtime-expansion.md)
+for the X11, Wayland, GPU, media, capture, native, and VM delivery plan.
 
 ## Request A WhatsApp Pairing Code
 

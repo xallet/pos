@@ -7,6 +7,10 @@ engine.
 The request contract is published at
 `protocol/display-surface/v1/surface.schema.json`.
 
+The target runtime layers, security model, operating-system boundary, and
+delivery phases are documented in
+[`plans/display-runtime-expansion.md`](plans/display-runtime-expansion.md).
+
 ## Placements
 
 - `host-native` uses the current operating-system display. It starts no helper
@@ -18,6 +22,25 @@ The request contract is published at
   managed OCI path. Docker, Podman, or Apple Container placement is selected by
   the normal application planner. The workload provides private X11 and VNC
   endpoints and Xallet passes its resolved `DISPLAY` value to Jangolova.
+- `oci-wayland` builds and runs headless Weston from `infra/display/wayland`.
+  It exposes no host port. Xallet returns `WAYLAND_DISPLAY`,
+  `XDG_RUNTIME_DIR`, and a named-volume handle so an authorized engine
+  workload can mount the private Wayland socket.
+
+Every returned surface declares its effective `backend`, `monitors`, and
+`capabilities`. OCI Wayland additionally returns these handles:
+
+```json
+{
+  "wayland.runtime.volume": "display-surface-scene-wayland-runtime",
+  "wayland.runtime.directory": "/run/xallet-wayland",
+  "wayland.socket": "wayland-0"
+}
+```
+
+The current X11 and Wayland implementations provide one software-rendered
+monitor. A multi-monitor request is rejected until the compositor adapters can
+create and actively report each requested output.
 
 The surface container does not contain an AI agent and does not own browser
 behavior. It is only a display environment. Browser/native engine lifecycle
@@ -61,6 +84,25 @@ Create an OCI-backed virtual display for an engine running on the host:
   "connectHost": "127.0.0.1"
 }
 ```
+
+Create an OCI-backed headless Wayland display for an engine running in a peer
+container:
+
+```json
+{
+  "id": "scene",
+  "placement": "oci-wayland",
+  "width": 1920,
+  "height": 1080,
+  "waylandDisplay": "wayland-0",
+  "runtimeDirectory": "/run/xallet-wayland"
+}
+```
+
+Wayland cannot be consumed through `connectHost`. The engine workload must
+mount the returned `wayland.runtime.volume` at the returned runtime directory.
+Generalized display-session composition will perform that attachment from
+surface capabilities and handles.
 
 For an engine in another Docker/Podman container, use the runtime's host alias,
 for example `host.docker.internal`, as `connectHost`. A later display-session

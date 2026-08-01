@@ -56,8 +56,10 @@ func (r *DisplaySurfaceRuntime) Open(
 	}
 	if spec.Placement == display.SurfaceHostNative {
 		return &DisplaySurfaceHandle{Surface: display.Surface{
-			ID: spec.ID, Placement: spec.Placement,
-			Environment: map[string]string{},
+			ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(),
+			Environment:  map[string]string{},
+			Monitors:     append([]display.Monitor(nil), spec.Monitors...),
+			Capabilities: []string{"display.surface", "display.surface.native"},
 		}}, nil
 	}
 	if r == nil || r.store == nil || r.workloads == nil {
@@ -86,9 +88,13 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 	geometry := fmt.Sprintf("%dx%dx%d", spec.Width, spec.Height, spec.Depth)
 	driver := &Driver{}
 	surface := display.Surface{
-		ID: spec.ID, Placement: spec.Placement, WorkloadID: id,
-		Environment: map[string]string{"DISPLAY": displayValue},
+		ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(), WorkloadID: id,
+		Environment:  map[string]string{"DISPLAY": displayValue},
+		Monitors:     append([]display.Monitor(nil), spec.Monitors...),
+		Capabilities: []string{"display.surface", "display.surface.x11", "display.acceleration.software"},
 	}
+	serviceID := "display.surface.x11"
+	name := "X11 Display Surface"
 
 	switch spec.Placement {
 	case display.SurfaceHostX11:
@@ -137,13 +143,54 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 			{Name: "x11", Protocol: "x11", URL: fmt.Sprintf("tcp://%s:%d", connectHost, spec.X11Port), Visibility: "private"},
 			{Name: "vnc", Protocol: "vnc", URL: fmt.Sprintf("vnc://%s:%d", connectHost, spec.VNCPort), Visibility: "private"},
 		}
+		surface.Capabilities = append(surface.Capabilities, "display.transport.vnc.private")
+	case display.SurfaceOCIWayland:
+		serviceID = "display.surface.wayland"
+		name = "Wayland Display Surface"
+		runtimeVolume := id + "-wayland-runtime"
+		driver.Kind = DriverOCI
+		driver.Image = spec.OCIImage
+		driver.Build = &ImageBuildSpec{
+			Context: "infra/display/wayland",
+			File:    "Containerfile",
+		}
+		driver.Engine = EnginePlacement{
+			Prefer: []EngineID{EngineDocker, EnginePodman, EngineAppleContainer},
+		}
+		driver.Environment = map[string]string{
+			"WAYLAND_DISPLAY": spec.WaylandDisplay,
+			"XDG_RUNTIME_DIR": spec.RuntimeDirectory,
+			"SURFACE_WIDTH":   strconv.Itoa(spec.Width),
+			"SURFACE_HEIGHT":  strconv.Itoa(spec.Height),
+		}
+		driver.Volumes = []VolumeSpec{{
+			Source: runtimeVolume, Target: spec.RuntimeDirectory,
+			Type: "named", Lifecycle: "application",
+		}}
+		driver.ContainerHealth = &ContainerHealthSpec{
+			Command:         []string{"wayland-info"},
+			IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
+		}
+		surface.Environment = map[string]string{
+			"WAYLAND_DISPLAY": spec.WaylandDisplay,
+			"XDG_RUNTIME_DIR": spec.RuntimeDirectory,
+		}
+		surface.Handles = map[string]string{
+			"wayland.runtime.volume":    runtimeVolume,
+			"wayland.runtime.directory": spec.RuntimeDirectory,
+			"wayland.socket":            spec.WaylandDisplay,
+		}
+		surface.Capabilities = []string{
+			"display.surface", "display.surface.wayland", "display.acceleration.software",
+			"display.handle.wayland-socket-volume",
+		}
 	}
 
 	manifest := Manifest{
-		ID: id, ServiceID: "display.surface.x11", Name: "X11 Display Surface",
+		ID: id, ServiceID: serviceID, Name: name,
 		Version: "0.1.0", Category: "display-surface",
 		Summary:      "Xallet-managed display surface for browser and native engines.",
-		Capabilities: []string{"display.surface", "display.surface.x11"},
+		Capabilities: append([]string(nil), surface.Capabilities...),
 		Hosts: map[HostKind]HostTarget{
 			HostDesktop: {Enabled: true, Driver: driver},
 		},

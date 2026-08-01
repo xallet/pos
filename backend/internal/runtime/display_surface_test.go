@@ -113,6 +113,55 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 	}
 }
 
+func TestDisplaySurfaceRuntimeOCIWayland(t *testing.T) {
+	t.Parallel()
+
+	workloads := &fakeDisplayWorkloads{}
+	runtime := NewDisplaySurfaceRuntime(
+		NewStore(HostDesktop, NewCatalog(nil)),
+		workloads,
+	)
+	handle, err := runtime.Open(context.Background(), display.SurfaceSpec{
+		ID: "wayland-scene", Placement: display.SurfaceOCIWayland,
+		Width: 1280, Height: 720,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := workloads.started[0]
+	driver := manifest.Hosts[HostDesktop].Driver
+	if driver.Kind != DriverOCI || driver.Build == nil ||
+		driver.Build.Context != "infra/display/wayland" ||
+		len(driver.Endpoints) != 0 || len(driver.Volumes) != 1 {
+		t.Fatalf("OCI Wayland driver = %#v", driver)
+	}
+	volume := driver.Volumes[0]
+	if volume.Source != "display-surface-wayland-scene-wayland-runtime" ||
+		volume.Target != "/run/xallet-wayland" || volume.Lifecycle != "application" {
+		t.Fatalf("Wayland socket volume = %#v", volume)
+	}
+	if got := handle.Surface.Environment["WAYLAND_DISPLAY"]; got != "wayland-0" {
+		t.Fatalf("WAYLAND_DISPLAY = %q", got)
+	}
+	if got := handle.Surface.Handles["wayland.runtime.volume"]; got != volume.Source {
+		t.Fatalf("surface handles = %#v", handle.Surface.Handles)
+	}
+	if handle.Surface.Backend != display.SurfaceBackendWayland ||
+		!containsString(handle.Surface.Capabilities, "display.handle.wayland-socket-volume") {
+		t.Fatalf("Wayland surface = %#v", handle.Surface)
+	}
+	application := ociApplicationSpec(manifest, driver)
+	if err := validateApplicationSpec(application); err != nil {
+		t.Fatalf("generated OCI Wayland application is invalid: %v", err)
+	}
+	if _, err := (ApplicationPlanner{}).Plan(application, []EngineInventory{{
+		EngineID: EngineDocker, Available: true,
+		Capabilities: []string{"image.oci", "health.container", "volume.lifecycle"},
+	}}); err != nil {
+		t.Fatalf("plan generated OCI Wayland surface: %v", err)
+	}
+}
+
 func TestDisplaySurfaceAPIControlsNativeSurface(t *testing.T) {
 	t.Parallel()
 

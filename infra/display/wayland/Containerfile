@@ -1,0 +1,22 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        wayland-utils \
+        weston \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY entrypoint.sh /usr/local/bin/xallet-display-wayland
+RUN chmod 0755 /usr/local/bin/xallet-display-wayland
+
+ENV WAYLAND_DISPLAY=wayland-0 \
+    XDG_RUNTIME_DIR=/run/xallet-wayland \
+    SURFACE_WIDTH=1920 \
+    SURFACE_HEIGHT=1080
+
+VOLUME ["/run/xallet-wayland"]
+
+ENTRYPOINT ["/usr/local/bin/xallet-display-wayland"]
