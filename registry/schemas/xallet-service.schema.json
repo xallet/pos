@@ -307,7 +307,7 @@
       "properties": {
         "source": { "type": "string", "minLength": 1 },
         "target": { "type": "string", "minLength": 1 },
-        "type": { "type": "string", "enum": ["named", "bind"] },
+        "type": { "type": "string", "enum": ["named", "bind", "xallet"] },
         "readOnly": { "type": "boolean" },
         "lifecycle": { "type": "string", "enum": ["retain", "application"] }
       }

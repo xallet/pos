@@ -189,6 +189,37 @@ func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
 	}
 }
 
+func TestApplicationControllerPreparesAndCleansXalletVolume(t *testing.T) {
+	root := t.TempDir()
+	controller := NewApplicationController(NewStore(HostDesktop, NewCatalog(nil)), nil)
+	controller.SetRoot(root)
+	volume := VolumeSpec{Source: "shared-data", Target: "/data", Type: "xallet", Lifecycle: "application"}
+	record := ApplicationRecord{
+		ID: "storage-demo",
+		Spec: ApplicationSpec{Services: map[string]ApplicationService{
+			"api": {Volumes: []VolumeSpec{volume}},
+		}},
+		Plan: ApplicationPlan{Services: []PlannedService{{ServiceID: "api", EngineID: EngineDocker}}},
+	}
+	if err := controller.ensureVolumes(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".xallet", "storage", "applications", "storage-demo", "shared-data")
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatalf("Xallet volume directory was not prepared: info=%v err=%v", info, err)
+	}
+	resolved := controller.resolveVolumes(record.ID, []VolumeSpec{volume})
+	if len(resolved) != 1 || resolved[0].Type != "bind" || resolved[0].Source != path {
+		t.Fatalf("unexpected resolved Xallet volume %+v", resolved)
+	}
+	if failures := controller.cleanupVolumes(context.Background(), record); len(failures) > 0 {
+		t.Fatalf("cleanup Xallet volume: %v", failures)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("application-lifecycle Xallet volume still exists: %v", err)
+	}
+}
+
 func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) {
 	store, controller, operations := testApplicationController(t, nil)
 

@@ -170,6 +170,94 @@ Applications can declare:
 - container commands, users, working directories, read-only root filesystems,
   ports, bind mounts, and OCI platforms.
 
+### Storage across container engines
+
+OCI portability covers images and Xallet's workload intent; it does not make
+engine-native storage portable. A Docker named volume and a Podman named
+volume with the same name are separate objects, especially on macOS where the
+engines can run in separate Linux VMs. Xallet therefore rejects an application
+that tries to attach one named-volume source to services placed on different
+engines.
+
+For services on different engines on the same Xallet host, prefer a
+Xallet-managed volume. Its source is a logical ID, and `xalletd` provisions the
+host directory under `.xallet/storage/applications/<application>/<source>`:
+
+```yaml
+services:
+  producer:
+    image: example/producer:1
+    volumes:
+      - source: shared-data
+        target: /shared
+        type: xallet
+    x-xallet:
+      engine:
+        pin: docker
+  consumer:
+    image: example/consumer:1
+    volumes:
+      - source: shared-data
+        target: /shared
+        type: xallet
+    x-xallet:
+      engine:
+        pin: podman
+```
+
+Raw `bind` sources remain available and relative paths resolve from the Xallet
+workspace root. Both `bind` and `xallet` are same-host bridges, not automatic
+cross-node storage. `xallet` volumes with `lifecycle: application` are removed
+when the application is brought down; otherwise they are retained. Both
+workloads must be safe to access the directory concurrently. Databases and
+other single-writer formats should stay on one engine or use a purpose-built
+network storage service.
+
+### Networking across engines
+
+Native Docker and Podman networks remain engine-local. Xallet rejects a named
+application network when its members are placed on different engines unless
+the network explicitly declares `scope: xallet`:
+
+```yaml
+networks:
+  services:
+    scope: xallet
+
+services:
+  api:
+    image: example/api:1
+    networks: [services]
+    x-xallet:
+      engine:
+        pin: docker
+      endpoints:
+        http:
+          target: 8080
+          published: 18080
+          protocol: http
+          visibility: application
+
+  worker:
+    image: example/worker:1
+    networks: [services]
+    x-xallet:
+      engine:
+        pin: podman
+```
+
+The plan records the Docker-to-Podman boundary and injects
+`XALLET_SERVICE_API_HTTP_URL=http://host.containers.internal:18080` into the
+worker. A Docker consumer receives the corresponding
+`host.docker.internal` route. Same-engine members continue to use their native
+network and service DNS.
+
+The current host-route transport supports HTTP, WebSocket, and TCP endpoints
+with explicit published ports. Cross-engine UDP, `internal` Xallet networks,
+Apple Container host routes, automatic port allocation, and cross-node overlay
+networking fail during planning until their transports are implemented and
+tested. Published-port collisions also fail during planning.
+
 A fixed published host port cannot be attached to multiple replicas. Such a
 service must use an application network and a separate ingress or proxy.
 

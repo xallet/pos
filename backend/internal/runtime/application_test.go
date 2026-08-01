@@ -78,6 +78,95 @@ func TestApplicationPlannerRejectsMissingCapability(t *testing.T) {
 	}
 }
 
+func TestApplicationPlannerRejectsNamedVolumeAcrossEngines(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	api := spec.Services["api"]
+	api.Volumes = []VolumeSpec{{Source: "shared-data", Target: "/data"}}
+	spec.Services["api"] = api
+	worker := spec.Services["worker"]
+	worker.Volumes = []VolumeSpec{{Source: "shared-data", Target: "/data"}}
+	spec.Services["worker"] = worker
+
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "named volumes are engine-local") {
+		t.Fatalf("expected cross-engine named-volume error, got %v", err)
+	}
+}
+
+func TestApplicationPlannerAllowsBindVolumeAcrossEngines(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	api := spec.Services["api"]
+	api.Volumes = []VolumeSpec{{Source: "shared/data", Target: "/data", Type: "bind"}}
+	spec.Services["api"] = api
+	worker := spec.Services["worker"]
+	worker.Volumes = []VolumeSpec{{Source: "shared/data", Target: "/data", Type: "bind"}}
+	spec.Services["worker"] = worker
+
+	if _, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories()); err != nil {
+		t.Fatalf("plan cross-engine bind volume: %v", err)
+	}
+}
+
+func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
+	spec := ApplicationSpec{
+		Name:     "route-demo",
+		Networks: map[string]NetworkSpec{"services": {Scope: "xallet"}},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+					Endpoints: map[string]EndpointSpec{
+						"http": {Target: 8080, Published: 18080, Protocol: "http", Visibility: "application"},
+					},
+				},
+			},
+			"worker": {
+				Image: "example/worker:1", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Routes) != 1 {
+		t.Fatalf("expected one cross-engine route, got %+v", plan.Routes)
+	}
+	route := plan.Routes[0]
+	if route.FromService != "worker" || route.ToService != "api" ||
+		route.URL != "http://host.containers.internal:18080" ||
+		route.Environment != "XALLET_SERVICE_API_HTTP_URL" {
+		t.Fatalf("unexpected route %+v", route)
+	}
+	environment := applicationRouteEnvironment(plan, "worker", map[string]string{"WORKER": "true"})
+	if environment[route.Environment] != route.URL || environment["WORKER"] != "true" {
+		t.Fatalf("unexpected routed environment %+v", environment)
+	}
+}
+
+func TestApplicationPlannerRejectsEngineLocalNetworkAcrossEngines(t *testing.T) {
+	spec := ApplicationSpec{
+		Name:     "isolated-network-demo",
+		Networks: map[string]NetworkSpec{"services": {Scope: "engine-local"}},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			},
+			"worker": {
+				Image: "example/worker:1", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+			},
+		},
+	}
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "spans multiple engines") {
+		t.Fatalf("expected cross-engine network scope error, got %v", err)
+	}
+}
+
 func TestApplicationAPICreatesAndListsPersistedPlan(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
@@ -251,6 +340,7 @@ func testEngineInventories() []EngineInventory {
 		"image.oci",
 		"network.tcp",
 		"network.udp",
+		"network.user",
 		"platform.linux.arm64",
 		"secret.env",
 		"volume.bind",

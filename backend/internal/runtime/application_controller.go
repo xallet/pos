@@ -125,10 +125,10 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          cloneStringMap(service.Environment),
+				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: sensitiveEnvironment,
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
-				Volumes:              c.resolveVolumes(service.Volumes),
+				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
 				NetworkAliases:       []string{serviceID},
 				Resources:            service.Resources,
@@ -257,10 +257,10 @@ func (c *ApplicationController) Update(
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          cloneStringMap(service.Environment),
+				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: secrets,
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
-				Volumes:              c.resolveVolumes(service.Volumes),
+				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
 				NetworkAliases:       []string{serviceID},
 				Resources:            service.Resources,
@@ -785,11 +785,28 @@ func (c *ApplicationController) resolveBuild(build ImageBuildSpec) ImageBuildSpe
 	return build
 }
 
-func (c *ApplicationController) resolveVolumes(volumes []VolumeSpec) []VolumeSpec {
+func (c *ApplicationController) resolveVolumes(applicationID string, volumes []VolumeSpec) []VolumeSpec {
 	resolved := append([]VolumeSpec(nil), volumes...)
 	for index := range resolved {
-		if resolved[index].Type == "bind" && !filepath.IsAbs(resolved[index].Source) {
+		if resolved[index].Type == "xallet" {
+			resolved[index].Source = c.xalletVolumePath(applicationID, resolved[index].Source)
+			resolved[index].Type = "bind"
+		} else if resolved[index].Type == "bind" && !filepath.IsAbs(resolved[index].Source) {
 			resolved[index].Source = filepath.Join(c.root, resolved[index].Source)
+		}
+	}
+	return resolved
+}
+
+func (c *ApplicationController) xalletVolumePath(applicationID, source string) string {
+	return filepath.Join(c.root, ".xallet", "storage", "applications", applicationID, source)
+}
+
+func applicationRouteEnvironment(plan ApplicationPlan, serviceID string, environment map[string]string) map[string]string {
+	resolved := cloneStringMap(environment)
+	for _, route := range plan.Routes {
+		if route.FromService == serviceID {
+			resolved[route.Environment] = route.URL
 		}
 	}
 	return resolved
@@ -895,6 +912,17 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 			continue
 		}
 		for _, volume := range service.Volumes {
+			if volume.Type == "xallet" {
+				path := c.xalletVolumePath(record.ID, volume.Source)
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					return fmt.Errorf("prepare Xallet volume %s: %w", volume.Source, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil || !info.IsDir() {
+					return fmt.Errorf("Xallet volume %s is not a directory", volume.Source)
+				}
+				continue
+			}
 			if volume.Type == "bind" {
 				continue
 			}
@@ -938,6 +966,13 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 			continue
 		}
 		for _, volume := range service.Volumes {
+			if volume.Type == "xallet" && volume.Lifecycle == "application" {
+				path := c.xalletVolumePath(record.ID, volume.Source)
+				if err := os.RemoveAll(path); err != nil {
+					failures = append(failures, fmt.Sprintf("remove Xallet volume %s: %v", volume.Source, err))
+				}
+				continue
+			}
 			if volume.Type == "bind" || volume.Lifecycle != "application" {
 				continue
 			}

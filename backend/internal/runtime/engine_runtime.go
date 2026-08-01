@@ -243,9 +243,10 @@ func (e *CLIContainerEngine) Inspect(ctx context.Context, instance EngineInstanc
 		return EngineInstanceState{}, engineCommandError(e.id, "inspect", output, err)
 	}
 	text := strings.ToLower(string(output))
-	running := strings.Contains(text, `"running":true`) ||
-		strings.Contains(text, `"status":"running"`) ||
-		strings.Contains(text, `"state":"running"`)
+	compact := strings.NewReplacer(" ", "", "\n", "", "\r", "", "\t", "").Replace(text)
+	running := strings.Contains(compact, `"running":true`) ||
+		strings.Contains(compact, `"status":"running"`) ||
+		strings.Contains(compact, `"state":"running"`)
 	status := "stopped"
 	if running {
 		status = "running"
@@ -253,14 +254,14 @@ func (e *CLIContainerEngine) Inspect(ctx context.Context, instance EngineInstanc
 	health := ""
 	healthy := false
 	switch {
-	case strings.Contains(text, `"health":{"status":"healthy"`),
-		strings.Contains(text, `"healthcheck":{"status":"healthy"`):
+	case strings.Contains(compact, `"health":{"status":"healthy"`),
+		strings.Contains(compact, `"healthcheck":{"status":"healthy"`):
 		health, healthy = "healthy", true
-	case strings.Contains(text, `"health":{"status":"starting"`),
-		strings.Contains(text, `"healthcheck":{"status":"starting"`):
+	case strings.Contains(compact, `"health":{"status":"starting"`),
+		strings.Contains(compact, `"healthcheck":{"status":"starting"`):
 		health = "starting"
-	case strings.Contains(text, `"health":{"status":"unhealthy"`),
-		strings.Contains(text, `"healthcheck":{"status":"unhealthy"`):
+	case strings.Contains(compact, `"health":{"status":"unhealthy"`),
+		strings.Contains(compact, `"healthcheck":{"status":"unhealthy"`):
 		health = "unhealthy"
 	}
 	return EngineInstanceState{

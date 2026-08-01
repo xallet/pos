@@ -114,6 +114,7 @@ type ContainerHealthSpec struct {
 type NetworkSpec struct {
 	Driver   string            `json:"driver,omitempty"`
 	Internal bool              `json:"internal,omitempty"`
+	Scope    string            `json:"scope,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`
 }
 
@@ -130,9 +131,22 @@ type ApplicationPlan struct {
 	Name          string           `json:"name"`
 	Domain        string           `json:"domain"`
 	Services      []PlannedService `json:"services"`
+	Routes        []PlannedRoute   `json:"routes,omitempty"`
 	Warnings      []string         `json:"warnings"`
 	Fingerprint   string           `json:"fingerprint"`
 	CreatedAt     time.Time        `json:"createdAt"`
+}
+
+type PlannedRoute struct {
+	Network      string   `json:"network"`
+	FromService  string   `json:"fromService"`
+	ToService    string   `json:"toService"`
+	Endpoint     string   `json:"endpoint"`
+	Protocol     string   `json:"protocol"`
+	URL          string   `json:"url"`
+	Environment  string   `json:"environment"`
+	FromEngineID EngineID `json:"fromEngineId"`
+	ToEngineID   EngineID `json:"toEngineId"`
 }
 
 type PlannedService struct {
@@ -247,12 +261,20 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 			Endpoints:    endpoints,
 		})
 	}
+	if err := validatePlannedVolumeScopes(spec, planned); err != nil {
+		return ApplicationPlan{}, err
+	}
+	routes, err := planApplicationRoutes(spec, planned)
+	if err != nil {
+		return ApplicationPlan{}, err
+	}
 
 	plan := ApplicationPlan{
 		ApplicationID: spec.Name,
 		Name:          spec.Name,
 		Domain:        domain,
 		Services:      planned,
+		Routes:        routes,
 		Warnings:      []string{},
 		CreatedAt:     time.Now().UTC(),
 	}
@@ -262,6 +284,131 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	}
 	plan.Fingerprint = fingerprint
 	return plan, nil
+}
+
+func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService) ([]PlannedRoute, error) {
+	engines := make(map[string]EngineID, len(planned))
+	for _, service := range planned {
+		engines[service.ServiceID] = service.EngineID
+	}
+	routes := []PlannedRoute{}
+	for networkName, network := range spec.Networks {
+		members := []string{}
+		memberEngines := map[EngineID]bool{}
+		for _, serviceID := range sortedServiceIDs(spec.Services) {
+			if applicationContainsString(spec.Services[serviceID].Networks, networkName) {
+				members = append(members, serviceID)
+				memberEngines[engines[serviceID]] = true
+			}
+		}
+		if len(memberEngines) < 2 {
+			continue
+		}
+		if network.Scope != "xallet" {
+			return nil, fmt.Errorf("network %s spans multiple engines but is engine-local; set networks.%s.scope to xallet and publish the endpoints that cross the boundary", networkName, networkName)
+		}
+		if network.Internal {
+			return nil, fmt.Errorf("xallet network %s cannot be internal until the host gateway provides an isolated listener", networkName)
+		}
+		for _, consumerID := range members {
+			consumerEngine := engines[consumerID]
+			host, err := crossEngineHostGateway(consumerEngine)
+			if err != nil {
+				return nil, fmt.Errorf("network %s service %s: %w", networkName, consumerID, err)
+			}
+			for _, producerID := range members {
+				producerEngine := engines[producerID]
+				if consumerID == producerID || consumerEngine == producerEngine {
+					continue
+				}
+				endpointNames := make([]string, 0, len(spec.Services[producerID].Extension.Endpoints))
+				for endpointName := range spec.Services[producerID].Extension.Endpoints {
+					endpointNames = append(endpointNames, endpointName)
+				}
+				sort.Strings(endpointNames)
+				for _, endpointName := range endpointNames {
+					endpoint := spec.Services[producerID].Extension.Endpoints[endpointName]
+					if endpoint.Visibility == "private" {
+						continue
+					}
+					if endpoint.Protocol == "udp" {
+						return nil, fmt.Errorf("network %s endpoint %s.%s: cross-engine UDP routing is not supported", networkName, producerID, endpointName)
+					}
+					if endpoint.Published == 0 {
+						return nil, fmt.Errorf("network %s endpoint %s.%s crosses from %s to %s and requires an explicit published port", networkName, producerID, endpointName, producerEngine, consumerEngine)
+					}
+					routes = append(routes, PlannedRoute{
+						Network: networkName, FromService: consumerID, ToService: producerID,
+						Endpoint: endpointName, Protocol: endpoint.Protocol,
+						URL:          fmt.Sprintf("%s://%s:%d", endpoint.Protocol, host, endpoint.Published),
+						Environment:  routeEnvironmentName(producerID, endpointName),
+						FromEngineID: consumerEngine, ToEngineID: producerEngine,
+					})
+				}
+			}
+		}
+	}
+	sort.Slice(routes, func(i, j int) bool {
+		left := routes[i].Network + "\x00" + routes[i].FromService + "\x00" + routes[i].ToService + "\x00" + routes[i].Endpoint
+		right := routes[j].Network + "\x00" + routes[j].FromService + "\x00" + routes[j].ToService + "\x00" + routes[j].Endpoint
+		return left < right
+	})
+	return routes, nil
+}
+
+func crossEngineHostGateway(engineID EngineID) (string, error) {
+	switch engineID {
+	case EngineDocker:
+		return "host.docker.internal", nil
+	case EnginePodman:
+		return "host.containers.internal", nil
+	default:
+		return "", fmt.Errorf("engine %s does not have a verified Xallet host-gateway route", engineID)
+	}
+}
+
+func routeEnvironmentName(serviceID, endpointName string) string {
+	normalize := func(value string) string {
+		return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(value))
+	}
+	return "XALLET_SERVICE_" + normalize(serviceID) + "_" + normalize(endpointName) + "_URL"
+}
+
+func applicationContainsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func validatePlannedVolumeScopes(spec ApplicationSpec, planned []PlannedService) error {
+	engines := make(map[string]EngineID, len(planned))
+	for _, service := range planned {
+		engines[service.ServiceID] = service.EngineID
+	}
+	type namedVolumeUse struct {
+		serviceID string
+		engineID  EngineID
+	}
+	uses := map[string]namedVolumeUse{}
+	for _, serviceID := range sortedServiceIDs(spec.Services) {
+		for _, volume := range spec.Services[serviceID].Volumes {
+			if volume.Type == "bind" || volume.Type == "xallet" {
+				continue
+			}
+			engineID := engines[serviceID]
+			if previous, ok := uses[volume.Source]; ok && previous.engineID != engineID {
+				return fmt.Errorf(
+					"named volume %s cannot be shared by service %s on %s and service %s on %s; named volumes are engine-local, so use a bind volume for a same-host shared path",
+					volume.Source, previous.serviceID, previous.engineID, serviceID, engineID,
+				)
+			}
+			uses[volume.Source] = namedVolumeUse{serviceID: serviceID, engineID: engineID}
+		}
+	}
+	return nil
 }
 
 func validateApplicationSpec(spec ApplicationSpec) error {
@@ -279,6 +426,12 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 	if strategy != "" && strategy != "prefer-local" {
 		return errors.New("x-xallet.placement.strategy must be prefer-local")
 	}
+	for networkName, network := range spec.Networks {
+		if network.Scope != "" && network.Scope != "engine-local" && network.Scope != "xallet" {
+			return fmt.Errorf("network %s scope must be engine-local or xallet", networkName)
+		}
+	}
+	publishedPorts := map[string]string{}
 	for serviceID, service := range spec.Services {
 		if !applicationNamePattern.MatchString(serviceID) {
 			return fmt.Errorf("service %s has an invalid id", serviceID)
@@ -301,6 +454,11 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			}
 			if (secret.Environment == "") == (secret.File == "") {
 				return fmt.Errorf("service %s secret %s must set exactly one of environment or file", serviceID, secretName)
+			}
+		}
+		for key := range service.Environment {
+			if strings.HasPrefix(strings.ToUpper(key), "XALLET_SERVICE_") {
+				return fmt.Errorf("service %s environment key %s is reserved for Xallet endpoint routing", serviceID, key)
 			}
 		}
 		for _, network := range service.Networks {
@@ -352,6 +510,17 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if effectiveReplicas(service) > 1 && endpoint.Published > 0 {
 				return fmt.Errorf("service %s cannot publish a fixed host port with multiple replicas; use an application network or ingress", serviceID)
 			}
+			if endpoint.Published > 0 {
+				transport := "tcp"
+				if endpoint.Protocol == "udp" {
+					transport = "udp"
+				}
+				key := fmt.Sprintf("%s/%d", transport, endpoint.Published)
+				if previous, ok := publishedPorts[key]; ok {
+					return fmt.Errorf("service %s endpoint %s conflicts with %s on published %s", serviceID, endpointName, previous, key)
+				}
+				publishedPorts[key] = serviceID + "." + endpointName
+			}
 			switch endpoint.Protocol {
 			case "http", "ws", "tcp", "udp":
 			default:
@@ -370,8 +539,11 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if strings.TrimSpace(volume.Source) == "" || strings.TrimSpace(volume.Target) == "" {
 				return fmt.Errorf("service %s volume %d requires source and target", serviceID, index)
 			}
-			if volume.Type != "" && volume.Type != "named" && volume.Type != "bind" {
-				return fmt.Errorf("service %s volume %d type must be named or bind", serviceID, index)
+			if volume.Type != "" && volume.Type != "named" && volume.Type != "bind" && volume.Type != "xallet" {
+				return fmt.Errorf("service %s volume %d type must be named, bind, or xallet", serviceID, index)
+			}
+			if volume.Type == "xallet" && !applicationNamePattern.MatchString(volume.Source) {
+				return fmt.Errorf("service %s volume %d xallet source must be a stable id", serviceID, index)
 			}
 			if volume.Lifecycle != "" && volume.Lifecycle != "retain" && volume.Lifecycle != "application" {
 				return fmt.Errorf("service %s volume %d lifecycle must be retain or application", serviceID, index)

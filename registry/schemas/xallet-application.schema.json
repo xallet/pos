@@ -175,7 +175,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["named", "bind"]
+          "enum": ["named", "bind", "xallet"]
         },
         "readOnly": {
           "type": "boolean"
@@ -246,6 +246,10 @@
       "properties": {
         "driver": { "type": "string" },
         "internal": { "type": "boolean" },
+        "scope": {
+          "type": "string",
+          "enum": ["engine-local", "xallet"]
+        },
         "labels": {
           "type": "object",
           "additionalProperties": { "type": "string" }

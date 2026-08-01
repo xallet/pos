@@ -11,6 +11,14 @@ type recordingCommandRunner struct {
 	environments []map[string]string
 }
 
+type fixedOutputCommandRunner struct {
+	output string
+}
+
+func (r fixedOutputCommandRunner) Run(context.Context, string, ...string) ([]byte, error) {
+	return []byte(r.output), nil
+}
+
 func (r *recordingCommandRunner) RunEnvironment(
 	_ context.Context,
 	environment map[string]string,
@@ -101,6 +109,54 @@ func TestDockerContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	}
 	if strings.Join(runner.calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("unexpected docker commands\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(runner.calls, "\n"))
+	}
+}
+
+func TestPodmanContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
+	runner := &recordingCommandRunner{}
+	engine := NewCLIContainerEngine(EnginePodman, runner)
+	spec := InstanceSpec{
+		Name:          "xallet-demo-worker-1",
+		ApplicationID: "demo",
+		ServiceID:     "worker",
+		Image:         "example/worker:1",
+		Volumes:       []VolumeSpec{{Source: "/workspace/shared", Target: "/shared", Type: "bind"}},
+	}
+	instance, err := engine.Create(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := engine.Start(context.Background(), instance); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, err := engine.Inspect(context.Background(), instance); err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	if _, err := engine.Exec(context.Background(), instance, []string{"cat", "/shared/marker"}); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+
+	want := []string{
+		"podman create --name xallet-demo-worker-1 --label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=worker --volume /workspace/shared:/shared example/worker:1",
+		"podman start xallet-demo-worker-1",
+		"podman inspect --format json xallet-demo-worker-1",
+		"podman exec xallet-demo-worker-1 cat /shared/marker",
+	}
+	if strings.Join(runner.calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("unexpected podman commands\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(runner.calls, "\n"))
+	}
+}
+
+func TestPodmanContainerEngineParsesSpacedInspectJSON(t *testing.T) {
+	engine := NewCLIContainerEngine(EnginePodman, fixedOutputCommandRunner{output: `[
+  {"State": {"Status": "running", "Running": true, "Health": {"Status": "healthy"}}}
+]`})
+	state, err := engine.Inspect(context.Background(), EngineInstance{ID: "demo", EngineID: EnginePodman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.Exists || !state.Running || !state.Healthy || state.Health != "healthy" {
+		t.Fatalf("unexpected Podman state %+v", state)
 	}
 }
 

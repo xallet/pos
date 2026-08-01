@@ -27,10 +27,13 @@ The control-plane foundation is implemented:
   `GET /api/applications/{id}/logs/{serviceId}`; and
 - a three-engine example at `examples/federated-compose.xallet.yaml`.
 
-Cross-engine gateways, application DNS, health-condition waiting, secret
-delivery, and orphan discovery remain future slices. The lifecycle controller
-currently builds or pulls images and creates, starts, inspects, stops, removes,
-and reads logs from explicitly planned instances.
+The first cross-engine host-route transport is implemented for Docker and
+Podman. Networks opt in with `scope: xallet`; the planner records each route
+and injects engine-specific `XALLET_SERVICE_<SERVICE>_<ENDPOINT>_URL` values.
+Xallet-managed same-host volumes are implemented with `type: xallet`.
+Application DNS, a policy-enforcing listener, cross-engine UDP, Apple Container
+host-route discovery, and synchronized cross-node storage remain future
+slices.
 
 ## Summary
 
@@ -130,7 +133,7 @@ owned by Xallet and is not delegated to another orchestration parser.
 - Cross-engine Unix sockets, shared PID/IPC namespaces, or `network_mode:
   service:...`.
 - Live migration of a running container between engines.
-- Shared writable volumes mounted by multiple engines.
+- Implicitly shared writable engine-native volumes.
 - Kubernetes compatibility or a general cluster scheduler.
 - Hiding material behavioral differences between engines.
 
