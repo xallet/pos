@@ -48,6 +48,62 @@ type AccelerationObservation struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
+const (
+	AudioGrantPlayback      = "display.audio.playback"
+	AudioGrantMicrophone    = "display.audio.microphone"
+	AudioGrantSystemCapture = "display.audio.system-capture"
+)
+
+type AudioFormat struct {
+	SampleFormat string `json:"sampleFormat,omitempty"`
+	SampleRate   int    `json:"sampleRate,omitempty"`
+	Channels     int    `json:"channels,omitempty"`
+}
+
+type AudioGrantReferences struct {
+	Playback      string `json:"playback,omitempty"`
+	Microphone    string `json:"microphone,omitempty"`
+	SystemCapture string `json:"systemCapture,omitempty"`
+}
+
+type AudioRequest struct {
+	Playback      bool                 `json:"playback,omitempty"`
+	Microphone    bool                 `json:"microphone,omitempty"`
+	SystemCapture bool                 `json:"systemCapture,omitempty"`
+	OutputDevice  string               `json:"outputDevice,omitempty"`
+	InputDevice   string               `json:"inputDevice,omitempty"`
+	OutputMuted   bool                 `json:"outputMuted,omitempty"`
+	InputMuted    bool                 `json:"inputMuted,omitempty"`
+	OutputLevel   int                  `json:"outputLevel,omitempty"`
+	InputLevel    int                  `json:"inputLevel,omitempty"`
+	Format        AudioFormat          `json:"format,omitempty"`
+	Grants        AudioGrantReferences `json:"grants,omitempty"`
+}
+
+func (a AudioRequest) Enabled() bool {
+	return a.Playback || a.Microphone || a.SystemCapture
+}
+
+type AudioDevice struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	State        string `json:"state,omitempty"`
+	SampleFormat string `json:"sampleFormat,omitempty"`
+	SampleRate   int    `json:"sampleRate,omitempty"`
+	Channels     int    `json:"channels,omitempty"`
+}
+
+type AudioObservation struct {
+	Ready         bool          `json:"ready"`
+	Backend       string        `json:"backend,omitempty"`
+	Playback      bool          `json:"playback,omitempty"`
+	Microphone    bool          `json:"microphone,omitempty"`
+	SystemCapture bool          `json:"systemCapture,omitempty"`
+	Devices       []AudioDevice `json:"devices,omitempty"`
+	ObservedAt    time.Time     `json:"observedAt,omitempty"`
+	Reason        string        `json:"reason,omitempty"`
+}
+
 type Monitor struct {
 	ID        string  `json:"id"`
 	X         int     `json:"x,omitempty"`
@@ -73,6 +129,7 @@ type SurfaceSpec struct {
 	RuntimeDirectory string              `json:"runtimeDirectory,omitempty"`
 	Monitors         []Monitor           `json:"monitors,omitempty"`
 	Acceleration     AccelerationRequest `json:"acceleration,omitempty"`
+	Audio            AudioRequest        `json:"audio,omitempty"`
 	OCIImage         string              `json:"ociImage,omitempty"`
 	GPUEnabled       bool                `json:"-"`
 }
@@ -89,6 +146,8 @@ type Surface struct {
 	Monitors              []Monitor               `json:"monitors,omitempty"`
 	RequestedAcceleration AccelerationRequest     `json:"requestedAcceleration,omitempty"`
 	Acceleration          AccelerationObservation `json:"acceleration,omitempty"`
+	RequestedAudio        AudioRequest            `json:"requestedAudio,omitempty"`
+	Audio                 AudioObservation        `json:"audio,omitempty"`
 	Capabilities          []string                `json:"capabilities,omitempty"`
 }
 
@@ -98,6 +157,23 @@ func (s SurfaceSpec) WithDefaults() SurfaceSpec {
 	}
 	if s.Acceleration.Policy == AccelerationRequired {
 		s.GPUEnabled = true
+	}
+	if s.Audio.Enabled() {
+		if s.Audio.OutputLevel == 0 && !s.Audio.OutputMuted {
+			s.Audio.OutputLevel = 100
+		}
+		if s.Audio.InputLevel == 0 && !s.Audio.InputMuted {
+			s.Audio.InputLevel = 100
+		}
+		if s.Audio.Format.SampleFormat == "" {
+			s.Audio.Format.SampleFormat = "s16le"
+		}
+		if s.Audio.Format.SampleRate == 0 {
+			s.Audio.Format.SampleRate = 48000
+		}
+		if s.Audio.Format.Channels == 0 {
+			s.Audio.Format.Channels = 2
+		}
 	}
 	if s.DisplayNumber == 0 {
 		s.DisplayNumber = 99
@@ -180,6 +256,12 @@ func (s SurfaceSpec) Validate() error {
 	default:
 		return fmt.Errorf("unsupported display acceleration policy %q", s.Acceleration.Policy)
 	}
+	if err := s.Audio.validate(); err != nil {
+		return err
+	}
+	if s.Audio.Enabled() && s.Placement != SurfaceOCIX11 && s.Placement != SurfaceOCIWayland {
+		return fmt.Errorf("display audio runtime currently requires an OCI X11 or Wayland surface")
+	}
 	if s.DisplayNumber < 1 || s.DisplayNumber > 999 {
 		return fmt.Errorf("display number must be between 1 and 999")
 	}
@@ -248,6 +330,37 @@ func (s SurfaceSpec) Validate() error {
 		if s.RuntimeDirectory == "" || s.RuntimeDirectory[0] != '/' {
 			return fmt.Errorf("Wayland runtime directory must be an absolute path")
 		}
+	}
+	return nil
+}
+
+func (a AudioRequest) validate() error {
+	if !a.Enabled() {
+		if a.OutputDevice != "" || a.InputDevice != "" || a.OutputLevel != 0 || a.InputLevel != 0 ||
+			a.OutputMuted || a.InputMuted || a.Format != (AudioFormat{}) || a.Grants != (AudioGrantReferences{}) {
+			return fmt.Errorf("display audio controls require playback, microphone, or system capture")
+		}
+		return nil
+	}
+	if a.OutputLevel < 0 || a.OutputLevel > 100 || a.InputLevel < 0 || a.InputLevel > 100 {
+		return fmt.Errorf("display audio levels must be between 0 and 100")
+	}
+	switch a.Format.SampleFormat {
+	case "s16le", "s24le", "float32le":
+	default:
+		return fmt.Errorf("display audio sample format %q is unsupported", a.Format.SampleFormat)
+	}
+	if a.Format.SampleRate < 8000 || a.Format.SampleRate > 192000 || a.Format.Channels < 1 || a.Format.Channels > 8 {
+		return fmt.Errorf("display audio format requires 8000-192000 Hz and 1-8 channels")
+	}
+	if a.Playback && a.Grants.Playback == "" {
+		return fmt.Errorf("display audio playback requires a playback grant")
+	}
+	if a.Microphone && a.Grants.Microphone == "" {
+		return fmt.Errorf("display microphone capture requires a microphone grant")
+	}
+	if a.SystemCapture && a.Grants.SystemCapture == "" {
+		return fmt.Errorf("display system-output capture requires a systemCapture grant")
 	}
 	return nil
 }

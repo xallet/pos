@@ -20,6 +20,7 @@ import (
 
 var displayInteractionHandlePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,127}$`)
 var xrandrMonitorPattern = regexp.MustCompile(`^\s*\d+:\s+[+*]*([^ ]+)\s+(\d+)/(\d+)x(\d+)/(\d+)\+(\d+)\+(\d+)(?:\s+(\S+))?\s*$`)
+var pulseSampleSpecPattern = regexp.MustCompile(`^(\S+)\s+(\d+)ch\s+(\d+)Hz$`)
 
 const (
 	defaultEngineProviderCapability  = "interaction.engine.provider.oci"
@@ -28,6 +29,8 @@ const (
 	defaultDisplayTargetCapability   = "display.target.oci"
 	displayTargetSurfacePrefix       = "display.surface.consume."
 	defaultVNCGatewayTokenEnv        = "XALLET_VNC_GATEWAY_TOKEN"
+	displayAudioRuntimeDirectory     = "/run/xallet-audio"
+	displayAudioPulseSocket          = "/run/xallet-audio/pulse/native"
 )
 
 type OCIDisplaySessionSpec struct {
@@ -436,6 +439,9 @@ func buildOCIDisplaySessionApplication(
 			},
 		},
 	}
+	if spec.Surface.Audio.Enabled() {
+		services["audio"] = buildOCIDisplaySessionAudio(spec, placement)
+	}
 	if spec.Surface.Placement == display.SurfaceOCIX11 {
 		services["vnc-gateway"] = buildOCIDisplaySessionVNCGateway(spec, placement)
 	}
@@ -498,6 +504,16 @@ func buildOCIDisplaySessionTarget(
 			return ApplicationService{}, err
 		}
 	}
+	if spec.Surface.Audio.Enabled() {
+		audioMount := displayAudioRuntimeMount(spec)
+		var err error
+		volumes, err = attachDisplaySurfaceVolume(volumes, audioMount)
+		if err != nil {
+			return ApplicationService{}, fmt.Errorf("attach display audio runtime: %w", err)
+		}
+		environment["PULSE_SERVER"] = "unix:" + displayAudioPulseSocket
+		environment["XALLET_AUDIO_RUNTIME_DIR"] = displayAudioRuntimeDirectory
+	}
 	resources := target.Driver.Resources
 	resources.GPUs = append([]string(nil), resources.GPUs...)
 	engineRequirements := append([]string(nil), target.Driver.Engine.Require...)
@@ -509,6 +525,10 @@ func buildOCIDisplaySessionTarget(
 			engineRequirements = append(engineRequirements, "device.gpu")
 		}
 	}
+	dependsOn := map[string]Dependency{"surface": {Condition: "service_healthy"}}
+	if spec.Surface.Audio.Enabled() {
+		dependsOn["audio"] = Dependency{Condition: "service_healthy"}
+	}
 	return ApplicationService{
 		Image:       target.Driver.Image,
 		Build:       cloneImageBuildSpec(target.Driver.Build),
@@ -519,16 +539,14 @@ func buildOCIDisplaySessionTarget(
 		Volumes:     volumes,
 		Secrets:     cloneSecretReferences(target.Driver.Secrets),
 		Networks:    []string{"display", "ingress"},
-		DependsOn: map[string]Dependency{
-			"surface": {Condition: "service_healthy"},
-		},
-		Resources:  resources,
-		Devices:    append([]DeviceSpec(nil), target.Driver.Devices...),
-		Health:     cloneContainerHealthSpec(target.Driver.ContainerHealth),
-		User:       target.Driver.User,
-		WorkingDir: target.Driver.WorkingDir,
-		ReadOnly:   target.Driver.ReadOnly,
-		Replicas:   target.Driver.Replicas,
+		DependsOn:   dependsOn,
+		Resources:   resources,
+		Devices:     append([]DeviceSpec(nil), target.Driver.Devices...),
+		Health:      cloneContainerHealthSpec(target.Driver.ContainerHealth),
+		User:        target.Driver.User,
+		WorkingDir:  target.Driver.WorkingDir,
+		ReadOnly:    target.Driver.ReadOnly,
+		Replicas:    target.Driver.Replicas,
 		Extension: ApplicationServiceExtension{
 			Engine: EnginePlacement{
 				Pin:     sessionEngine,
@@ -612,6 +630,7 @@ func buildOCIDisplaySessionSurface(
 		RequestedMonitors:     append([]display.Monitor(nil), spec.Surface.Monitors...),
 		Monitors:              append([]display.Monitor(nil), spec.Surface.Monitors...),
 		RequestedAcceleration: spec.Surface.Acceleration,
+		RequestedAudio:        spec.Surface.Audio,
 	}
 	accelerationCapability := "display.acceleration.software"
 	if spec.Surface.GPUEnabled {
@@ -639,6 +658,7 @@ func buildOCIDisplaySessionSurface(
 		if len(spec.Surface.Monitors) > 1 {
 			surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 		}
+		appendRequestedAudioCapabilities(&surface)
 		return ApplicationService{
 			Image: spec.Surface.OCIImage,
 			Build: &ImageBuildSpec{Context: "infra/display/wayland", File: "Containerfile"},
@@ -679,6 +699,7 @@ func buildOCIDisplaySessionSurface(
 	if len(spec.Surface.Monitors) > 1 {
 		surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 	}
+	appendRequestedAudioCapabilities(&surface)
 	return ApplicationService{
 		Image: spec.Surface.OCIImage,
 		Build: &ImageBuildSpec{Context: "infra/display/x11", File: "Containerfile"},
@@ -701,6 +722,64 @@ func buildOCIDisplaySessionSurface(
 			},
 		},
 	}, surface
+}
+
+func displayAudioRuntimeMount(spec OCIDisplaySessionSpec) VolumeSpec {
+	return VolumeSpec{
+		Source: displaySurfaceWorkloadID(spec.Surface.ID) + "-audio-runtime",
+		Target: displayAudioRuntimeDirectory, Type: "named", Lifecycle: "application",
+	}
+}
+
+func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePlacement) ApplicationService {
+	audio := spec.Surface.Audio
+	return ApplicationService{
+		Image: "xallet/display-audio-pulse:local",
+		Build: &ImageBuildSpec{Context: "infra/display/audio", File: "Containerfile"},
+		Environment: map[string]string{
+			"XALLET_AUDIO_RUNTIME_DIR": displayAudioRuntimeDirectory,
+			"PULSE_SERVER":             "unix:" + displayAudioPulseSocket,
+			"AUDIO_SAMPLE_FORMAT":      audio.Format.SampleFormat,
+			"AUDIO_SAMPLE_RATE":        strconv.Itoa(audio.Format.SampleRate),
+			"AUDIO_CHANNELS":           strconv.Itoa(audio.Format.Channels),
+			"AUDIO_OUTPUT_DEVICE":      defaultString(audio.OutputDevice, "xallet_output"),
+			"AUDIO_INPUT_DEVICE":       defaultString(audio.InputDevice, "xallet_microphone"),
+			"AUDIO_OUTPUT_LEVEL":       strconv.Itoa(audio.OutputLevel),
+			"AUDIO_INPUT_LEVEL":        strconv.Itoa(audio.InputLevel),
+			"AUDIO_OUTPUT_MUTED":       strconv.FormatBool(audio.OutputMuted),
+			"AUDIO_INPUT_MUTED":        strconv.FormatBool(audio.InputMuted),
+		},
+		Volumes:  []VolumeSpec{displayAudioRuntimeMount(spec)},
+		Networks: []string{"display"},
+		Health: &ContainerHealthSpec{
+			Command:         []string{"test", "-f", displayAudioRuntimeDirectory + "/.ready"},
+			IntervalSeconds: 3, TimeoutSeconds: 2, Retries: 20,
+		},
+		Extension: ApplicationServiceExtension{Engine: placement},
+	}
+}
+
+func appendRequestedAudioCapabilities(surface *display.Surface) {
+	if surface == nil || !surface.RequestedAudio.Enabled() {
+		return
+	}
+	surface.Capabilities = append(surface.Capabilities, "display.audio.private")
+	if surface.RequestedAudio.Playback {
+		surface.Capabilities = append(surface.Capabilities, display.AudioGrantPlayback+".requested")
+	}
+	if surface.RequestedAudio.Microphone {
+		surface.Capabilities = append(surface.Capabilities, display.AudioGrantMicrophone+".requested")
+	}
+	if surface.RequestedAudio.SystemCapture {
+		surface.Capabilities = append(surface.Capabilities, display.AudioGrantSystemCapture+".requested")
+	}
+}
+
+func defaultString(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
 }
 
 func buildOCIDisplaySessionVNCGateway(
@@ -789,6 +868,9 @@ func (s *Server) startOCIDisplaySession(
 			"VNC gateway token environment %s is not set",
 			spec.GatewayTokenEnvironment,
 		)
+	}
+	if err := s.authorizeDisplayAudio(spec); err != nil {
+		return OCIDisplaySession{}, fmt.Errorf("authorize display audio: %w", err)
 	}
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
@@ -880,6 +962,17 @@ func (s *Server) startOCIDisplaySession(
 	}
 	session.Surface.Acceleration = acceleration
 	session.Surface.Capabilities = append(session.Surface.Capabilities, accelerationCapabilities...)
+	if spec.Surface.Audio.Enabled() {
+		audio, audioCapabilities, audioErr := observeOCIDisplaySessionAudio(
+			ctx, s.applicationController, record, spec.Surface.Audio,
+		)
+		if audioErr != nil {
+			_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
+			return OCIDisplaySession{}, fmt.Errorf("observe display audio: %w", audioErr)
+		}
+		session.Surface.Audio = audio
+		session.Surface.Capabilities = append(session.Surface.Capabilities, audioCapabilities...)
+	}
 	session.Observations = displaySessionObservations(record, &interaction, time.Now().UTC())
 	return session, nil
 }
@@ -898,6 +991,7 @@ func (s *Server) stopOCIDisplaySession(
 	}
 	disconnectErr := s.disconnectOCIDisplaySession(ctx, record)
 	_, downErr := s.applicationController.Down(ctx, applicationID)
+	s.auditDisplayAudioStopped(record.DisplaySession)
 	return errors.Join(disconnectErr, downErr)
 }
 
@@ -957,6 +1051,14 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 		); accelerationErr == nil {
 			session.Surface.Acceleration = acceleration
 			session.Surface.Capabilities = append(session.Surface.Capabilities, capabilities...)
+		}
+		if runtimeSpec.Spec.Surface.Audio.Enabled() {
+			if audio, capabilities, audioErr := observeOCIDisplaySessionAudio(
+				ctx, s.applicationController, record, runtimeSpec.Spec.Surface.Audio,
+			); audioErr == nil {
+				session.Surface.Audio = audio
+				session.Surface.Capabilities = append(session.Surface.Capabilities, capabilities...)
+			}
 		}
 	}
 	var interaction *DisplayEngineInstance
@@ -1202,9 +1304,113 @@ func parseDisplayAcceleration(outputs map[string]string) display.AccelerationObs
 	return observation
 }
 
+func observeOCIDisplaySessionAudio(
+	ctx context.Context,
+	controller *ApplicationController,
+	record ApplicationRecord,
+	request display.AudioRequest,
+) (display.AudioObservation, []string, error) {
+	if controller == nil {
+		return display.AudioObservation{}, nil, errors.New("application controller is unavailable")
+	}
+	instanceID := ""
+	for _, instance := range record.Instances {
+		if instance.ServiceID == "audio" && instance.Status == InstanceRunning {
+			instanceID = instance.ID
+			break
+		}
+	}
+	if instanceID == "" {
+		return display.AudioObservation{}, nil, errors.New("running audio instance is unavailable")
+	}
+	sinks, err := controller.Exec(ctx, record.ID, instanceID, []string{"pactl", "list", "short", "sinks"})
+	if err != nil {
+		return display.AudioObservation{}, nil, fmt.Errorf("probe audio sinks: %w", err)
+	}
+	sources, err := controller.Exec(ctx, record.ID, instanceID, []string{"pactl", "list", "short", "sources"})
+	if err != nil {
+		return display.AudioObservation{}, nil, fmt.Errorf("probe audio sources: %w", err)
+	}
+	observation := parsePulseAudioDevices(sinks, sources, request)
+	observation.ObservedAt = time.Now().UTC()
+	if !observation.Ready {
+		return observation, nil, errors.New(observation.Reason)
+	}
+	capabilities := []string{"display.audio.private", "display.audio.backend.pulseaudio"}
+	if observation.Playback {
+		capabilities = append(capabilities, display.AudioGrantPlayback)
+	}
+	if observation.Microphone {
+		capabilities = append(capabilities, display.AudioGrantMicrophone)
+	}
+	if observation.SystemCapture {
+		capabilities = append(capabilities, display.AudioGrantSystemCapture)
+	}
+	return observation, capabilities, nil
+}
+
+func parsePulseAudioDevices(sinks, sources string, request display.AudioRequest) display.AudioObservation {
+	observation := display.AudioObservation{Backend: "pulseaudio", Devices: []display.AudioDevice{}}
+	parse := func(output, defaultKind string) {
+		for _, line := range strings.Split(output, "\n") {
+			fields := strings.Split(strings.TrimSpace(line), "\t")
+			if len(fields) < 5 {
+				continue
+			}
+			kind := defaultKind
+			if fields[1] == "xallet_output.monitor" {
+				kind = "system-capture"
+			} else if fields[1] == "xallet_microphone" {
+				kind = "microphone"
+			}
+			device := display.AudioDevice{ID: fields[1], Kind: kind, State: strings.ToLower(fields[4])}
+			if sample := pulseSampleSpecPattern.FindStringSubmatch(fields[3]); len(sample) == 4 {
+				device.SampleFormat = sample[1]
+				device.Channels, _ = strconv.Atoi(sample[2])
+				device.SampleRate, _ = strconv.Atoi(sample[3])
+			}
+			observation.Devices = append(observation.Devices, device)
+		}
+	}
+	parse(sinks, "output")
+	parse(sources, "input")
+	outputID := defaultString(request.OutputDevice, "xallet_output")
+	inputID := defaultString(request.InputDevice, "xallet_microphone")
+	for _, device := range observation.Devices {
+		if device.Kind == "output" && device.ID == outputID {
+			observation.Playback = request.Playback
+		}
+		if device.Kind == "microphone" && device.ID == inputID {
+			observation.Microphone = request.Microphone
+		}
+		if device.Kind == "system-capture" && device.ID == outputID+".monitor" {
+			observation.SystemCapture = request.SystemCapture
+		}
+	}
+	missing := []string{}
+	if request.Playback && !observation.Playback {
+		missing = append(missing, "playback")
+	}
+	if request.Microphone && !observation.Microphone {
+		missing = append(missing, "microphone")
+	}
+	if request.SystemCapture && !observation.SystemCapture {
+		missing = append(missing, "system-output capture")
+	}
+	observation.Ready = len(missing) == 0
+	if !observation.Ready {
+		observation.Reason = "requested audio devices are unavailable: " + strings.Join(missing, ", ")
+	}
+	return observation
+}
+
 func displaySessionObservations(record ApplicationRecord, interaction *DisplayEngineInstance, now time.Time) map[string]DisplaySessionObservation {
 	observations := map[string]DisplaySessionObservation{}
-	for _, role := range []string{"surface", "target", "engine-provider"} {
+	roles := []string{"surface", "target", "engine-provider"}
+	if _, ok := record.Spec.Services["audio"]; ok {
+		roles = append(roles, "audio")
+	}
+	for _, role := range roles {
 		observation := DisplaySessionObservation{Status: "missing", ObservedAt: now, Reason: "service instance is missing"}
 		for _, instance := range record.Instances {
 			if instance.ServiceID != role {

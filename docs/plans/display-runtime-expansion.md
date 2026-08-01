@@ -113,8 +113,8 @@ adapter without target-specific logic in Xallet core.
 - Add `software`, `auto`, and `required` acceleration policies.
 - Discover OCI engine GPU/device capabilities and map explicit devices.
 - Advertise effective EGL/OpenGL/Vulkan support after an active probe.
-- Add private PipeWire/PulseAudio socket handling and optional authenticated
-  audio streaming.
+- Private PulseAudio socket handling and authorized target attachment are
+  implemented; authenticated WebRTC and recording attachment remain.
 
 Acceptance: required GPU/audio requests fail during planning if unavailable,
 and successful surfaces report probed rather than assumed capabilities.

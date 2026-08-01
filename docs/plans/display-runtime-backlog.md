@@ -101,16 +101,18 @@ required GPU request never starts on an incompatible host or OCI engine.
 
 ## D3: audio runtime
 
-- [ ] Define surface audio input/output requests and effective capabilities.
-- [ ] Add application-private PipeWire and/or PulseAudio runtime sockets.
-- [ ] Attach authorized target and transport workloads to the audio runtime.
-- [ ] Add input, output, mute, level, format, and device-selection controls.
-- [ ] Add separate grants for playback, microphone capture, and system-output
+- [x] Define surface audio input/output requests and effective capabilities.
+- [x] Add an application-private PulseAudio runtime socket.
+- [~] Attach authorized target and transport workloads to the audio runtime.
+  Target attachment is implemented and live-tested; WebRTC and recording
+  transport attachment belongs to D4 and D5.
+- [x] Add input, output, mute, level, format, and device-selection controls.
+- [x] Add separate grants for playback, microphone capture, and system-output
   capture.
-- [ ] Probe audio readiness and report effective devices and formats.
+- [x] Probe audio readiness and report effective devices and formats.
 - [ ] Connect audio to WebRTC streaming and recording without exposing raw
   audio sockets.
-- [ ] Add cleanup, restart, authorization, and unavailable-device tests.
+- [x] Add cleanup, restart, authorization, and unavailable-device tests.
 
 Acceptance: an authorized session can render and capture requested audio while
 unauthorized workloads cannot reach the audio socket or media stream.

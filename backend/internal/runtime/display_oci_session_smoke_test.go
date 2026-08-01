@@ -42,7 +42,12 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(HostDesktop, catalog)
+	store, err := NewPersistentStore(HostDesktop, catalog, filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	audioGrants := createSmokeAudioGrants(t, store.ControlPlane())
 	supervisor := NewSupervisor(root, HostDesktop, store, nil)
 	server := NewServer(HostDesktop, catalog, store, supervisor)
 	api := httptest.NewServer(server.Routes())
@@ -53,7 +58,7 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 		display.SurfaceOCIWayland,
 	} {
 		t.Run(string(placement), func(t *testing.T) {
-			runOCIDisplaySessionSmoke(t, api, targetWorkload, placement)
+			runOCIDisplaySessionSmoke(t, api, server, targetWorkload, placement, audioGrants)
 		})
 	}
 }
@@ -61,8 +66,10 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 func runOCIDisplaySessionSmoke(
 	t *testing.T,
 	api *httptest.Server,
+	server *Server,
 	targetWorkload string,
 	placement display.SurfacePlacement,
+	audioGrants display.AudioGrantReferences,
 ) {
 	t.Helper()
 	providerPort := availableLoopbackPort(t)
@@ -79,6 +86,11 @@ func runOCIDisplaySessionSmoke(
 			Monitors: []display.Monitor{
 				{ID: "left", Width: 960, Height: 1080, Scale: 1, Transform: "normal", Primary: true},
 				{ID: "right", X: 960, Width: 960, Height: 1080, Scale: 1, Transform: "normal"},
+			},
+			Audio: display.AudioRequest{
+				Playback: true, Microphone: true, SystemCapture: true,
+				OutputLevel: 75, InputLevel: 60, InputMuted: true,
+				Grants: audioGrants,
 			},
 		},
 		ProviderPort:     providerPort,
@@ -139,6 +151,29 @@ func runOCIDisplaySessionSmoke(
 		len(session.Surface.Acceleration.APIs) == 0 || session.Surface.Acceleration.ObservedAt.IsZero() {
 		t.Fatalf("effective acceleration observation = %#v", session.Surface.Acceleration)
 	}
+	if !session.Surface.Audio.Ready || !session.Surface.Audio.Playback || !session.Surface.Audio.Microphone ||
+		!session.Surface.Audio.SystemCapture || len(session.Surface.Audio.Devices) != 3 {
+		t.Fatalf("effective audio observation = %#v", session.Surface.Audio)
+	}
+	record, err := server.store.GetApplication(session.ApplicationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetInstance := ""
+	for _, instance := range record.Instances {
+		if instance.ServiceID == "target" {
+			targetInstance = instance.ID
+			break
+		}
+	}
+	if targetInstance == "" {
+		t.Fatal("target instance is unavailable for audio socket verification")
+	}
+	if _, err := server.applicationController.Exec(ctx, record.ID, targetInstance, []string{
+		"test", "-S", displayAudioPulseSocket,
+	}); err != nil {
+		t.Fatalf("authorized target cannot reach private audio socket: %v", err)
+	}
 	if endpoint, ok := session.Target.Endpoint("cdp"); !ok || endpoint.URL != "http://target:9222" {
 		t.Fatalf("session target = %#v", session.Target)
 	}
@@ -164,6 +199,34 @@ func runOCIDisplaySessionSmoke(
 	}
 	if placement == display.SurfaceOCIX11 {
 		assertAuthenticatedSmokeVNC(t, ctx, api.Client(), gatewayPort)
+	}
+}
+
+func createSmokeAudioGrants(t *testing.T, control *ControlPlane) display.AudioGrantReferences {
+	t.Helper()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-display-smoke", DisplayName: "Display Smoke"}); err != nil {
+		t.Fatal(err)
+	}
+	account, err := control.UpsertAccount(AccountLinkInput{
+		AdapterID: "display", Provider: "xallet", ProviderAccountID: "display-smoke", Status: AccountActive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(name, capability string) string {
+		grant, grantErr := control.UpsertGrant(GrantInput{
+			Name: name, AccountLinkID: account.ID, EventTypes: []string{capability},
+			AllowedFields: []string{"audio"}, Approval: ApprovalAutomatic,
+		})
+		if grantErr != nil {
+			t.Fatal(grantErr)
+		}
+		return grant.ID
+	}
+	return display.AudioGrantReferences{
+		Playback:      create("Display playback", display.AudioGrantPlayback),
+		Microphone:    create("Display microphone", display.AudioGrantMicrophone),
+		SystemCapture: create("Display system capture", display.AudioGrantSystemCapture),
 	}
 }
 

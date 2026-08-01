@@ -46,6 +46,7 @@
       "items": { "$ref": "#/$defs/monitor" }
     },
     "acceleration": { "$ref": "#/$defs/acceleration" },
+    "audio": { "$ref": "#/$defs/audio" },
     "ociImage": { "type": "string" }
   },
   "additionalProperties": false,
@@ -54,6 +55,55 @@
       "type": "object",
       "properties": {
         "policy": { "enum": ["software", "auto", "required"] }
+      },
+      "additionalProperties": false
+    },
+    "audio": {
+      "type": "object",
+      "properties": {
+        "playback": { "type": "boolean" },
+        "microphone": { "type": "boolean" },
+        "systemCapture": { "type": "boolean" },
+        "outputDevice": { "type": "string", "minLength": 1 },
+        "inputDevice": { "type": "string", "minLength": 1 },
+        "outputMuted": { "type": "boolean" },
+        "inputMuted": { "type": "boolean" },
+        "outputLevel": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "inputLevel": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "format": { "$ref": "#/$defs/audioFormat" },
+        "grants": { "$ref": "#/$defs/audioGrants" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "playback": { "const": true } }, "required": ["playback"] },
+          "then": { "required": ["grants"], "properties": { "grants": { "required": ["playback"] } } }
+        },
+        {
+          "if": { "properties": { "microphone": { "const": true } }, "required": ["microphone"] },
+          "then": { "required": ["grants"], "properties": { "grants": { "required": ["microphone"] } } }
+        },
+        {
+          "if": { "properties": { "systemCapture": { "const": true } }, "required": ["systemCapture"] },
+          "then": { "required": ["grants"], "properties": { "grants": { "required": ["systemCapture"] } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "audioFormat": {
+      "type": "object",
+      "properties": {
+        "sampleFormat": { "enum": ["s16le", "s24le", "float32le"] },
+        "sampleRate": { "type": "integer", "minimum": 8000, "maximum": 192000 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 8 }
+      },
+      "additionalProperties": false
+    },
+    "audioGrants": {
+      "type": "object",
+      "properties": {
+        "playback": { "type": "string", "minLength": 1 },
+        "microphone": { "type": "string", "minLength": 1 },
+        "systemCapture": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },

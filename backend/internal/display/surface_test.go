@@ -42,6 +42,34 @@ func TestSurfaceAccelerationPolicyValidation(t *testing.T) {
 	}
 }
 
+func TestSurfaceAudioDefaultsAndGrantValidation(t *testing.T) {
+	t.Parallel()
+
+	spec := (SurfaceSpec{
+		ID: "audio", Placement: SurfaceOCIWayland,
+		Audio: AudioRequest{
+			Playback: true, Microphone: true, SystemCapture: true,
+			Grants: AudioGrantReferences{Playback: "grant-play", Microphone: "grant-mic", SystemCapture: "grant-monitor"},
+		},
+	}).WithDefaults()
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Audio.Format.SampleFormat != "s16le" || spec.Audio.Format.SampleRate != 48000 ||
+		spec.Audio.Format.Channels != 2 || spec.Audio.OutputLevel != 100 || spec.Audio.InputLevel != 100 {
+		t.Fatalf("audio defaults = %#v", spec.Audio)
+	}
+	missingGrant := SurfaceSpec{ID: "audio", Placement: SurfaceOCIX11, Audio: AudioRequest{Microphone: true}}
+	if err := missingGrant.Validate(); err == nil {
+		t.Fatal("microphone request without a grant was accepted")
+	}
+	hostAudio := spec
+	hostAudio.Placement = SurfaceHostNative
+	if err := hostAudio.Validate(); err == nil {
+		t.Fatal("host audio request was accepted without a native audio adapter")
+	}
+}
+
 func TestWaylandSurfaceDefaultsAndValidation(t *testing.T) {
 	t.Parallel()
 

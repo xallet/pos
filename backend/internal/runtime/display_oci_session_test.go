@@ -106,6 +106,10 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 		{ID: "left", Width: 1280, Height: 720, Scale: 1, Transform: "normal", Primary: true},
 		{ID: "right", X: 1280, Width: 1280, Height: 720, Scale: 1, Transform: "normal"},
 	}
+	spec.Surface.Audio = display.AudioRequest{
+		Playback: true, SystemCapture: true,
+		Grants: display.AudioGrantReferences{Playback: "grant-play", SystemCapture: "grant-monitor"},
+	}
 	application, err := BuildOCIDisplaySessionApplication(
 		spec,
 		testOCIProviderManifest(), testOCITargetManifest(),
@@ -141,6 +145,9 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	}
 	if len(restored.DisplaySession.Spec.Surface.Monitors) != 2 {
 		t.Fatalf("multi-monitor recovery metadata was not preserved: %+v", restored.DisplaySession.Spec.Surface)
+	}
+	if !restored.DisplaySession.Spec.Surface.Audio.Playback || !restored.DisplaySession.Spec.Surface.Audio.SystemCapture {
+		t.Fatalf("audio recovery metadata was not preserved: %+v", restored.DisplaySession.Spec.Surface.Audio)
 	}
 	operations := &[]string{}
 	inspect := map[string]EngineInstanceState{}
@@ -511,6 +518,100 @@ func TestParseDisplayAcceleration(t *testing.T) {
 	}
 }
 
+func TestBuildOCIDisplaySessionWithPrivateAudio(t *testing.T) {
+	t.Parallel()
+
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIWayland)
+	spec.Surface.Audio = display.AudioRequest{
+		Playback: true, Microphone: true, SystemCapture: true,
+		Grants: display.AudioGrantReferences{
+			Playback: "grant-play", Microphone: "grant-mic", SystemCapture: "grant-monitor",
+		},
+	}
+	application, err := BuildOCIDisplaySessionApplication(spec, testOCIProviderManifest(), testOCITargetManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, ok := application.Services["audio"]
+	if !ok || audio.Image != "xallet/display-audio-pulse:local" || len(audio.Volumes) != 1 ||
+		audio.Volumes[0].Lifecycle != "application" {
+		t.Fatalf("private audio service = %#v", audio)
+	}
+	target := application.Services["target"]
+	if target.Environment["PULSE_SERVER"] != "unix:"+displayAudioPulseSocket ||
+		target.DependsOn["audio"].Condition != "service_healthy" || len(target.Volumes) != 2 {
+		t.Fatalf("audio target attachment = %#v", target)
+	}
+	provider := application.Services["engine-provider"]
+	if provider.Environment["PULSE_SERVER"] != "" || len(provider.Volumes) != 0 {
+		t.Fatalf("interaction provider received raw audio access: %#v", provider)
+	}
+	_, surface := buildOCIDisplaySessionSurface(spec.withDefaults(), EnginePlacement{})
+	if !surface.RequestedAudio.Enabled() || !containsString(surface.Capabilities, "display.audio.private") {
+		t.Fatalf("audio surface contract = %#v", surface)
+	}
+}
+
+func TestParsePulseAudioDevices(t *testing.T) {
+	t.Parallel()
+
+	request := display.AudioRequest{Playback: true, Microphone: true, SystemCapture: true}
+	observation := parsePulseAudioDevices(
+		"0\txallet_output\tmodule-null-sink.c\ts16le 2ch 48000Hz\tIDLE\n",
+		"1\txallet_output.monitor\tmodule-null-sink.c\ts16le 2ch 48000Hz\tIDLE\n2\txallet_microphone\tmodule-null-source.c\ts16le 2ch 48000Hz\tIDLE\n",
+		request,
+	)
+	if !observation.Ready || !observation.Playback || !observation.Microphone || !observation.SystemCapture || len(observation.Devices) != 3 {
+		t.Fatalf("audio observation = %#v", observation)
+	}
+	missing := parsePulseAudioDevices("", "", request)
+	if missing.Ready || !strings.Contains(missing.Reason, "playback") {
+		t.Fatalf("missing audio observation = %#v", missing)
+	}
+}
+
+func TestDisplayAudioRequiresMatchingAutomaticGrants(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), ".xallet", "state.json")
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-audio", DisplayName: "Audio"}); err != nil {
+		t.Fatal(err)
+	}
+	account, err := control.UpsertAccount(AccountLinkInput{
+		AdapterID: "display", Provider: "xallet", ProviderAccountID: "display-runtime", Status: AccountActive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := control.UpsertGrant(GrantInput{
+		Name: "Playback", AccountLinkID: account.ID,
+		EventTypes: []string{display.AudioGrantPlayback}, AllowedFields: []string{"audio"}, Approval: ApprovalAutomatic,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
+	spec.Surface.Audio = display.AudioRequest{
+		Playback: true, Grants: display.AudioGrantReferences{Playback: grant.ID},
+	}
+	server := &Server{store: store}
+	if err := server.authorizeDisplayAudio(spec.withDefaults()); err != nil {
+		t.Fatalf("authorize playback: %v", err)
+	}
+	spec.Surface.Audio.Grants.Playback = "missing"
+	if err := server.authorizeDisplayAudio(spec.withDefaults()); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("missing grant authorization error = %v", err)
+	}
+	audit, err := control.ListAudit()
+	if err != nil || !slices.ContainsFunc(audit, func(entry AuditEntry) bool { return entry.Kind == "DISPLAY_AUDIO_AUTHORIZED" }) {
+		t.Fatalf("audio authorization audit = %#v, %v", audit, err)
+	}
+}
+
 func TestParseEffectiveDisplayMonitorLayouts(t *testing.T) {
 	t.Parallel()
 
@@ -570,6 +671,23 @@ func TestOCIWaylandDisplaySessionRejectsRuntimeVolumeConflict(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "conflicts with the surface runtime") {
 		t.Fatalf("Wayland runtime conflict error = %v", err)
+	}
+}
+
+func TestOCIDisplaySessionRejectsAudioRuntimeVolumeConflict(t *testing.T) {
+	t.Parallel()
+
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
+	spec.Surface.Audio = display.AudioRequest{
+		Playback: true, Grants: display.AudioGrantReferences{Playback: "grant-play"},
+	}
+	target := testOCITargetManifest()
+	target.Hosts[HostDesktop].Driver.Volumes = []VolumeSpec{{
+		Source: "untrusted-audio", Target: displayAudioRuntimeDirectory, Type: "named",
+	}}
+	_, err := BuildOCIDisplaySessionApplication(spec, testOCIProviderManifest(), target)
+	if err == nil || !strings.Contains(err.Error(), "conflicts with the surface runtime") {
+		t.Fatalf("audio runtime conflict error = %v", err)
 	}
 }
 

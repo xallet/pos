@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -29,6 +30,11 @@ func (s *Server) handleOCIDisplaySessions(w http.ResponseWriter, r *http.Request
 	}
 	session, err := s.startOCIDisplaySession(r.Context(), spec)
 	if err != nil {
+		var authorizationError *DisplayAudioAuthorizationError
+		if errors.As(err, &authorizationError) {
+			http.Error(w, authorizationError.Error(), http.StatusForbidden)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}

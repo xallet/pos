@@ -58,6 +58,59 @@ time, and fallback reason. A required request is rolled back if the active
 probe does not observe a hardware renderer. Requested policy and effective
 renderer state are therefore never treated as the same fact.
 
+## Private audio runtime
+
+OCI sessions can request playback, microphone capture, and system-output
+capture independently through `surface.audio`. Each operation requires its own
+enabled, automatic control-plane grant with the matching event type:
+
+- `display.audio.playback`
+- `display.audio.microphone`
+- `display.audio.system-capture`
+
+When authorized, Xallet starts an application-private PulseAudio service with
+a null output, its monitor source, and a microphone source. Its Unix socket is
+stored in an application-lifecycle volume mounted only into the audio service
+and target. The interaction provider receives neither the volume nor
+`PULSE_SERVER`. Standalone surfaces reject audio because the security boundary
+requires display-session composition.
+
+The request supports sample format, rate, channel count, selected devices,
+independent input/output mute, and levels from 0 through 100. Xallet actively
+discovers the effective devices and format after startup and returns them in
+`surface.audio`; it does not return the raw socket path. Authorization and stop
+events are written to the control-plane audit log.
+
+```json
+{
+  "surface": {
+    "placement": "oci-wayland",
+    "audio": {
+      "playback": true,
+      "microphone": true,
+      "systemCapture": true,
+      "outputLevel": 75,
+      "inputLevel": 60,
+      "inputMuted": true,
+      "format": {
+        "sampleFormat": "s16le",
+        "sampleRate": 48000,
+        "channels": 2
+      },
+      "grants": {
+        "playback": "grant-playback",
+        "microphone": "grant-microphone",
+        "systemCapture": "grant-system-audio"
+      }
+    }
+  }
+}
+```
+
+WebRTC and recording workloads will receive the same volume only after their
+own grants are validated in D4 and D5; those transports never expose the raw
+audio socket to viewers.
+
 ## Standalone surfaces
 
 Create a native attachment:

@@ -54,6 +54,9 @@ func (r *DisplaySurfaceRuntime) Open(
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
+	if spec.Audio.Enabled() {
+		return nil, fmt.Errorf("display audio requires OCI display-session composition")
+	}
 	if spec.Placement == display.SurfaceHostNative {
 		return &DisplaySurfaceHandle{Surface: display.Surface{
 			ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(),
