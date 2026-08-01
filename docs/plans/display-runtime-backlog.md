@@ -1,0 +1,189 @@
+# Display Runtime Backlog
+
+This is the canonical implementation checklist for unfinished Xallet display
+runtime work. The architecture and completed foundation are described in
+[`display-runtime-expansion.md`](display-runtime-expansion.md).
+
+## Status conventions
+
+- `[ ]` not started
+- `[~]` in progress or partially implemented
+- `[x]` implemented and verified
+
+An item is complete only when its control-plane contract, runtime adapter,
+capability reporting, tests, security behavior, and operator documentation are
+all complete. Configuration alone is not evidence that a capability is
+available; effective capabilities require runtime observation or an active
+probe.
+
+## Foundation already completed
+
+- [x] Host-native attachment contract
+- [x] Host-managed X11/Xvfb surface
+- [x] OCI X11/Xvfb surface
+- [x] OCI Wayland/Weston surface
+- [x] Typed surface backend, environment, handles, monitors, and capabilities
+- [x] X11/Wayland OCI session composition
+- [x] Private X11/VNC networking and authenticated VNC-WebSocket gateway
+- [x] Wayland socket-volume attachment to registered engine providers
+- [x] Provider surface-consumption capability matching
+
+## G0: provider integration gate
+
+This gate precedes richer display capabilities because it proves that a real
+engine provider can consume the surface contract end to end.
+
+- [ ] Align Xallet and provider protocol versions and lifecycle semantics.
+- [ ] Publish or supply a local engine-provider OCI image through workload
+  registry data.
+- [ ] Run live X11 and Wayland session smoke tests through Xallet's OCI
+  controller.
+- [ ] Verify restart, failure, and cleanup behavior for the surface, provider,
+  networks, secrets, and shared volumes.
+
+Acceptance: an engine provider selected only through registry metadata starts
+on X11 and Wayland, receives the correct surface attachment, reports health,
+and is fully removed by Xallet.
+
+## D1: multi-monitor surfaces
+
+- [ ] Extend the surface request contract from one monitor to an ordered
+  logical-output layout.
+- [ ] Validate unique monitor IDs, positive geometry and scale, non-ambiguous
+  primary selection, and layout bounds.
+- [ ] Implement multiple X11 logical outputs.
+- [ ] Implement multiple Wayland outputs.
+- [ ] Support output position, scale, transform, and primary-display selection.
+- [ ] Probe the compositor after startup and return the effective layout.
+- [ ] Report requested and effective layouts separately when the compositor
+  adjusts a request.
+- [ ] Add unit, planner, container, restart, and layout-discovery tests.
+
+Acceptance: a two-or-more-monitor request produces matching compositor outputs
+and Xallet returns their observed geometry, scale, and primary selection.
+
+## D2: GPU acceleration
+
+- [ ] Add `software`, `auto`, and `required` acceleration policies to the
+  surface contract.
+- [ ] Discover host and OCI-engine GPU/device capabilities.
+- [ ] Add explicit render-device and GPU delegation to session workloads.
+- [ ] Support software fallback only for `auto`; never silently downgrade
+  `required`.
+- [ ] Probe effective EGL, OpenGL, and Vulkan support inside the target runtime.
+- [ ] Return renderer, device, API, and driver observations as effective
+  capabilities.
+- [ ] Fail planning before workload startup when required acceleration cannot
+  be placed.
+- [ ] Add tests for software-only, successful GPU, automatic fallback, and
+  required-GPU failure paths.
+
+Acceptance: Xallet can distinguish requested from effective acceleration and a
+required GPU request never starts on an incompatible host or OCI engine.
+
+## D3: audio runtime
+
+- [ ] Define surface audio input/output requests and effective capabilities.
+- [ ] Add application-private PipeWire and/or PulseAudio runtime sockets.
+- [ ] Attach authorized provider and transport workloads to the audio runtime.
+- [ ] Add input, output, mute, level, format, and device-selection controls.
+- [ ] Add separate grants for playback, microphone capture, and system-output
+  capture.
+- [ ] Probe audio readiness and report effective devices and formats.
+- [ ] Connect audio to WebRTC streaming and recording without exposing raw
+  audio sockets.
+- [ ] Add cleanup, restart, authorization, and unavailable-device tests.
+
+Acceptance: an authorized session can render and capture requested audio while
+unauthorized workloads cannot reach the audio socket or media stream.
+
+## D4: WebRTC viewing and normalized input
+
+- [ ] Define an authenticated WebRTC signaling and session contract.
+- [ ] Add short-lived viewer credentials and explicit ICE/network policy.
+- [ ] Stream low-latency surface video, with optional audio when D3 is
+  available.
+- [ ] Normalize keyboard, pointer, wheel, touch, focus, and gamepad events.
+- [ ] Implement compositor/native input adapters behind the normalized input
+  interface.
+- [ ] Keep authenticated VNC-WebSocket as a compatibility transport.
+- [ ] Add independent view and control grants, revocation, rate limits, and
+  audit events.
+- [ ] Test reconnect, credential expiry, revocation, concurrent viewers, and
+  input isolation.
+
+Acceptance: an authorized client can view and control browser, Unity, Unreal,
+or other interactive 2D/3D surfaces without receiving raw compositor access.
+
+## D5: capture and artifacts
+
+- [ ] Define Xallet screenshot and recording request/response contracts.
+- [ ] Implement full-surface and selected-monitor screenshots.
+- [ ] Implement video recording and optional synchronized audio recording.
+- [ ] Store outputs as durable Xallet artifacts rather than unmanaged paths.
+- [ ] Record caller, grant, surface, monitor, time range, format, and content
+  identity.
+- [ ] Add capture lifecycle operations, retention policy, cancellation, and
+  cleanup.
+- [ ] Enforce separate screenshot, video, microphone, and system-audio grants.
+- [ ] Test identity stability, authorization, failed captures, retention, and
+  restart recovery.
+
+Acceptance: captures are authorized, attributable, addressable artifacts with
+durable metadata and no untracked output files.
+
+## D6: native and VM surfaces
+
+- [ ] Define a common adapter interface for host-native and VM-owned surfaces.
+- [ ] Implement macOS host-native handles, permissions, capture, and input.
+- [ ] Implement Windows host-native handles, permissions, capture, and input.
+- [ ] Implement Linux host-native X11/Wayland discovery, capture, and input.
+- [ ] Add VM-provider adapters for complete guest desktop lifecycle.
+- [ ] Normalize RDP, SPICE, VNC, WebRTC, and native transports behind typed
+  surface endpoints.
+- [ ] Report guest OS, monitor topology, transport, acceleration, audio, and
+  lifecycle capabilities.
+- [ ] Test permission denial, host logout, guest restart, suspend/resume, and
+  transport reconnection.
+
+Acceptance: callers request capabilities and placement constraints without
+embedding operating-system, hypervisor, or transport-specific lifecycle code.
+Full Windows and macOS guest desktops remain VM surfaces, not Linux OCI
+surfaces.
+
+## D7: runtime hardening
+
+- [ ] Add active surface and provider health discovery with observed
+  timestamps and failure reasons.
+- [ ] Add authorization checks for view, input, audio, capture, and recording.
+- [ ] Emit audit records for session lifecycle, access, input grants, media,
+  and artifacts.
+- [ ] Add an architectural boundary test that prevents agent/model or
+  engine-provider implementation from entering Xallet's surface runtime.
+- [ ] Add daemon-restart recovery for surfaces, sessions, shared volumes,
+  transports, and captures.
+- [ ] Add partial-start rollback and orphan-resource reconciliation tests.
+- [ ] Add secret-rotation, credential-expiry, denial, and revocation tests.
+- [ ] Add resource limits and abuse controls for viewers, input, recordings,
+  frame rate, bandwidth, and storage.
+
+Acceptance: Xallet recovers or cleans up deterministically after daemon,
+container, provider, and transport failures, with every privileged operation
+authorized and auditable.
+
+## Recommended delivery order
+
+| Order | Workstream | Depends on |
+| --- | --- | --- |
+| 1 | G0 provider integration gate | completed foundation |
+| 2 | D1 multi-monitor | G0 |
+| 3 | D2 GPU acceleration | G0 |
+| 4 | D3 audio runtime | G0 |
+| 5 | D4 WebRTC and input | D2; D3 for audio streaming |
+| 6 | D5 capture and artifacts | D1; D3 for audio recording |
+| 7 | D6 native and VM surfaces | normalized contracts from D1-D5 |
+| Continuous | D7 runtime hardening | every delivered workstream |
+
+Multi-monitor, GPU, and audio can proceed independently after G0. WebRTC
+should reuse their effective capability and media contracts rather than
+creating transport-specific alternatives.

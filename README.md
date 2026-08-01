@@ -145,7 +145,9 @@ for the boundary between Xallet's display runtime and Jangolova's display
 engines.
 See [docs/display-surfaces.md](docs/display-surfaces.md) for display placement
 and [docs/plans/display-runtime-expansion.md](docs/plans/display-runtime-expansion.md)
-for the X11, Wayland, GPU, media, capture, native, and VM delivery plan.
+for the X11, Wayland, GPU, media, capture, native, and VM delivery plan. The
+tracked implementation checklist is
+[docs/plans/display-runtime-backlog.md](docs/plans/display-runtime-backlog.md).
 
 ## Request A WhatsApp Pairing Code
 

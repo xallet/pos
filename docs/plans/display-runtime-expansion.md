@@ -1,5 +1,10 @@
 # Display Runtime Expansion
 
+The canonical checklist for unfinished implementation work is
+[`display-runtime-backlog.md`](display-runtime-backlog.md). Update that backlog
+as work starts and completes so planned capabilities do not disappear from the
+roadmap.
+
 ## Goal
 
 Xallet provides and governs display environments. A display environment may
