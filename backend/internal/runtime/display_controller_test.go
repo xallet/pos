@@ -6,20 +6,20 @@ import (
 	"testing"
 )
 
-func TestDisplayEngineInstanceEndpoint(t *testing.T) {
+func TestDisplayInteractionTargetEndpoint(t *testing.T) {
 	t.Parallel()
 
-	instance := DisplayEngineInstance{
-		InstanceID: "browser-1",
-		Endpoints: []DisplayEngineEndpoint{
+	target := DisplayInteractionTarget{
+		Kind: "browser",
+		Endpoints: []DisplayInteractionTargetEndpoint{
 			{Name: "debug", Protocol: "cdp", URL: "http://127.0.0.1:9222"},
 		},
 	}
-	endpoint, ok := instance.Endpoint("cdp")
+	endpoint, ok := target.Endpoint("cdp")
 	if !ok || endpoint.URL != "http://127.0.0.1:9222" {
 		t.Fatalf("Endpoint(cdp) = %#v, %t", endpoint, ok)
 	}
-	if _, ok := instance.Endpoint("vnc"); ok {
+	if _, ok := target.Endpoint("vnc"); ok {
 		t.Fatal("Endpoint(vnc) unexpectedly succeeded")
 	}
 }
@@ -29,7 +29,7 @@ func TestAttachCDPControllerRequiresAdvertisedEndpoint(t *testing.T) {
 
 	_, err := AttachCDPController(
 		context.Background(),
-		DisplayEngineInstance{InstanceID: "browser-1"},
+		DisplayInteractionTarget{Kind: "browser"},
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "does not advertise a CDP endpoint") {

@@ -1,146 +1,150 @@
-# Jangolova Display Runtime Transfer
+# Jangolova Interaction Boundary
 
 ## Decision
 
-Jangolova is the display-engine layer. Xallet is the display-runtime layer.
+Xallet owns display targets and their runtime. Jangolova owns interaction and
+presentation engines that connect to those targets.
 
-Jangolova launches or attaches to engines such as Chromium, WebKit, Gecko,
-SpiderMonkey, Unity, and Unreal Engine. Xallet decides where their output is
-presented and exposes that display to users and external agents through
-protocols and interfaces such as CDP, VNC, WebRTC, input, observation, and
-capture.
+A target is the running browser, native application, Unity player, Unreal
+player, or other scene process. Xallet places and supervises that process,
+attaches it to a native, X11, Wayland, OCI, or VM display, and supplies typed
+endpoints or handles to Jangolova. Jangolova does not create the target or own
+its display lifecycle.
 
-Neither product contains an AI agent. External agents communicate with Xallet.
-The current experimental Grimlock code is therefore outside this transfer and
-must eventually move to an agent product or be removed from Jangolova; it must
-not be moved into Xallet.
+Neither product is the AI agent. External agents talk to Xallet protocols and
+interfaces. Xallet applies identity, grants, approvals, routing, and audit;
+Jangolova supplies replaceable interaction semantics for the selected target.
 
-## Runtime flow
+## Target-in runtime flow
 
 ```text
 external agent / Xallet client
               |
-      Xallet protocols and grants
+       Xallet policy and API
               |
-      Xallet display runtime
-       |                 |
- creates surface      selects engine
- (window/Xvfb/etc.)      |
-       |                 v
-       |        Jangolova engine provider
-       |                 |
-       +--- environment/handle
-                         |
-                  launched engine
-                         |
-          CDP / BiDi / bridge endpoint
-                         |
-                 Xallet controller
-                         |
-          VNC / WebRTC / capture / input
+    +---------+------------------+
+    |                            |
+Xallet surface              Xallet target workload
+(native/X11/Wayland/VM)      (browser/app/Unity/Unreal)
+    |                            |
+    +---- environment/handles ---+
+                                 |
+                    CDP/WebDriver/bridge endpoint
+                                 |
+                  Jangolova interaction provider
+                                 |
+                 semantic calls, health, and events
+                                 |
+                         Xallet controller/API
 ```
 
-For example, Xallet opens an Xvfb surface and supplies `DISPLAY` to Jangolova.
-Jangolova launches Chromium with that environment and returns its CDP endpoint.
-Xallet attaches the CDP controller and may expose the Xvfb surface through VNC.
+For example, Xallet starts Xvfb and a registered Chromium target workload,
+injects `DISPLAY` into Chromium, and keeps Chromium's CDP endpoint private on
+the application network. Xallet then asks Jangolova's Playwright adapter to
+connect to `http://target:9222`. Jangolova returns an interaction instance and
+capabilities, not a newly launched browser or a display endpoint.
 
 ## Ownership
 
-### Jangolova
-
-- engine discovery, installation metadata, launch, attach, health, and stop;
-- Chromium, WebKit, Gecko, and SpiderMonkey engine adapters;
-- Unity and Unreal engine adapters and engine-side integration packages;
-- generic native executable and web-project engine lifecycle;
-- engine-native endpoint discovery;
-- a small, versioned engine-provider protocol implemented for Xallet.
-
-### Xallet
-
-- display-session desired and observed state;
-- physical, virtual, container, and remote placement;
-- local windows, X11, Wayland, Xvfb, framebuffers, and browser canvases;
-- CDP, WebDriver BiDi, Playwright, Puppeteer, pointer, and keyboard control;
-- VNC, WebRTC, screenshots, recording, and artifact access;
-- semantic observations, actions, events, idempotency, grants, approvals, and
-  audit;
-- the protocols and APIs presented to external agents.
-
-## Current file map
-
-The existing Jangolova repository mixes the two responsibilities.
-
-| Current Jangolova code | Destination |
+| Xallet | Jangolova |
 | --- | --- |
-| `adapters/chromium` | Remain in Jangolova |
-| `adapters/webproject` | Remain in Jangolova |
-| `adapters/nativeprocess` | Remain in Jangolova |
-| `integrations/unity` | Remain in Jangolova |
-| `adapters/cdp` | Moved to `xallet/backend/internal/display/cdp` |
-| `internal/cdp` | Moved to `xallet/backend/internal/display/cdp` |
-| `adapters/webscene` controller side | Moved to `xallet/backend/internal/display/webscene` |
-| `adapters/nativebridge` controller side | Move to Xallet |
-| `internal/orchestrator/interaction.go` | Move to Xallet display contracts |
-| surface contracts | Moved to `xallet/backend/internal/display/surface.go` |
-| surface lifecycle | Moved to Xallet managed host/OCI workloads |
-| connector contracts | Move to Xallet |
-| `cmd/xpost` | Moved to `xallet/backend/cmd/xpost` |
-| remaining `cmd/xpost*` | Move to Xallet development/display tooling |
-| Xvfb/VNC/container display environment | Moved to `xallet/infra/display/x11` |
-| Unity engine-side bridge code | Remain in Jangolova |
-| experimental Grimlock agent code | Move outside both products or remove |
+| Desired/observed display-session state | Interaction and presentation adapter discovery |
+| Target executable image, command, environment, secrets, volumes, and lifecycle | Connect/disconnect adapter instances |
+| Native, host, OCI, and VM placement | Playwright, Puppeteer, WebDriver, Safari MCP, and semantic bridge clients |
+| X11, Wayland, VNC, WebRTC, audio, input, capture, and artifacts | Unity, Unreal, web, and native semantic integrations |
+| Target endpoints and native/runtime handles | Adapter health, capabilities, calls, and events |
+| Identity, grants, approvals, routing, and audit | Engine-specific interaction behavior |
 
-The current session manifest and orchestrator also mix engine and display
-lifecycle. They will be split rather than copied whole.
+Xallet must not import Jangolova packages or hardcode a Jangolova image. Both
+the interaction provider and target are selected from registry manifests.
+Jangolova must not own surfaces, VNC, OCI placement, target processes, or
+Xallet authorization policy.
 
-## Boundary contract
+## Boundary protocol
 
-Xallet should not import Jangolova Go packages. Jangolova exposes an
-engine-provider protocol with operations equivalent to:
+The current protocol version is `jangolova.interaction/v1alpha1`. The Xallet
+schema is [`protocol/display-engine/v1/provider.schema.json`](../../protocol/display-engine/v1/provider.schema.json).
 
-- `engines.discover`
-- `engine.launch`
-- `engine.attach`
-- `engine.health`
-- `engine.stop`
+The operations are:
 
-An engine launch request includes the engine kind, source, arguments,
-placement-scoped environment, and opaque engine options. Its result includes an
-engine instance ID and typed endpoints, for example CDP, WebDriver BiDi, a
-native semantic bridge, logs, or health.
+- discover available adapters;
+- connect an adapter to a caller-owned target;
+- read interaction-instance health;
+- invoke a semantic method;
+- read lifecycle and adapter events; and
+- disconnect the interaction instance.
 
-Secrets and session authorization stay in Xallet. Jangolova receives only the
-session-scoped values required to launch the engine.
+A connect request contains an `instanceId`, opaque engine selection, and a
+target:
 
-## Migration order
+```json
+{
+  "apiVersion": "jangolova.interaction/v1alpha1",
+  "instanceId": "session-browser-one",
+  "engine": {
+    "adapter": "playwright",
+    "options": {}
+  },
+  "target": {
+    "kind": "browser",
+    "endpoints": [
+      {
+        "name": "cdp",
+        "protocol": "cdp",
+        "url": "http://target:9222"
+      }
+    ]
+  }
+}
+```
 
-1. [x] Define the first Xallet client/schema and Jangolova engine-provider
-   protocol with discovery, launch, health, stop, and container-resolvable
-   endpoint metadata.
-2. [x] Move the generic CDP transport and controller into Xallet and attach it
-   to typed endpoints returned by Jangolova.
-3. Move semantic controller clients into Xallet while retaining engine-side
-   Unity/web implementations in Jangolova.
-   - [x] `webscene`
-   - [ ] `nativebridge`
-4. Implement Xallet surface and connector adapters; move Xvfb/VNC assets.
-   - [x] native-host, host-X11, and OCI-X11 surface lifecycle
-   - [x] X11/VNC OCI display environment
-   - [x] authenticated, loopback-bound VNC-WebSocket gateway
-   - [x] private multi-service OCI surface/provider/browser session
-   - [x] isolated surface network plus provider/gateway ingress network for
-     loopback publication and engine egress
-   - [x] caller-declared engine endpoint publications and volumes; no
-     Chromium/CDP defaults in Xallet's generic session runtime
-   - [x] provider-neutral session composition from a registered workload;
-     provider image, command, health, endpoints, and bearer credential mapping
-     are no longer embedded in Xallet runtime code
-5. Split the session manifest: Xallet owns the display session, Jangolova
-   receives only an engine launch specification.
-6. Replace Jangolova's combined runner with the engine-provider service.
-7. Remove migrated controllers, connectors, surfaces, policy, and display
-   orchestration from Jangolova after cross-repository conformance tests pass.
+The response identifies the connected interaction instance and reports
+health and semantic capabilities. Target endpoints remain Xallet-owned and
+are not returned as provider-owned output.
 
-During migration, existing Jangolova tests remain operational until their
-Xallet replacements pass. Code is removed from Jangolova only after the
-corresponding Xallet package is verified.
+## Registry contracts
+
+An OCI interaction-provider workload advertises
+`interaction.engine.provider.oci`; its HTTP endpoint advertises
+`interaction.engine.provider`; and its bearer secret uses purpose
+`interaction.engine.provider.bearer`.
+
+An OCI target workload advertises `display.target.oci` and every surface it can
+consume, such as `display.surface.consume.x11` or
+`display.surface.consume.wayland`. Its runner declares the image or build,
+command, environment, health check, volumes, devices, and private endpoints.
+The session request maps typed target endpoint URLs to those declared runner
+endpoints. Xallet rejects undeclared ports, non-`target` hostnames, and
+published target endpoints.
+
+## Migration from the launch model
+
+| Removed launch-model concept | Target-in replacement |
+| --- | --- |
+| Provider receives `DISPLAY` or Wayland socket | Xallet injects them into the target workload |
+| Provider launches the browser/application | Xallet starts a registered target workload |
+| `engineEndpoints` in the session | `target.endpoints` plus target runner endpoints |
+| `engineVolumes` in the session | `targetVolumes` |
+| Provider returns engine endpoints | Session retains the caller-owned target endpoints |
+| `launch`, `running`, `stop` | `connect`, `connected` health, `disconnect` |
+
+Compatibility method names may remain briefly in client code, but new session
+requests using `engineEndpoints` or `engineVolumes` are rejected. New code must
+implement only the target-in model.
+
+## Alignment status
+
+- [x] Xallet client and schema use `jangolova.interaction/v1alpha1`.
+- [x] OCI sessions compose surface, target, interaction provider, and optional
+  authenticated X11 viewer gateway as separate services.
+- [x] Surface environment and Wayland socket volumes attach to the target only.
+- [x] Provider and target images, commands, health checks, endpoints, and
+  credentials come from registry workloads.
+- [x] Target endpoint validation keeps target control private to the
+  application network.
+- [x] Interaction health, calls, events, and disconnect are represented in the
+  Xallet client.
+- [ ] Publish or locally supply compatible provider and target OCI workloads.
+- [ ] Run live X11 and Wayland target-in smoke tests.
+- [ ] Verify restart, partial-start rollback, and cleanup across both
+  workloads and the surface.

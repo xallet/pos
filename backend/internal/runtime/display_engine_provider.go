@@ -10,15 +10,18 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const DisplayEngineProviderAPIVersion = "jangolova.engine/v1alpha1"
+const DisplayEngineProviderAPIVersion = "jangolova.interaction/v1alpha1"
 
 type DisplayEngineDescriptor struct {
 	Adapter      string   `json:"adapter"`
+	Available    bool     `json:"available"`
 	Capabilities []string `json:"capabilities"`
+	Message      string   `json:"message,omitempty"`
 }
 
 type DisplayEngineSpec struct {
@@ -27,27 +30,78 @@ type DisplayEngineSpec struct {
 	Options json.RawMessage `json:"options,omitempty"`
 }
 
-type DisplayEngineLaunchRequest struct {
-	APIVersion  string            `json:"apiVersion"`
-	InstanceID  string            `json:"instanceId"`
-	Engine      DisplayEngineSpec `json:"engine"`
-	Environment map[string]string `json:"environment,omitempty"`
+type DisplayInteractionTargetEndpoint struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	URL      string `json:"url"`
 }
 
-type DisplayEngineEndpoint struct {
-	Name       string `json:"name"`
-	Protocol   string `json:"protocol"`
-	URL        string `json:"url,omitempty"`
-	TargetPort int    `json:"targetPort,omitempty"`
-	Visibility string `json:"visibility"`
+type DisplayInteractionTarget struct {
+	Kind      string                             `json:"kind"`
+	Endpoints []DisplayInteractionTargetEndpoint `json:"endpoints,omitempty"`
+	Handles   map[string]string                  `json:"handles,omitempty"`
+}
+
+func (t DisplayInteractionTarget) Endpoint(protocol string) (DisplayInteractionTargetEndpoint, bool) {
+	protocol = strings.TrimSpace(protocol)
+	for _, endpoint := range t.Endpoints {
+		if endpoint.Protocol == protocol && strings.TrimSpace(endpoint.URL) != "" {
+			return endpoint, true
+		}
+	}
+	return DisplayInteractionTargetEndpoint{}, false
+}
+
+type DisplayEngineConnectRequest struct {
+	APIVersion string                   `json:"apiVersion"`
+	InstanceID string                   `json:"instanceId"`
+	Engine     DisplayEngineSpec        `json:"engine"`
+	Target     DisplayInteractionTarget `json:"target"`
+}
+
+// DisplayEngineLaunchRequest is retained as a source-compatible alias for the
+// removed launch-oriented provider contract.
+type DisplayEngineLaunchRequest = DisplayEngineConnectRequest
+
+type DisplayEngineHealth struct {
+	Status     string    `json:"status"`
+	Message    string    `json:"message,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
 }
 
 type DisplayEngineInstance struct {
-	APIVersion string                  `json:"apiVersion"`
-	InstanceID string                  `json:"instanceId"`
-	Adapter    string                  `json:"adapter"`
-	Status     string                  `json:"status"`
-	Endpoints  []DisplayEngineEndpoint `json:"endpoints"`
+	APIVersion   string              `json:"apiVersion"`
+	InstanceID   string              `json:"instanceId"`
+	Adapter      string              `json:"adapter"`
+	Status       string              `json:"status"`
+	Health       DisplayEngineHealth `json:"health"`
+	Capabilities []string            `json:"capabilities,omitempty"`
+}
+
+type DisplayEngineCallRequest struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type DisplayEngineCallResponse struct {
+	APIVersion string          `json:"apiVersion"`
+	InstanceID string          `json:"instanceId"`
+	Result     json.RawMessage `json:"result"`
+}
+
+type DisplayEngineEvent struct {
+	Cursor     string    `json:"cursor,omitempty"`
+	Type       string    `json:"type"`
+	Status     string    `json:"status,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	OccurredAt time.Time `json:"occurredAt"`
+}
+
+type DisplayEngineEventBatch struct {
+	APIVersion string               `json:"apiVersion"`
+	InstanceID string               `json:"instanceId"`
+	Events     []DisplayEngineEvent `json:"events"`
+	Cursor     string               `json:"cursor"`
 }
 
 type DisplayEngineProviderClientConfig struct {
@@ -125,9 +179,9 @@ func (c *DisplayEngineProviderClient) Engines(
 	return response.Engines, nil
 }
 
-func (c *DisplayEngineProviderClient) Launch(
+func (c *DisplayEngineProviderClient) Connect(
 	ctx context.Context,
-	request DisplayEngineLaunchRequest,
+	request DisplayEngineConnectRequest,
 ) (DisplayEngineInstance, error) {
 	if request.APIVersion == "" {
 		request.APIVersion = DisplayEngineProviderAPIVersion
@@ -143,6 +197,15 @@ func (c *DisplayEngineProviderClient) Launch(
 		return DisplayEngineInstance{}, err
 	}
 	return response, validateDisplayEngineInstance(response)
+}
+
+// Launch is retained as a source-compatible alias while callers migrate to
+// the interaction provider's connect terminology.
+func (c *DisplayEngineProviderClient) Launch(
+	ctx context.Context,
+	request DisplayEngineConnectRequest,
+) (DisplayEngineInstance, error) {
+	return c.Connect(ctx, request)
 }
 
 func (c *DisplayEngineProviderClient) Instance(
@@ -173,6 +236,58 @@ func (c *DisplayEngineProviderClient) Stop(
 		nil,
 		nil,
 	)
+}
+
+func (c *DisplayEngineProviderClient) Disconnect(ctx context.Context, id string) error {
+	return c.Stop(ctx, id)
+}
+
+func (c *DisplayEngineProviderClient) Call(
+	ctx context.Context,
+	id string,
+	request DisplayEngineCallRequest,
+) (DisplayEngineCallResponse, error) {
+	var response DisplayEngineCallResponse
+	if err := c.do(
+		ctx,
+		http.MethodPost,
+		"/v1/instances/"+url.PathEscape(id)+"/call",
+		request,
+		&response,
+	); err != nil {
+		return DisplayEngineCallResponse{}, err
+	}
+	if response.APIVersion != DisplayEngineProviderAPIVersion || response.InstanceID != id {
+		return DisplayEngineCallResponse{}, errors.New("display engine provider returned an invalid call response")
+	}
+	return response, nil
+}
+
+func (c *DisplayEngineProviderClient) Events(
+	ctx context.Context,
+	id string,
+	after string,
+	limit int,
+) (DisplayEngineEventBatch, error) {
+	query := url.Values{}
+	if after != "" {
+		query.Set("after", after)
+	}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/instances/" + url.PathEscape(id) + "/events"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var response DisplayEngineEventBatch
+	if err := c.do(ctx, http.MethodGet, path, nil, &response); err != nil {
+		return DisplayEngineEventBatch{}, err
+	}
+	if response.APIVersion != DisplayEngineProviderAPIVersion || response.InstanceID != id {
+		return DisplayEngineEventBatch{}, errors.New("display engine provider returned an invalid event batch")
+	}
+	return response, nil
 }
 
 func (c *DisplayEngineProviderClient) do(
@@ -243,7 +358,8 @@ func validateDisplayEngineInstance(value DisplayEngineInstance) error {
 			value.APIVersion,
 		)
 	}
-	if value.InstanceID == "" || value.Adapter == "" || value.Status == "" {
+	if value.InstanceID == "" || value.Adapter == "" || value.Status == "" ||
+		value.Health.Status == "" || value.Health.ObservedAt.IsZero() {
 		return errors.New("display engine provider returned an incomplete instance")
 	}
 	return nil

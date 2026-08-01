@@ -25,25 +25,31 @@ probe.
 - [x] Typed surface backend, environment, handles, monitors, and capabilities
 - [x] X11/Wayland OCI session composition
 - [x] Private X11/VNC networking and authenticated VNC-WebSocket gateway
-- [x] Wayland socket-volume attachment to registered engine providers
-- [x] Provider surface-consumption capability matching
+- [x] Wayland socket-volume attachment to registered target workloads
+- [x] Target surface-consumption capability matching
+- [x] Target-in interaction-provider protocol and session composition
 
-## G0: provider integration gate
+## G0: target/provider integration gate
 
 This gate precedes richer display capabilities because it proves that a real
-engine provider can consume the surface contract end to end.
+target can consume the surface contract and a separate interaction provider
+can connect to that target end to end.
 
-- [ ] Align Xallet and provider protocol versions and lifecycle semantics.
-- [ ] Publish or supply a local engine-provider OCI image through workload
-  registry data.
+- [x] Align Xallet and Jangolova on
+  `jangolova.interaction/v1alpha1` target-in lifecycle semantics.
+- [x] Separate the target workload from the interaction-provider workload in
+  OCI session composition.
+- [ ] Publish or locally supply compatible target and interaction-provider OCI
+  images through workload registry data.
 - [ ] Run live X11 and Wayland session smoke tests through Xallet's OCI
   controller.
-- [ ] Verify restart, failure, and cleanup behavior for the surface, provider,
-  networks, secrets, and shared volumes.
+- [ ] Verify restart, failure, and cleanup behavior for the surface, target,
+  provider, networks, secrets, and shared volumes.
 
-Acceptance: an engine provider selected only through registry metadata starts
-on X11 and Wayland, receives the correct surface attachment, reports health,
-and is fully removed by Xallet.
+Acceptance: a target selected only through registry metadata starts on X11 and
+Wayland and receives the surface attachment; a separately selected interaction
+provider connects through a private target endpoint, reports health, and both
+are fully removed by Xallet.
 
 ## D1: multi-monitor surfaces
 
@@ -85,7 +91,7 @@ required GPU request never starts on an incompatible host or OCI engine.
 
 - [ ] Define surface audio input/output requests and effective capabilities.
 - [ ] Add application-private PipeWire and/or PulseAudio runtime sockets.
-- [ ] Attach authorized provider and transport workloads to the audio runtime.
+- [ ] Attach authorized target and transport workloads to the audio runtime.
 - [ ] Add input, output, mute, level, format, and device-selection controls.
 - [ ] Add separate grants for playback, microphone capture, and system-output
   capture.
@@ -153,13 +159,14 @@ surfaces.
 
 ## D7: runtime hardening
 
-- [ ] Add active surface and provider health discovery with observed
+- [ ] Add active surface, target, and provider health discovery with observed
   timestamps and failure reasons.
 - [ ] Add authorization checks for view, input, audio, capture, and recording.
 - [ ] Emit audit records for session lifecycle, access, input grants, media,
   and artifacts.
 - [ ] Add an architectural boundary test that prevents agent/model or
-  engine-provider implementation from entering Xallet's surface runtime.
+  interaction-engine implementation from entering Xallet's surface and target
+  runtime.
 - [ ] Add daemon-restart recovery for surfaces, sessions, shared volumes,
   transports, and captures.
 - [ ] Add partial-start rollback and orphan-resource reconciliation tests.
@@ -168,14 +175,14 @@ surfaces.
   frame rate, bandwidth, and storage.
 
 Acceptance: Xallet recovers or cleans up deterministically after daemon,
-container, provider, and transport failures, with every privileged operation
+container, target, provider, and transport failures, with every privileged operation
 authorized and auditable.
 
 ## Recommended delivery order
 
 | Order | Workstream | Depends on |
 | --- | --- | --- |
-| 1 | G0 provider integration gate | completed foundation |
+| 1 | G0 target/provider integration gate | completed foundation |
 | 2 | D1 multi-monitor | G0 |
 | 3 | D2 GPU acceleration | G0 |
 | 4 | D3 audio runtime | G0 |

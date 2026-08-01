@@ -3,7 +3,7 @@
   "$id": "https://xallet.dev/protocol/display-session/v1/oci-session.schema.json",
   "title": "Xallet OCI Display Session",
   "type": "object",
-  "required": ["id", "engine"],
+  "required": ["id", "engine", "target"],
   "properties": {
     "id": {
       "type": "string",
@@ -40,11 +40,19 @@
     },
     "providerWorkload": {
       "type": "string",
-      "description": "Registered workload service ID implementing the display engine provider protocol."
+      "description": "Registered workload service ID implementing the interaction-engine provider protocol."
     },
     "providerCapability": {
       "type": "string",
-      "description": "Provider capability to resolve when providerWorkload is omitted. Defaults to display.engine.provider.oci."
+      "description": "Provider capability to resolve when providerWorkload is omitted. Defaults to interaction.engine.provider.oci."
+    },
+    "targetWorkload": {
+      "type": "string",
+      "description": "Registered OCI workload service ID for the Xallet-owned browser, native, or scene target."
+    },
+    "targetCapability": {
+      "type": "string",
+      "description": "Target workload capability to resolve when targetWorkload is omitted. Defaults to display.target.oci."
     },
     "engine": {
       "type": "object",
@@ -56,23 +64,10 @@
       },
       "additionalProperties": false
     },
-    "engineEndpoints": {
-      "type": "object",
-      "description": "Host publications for engine endpoints. Names and ports are declared by the caller; Xallet does not infer adapter-specific protocols or defaults.",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["target", "published", "protocol"],
-        "properties": {
-          "capability": { "type": "string" },
-          "target": { "type": "integer", "minimum": 1, "maximum": 65535 },
-          "published": { "type": "integer", "minimum": 1, "maximum": 65535 },
-          "protocol": { "enum": ["http", "ws", "tcp", "udp"] },
-          "visibility": { "const": "private" }
-        },
-        "additionalProperties": false
-      }
+    "target": {
+      "$ref": "#/$defs/interactionTarget"
     },
-    "engineVolumes": {
+    "targetVolumes": {
       "type": "array",
       "items": {
         "type": "object",
@@ -125,6 +120,32 @@
     }
   ],
   "$defs": {
+    "interactionTarget": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "minLength": 1 },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "protocol", "url"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$" },
+              "protocol": { "type": "string", "minLength": 1 },
+              "url": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "handles": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
     "monitor": {
       "type": "object",
       "required": ["id", "width", "height"],

@@ -12,11 +12,15 @@ be a physical host desktop, a virtual X11 or Wayland compositor, or a desktop
 inside a virtual machine. Xallet owns placement, lifecycle, isolation,
 transport, input routing, media, capture, grants, and audit.
 
-Display-engine providers such as Jangolova own Chromium, WebKit, Gecko,
-SpiderMonkey, Unity, Unreal, and other engines that render into those
-environments. Xallet passes providers typed endpoints, environment values, and
-native or runtime handles. Xallet does not embed provider-specific images,
-commands, adapters, or automation assumptions.
+Xallet owns the target processes that render into those environments,
+including Chromium, WebKit, Gecko, SpiderMonkey, Unity, Unreal, and native
+applications. Their images, commands, environment, volumes, endpoints, and
+health checks come from registry workloads rather than Xallet core.
+
+Interaction providers such as Jangolova connect Playwright, Puppeteer,
+WebDriver, Safari MCP, Unity, Unreal, web, or native semantic adapters to those
+caller-owned targets. Xallet passes typed target endpoints or handles; it does
+not ask the provider to launch the target or consume the display surface.
 
 ## Runtime model
 
@@ -79,7 +83,7 @@ host/VM adapter owns the actual surface.
   capabilities to returned surfaces.
 - Add `oci-wayland` backed by headless Weston.
 - Share the Wayland socket through an application-lifecycle named volume.
-- Pass `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` to display-engine providers.
+- Pass `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` to target workloads.
 - Reject unsupported feature combinations rather than pretending they work.
 
 Acceptance: Xallet can plan, start, health-check, and stop both X11 and
@@ -89,8 +93,10 @@ Wayland OCI surfaces through the existing managed workload runtime.
 
 - Generalize OCI display sessions so the selected X11 or Wayland backend is
   request data rather than an X11-only assumption.
-- Attach provider workloads to X11 through the private application network or
-  to Wayland through the scoped runtime volume.
+- Attach target workloads to X11 through the private application network or to
+  Wayland through the scoped runtime volume.
+- Connect a separate interaction-provider workload to the target through
+  application-private typed endpoints or handles.
 - Pin every session service to one OCI engine so application-private networks
   and named socket volumes cannot be split across incompatible runtimes.
 - Allow surface implementations to move into registry workloads when more than
@@ -98,8 +104,9 @@ Wayland OCI surfaces through the existing managed workload runtime.
 - Add surface capability matching to workload placement.
 - Add logical multi-monitor layout and report the effective layout.
 
-Acceptance: the same provider workload can launch an engine on a requested X11
-or Wayland surface without provider-specific logic in Xallet core.
+Acceptance: registry-selected target workloads can render on requested X11 or
+Wayland surfaces, and a separately selected provider can connect an interaction
+adapter without target-specific logic in Xallet core.
 
 ### Phase 3: acceleration and media
 
@@ -146,7 +153,8 @@ embedding a transport or operating-system implementation.
 | OCI Wayland/Weston | Implemented and container-smoke-tested |
 | Typed backend, handles, and capabilities | Implemented |
 | X11/Wayland OCI session composition | Implemented |
-| Provider surface capability matching | Implemented |
+| Target surface capability matching | Implemented |
+| Target-in interaction-provider protocol | Implemented; live OCI conformance pending |
 | Multi-monitor | Planned |
 | GPU/EGL/Vulkan delegation and probes | Planned |
 | Audio | Planned |
@@ -157,12 +165,15 @@ embedding a transport or operating-system implementation.
 
 ## Architectural invariants
 
-1. Xallet owns surfaces and runtime placement; engine providers consume them.
-2. Provider packages are selected from workload registry data, not hardcoded in
-   display-runtime code.
+1. Xallet owns surfaces, target processes, and runtime placement; target
+   workloads consume surfaces.
+2. Interaction-provider and target packages are selected independently from
+   workload registry data, not hardcoded in display-runtime code.
 3. The control plane describes capabilities and policy; runtime adapters
    perform implementation-specific work.
 4. Private display protocols stay private. Published access is authenticated,
    authorized, and audited.
 5. Requested and effective capabilities are distinct. Only active probes may
    promote an assumed capability to an effective capability.
+6. Interaction providers receive target endpoints or handles, never surface
+   environment or target-process lifecycle ownership.

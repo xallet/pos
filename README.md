@@ -142,7 +142,7 @@ boundaries.
 See
 [docs/plans/jangolova-display-runtime-transfer.md](docs/plans/jangolova-display-runtime-transfer.md)
 for the boundary between Xallet's display runtime and Jangolova's display
-engines.
+interaction engines, including the target-in provider protocol.
 See [docs/display-surfaces.md](docs/display-surfaces.md) for display placement
 and [docs/plans/display-runtime-expansion.md](docs/plans/display-runtime-expansion.md)
 for the X11, Wayland, GPU, media, capture, native, and VM delivery plan. The

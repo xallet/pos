@@ -204,20 +204,15 @@ func displaySurfaceWorkloadID(id string) string {
 	return "display-surface-" + id
 }
 
-func LaunchDisplayEngineOnSurface(
+func ConnectDisplayEngineToTarget(
 	ctx context.Context,
 	provider *DisplayEngineProviderClient,
-	surface display.Surface,
-	request DisplayEngineLaunchRequest,
+	target DisplayInteractionTarget,
+	request DisplayEngineConnectRequest,
 ) (DisplayEngineInstance, error) {
 	if provider == nil {
 		return DisplayEngineInstance{}, fmt.Errorf("display engine provider is required")
 	}
-	if request.Environment == nil {
-		request.Environment = map[string]string{}
-	}
-	for key, value := range surface.Environment {
-		request.Environment[key] = value
-	}
-	return provider.Launch(ctx, request)
+	request.Target = target
+	return provider.Connect(ctx, request)
 }

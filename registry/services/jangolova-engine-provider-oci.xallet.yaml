@@ -4,21 +4,23 @@ name: Jangolova OCI Display Engine Provider
 version: 0.1.0
 publisher: akive
 category: display-engine
-summary: Packages the Jangolova engine-provider protocol as a Xallet-managed OCI workload.
+summary: Connects Jangolova interaction engines to Xallet-owned targets from a managed OCI workload.
 capabilities:
-- display.engine.provider
-- display.engine.provider.oci
-- display.engine.discovery
-- display.engine.launch
-- display.engine.health
-- display.engine.stop
-- display.surface.consume.x11
-- display.surface.consume.wayland
+- interaction.engine.provider
+- interaction.engine.provider.oci
+- interaction.engine.discovery
+- interaction.engine.connect
+- interaction.engine.health
+- interaction.engine.call
+- interaction.engine.events
+- interaction.engine.disconnect
 commands:
-- engines.discover
-- engine.launch
-- engine.health
-- engine.stop
+- interaction.engines.discover
+- interaction.connect
+- interaction.health
+- interaction.call
+- interaction.events
+- interaction.disconnect
 ports:
 - name: provider
   port: 7391
@@ -49,7 +51,7 @@ runners:
     - 0.0.0.0:7391
     endpoints:
       provider:
-        capability: display.engine.provider
+        capability: interaction.engine.provider
         target: 7391
         published: 7391
         protocol: http
@@ -58,7 +60,7 @@ runners:
       JANGOLOVA_PROVIDER_TOKEN:
         environment: XALLET_DISPLAY_PROVIDER_TOKEN
         required: true
-        purpose: display.engine.provider.bearer
+        purpose: interaction.engine.provider.bearer
     containerHealth:
       command:
       - curl

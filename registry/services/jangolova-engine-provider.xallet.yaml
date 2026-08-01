@@ -4,17 +4,22 @@ name: Jangolova Display Engine Provider
 version: 0.1.0
 publisher: akive
 category: display-engine
-summary: Launches and supervises browser and native display engines selected by Xallet.
+summary: Connects Jangolova interaction engines to browser, native, and scene targets owned by Xallet.
 capabilities:
-- display.engine.discovery
-- display.engine.launch
-- display.engine.health
-- display.engine.stop
+- interaction.engine.provider
+- interaction.engine.discovery
+- interaction.engine.connect
+- interaction.engine.health
+- interaction.engine.call
+- interaction.engine.events
+- interaction.engine.disconnect
 commands:
-- engines.discover
-- engine.launch
-- engine.health
-- engine.stop
+- interaction.engines.discover
+- interaction.connect
+- interaction.health
+- interaction.call
+- interaction.events
+- interaction.disconnect
 ports:
 - name: provider
   port: 7391
@@ -42,4 +47,4 @@ runners:
     env:
       JANGOLOVA_PROVIDER_BIND: 127.0.0.1:7391
     detached: true
-    message: Runs Jangolova as a Xallet-managed local display-engine provider.
+    message: Runs Jangolova as a Xallet-managed local interaction-engine provider.

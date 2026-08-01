@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,36 +16,47 @@ import (
 	"github.com/akive/xallet/backend/internal/display"
 )
 
+var displayInteractionHandlePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,127}$`)
+
 const (
-	defaultEngineProviderCapability  = "display.engine.provider.oci"
-	engineProviderEndpointCapability = "display.engine.provider"
-	engineProviderBearerPurpose      = "display.engine.provider.bearer"
-	engineProviderSurfacePrefix      = "display.surface.consume."
+	defaultEngineProviderCapability  = "interaction.engine.provider.oci"
+	engineProviderEndpointCapability = "interaction.engine.provider"
+	engineProviderBearerPurpose      = "interaction.engine.provider.bearer"
+	defaultDisplayTargetCapability   = "display.target.oci"
+	displayTargetSurfacePrefix       = "display.surface.consume."
 	defaultVNCGatewayTokenEnv        = "XALLET_VNC_GATEWAY_TOKEN"
 )
 
 type OCIDisplaySessionSpec struct {
-	ID                      string                  `json:"id"`
-	Surface                 display.SurfaceSpec     `json:"surface"`
-	ProviderWorkload        string                  `json:"providerWorkload,omitempty"`
-	ProviderCapability      string                  `json:"providerCapability,omitempty"`
-	Engine                  DisplayEngineSpec       `json:"engine"`
-	EngineEndpoints         map[string]EndpointSpec `json:"engineEndpoints,omitempty"`
-	EngineVolumes           []VolumeSpec            `json:"engineVolumes,omitempty"`
-	ProviderPort            int                     `json:"providerPort,omitempty"`
-	GatewayPort             int                     `json:"gatewayPort,omitempty"`
-	GatewayTokenEnvironment string                  `json:"gatewayTokenEnvironment,omitempty"`
-	ContainerEngine         EngineID                `json:"containerEngine,omitempty"`
+	ID                 string                   `json:"id"`
+	Surface            display.SurfaceSpec      `json:"surface"`
+	ProviderWorkload   string                   `json:"providerWorkload,omitempty"`
+	ProviderCapability string                   `json:"providerCapability,omitempty"`
+	TargetWorkload     string                   `json:"targetWorkload,omitempty"`
+	TargetCapability   string                   `json:"targetCapability,omitempty"`
+	Engine             DisplayEngineSpec        `json:"engine"`
+	Target             DisplayInteractionTarget `json:"target"`
+	TargetVolumes      []VolumeSpec             `json:"targetVolumes,omitempty"`
+	// Deprecated: interaction providers do not own target endpoints or volumes.
+	EngineEndpoints map[string]EndpointSpec `json:"engineEndpoints,omitempty"`
+	// Deprecated: use targetVolumes on the Xallet-owned target workload.
+	EngineVolumes           []VolumeSpec `json:"engineVolumes,omitempty"`
+	ProviderPort            int          `json:"providerPort,omitempty"`
+	GatewayPort             int          `json:"gatewayPort,omitempty"`
+	GatewayTokenEnvironment string       `json:"gatewayTokenEnvironment,omitempty"`
+	ContainerEngine         EngineID     `json:"containerEngine,omitempty"`
 }
 
 type OCIDisplaySession struct {
-	ID               string                 `json:"id"`
-	ApplicationID    string                 `json:"applicationId"`
-	Status           ApplicationStatus      `json:"status"`
-	ProviderWorkload string                 `json:"providerWorkload"`
-	ProviderBaseURL  string                 `json:"providerBaseUrl"`
-	Surface          display.Surface        `json:"surface"`
-	Engine           *DisplayEngineInstance `json:"engine,omitempty"`
+	ID               string                   `json:"id"`
+	ApplicationID    string                   `json:"applicationId"`
+	Status           ApplicationStatus        `json:"status"`
+	ProviderWorkload string                   `json:"providerWorkload"`
+	TargetWorkload   string                   `json:"targetWorkload"`
+	ProviderBaseURL  string                   `json:"providerBaseUrl"`
+	Surface          display.Surface          `json:"surface"`
+	Target           DisplayInteractionTarget `json:"target"`
+	Interaction      *DisplayEngineInstance   `json:"interaction,omitempty"`
 }
 
 func (s OCIDisplaySessionSpec) withDefaults() OCIDisplaySessionSpec {
@@ -55,6 +67,9 @@ func (s OCIDisplaySessionSpec) withDefaults() OCIDisplaySessionSpec {
 	s.Surface = s.Surface.WithDefaults()
 	if s.ProviderCapability == "" {
 		s.ProviderCapability = defaultEngineProviderCapability
+	}
+	if s.TargetCapability == "" {
+		s.TargetCapability = defaultDisplayTargetCapability
 	}
 	if s.Surface.Placement == display.SurfaceOCIX11 && s.GatewayPort == 0 {
 		s.GatewayPort = 6080
@@ -70,6 +85,9 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if !applicationNamePattern.MatchString(s.ID) {
 		return errors.New("display session id must match ^[a-z0-9][a-z0-9.-]*$")
 	}
+	if len(displayInteractionInstanceID(s.ID)) > 63 {
+		return errors.New("display session id is too long for the interaction provider")
+	}
 	if err := s.Surface.Validate(); err != nil {
 		return err
 	}
@@ -83,6 +101,19 @@ func (s OCIDisplaySessionSpec) validate() error {
 	}
 	if strings.TrimSpace(s.Engine.Adapter) == "" {
 		return errors.New("display engine adapter is required")
+	}
+	if strings.TrimSpace(s.Target.Kind) == "" {
+		return errors.New("display interaction target kind is required")
+	}
+	if strings.TrimSpace(s.TargetWorkload) == "" &&
+		strings.TrimSpace(s.TargetCapability) == "" {
+		return errors.New("display target workload or capability is required")
+	}
+	if len(s.EngineEndpoints) > 0 {
+		return errors.New("engineEndpoints is obsolete; declare endpoints on target and its workload")
+	}
+	if len(s.EngineVolumes) > 0 {
+		return errors.New("engineVolumes is obsolete; use targetVolumes")
 	}
 	if s.ProviderPort < 0 || s.ProviderPort > 65535 {
 		return errors.New("display session ports must be between 1 and 65535")
@@ -100,50 +131,14 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if usesVNCGateway && s.ProviderPort > 0 && s.ProviderPort == s.GatewayPort {
 		return errors.New("display session published ports must be unique")
 	}
-	publishedPorts := map[int]string{}
-	if usesVNCGateway {
-		publishedPorts[s.GatewayPort] = "vnc-websocket"
-	}
-	if s.ProviderPort > 0 {
-		publishedPorts[s.ProviderPort] = "provider"
-	}
-	targetPorts := map[int]string{}
-	for name, endpoint := range s.EngineEndpoints {
-		if endpoint.Target < 1 || endpoint.Target > 65535 ||
-			endpoint.Published < 1 || endpoint.Published > 65535 {
-			return fmt.Errorf("engine endpoint %s ports must be between 1 and 65535", name)
-		}
-		if strings.TrimSpace(endpoint.Protocol) == "" {
-			return fmt.Errorf("engine endpoint %s protocol is required", name)
-		}
-		if endpoint.Visibility != "" && endpoint.Visibility != "private" {
-			return fmt.Errorf("engine endpoint %s must use private visibility", name)
-		}
-		if existing, exists := publishedPorts[endpoint.Published]; exists {
-			return fmt.Errorf(
-				"engine endpoint %s published port conflicts with %s",
-				name,
-				existing,
-			)
-		}
-		if existing, exists := targetPorts[endpoint.Target]; exists {
-			return fmt.Errorf(
-				"engine endpoint %s target port conflicts with %s",
-				name,
-				existing,
-			)
-		}
-		publishedPorts[endpoint.Published] = name
-		targetPorts[endpoint.Target] = name
-	}
 	if usesVNCGateway && strings.TrimSpace(s.GatewayTokenEnvironment) == "" {
 		return errors.New("VNC gateway token environment is required")
 	}
 	if s.Surface.Placement == display.SurfaceOCIWayland {
-		for _, volume := range s.EngineVolumes {
+		for _, volume := range s.TargetVolumes {
 			if volume.Target == s.Surface.RuntimeDirectory {
 				return fmt.Errorf(
-					"engine volume target %s is reserved for the Wayland runtime",
+					"target volume target %s is reserved for the Wayland runtime",
 					s.Surface.RuntimeDirectory,
 				)
 			}
@@ -158,6 +153,11 @@ type displayEngineProviderWorkload struct {
 	EndpointName          string
 	Endpoint              EndpointSpec
 	CredentialEnvironment string
+}
+
+type displayTargetWorkload struct {
+	Manifest Manifest
+	Driver   Driver
 }
 
 func resolveDisplayEngineProviderWorkload(
@@ -255,9 +255,57 @@ func describeDisplayEngineProviderWorkload(
 	}, nil
 }
 
+func resolveDisplayTargetWorkload(
+	catalog Catalog,
+	spec OCIDisplaySessionSpec,
+) (displayTargetWorkload, error) {
+	if serviceID := strings.TrimSpace(spec.TargetWorkload); serviceID != "" {
+		manifest, ok := catalog.GetByServiceID(serviceID)
+		if !ok {
+			return displayTargetWorkload{}, fmt.Errorf(
+				"display target workload %q was not found",
+				serviceID,
+			)
+		}
+		return describeDisplayTargetWorkload(manifest)
+	}
+	capability := strings.TrimSpace(spec.withDefaults().TargetCapability)
+	matches := []Manifest{}
+	for _, manifest := range catalog.List() {
+		if slices.Contains(manifest.Capabilities, capability) {
+			matches = append(matches, manifest)
+		}
+	}
+	if len(matches) == 0 {
+		return displayTargetWorkload{}, fmt.Errorf(
+			"no display target workload advertises capability %q",
+			capability,
+		)
+	}
+	if len(matches) > 1 {
+		return displayTargetWorkload{}, fmt.Errorf(
+			"multiple display target workloads advertise capability %q; select targetWorkload",
+			capability,
+		)
+	}
+	return describeDisplayTargetWorkload(matches[0])
+}
+
+func describeDisplayTargetWorkload(manifest Manifest) (displayTargetWorkload, error) {
+	target, ok := manifest.Hosts[HostDesktop]
+	if !ok || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
+		return displayTargetWorkload{}, fmt.Errorf(
+			"display target workload %q does not define an enabled desktop OCI runner",
+			manifest.ServiceID,
+		)
+	}
+	return displayTargetWorkload{Manifest: manifest, Driver: *target.Driver}, nil
+}
+
 func BuildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
 	providerManifest Manifest,
+	targetManifests ...Manifest,
 ) (ApplicationSpec, error) {
 	spec = spec.withDefaults()
 	if err := spec.validate(); err != nil {
@@ -267,26 +315,46 @@ func BuildOCIDisplaySessionApplication(
 	if err != nil {
 		return ApplicationSpec{}, err
 	}
-	return buildOCIDisplaySessionApplication(spec, provider)
+	if len(targetManifests) != 1 {
+		return ApplicationSpec{}, errors.New("display session application requires exactly one target workload")
+	}
+	target, err := describeDisplayTargetWorkload(targetManifests[0])
+	if err != nil {
+		return ApplicationSpec{}, err
+	}
+	return buildOCIDisplaySessionApplication(spec, provider, target)
 }
 
 func buildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
 	provider displayEngineProviderWorkload,
+	target displayTargetWorkload,
 ) (ApplicationSpec, error) {
-	if err := validateDisplayProviderSurfaceCapability(
-		provider.Manifest,
+	if err := validateDisplayTargetSurfaceCapability(
+		target.Manifest,
 		spec.Surface.Backend(),
 	); err != nil {
 		return ApplicationSpec{}, err
 	}
 	sessionEngine := spec.ContainerEngine
 	if sessionEngine == "" {
-		sessionEngine = provider.Driver.Engine.Pin
+		providerEngine := provider.Driver.Engine.Pin
+		targetEngine := target.Driver.Engine.Pin
+		if providerEngine != "" && targetEngine != "" && providerEngine != targetEngine {
+			return ApplicationSpec{}, fmt.Errorf(
+				"display provider engine %s conflicts with target engine %s; select compatible workloads",
+				providerEngine,
+				targetEngine,
+			)
+		}
+		sessionEngine = providerEngine
+		if sessionEngine == "" {
+			sessionEngine = targetEngine
+		}
 	}
 	if sessionEngine == "" {
 		return ApplicationSpec{}, errors.New(
-			"display session requires containerEngine or a provider workload pinned to one OCI engine",
+			"display session requires containerEngine or a provider or target workload pinned to one OCI engine",
 		)
 	}
 	placement := EnginePlacement{Pin: sessionEngine}
@@ -304,54 +372,36 @@ func buildOCIDisplaySessionApplication(
 	}
 	providerEndpoint.Visibility = "private"
 	providerEndpoints[provider.EndpointName] = providerEndpoint
-	for name, endpoint := range spec.EngineEndpoints {
-		if name == provider.EndpointName {
-			return ApplicationSpec{}, fmt.Errorf("engine endpoint name %q is reserved by the provider workload", name)
-		}
-		if endpoint.Visibility == "" {
-			endpoint.Visibility = "private"
-		}
-		if endpoint.Published == providerEndpoint.Published {
-			return ApplicationSpec{}, fmt.Errorf(
-				"engine endpoint %s published port conflicts with provider workload",
-				name,
-			)
-		}
-		providerEndpoints[name] = endpoint
-	}
 	providerPlacement := EnginePlacement{
 		Pin:     sessionEngine,
 		Require: append([]string(nil), provider.Driver.Engine.Require...),
 	}
 	surfaceService, surface := buildOCIDisplaySessionSurface(spec, placement)
-	providerEnvironment := cloneStringMap(provider.Driver.Environment)
-	for key, value := range surface.Environment {
-		providerEnvironment[key] = value
-	}
-	providerVolumes := append([]VolumeSpec(nil), provider.Driver.Volumes...)
-	providerVolumes = append(providerVolumes, spec.EngineVolumes...)
-	if spec.Surface.Placement == display.SurfaceOCIWayland {
-		waylandVolume := surfaceService.Volumes[0]
-		var err error
-		providerVolumes, err = attachDisplaySurfaceVolume(providerVolumes, waylandVolume)
-		if err != nil {
-			return ApplicationSpec{}, err
-		}
+	targetService, err := buildOCIDisplaySessionTarget(
+		spec,
+		target,
+		surfaceService,
+		surface,
+		sessionEngine,
+	)
+	if err != nil {
+		return ApplicationSpec{}, err
 	}
 	services := map[string]ApplicationService{
 		"surface": surfaceService,
+		"target":  targetService,
 		"engine-provider": {
 			Image:       provider.Driver.Image,
 			Build:       cloneImageBuildSpec(provider.Driver.Build),
 			PullPolicy:  provider.Driver.PullPolicy,
 			Platform:    provider.Driver.Platform,
 			Command:     append([]string(nil), provider.Driver.Args...),
-			Environment: providerEnvironment,
-			Volumes:     providerVolumes,
+			Environment: cloneStringMap(provider.Driver.Environment),
+			Volumes:     append([]VolumeSpec(nil), provider.Driver.Volumes...),
 			Secrets:     cloneSecretReferences(provider.Driver.Secrets),
 			Networks:    []string{"display", "ingress"},
 			DependsOn: map[string]Dependency{
-				"surface": {Condition: "service_healthy"},
+				"target": {Condition: "service_healthy"},
 			},
 			Resources:  provider.Driver.Resources,
 			Devices:    append([]DeviceSpec(nil), provider.Driver.Devices...),
@@ -379,28 +429,146 @@ func buildOCIDisplaySessionApplication(
 	}, nil
 }
 
-func validateDisplayProviderSurfaceCapability(
+func validateDisplayTargetSurfaceCapability(
 	manifest Manifest,
 	backend display.SurfaceBackend,
 ) error {
-	required := engineProviderSurfacePrefix + string(backend)
-	declaresSurfaceSupport := false
+	required := displayTargetSurfacePrefix + string(backend)
 	for _, capability := range manifest.Capabilities {
-		if strings.HasPrefix(capability, engineProviderSurfacePrefix) {
-			declaresSurfaceSupport = true
-		}
 		if capability == required {
 			return nil
 		}
 	}
-	if backend == display.SurfaceBackendX11 && !declaresSurfaceSupport {
-		return nil
-	}
 	return fmt.Errorf(
-		"display engine provider workload %q does not advertise capability %q",
+		"display target workload %q does not advertise capability %q",
 		manifest.ServiceID,
 		required,
 	)
+}
+
+func buildOCIDisplaySessionTarget(
+	spec OCIDisplaySessionSpec,
+	target displayTargetWorkload,
+	surfaceService ApplicationService,
+	surface display.Surface,
+	sessionEngine EngineID,
+) (ApplicationService, error) {
+	if target.Driver.Replicas > 1 {
+		return ApplicationService{}, errors.New("display target workload must use exactly one replica")
+	}
+	endpoints := cloneEndpointSpecs(target.Driver.Endpoints)
+	for name, endpoint := range endpoints {
+		endpoint.Published = 0
+		endpoint.Visibility = "application"
+		endpoints[name] = endpoint
+	}
+	if err := validateDisplayInteractionTarget(spec.Target, endpoints); err != nil {
+		return ApplicationService{}, err
+	}
+	environment := cloneStringMap(target.Driver.Environment)
+	for key, value := range surface.Environment {
+		environment[key] = value
+	}
+	volumes := append([]VolumeSpec(nil), target.Driver.Volumes...)
+	volumes = append(volumes, spec.TargetVolumes...)
+	if spec.Surface.Placement == display.SurfaceOCIWayland {
+		var err error
+		volumes, err = attachDisplaySurfaceVolume(volumes, surfaceService.Volumes[0])
+		if err != nil {
+			return ApplicationService{}, err
+		}
+	}
+	return ApplicationService{
+		Image:       target.Driver.Image,
+		Build:       cloneImageBuildSpec(target.Driver.Build),
+		PullPolicy:  target.Driver.PullPolicy,
+		Platform:    target.Driver.Platform,
+		Command:     append([]string(nil), target.Driver.Args...),
+		Environment: environment,
+		Volumes:     volumes,
+		Secrets:     cloneSecretReferences(target.Driver.Secrets),
+		Networks:    []string{"display", "ingress"},
+		DependsOn: map[string]Dependency{
+			"surface": {Condition: "service_healthy"},
+		},
+		Resources:  target.Driver.Resources,
+		Devices:    append([]DeviceSpec(nil), target.Driver.Devices...),
+		Health:     cloneContainerHealthSpec(target.Driver.ContainerHealth),
+		User:       target.Driver.User,
+		WorkingDir: target.Driver.WorkingDir,
+		ReadOnly:   target.Driver.ReadOnly,
+		Replicas:   target.Driver.Replicas,
+		Extension: ApplicationServiceExtension{
+			Engine: EnginePlacement{
+				Pin:     sessionEngine,
+				Require: append([]string(nil), target.Driver.Engine.Require...),
+			},
+			Endpoints: endpoints,
+		},
+	}, nil
+}
+
+func validateDisplayInteractionTarget(
+	target DisplayInteractionTarget,
+	declared map[string]EndpointSpec,
+) error {
+	seen := map[string]bool{}
+	for _, endpoint := range target.Endpoints {
+		if !displayInteractionHandlePattern.MatchString(endpoint.Name) ||
+			strings.TrimSpace(endpoint.Protocol) == "" {
+			return errors.New("display target endpoint name and protocol are required")
+		}
+		if seen[endpoint.Name] {
+			return fmt.Errorf("display target endpoint %q is duplicated", endpoint.Name)
+		}
+		seen[endpoint.Name] = true
+		declaration, ok := declared[endpoint.Name]
+		if !ok {
+			return fmt.Errorf(
+				"display target endpoint %q is not declared by the target workload",
+				endpoint.Name,
+			)
+		}
+		parsed, err := url.Parse(endpoint.URL)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return fmt.Errorf("display target endpoint %q URL is invalid", endpoint.Name)
+		}
+		if parsed.User != nil {
+			return fmt.Errorf("display target endpoint %q URL must not contain credentials", endpoint.Name)
+		}
+		if parsed.Hostname() != "target" {
+			return fmt.Errorf(
+				"display target endpoint %q must use the application service hostname target",
+				endpoint.Name,
+			)
+		}
+		port := parsed.Port()
+		if port == "" {
+			switch parsed.Scheme {
+			case "http", "ws":
+				port = "80"
+			case "https", "wss":
+				port = "443"
+			default:
+				return fmt.Errorf("display target endpoint %q URL requires a port", endpoint.Name)
+			}
+		}
+		value, err := strconv.Atoi(port)
+		if err != nil || value != declaration.Target {
+			return fmt.Errorf(
+				"display target endpoint %q URL port must match workload target port %d",
+				endpoint.Name,
+				declaration.Target,
+			)
+		}
+	}
+	for name, value := range target.Handles {
+		if !displayInteractionHandlePattern.MatchString(name) || value == "" ||
+			strings.ContainsRune(value, '\x00') {
+			return fmt.Errorf("display target handle %q is invalid", name)
+		}
+	}
+	return nil
 }
 
 func buildOCIDisplaySessionSurface(
@@ -539,7 +707,7 @@ func attachDisplaySurfaceVolume(
 			return volumes, nil
 		}
 		return nil, fmt.Errorf(
-			"display engine provider volume target %s conflicts with the surface runtime",
+			"display target volume target %s conflicts with the surface runtime",
 			surface.Target,
 		)
 	}
@@ -552,6 +720,10 @@ func (s *Server) startOCIDisplaySession(
 ) (OCIDisplaySession, error) {
 	spec = spec.withDefaults()
 	provider, err := resolveDisplayEngineProviderWorkload(s.catalog, spec)
+	if err != nil {
+		return OCIDisplaySession{}, err
+	}
+	target, err := resolveDisplayTargetWorkload(s.catalog, spec)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -573,7 +745,7 @@ func (s *Server) startOCIDisplaySession(
 			spec.GatewayTokenEnvironment,
 		)
 	}
-	application, err := buildOCIDisplaySessionApplication(spec, provider)
+	application, err := buildOCIDisplaySessionApplication(spec, provider, target)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -599,8 +771,10 @@ func (s *Server) startOCIDisplaySession(
 	session := OCIDisplaySession{
 		ID: spec.ID, ApplicationID: application.Name, Status: record.Status,
 		ProviderWorkload: provider.Manifest.ServiceID,
+		TargetWorkload:   target.Manifest.ServiceID,
 		ProviderBaseURL:  fmt.Sprintf("http://127.0.0.1:%d", providerPort),
 		Surface:          sessionSurface,
+		Target:           spec.Target,
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -608,7 +782,7 @@ func (s *Server) startOCIDisplaySession(
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
 		return OCIDisplaySession{}, fmt.Errorf("wait for display engine provider: %w", err)
 	}
-	engine, err := launchOCIDisplaySessionEngine(
+	interaction, err := connectOCIDisplaySessionEngine(
 		providerCtx,
 		spec,
 		session.ProviderBaseURL,
@@ -616,9 +790,9 @@ func (s *Server) startOCIDisplaySession(
 	)
 	if err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
-		return OCIDisplaySession{}, fmt.Errorf("launch display engine: %w", err)
+		return OCIDisplaySession{}, fmt.Errorf("connect interaction engine: %w", err)
 	}
-	session.Engine = &engine
+	session.Interaction = &interaction
 	return session, nil
 }
 
@@ -634,7 +808,7 @@ func (s *Server) stopOCIDisplaySession(
 	return err
 }
 
-func launchOCIDisplaySessionEngine(
+func connectOCIDisplaySessionEngine(
 	ctx context.Context,
 	spec OCIDisplaySessionSpec,
 	providerBaseURL string,
@@ -648,40 +822,17 @@ func launchOCIDisplaySessionEngine(
 	if err != nil {
 		return DisplayEngineInstance{}, err
 	}
-	_, surface := buildOCIDisplaySessionSurface(spec, EnginePlacement{})
-	request := DisplayEngineLaunchRequest{
-		InstanceID:  spec.ID + "-engine",
-		Engine:      spec.Engine,
-		Environment: cloneStringMap(surface.Environment),
+	request := DisplayEngineConnectRequest{
+		InstanceID: displayInteractionInstanceID(spec.ID),
+		Engine:     spec.Engine,
+		Target:     spec.Target,
 	}
-	instance, err := client.Launch(ctx, request)
-	if err != nil {
-		return DisplayEngineInstance{}, err
-	}
-	ports := make(map[int]int, len(spec.EngineEndpoints))
-	for _, endpoint := range spec.EngineEndpoints {
-		ports[endpoint.Target] = endpoint.Published
-	}
-	return resolveDisplayEngineEndpointPorts(instance, ports), nil
+	return client.Connect(ctx, request)
 }
 
-func resolveDisplayEngineEndpointPorts(
-	instance DisplayEngineInstance,
-	ports map[int]int,
-) DisplayEngineInstance {
-	for index, endpoint := range instance.Endpoints {
-		published, ok := ports[endpoint.TargetPort]
-		if !ok || published == 0 {
-			continue
-		}
-		parsed, err := url.Parse(endpoint.URL)
-		if err != nil {
-			continue
-		}
-		parsed.Host = net.JoinHostPort("127.0.0.1", strconv.Itoa(published))
-		instance.Endpoints[index].URL = parsed.String()
-	}
-	return instance
+func displayInteractionInstanceID(sessionID string) string {
+	value := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(sessionID), ".", "-"))
+	return "session-" + value
 }
 
 func waitForDisplayProvider(ctx context.Context, address string) error {

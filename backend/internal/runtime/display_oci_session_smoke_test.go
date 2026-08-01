@@ -25,9 +25,12 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	}
 
 	providerPort := availableLoopbackPort(t)
-	enginePort := availableLoopbackPort(t)
 	gatewayPort := availableLoopbackPort(t)
-	t.Logf("smoke ports: provider=%d engine=%d gateway=%d", providerPort, enginePort, gatewayPort)
+	targetWorkload := strings.TrimSpace(os.Getenv("XALLET_OCI_DISPLAY_TARGET_WORKLOAD"))
+	if targetWorkload == "" {
+		t.Skip("set XALLET_OCI_DISPLAY_TARGET_WORKLOAD to a registered OCI target workload")
+	}
+	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetWorkload)
 	t.Setenv("XALLET_DISPLAY_PROVIDER_TOKEN", "xallet-smoke-provider-token")
 	t.Setenv(defaultVNCGatewayTokenEnv, "xallet-smoke-viewer-token")
 
@@ -51,21 +54,15 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 		ProviderPort:     providerPort,
 		GatewayPort:      gatewayPort,
 		ProviderWorkload: "jangolova.engine-provider.oci",
+		TargetWorkload:   targetWorkload,
 		Engine: DisplayEngineSpec{
-			Adapter: "chromium",
-			Source:  "about:blank",
-			Options: json.RawMessage(`{
-				"address":"http://0.0.0.0:9222",
-				"noSandbox":true,
-				"allowRemoteDebugging":true
-			}`),
+			Adapter: "playwright",
 		},
-		EngineEndpoints: map[string]EndpointSpec{
-			"automation": {
-				Capability: "display.engine.automate",
-				Target:     9222, Published: enginePort,
-				Protocol: "http", Visibility: "private",
-			},
+		Target: DisplayInteractionTarget{
+			Kind: "browser",
+			Endpoints: []DisplayInteractionTargetEndpoint{{
+				Name: "cdp", Protocol: "cdp", URL: "http://target:9222",
+			}},
 		},
 		ContainerEngine: EngineDocker,
 	}
@@ -100,20 +97,11 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stopSmokeDisplaySession(t, api.Client(), api.URL, id)
-	if session.Engine == nil || session.Engine.Status != "running" {
-		t.Fatalf("engine did not reach running: %#v", session.Engine)
+	if session.Interaction == nil || session.Interaction.Status != "connected" {
+		t.Fatalf("interaction did not reach connected: %#v", session.Interaction)
 	}
-	engineURL := displayEngineEndpointURL(session.Engine.Endpoints, "cdp")
-	if !strings.Contains(engineURL, fmt.Sprintf("127.0.0.1:%d", enginePort)) {
-		t.Fatalf("engine endpoint was not resolved to loopback: %q", engineURL)
-	}
-	if err := waitForHTTPStatus(
-		ctx,
-		api.Client(),
-		strings.TrimRight(engineURL, "/")+"/json/version",
-		http.StatusOK,
-	); err != nil {
-		t.Fatalf("wait for Chromium CDP endpoint: %v", err)
+	if endpoint, ok := session.Target.Endpoint("cdp"); !ok || endpoint.URL != "http://target:9222" {
+		t.Fatalf("session target = %#v", session.Target)
 	}
 
 	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d/v1/vnc", gatewayPort)
@@ -152,15 +140,6 @@ func availableLoopbackPort(t *testing.T) int {
 	}
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port
-}
-
-func displayEngineEndpointURL(endpoints []DisplayEngineEndpoint, protocol string) string {
-	for _, endpoint := range endpoints {
-		if endpoint.Protocol == protocol {
-			return endpoint.URL
-		}
-	}
-	return ""
 }
 
 func waitForHTTPStatus(ctx context.Context, client *http.Client, address string, expected int) error {

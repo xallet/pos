@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
 )
@@ -229,21 +230,24 @@ func TestDisplaySurfaceAPIRequiresControlAuthorization(t *testing.T) {
 	}
 }
 
-func TestLaunchDisplayEngineOnSurfacePassesEnvironment(t *testing.T) {
+func TestConnectDisplayEngineToTargetPassesTarget(t *testing.T) {
 	t.Parallel()
 
-	var environment map[string]string
+	var target DisplayInteractionTarget
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request DisplayEngineLaunchRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Fatal(err)
 		}
-		environment = request.Environment
+		target = request.Target
 		_ = json.NewEncoder(w).Encode(DisplayEngineInstance{
 			APIVersion: DisplayEngineProviderAPIVersion,
 			InstanceID: request.InstanceID,
 			Adapter:    request.Engine.Adapter,
-			Status:     "running",
+			Status:     "connected",
+			Health: DisplayEngineHealth{
+				Status: "connected", ObservedAt: time.Now().UTC(),
+			},
 		})
 	}))
 	defer server.Close()
@@ -253,10 +257,15 @@ func TestLaunchDisplayEngineOnSurfacePassesEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = LaunchDisplayEngineOnSurface(
+	_, err = ConnectDisplayEngineToTarget(
 		context.Background(),
 		provider,
-		display.Surface{Environment: map[string]string{"DISPLAY": ":99"}},
+		DisplayInteractionTarget{
+			Kind: "browser",
+			Endpoints: []DisplayInteractionTargetEndpoint{{
+				Name: "cdp", Protocol: "cdp", URL: "http://browser:9222",
+			}},
+		},
 		DisplayEngineLaunchRequest{
 			InstanceID: "browser", Engine: DisplayEngineSpec{Adapter: "chromium"},
 		},
@@ -264,7 +273,7 @@ func TestLaunchDisplayEngineOnSurfacePassesEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if environment["DISPLAY"] != ":99" {
-		t.Fatalf("engine environment = %#v", environment)
+	if endpoint, ok := target.Endpoint("cdp"); !ok || endpoint.URL != "http://browser:9222" {
+		t.Fatalf("interaction target = %#v", target)
 	}
 }

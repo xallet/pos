@@ -1,7 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xallet.local/protocol/display-engine/v1/provider.schema.json",
-  "title": "Jangolova Display Engine Provider",
+  "title": "Jangolova Interaction Engine Provider",
+  "description": "Xallet-owned targets connected to Jangolova interaction engines.",
   "$defs": {
     "engineSpec": {
       "type": "object",
@@ -10,71 +11,156 @@
       "properties": {
         "adapter": {"type": "string", "minLength": 1},
         "source": {"type": "string"},
-        "options": {"type": "object"}
+        "options": {}
       }
     },
-    "launchRequest": {
+    "engineDescriptor": {
       "type": "object",
-      "required": ["apiVersion", "instanceId", "engine"],
+      "required": ["adapter", "available", "capabilities"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.engine/v1alpha1"},
+        "adapter": {"type": "string", "minLength": 1},
+        "available": {"type": "boolean"},
+        "capabilities": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true
+        },
+        "message": {"type": "string"}
+      }
+    },
+    "enginesResponse": {
+      "type": "object",
+      "required": ["apiVersion", "engines"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "engines": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/engineDescriptor"}
+        }
+      }
+    },
+    "targetEndpoint": {
+      "type": "object",
+      "required": ["name", "protocol", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$"},
+        "protocol": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "minLength": 1}
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"type": "string", "minLength": 1},
+        "endpoints": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/targetEndpoint"}
+        },
+        "handles": {
+          "type": "object",
+          "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$"},
+          "additionalProperties": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "connectRequest": {
+      "type": "object",
+      "required": ["apiVersion", "instanceId", "engine", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
         "instanceId": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{0,62}$"
         },
         "engine": {"$ref": "#/$defs/engineSpec"},
-        "environment": {
-          "type": "object",
-          "additionalProperties": {"type": "string"}
-        }
+        "target": {"$ref": "#/$defs/target"}
       }
     },
-    "endpoint": {
+    "health": {
       "type": "object",
-      "required": ["name", "protocol", "visibility"],
+      "required": ["status", "observedAt"],
       "additionalProperties": false,
-      "anyOf": [
-        {"required": ["url"]},
-        {"required": ["targetPort"]}
-      ],
       "properties": {
-        "name": {"type": "string", "minLength": 1},
-        "protocol": {"type": "string", "minLength": 1},
-        "url": {"type": "string", "format": "uri"},
-        "targetPort": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535
-        },
-        "visibility": {
-          "type": "string",
-          "enum": ["private", "host", "entity"]
-        }
+        "status": {"type": "string", "minLength": 1},
+        "message": {"type": "string"},
+        "observedAt": {"type": "string", "format": "date-time"}
       }
     },
     "instance": {
       "type": "object",
-      "required": [
-        "apiVersion",
-        "instanceId",
-        "adapter",
-        "status",
-        "endpoints"
-      ],
+      "required": ["apiVersion", "instanceId", "adapter", "status", "health"],
       "additionalProperties": false,
       "properties": {
-        "apiVersion": {"const": "jangolova.engine/v1alpha1"},
+        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
         "instanceId": {"type": "string"},
         "adapter": {"type": "string"},
-        "status": {
-          "type": "string",
-          "enum": ["starting", "running", "stopping"]
-        },
-        "endpoints": {
+        "status": {"type": "string", "minLength": 1},
+        "health": {"$ref": "#/$defs/health"},
+        "capabilities": {
           "type": "array",
-          "items": {"$ref": "#/$defs/endpoint"}
+          "items": {"type": "string"},
+          "uniqueItems": true
         }
+      }
+    },
+    "callRequest": {
+      "type": "object",
+      "required": ["method"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "params": {}
+      }
+    },
+    "callResponse": {
+      "type": "object",
+      "required": ["apiVersion", "instanceId", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "instanceId": {"type": "string", "minLength": 1},
+        "result": {}
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["type", "occurredAt"],
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {"type": "string"},
+        "type": {"type": "string", "minLength": 1},
+        "status": {"type": "string"},
+        "message": {"type": "string"},
+        "occurredAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "eventBatch": {
+      "type": "object",
+      "required": ["apiVersion", "instanceId", "events", "cursor"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {"const": "jangolova.interaction/v1alpha1"},
+        "instanceId": {"type": "string", "minLength": 1},
+        "events": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/event"}
+        },
+        "cursor": {"type": "string"}
+      }
+    },
+    "errorResponse": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "message": {"type": "string"}
       }
     }
   }
