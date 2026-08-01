@@ -106,8 +106,10 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 			if err := engine.Build(ctx, service.Image, build, service.Platform); err != nil {
 				return c.failStart(id, instances, fmt.Errorf("build service %s: %w", serviceID, err))
 			}
-		} else if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
-			return c.failStart(id, instances, fmt.Errorf("pull service %s: %w", serviceID, err))
+		} else if service.PullPolicy != "never" {
+			if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
+				return c.failStart(id, instances, fmt.Errorf("pull service %s: %w", serviceID, err))
+			}
 		}
 
 		sensitiveEnvironment, err := c.resolveSecrets(service)
@@ -237,8 +239,10 @@ func (c *ApplicationController) Update(
 			if err := engine.Build(ctx, service.Image, c.resolveBuild(*service.Build), service.Platform); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("build update service %s: %w", serviceID, err))
 			}
-		} else if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
-			return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("pull update service %s: %w", serviceID, err))
+		} else if service.PullPolicy != "never" {
+			if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
+				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("pull update service %s: %w", serviceID, err))
+			}
 		}
 		secrets, err := c.resolveSecrets(service)
 		if err != nil {

@@ -151,6 +151,7 @@ type registryRunner struct {
 	PreviewPort     int                        `json:"previewPort"`
 	Entry           string                     `json:"entry"`
 	Image           string                     `json:"image"`
+	PullPolicy      string                     `json:"pullPolicy"`
 	Platform        string                     `json:"platform"`
 	Build           *ImageBuildSpec            `json:"build"`
 	Engine          EnginePlacement            `json:"engine"`
@@ -254,6 +255,9 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 func validateRegistryRunner(id string, runner registryRunner) error {
 	if DriverKind(runner.Driver) != DriverOCI {
 		return nil
+	}
+	if runner.PullPolicy != "" && runner.PullPolicy != "always" && runner.PullPolicy != "never" {
+		return fmt.Errorf("OCI runner %s pullPolicy must be always or never", id)
 	}
 	if strings.TrimSpace(runner.Image) == "" {
 		return fmt.Errorf("OCI runner %s requires image", id)
@@ -363,6 +367,7 @@ func driverForRunner(runner registryRunner) *Driver {
 		return &Driver{
 			Kind:            DriverOCI,
 			Image:           runner.Image,
+			PullPolicy:      runner.PullPolicy,
 			Platform:        runner.Platform,
 			Build:           runner.Build,
 			Command:         runnerCommandBinary(runner),

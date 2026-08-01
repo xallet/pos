@@ -2,12 +2,12 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,51 +16,45 @@ import (
 )
 
 const (
-	defaultJangolovaEngineImage = "ghcr.io/akive/jangolova-engine-runtime:latest"
-	defaultProviderTokenEnv     = "XALLET_DISPLAY_PROVIDER_TOKEN"
-	defaultVNCGatewayTokenEnv   = "XALLET_VNC_GATEWAY_TOKEN"
+	defaultEngineProviderCapability  = "display.engine.provider.oci"
+	engineProviderEndpointCapability = "display.engine.provider"
+	engineProviderBearerPurpose      = "display.engine.provider.bearer"
+	defaultVNCGatewayTokenEnv        = "XALLET_VNC_GATEWAY_TOKEN"
 )
 
 type OCIDisplaySessionSpec struct {
-	ID                       string              `json:"id"`
-	Surface                  display.SurfaceSpec `json:"surface"`
-	EngineImage              string              `json:"engineImage,omitempty"`
-	Engine                   DisplayEngineSpec   `json:"engine"`
-	ProviderPort             int                 `json:"providerPort,omitempty"`
-	CDPPort                  int                 `json:"cdpPort,omitempty"`
-	GatewayPort              int                 `json:"gatewayPort,omitempty"`
-	ProviderTokenEnvironment string              `json:"providerTokenEnvironment,omitempty"`
-	GatewayTokenEnvironment  string              `json:"gatewayTokenEnvironment,omitempty"`
-	ContainerEngine          EngineID            `json:"containerEngine,omitempty"`
+	ID                      string                  `json:"id"`
+	Surface                 display.SurfaceSpec     `json:"surface"`
+	ProviderWorkload        string                  `json:"providerWorkload,omitempty"`
+	ProviderCapability      string                  `json:"providerCapability,omitempty"`
+	Engine                  DisplayEngineSpec       `json:"engine"`
+	EngineEndpoints         map[string]EndpointSpec `json:"engineEndpoints,omitempty"`
+	EngineVolumes           []VolumeSpec            `json:"engineVolumes,omitempty"`
+	ProviderPort            int                     `json:"providerPort,omitempty"`
+	GatewayPort             int                     `json:"gatewayPort,omitempty"`
+	GatewayTokenEnvironment string                  `json:"gatewayTokenEnvironment,omitempty"`
+	ContainerEngine         EngineID                `json:"containerEngine,omitempty"`
 }
 
 type OCIDisplaySession struct {
-	ID              string                 `json:"id"`
-	ApplicationID   string                 `json:"applicationId"`
-	Status          ApplicationStatus      `json:"status"`
-	ProviderBaseURL string                 `json:"providerBaseUrl"`
-	Surface         display.Surface        `json:"surface"`
-	Engine          *DisplayEngineInstance `json:"engine,omitempty"`
+	ID               string                 `json:"id"`
+	ApplicationID    string                 `json:"applicationId"`
+	Status           ApplicationStatus      `json:"status"`
+	ProviderWorkload string                 `json:"providerWorkload"`
+	ProviderBaseURL  string                 `json:"providerBaseUrl"`
+	Surface          display.Surface        `json:"surface"`
+	Engine           *DisplayEngineInstance `json:"engine,omitempty"`
 }
 
 func (s OCIDisplaySessionSpec) withDefaults() OCIDisplaySessionSpec {
 	s.Surface = s.Surface.WithDefaults()
 	s.Surface.ID = s.ID + "-surface"
 	s.Surface.Placement = display.SurfaceOCIX11
-	if s.EngineImage == "" {
-		s.EngineImage = defaultJangolovaEngineImage
-	}
-	if s.ProviderPort == 0 {
-		s.ProviderPort = 7391
-	}
-	if s.CDPPort == 0 {
-		s.CDPPort = 9222
+	if s.ProviderCapability == "" {
+		s.ProviderCapability = defaultEngineProviderCapability
 	}
 	if s.GatewayPort == 0 {
 		s.GatewayPort = 6080
-	}
-	if s.ProviderTokenEnvironment == "" {
-		s.ProviderTokenEnvironment = defaultProviderTokenEnv
 	}
 	if s.GatewayTokenEnvironment == "" {
 		s.GatewayTokenEnvironment = defaultVNCGatewayTokenEnv
@@ -76,24 +70,52 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if err := s.Surface.Validate(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(s.EngineImage) == "" {
-		return errors.New("Jangolova engine runtime image is required")
+	if strings.TrimSpace(s.ProviderWorkload) == "" &&
+		strings.TrimSpace(s.ProviderCapability) == "" {
+		return errors.New("display engine provider workload or capability is required")
 	}
 	if strings.TrimSpace(s.Engine.Adapter) == "" {
 		return errors.New("display engine adapter is required")
 	}
-	if s.ProviderPort < 1 || s.ProviderPort > 65535 ||
-		s.CDPPort < 1 || s.CDPPort > 65535 ||
+	if s.ProviderPort < 0 || s.ProviderPort > 65535 ||
 		s.GatewayPort < 1 || s.GatewayPort > 65535 {
 		return errors.New("display session ports must be between 1 and 65535")
 	}
-	if s.ProviderPort == s.CDPPort ||
-		s.ProviderPort == s.GatewayPort ||
-		s.CDPPort == s.GatewayPort {
+	if s.ProviderPort > 0 && s.ProviderPort == s.GatewayPort {
 		return errors.New("display session published ports must be unique")
 	}
-	if strings.TrimSpace(s.ProviderTokenEnvironment) == "" {
-		return errors.New("provider token environment is required")
+	publishedPorts := map[int]string{s.GatewayPort: "vnc-websocket"}
+	if s.ProviderPort > 0 {
+		publishedPorts[s.ProviderPort] = "provider"
+	}
+	targetPorts := map[int]string{}
+	for name, endpoint := range s.EngineEndpoints {
+		if endpoint.Target < 1 || endpoint.Target > 65535 ||
+			endpoint.Published < 1 || endpoint.Published > 65535 {
+			return fmt.Errorf("engine endpoint %s ports must be between 1 and 65535", name)
+		}
+		if strings.TrimSpace(endpoint.Protocol) == "" {
+			return fmt.Errorf("engine endpoint %s protocol is required", name)
+		}
+		if endpoint.Visibility != "" && endpoint.Visibility != "private" {
+			return fmt.Errorf("engine endpoint %s must use private visibility", name)
+		}
+		if existing, exists := publishedPorts[endpoint.Published]; exists {
+			return fmt.Errorf(
+				"engine endpoint %s published port conflicts with %s",
+				name,
+				existing,
+			)
+		}
+		if existing, exists := targetPorts[endpoint.Target]; exists {
+			return fmt.Errorf(
+				"engine endpoint %s target port conflicts with %s",
+				name,
+				existing,
+			)
+		}
+		publishedPorts[endpoint.Published] = name
+		targetPorts[endpoint.Target] = name
 	}
 	if strings.TrimSpace(s.GatewayTokenEnvironment) == "" {
 		return errors.New("VNC gateway token environment is required")
@@ -101,11 +123,128 @@ func (s OCIDisplaySessionSpec) validate() error {
 	return nil
 }
 
-func BuildOCIDisplaySessionApplication(spec OCIDisplaySessionSpec) (ApplicationSpec, error) {
+type displayEngineProviderWorkload struct {
+	Manifest              Manifest
+	Driver                Driver
+	EndpointName          string
+	Endpoint              EndpointSpec
+	CredentialEnvironment string
+}
+
+func resolveDisplayEngineProviderWorkload(
+	catalog Catalog,
+	spec OCIDisplaySessionSpec,
+) (displayEngineProviderWorkload, error) {
+	if serviceID := strings.TrimSpace(spec.ProviderWorkload); serviceID != "" {
+		manifest, ok := catalog.GetByServiceID(serviceID)
+		if !ok {
+			return displayEngineProviderWorkload{}, fmt.Errorf(
+				"display engine provider workload %q was not found",
+				serviceID,
+			)
+		}
+		return describeDisplayEngineProviderWorkload(manifest)
+	}
+	capability := strings.TrimSpace(spec.withDefaults().ProviderCapability)
+	matches := []Manifest{}
+	for _, manifest := range catalog.List() {
+		if slices.Contains(manifest.Capabilities, capability) {
+			matches = append(matches, manifest)
+		}
+	}
+	if len(matches) == 0 {
+		return displayEngineProviderWorkload{}, fmt.Errorf(
+			"no display engine provider workload advertises capability %q",
+			capability,
+		)
+	}
+	if len(matches) > 1 {
+		return displayEngineProviderWorkload{}, fmt.Errorf(
+			"multiple display engine provider workloads advertise capability %q; select providerWorkload",
+			capability,
+		)
+	}
+	return describeDisplayEngineProviderWorkload(matches[0])
+}
+
+func describeDisplayEngineProviderWorkload(
+	manifest Manifest,
+) (displayEngineProviderWorkload, error) {
+	target, ok := manifest.Hosts[HostDesktop]
+	if !ok || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
+		return displayEngineProviderWorkload{}, fmt.Errorf(
+			"display engine provider workload %q does not define an enabled desktop OCI runner",
+			manifest.ServiceID,
+		)
+	}
+	driver := *target.Driver
+	endpointName := ""
+	endpoint := EndpointSpec{}
+	for name, candidate := range driver.Endpoints {
+		if candidate.Capability != engineProviderEndpointCapability {
+			continue
+		}
+		if endpointName != "" {
+			return displayEngineProviderWorkload{}, fmt.Errorf(
+				"display engine provider workload %q declares multiple provider endpoints",
+				manifest.ServiceID,
+			)
+		}
+		endpointName, endpoint = name, candidate
+	}
+	if endpointName == "" || endpoint.Protocol != "http" {
+		return displayEngineProviderWorkload{}, fmt.Errorf(
+			"display engine provider workload %q requires one HTTP endpoint with capability %q",
+			manifest.ServiceID,
+			engineProviderEndpointCapability,
+		)
+	}
+	credentialEnvironment := ""
+	for _, reference := range driver.Secrets {
+		if reference.Purpose != engineProviderBearerPurpose {
+			continue
+		}
+		if credentialEnvironment != "" {
+			return displayEngineProviderWorkload{}, fmt.Errorf(
+				"display engine provider workload %q declares multiple bearer credentials",
+				manifest.ServiceID,
+			)
+		}
+		credentialEnvironment = reference.Environment
+	}
+	if strings.TrimSpace(credentialEnvironment) == "" {
+		return displayEngineProviderWorkload{}, fmt.Errorf(
+			"display engine provider workload %q requires an environment-backed secret with purpose %q",
+			manifest.ServiceID,
+			engineProviderBearerPurpose,
+		)
+	}
+	return displayEngineProviderWorkload{
+		Manifest: manifest, Driver: driver,
+		EndpointName: endpointName, Endpoint: endpoint,
+		CredentialEnvironment: credentialEnvironment,
+	}, nil
+}
+
+func BuildOCIDisplaySessionApplication(
+	spec OCIDisplaySessionSpec,
+	providerManifest Manifest,
+) (ApplicationSpec, error) {
 	spec = spec.withDefaults()
 	if err := spec.validate(); err != nil {
 		return ApplicationSpec{}, err
 	}
+	provider, err := describeDisplayEngineProviderWorkload(providerManifest)
+	if err != nil {
+		return ApplicationSpec{}, err
+	}
+	return buildOCIDisplaySessionApplication(spec, provider)
+}
+
+func buildOCIDisplaySessionApplication(
+	spec OCIDisplaySessionSpec,
+	provider displayEngineProviderWorkload,
+) (ApplicationSpec, error) {
 	displayValue := "surface:" + strconv.Itoa(spec.Surface.DisplayNumber)
 	geometry := fmt.Sprintf(
 		"%dx%dx%d",
@@ -119,10 +258,47 @@ func BuildOCIDisplaySessionApplication(spec OCIDisplaySessionSpec) (ApplicationS
 	if spec.ContainerEngine != "" {
 		placement = EnginePlacement{Pin: spec.ContainerEngine}
 	}
+	providerEndpoints := cloneEndpointSpecs(provider.Driver.Endpoints)
+	providerEndpoint := providerEndpoints[provider.EndpointName]
+	if spec.ProviderPort > 0 {
+		providerEndpoint.Published = spec.ProviderPort
+	}
+	if providerEndpoint.Published == 0 {
+		return ApplicationSpec{}, errors.New("display engine provider endpoint requires a published port")
+	}
+	if providerEndpoint.Published == spec.GatewayPort {
+		return ApplicationSpec{}, errors.New("display engine provider and gateway published ports must be unique")
+	}
+	providerEndpoint.Visibility = "private"
+	providerEndpoints[provider.EndpointName] = providerEndpoint
+	for name, endpoint := range spec.EngineEndpoints {
+		if name == provider.EndpointName {
+			return ApplicationSpec{}, fmt.Errorf("engine endpoint name %q is reserved by the provider workload", name)
+		}
+		if endpoint.Visibility == "" {
+			endpoint.Visibility = "private"
+		}
+		if endpoint.Published == providerEndpoint.Published {
+			return ApplicationSpec{}, fmt.Errorf(
+				"engine endpoint %s published port conflicts with provider workload",
+				name,
+			)
+		}
+		providerEndpoints[name] = endpoint
+	}
+	providerPlacement := cloneEnginePlacement(provider.Driver.Engine)
+	if spec.ContainerEngine != "" {
+		providerPlacement = EnginePlacement{Pin: spec.ContainerEngine}
+	}
+	providerEnvironment := cloneStringMap(provider.Driver.Environment)
+	providerEnvironment["DISPLAY"] = displayValue
+	providerVolumes := append([]VolumeSpec(nil), provider.Driver.Volumes...)
+	providerVolumes = append(providerVolumes, spec.EngineVolumes...)
 	return ApplicationSpec{
 		Name: "display-session-" + spec.ID,
 		Networks: map[string]NetworkSpec{
 			"display": {Internal: true},
+			"ingress": {},
 		},
 		Services: map[string]ApplicationService{
 			"surface": {
@@ -150,39 +326,28 @@ func BuildOCIDisplaySessionApplication(spec OCIDisplaySessionSpec) (ApplicationS
 				},
 			},
 			"engine-provider": {
-				Image: spec.EngineImage,
-				Command: []string{
-					"serve-engine-provider", "--bind", "0.0.0.0:7391",
-				},
-				Environment: map[string]string{
-					"DISPLAY": displayValue,
-				},
-				Volumes: []VolumeSpec{{
-					Source:    "display-session-" + spec.ID + "-browser-profile",
-					Target:    "/data/browser-profile",
-					Type:      "named",
-					Lifecycle: "retain",
-				}},
-				Secrets: map[string]SecretReference{
-					"JANGOLOVA_PROVIDER_TOKEN": {
-						Environment: spec.ProviderTokenEnvironment,
-						Required:    true,
-					},
-				},
-				Networks: []string{"display"},
+				Image:       provider.Driver.Image,
+				Build:       cloneImageBuildSpec(provider.Driver.Build),
+				PullPolicy:  provider.Driver.PullPolicy,
+				Platform:    provider.Driver.Platform,
+				Command:     append([]string(nil), provider.Driver.Args...),
+				Environment: providerEnvironment,
+				Volumes:     providerVolumes,
+				Secrets:     cloneSecretReferences(provider.Driver.Secrets),
+				Networks:    []string{"display", "ingress"},
 				DependsOn: map[string]Dependency{
 					"surface": {Condition: "service_healthy"},
 				},
-				Health: &ContainerHealthSpec{
-					Command:         []string{"curl", "--fail", "http://127.0.0.1:7391/healthz"},
-					IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 12,
-				},
+				Resources:  provider.Driver.Resources,
+				Devices:    append([]DeviceSpec(nil), provider.Driver.Devices...),
+				Health:     cloneContainerHealthSpec(provider.Driver.ContainerHealth),
+				User:       provider.Driver.User,
+				WorkingDir: provider.Driver.WorkingDir,
+				ReadOnly:   provider.Driver.ReadOnly,
+				Replicas:   provider.Driver.Replicas,
 				Extension: ApplicationServiceExtension{
-					Engine: placement,
-					Endpoints: map[string]EndpointSpec{
-						"provider": {Target: 7391, Published: spec.ProviderPort, Protocol: "http", Visibility: "private"},
-						"cdp":      {Target: 9222, Published: spec.CDPPort, Protocol: "http", Visibility: "private"},
-					},
+					Engine:    providerPlacement,
+					Endpoints: providerEndpoints,
 				},
 			},
 			"vnc-gateway": {
@@ -201,7 +366,7 @@ func BuildOCIDisplaySessionApplication(spec OCIDisplaySessionSpec) (ApplicationS
 						Required:    true,
 					},
 				},
-				Networks: []string{"display"},
+				Networks: []string{"display", "ingress"},
 				DependsOn: map[string]Dependency{
 					"surface": {Condition: "service_healthy"},
 				},
@@ -227,10 +392,19 @@ func (s *Server) startOCIDisplaySession(
 	spec OCIDisplaySessionSpec,
 ) (OCIDisplaySession, error) {
 	spec = spec.withDefaults()
-	if os.Getenv(spec.ProviderTokenEnvironment) == "" {
+	provider, err := resolveDisplayEngineProviderWorkload(s.catalog, spec)
+	if err != nil {
+		return OCIDisplaySession{}, err
+	}
+	providerPort := provider.Endpoint.Published
+	if spec.ProviderPort > 0 {
+		providerPort = spec.ProviderPort
+	}
+	providerToken := os.Getenv(provider.CredentialEnvironment)
+	if providerToken == "" {
 		return OCIDisplaySession{}, fmt.Errorf(
 			"display provider token environment %s is not set",
-			spec.ProviderTokenEnvironment,
+			provider.CredentialEnvironment,
 		)
 	}
 	if os.Getenv(spec.GatewayTokenEnvironment) == "" {
@@ -239,7 +413,7 @@ func (s *Server) startOCIDisplaySession(
 			spec.GatewayTokenEnvironment,
 		)
 	}
-	application, err := BuildOCIDisplaySessionApplication(spec)
+	application, err := buildOCIDisplaySessionApplication(spec, provider)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -263,7 +437,8 @@ func (s *Server) startOCIDisplaySession(
 	}
 	session := OCIDisplaySession{
 		ID: spec.ID, ApplicationID: application.Name, Status: record.Status,
-		ProviderBaseURL: fmt.Sprintf("http://127.0.0.1:%d", spec.ProviderPort),
+		ProviderWorkload: provider.Manifest.ServiceID,
+		ProviderBaseURL:  fmt.Sprintf("http://127.0.0.1:%d", providerPort),
 		Surface: display.Surface{
 			ID: spec.Surface.ID, Placement: display.SurfaceOCIX11,
 			WorkloadID:  application.Name,
@@ -280,9 +455,14 @@ func (s *Server) startOCIDisplaySession(
 	defer cancel()
 	if err := waitForDisplayProvider(providerCtx, session.ProviderBaseURL); err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
-		return OCIDisplaySession{}, fmt.Errorf("wait for Jangolova provider: %w", err)
+		return OCIDisplaySession{}, fmt.Errorf("wait for display engine provider: %w", err)
 	}
-	engine, err := launchOCIDisplaySessionEngine(providerCtx, spec)
+	engine, err := launchOCIDisplaySessionEngine(
+		providerCtx,
+		spec,
+		session.ProviderBaseURL,
+		providerToken,
+	)
 	if err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
 		return OCIDisplaySession{}, fmt.Errorf("launch display engine: %w", err)
@@ -306,18 +486,13 @@ func (s *Server) stopOCIDisplaySession(
 func launchOCIDisplaySessionEngine(
 	ctx context.Context,
 	spec OCIDisplaySessionSpec,
+	providerBaseURL string,
+	providerToken string,
 ) (DisplayEngineInstance, error) {
 	spec = spec.withDefaults()
-	token := os.Getenv(spec.ProviderTokenEnvironment)
-	if token == "" {
-		return DisplayEngineInstance{}, fmt.Errorf(
-			"display provider token environment %s is not set",
-			spec.ProviderTokenEnvironment,
-		)
-	}
 	client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
-		BaseURL: fmt.Sprintf("http://127.0.0.1:%d", spec.ProviderPort),
-		Token:   token,
+		BaseURL: providerBaseURL,
+		Token:   providerToken,
 	})
 	if err != nil {
 		return DisplayEngineInstance{}, err
@@ -329,36 +504,15 @@ func launchOCIDisplaySessionEngine(
 			"DISPLAY": "surface:" + strconv.Itoa(spec.Surface.DisplayNumber),
 		},
 	}
-	request.Engine = containerDisplayEngineSpec(request.Engine)
 	instance, err := client.Launch(ctx, request)
 	if err != nil {
 		return DisplayEngineInstance{}, err
 	}
-	return resolveDisplayEngineEndpointPorts(instance, map[int]int{9222: spec.CDPPort}), nil
-}
-
-func containerDisplayEngineSpec(engine DisplayEngineSpec) DisplayEngineSpec {
-	if engine.Adapter != "chromium" {
-		return engine
+	ports := make(map[int]int, len(spec.EngineEndpoints))
+	for _, endpoint := range spec.EngineEndpoints {
+		ports[endpoint.Target] = endpoint.Published
 	}
-	options := map[string]any{}
-	if len(engine.Options) != 0 {
-		_ = json.Unmarshal(engine.Options, &options)
-	}
-	if _, exists := options["address"]; !exists {
-		options["address"] = "http://0.0.0.0:9222"
-	}
-	if _, exists := options["profileDir"]; !exists {
-		options["profileDir"] = "/data/browser-profile"
-	}
-	if _, exists := options["noSandbox"]; !exists {
-		options["noSandbox"] = true
-	}
-	if _, exists := options["allowRemoteDebugging"]; !exists {
-		options["allowRemoteDebugging"] = true
-	}
-	engine.Options, _ = json.Marshal(options)
-	return engine
+	return resolveDisplayEngineEndpointPorts(instance, ports), nil
 }
 
 func resolveDisplayEngineEndpointPorts(

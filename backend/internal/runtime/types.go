@@ -113,6 +113,7 @@ type Driver struct {
 	StartCommand    string                     `json:"startCommand,omitempty"`
 	Entry           string                     `json:"entry,omitempty"`
 	Image           string                     `json:"image,omitempty"`
+	PullPolicy      string                     `json:"pullPolicy,omitempty"`
 	Platform        string                     `json:"platform,omitempty"`
 	Build           *ImageBuildSpec            `json:"build,omitempty"`
 	Engine          EnginePlacement            `json:"engine,omitempty"`

@@ -80,6 +80,7 @@ func ociApplicationSpec(workload Manifest, driver *Driver) ApplicationSpec {
 	service := ApplicationService{
 		Image:       driver.Image,
 		Build:       cloneImageBuildSpec(driver.Build),
+		PullPolicy:  driver.PullPolicy,
 		Platform:    driver.Platform,
 		Command:     append([]string(nil), driver.Args...),
 		Environment: cloneStringMap(driver.Environment),

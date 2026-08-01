@@ -141,10 +141,27 @@ func TestRepositoryRegistryManifestsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load repository registry: %v", err)
 	}
+	providerFound := false
+	ociProviderFound := false
 	for _, manifest := range manifests {
-		if manifest.ServiceID == "jangolova.engine-provider" {
-			return
+		switch manifest.ServiceID {
+		case "jangolova.engine-provider":
+			providerFound = true
+		case "jangolova.engine-provider.oci":
+			providerFound = true
+			target := manifest.Hosts[HostDesktop]
+			if target.Driver != nil && target.Driver.Kind == DriverOCI &&
+				target.Driver.Image == "jangolova/engine-runtime:latest" &&
+				containsString(manifest.Capabilities, defaultEngineProviderCapability) {
+				for _, secret := range target.Driver.Secrets {
+					if secret.Purpose == engineProviderBearerPurpose {
+						ociProviderFound = true
+					}
+				}
+			}
 		}
 	}
-	t.Fatal("repository registry is missing jangolova.engine-provider")
+	if !providerFound || !ociProviderFound {
+		t.Fatalf("repository registry provider manifests are incomplete: provider=%t oci=%t", providerFound, ociProviderFound)
+	}
 }

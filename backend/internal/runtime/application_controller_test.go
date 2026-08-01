@@ -278,6 +278,41 @@ func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
 	}
 }
 
+func TestApplicationControllerNeverPullPolicyUsesLocalImage(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{
+		Name: "local-image-demo",
+		Services: map[string]ApplicationService{
+			"provider": {
+				Image: "example/provider:local", PullPolicy: "never",
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+				},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+		EngineID: EngineDocker, Available: true,
+		Capabilities: []string{"image.oci"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatal(err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(*operations, "\n")
+	if strings.Contains(joined, " pull ") || !strings.Contains(joined, "docker create provider") {
+		t.Fatalf("unexpected local-image lifecycle:\n%s", joined)
+	}
+}
+
 func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevision(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	spec := ApplicationSpec{

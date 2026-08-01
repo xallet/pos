@@ -1,0 +1,68 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: jangolova.engine-provider.oci
+name: Jangolova OCI Display Engine Provider
+version: 0.1.0
+publisher: akive
+category: display-engine
+summary: Packages the Jangolova engine-provider protocol as a Xallet-managed OCI workload.
+capabilities:
+- display.engine.provider
+- display.engine.provider.oci
+- display.engine.discovery
+- display.engine.launch
+- display.engine.health
+- display.engine.stop
+commands:
+- engines.discover
+- engine.launch
+- engine.health
+- engine.stop
+ports:
+- name: provider
+  port: 7391
+  protocol: http
+secrets:
+- key: JANGOLOVA_PROVIDER_TOKEN
+  label: Engine provider session token
+  required: true
+  description: Bearer credential used by xalletd to call the selected engine provider.
+health:
+  url: http://127.0.0.1:7391/healthz
+restart:
+  mode: on-failure
+  maxAttempts: 5
+  baseDelaySeconds: 1
+  maxDelaySeconds: 30
+runners:
+  oci:
+    name: Start OCI engine provider
+    driver: oci
+    image: jangolova/engine-runtime:latest
+    pullPolicy: never
+    engine:
+      pin: docker
+    args:
+    - serve-engine-provider
+    - --bind
+    - 0.0.0.0:7391
+    endpoints:
+      provider:
+        capability: display.engine.provider
+        target: 7391
+        published: 7391
+        protocol: http
+        visibility: private
+    secrets:
+      JANGOLOVA_PROVIDER_TOKEN:
+        environment: XALLET_DISPLAY_PROVIDER_TOKEN
+        required: true
+        purpose: display.engine.provider.bearer
+    containerHealth:
+      command:
+      - curl
+      - --fail
+      - http://127.0.0.1:7391/healthz
+      intervalSeconds: 5
+      timeoutSeconds: 3
+      retries: 12
+    message: Runs the registered engine provider inside a Xallet-managed application.

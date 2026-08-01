@@ -128,6 +128,13 @@ session-scoped values required to launch the engine.
    - [x] X11/VNC OCI display environment
    - [x] authenticated, loopback-bound VNC-WebSocket gateway
    - [x] private multi-service OCI surface/provider/browser session
+   - [x] isolated surface network plus provider/gateway ingress network for
+     loopback publication and engine egress
+   - [x] caller-declared engine endpoint publications and volumes; no
+     Chromium/CDP defaults in Xallet's generic session runtime
+   - [x] provider-neutral session composition from a registered workload;
+     provider image, command, health, endpoints, and bearer credential mapping
+     are no longer embedded in Xallet runtime code
 5. Split the session manifest: Xallet owns the display session, Jangolova
    receives only an engine launch specification.
 6. Replace Jangolova's combined runner with the engine-provider service.

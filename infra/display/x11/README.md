@@ -8,5 +8,6 @@ Container.
 Jangolova remains responsible only for browser or native engine lifecycle.
 Xallet passes the surface's `DISPLAY` value with an engine launch request.
 
-VNC is passwordless inside the container and must remain bound to a private or
-loopback endpoint until Xallet's authenticated VNC gateway is added.
+VNC is passwordless inside the container and remains application-network only
+in managed display sessions. Xallet exposes remote viewing through its
+authenticated, loopback-bound VNC-WebSocket gateway.

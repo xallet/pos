@@ -36,6 +36,7 @@ type ApplicationExtension struct {
 type ApplicationService struct {
 	Image       string                      `json:"image"`
 	Build       *ImageBuildSpec             `json:"build,omitempty"`
+	PullPolicy  string                      `json:"pullPolicy,omitempty"`
 	Platform    string                      `json:"platform,omitempty"`
 	Replicas    int                         `json:"replicas,omitempty"`
 	Command     []string                    `json:"command,omitempty"`
@@ -86,6 +87,7 @@ type SecretReference struct {
 	Environment string `json:"environment,omitempty"`
 	File        string `json:"file,omitempty"`
 	Required    bool   `json:"required,omitempty"`
+	Purpose     string `json:"purpose,omitempty"`
 }
 
 type ResourceSpec struct {
@@ -356,6 +358,9 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			default:
 				return fmt.Errorf("service %s endpoint %s has invalid visibility", serviceID, endpointName)
 			}
+		}
+		if service.PullPolicy != "" && service.PullPolicy != "always" && service.PullPolicy != "never" {
+			return fmt.Errorf("service %s pull policy must be always or never", serviceID)
 		}
 		for index, volume := range service.Volumes {
 			if strings.TrimSpace(volume.Source) == "" || strings.TrimSpace(volume.Target) == "" {

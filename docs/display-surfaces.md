@@ -82,13 +82,15 @@ the authenticated gateway described below.
 `POST /api/display/sessions` creates one managed application containing:
 
 1. an X11 surface service;
-2. a Jangolova engine-provider service that launches the selected browser or
-   native engine; and
+2. a registered engine-provider workload that launches the selected browser
+   or native engine; and
 3. Xallet's authenticated VNC-WebSocket gateway.
 
-All three services share an internal application network. Raw X11 and VNC are
-application-only endpoints. Provider, CDP, and gateway ports are published on
-host loopback only.
+All three services share an internal `display` application network. The
+surface joins only that network, so raw X11 and VNC remain application-only.
+The provider and authenticated gateway additionally join an `ingress` network
+for outbound engine traffic and loopback host publication. The provider,
+gateway, and any caller-declared engine endpoints remain bound to host loopback.
 
 Set independent provider and gateway secrets before starting `xalletd`:
 
@@ -105,21 +107,51 @@ Content-Type: application/json
 
 {
   "id": "browser-one",
+  "providerWorkload": "jangolova.engine-provider.oci",
   "engine": {
     "adapter": "chromium",
-    "source": "https://example.com"
+    "source": "https://example.com",
+    "options": {
+      "address": "http://0.0.0.0:9222",
+      "profileDir": "/data/browser-profile",
+      "noSandbox": true,
+      "allowRemoteDebugging": true
+    }
   },
+  "engineEndpoints": {
+    "automation": {
+      "target": 9222,
+      "published": 9222,
+      "protocol": "http",
+      "visibility": "private"
+    }
+  },
+  "engineVolumes": [{
+    "source": "display-session-browser-one-profile",
+    "target": "/data/browser-profile",
+    "type": "named",
+    "lifecycle": "retain"
+  }],
   "providerPort": 7391,
-  "cdpPort": 9222,
   "gatewayPort": 6080,
   "containerEngine": "docker"
 }
 ```
 
 Xallet waits for the surface and provider, launches the engine through the
-authenticated provider API, and returns the resolved loopback CDP and
-VNC-WebSocket endpoints. Chromium profiles are retained in a Xallet-managed
-volume.
+authenticated provider API, and returns its typed endpoints with declared
+container ports resolved to host loopback. Engine options and volumes are
+explicit request data: Xallet does not inject Chromium, CDP, profile, sandbox,
+or adapter-specific defaults. The VNC-WebSocket endpoint is owned by Xallet's
+surface runtime and is always returned separately.
+
+The session contains no provider image, command, health-check, or credential
+mapping. `providerWorkload` selects a registry service that owns those details.
+When it is omitted, Xallet resolves exactly one workload advertising
+`display.engine.provider.oci`; ambiguous capability matches must be resolved by
+supplying the service ID explicitly. Provider endpoint and bearer-secret
+purposes are declared by the workload, so Xallet core does not know which
+provider implementation is selected.
 
 Connect to `ws://127.0.0.1:6080/v1/vnc` with:
 

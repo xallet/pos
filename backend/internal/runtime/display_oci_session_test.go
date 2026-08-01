@@ -19,8 +19,19 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 		Engine: DisplayEngineSpec{
 			Adapter: "chromium",
 			Source:  "https://example.test",
+			Options: json.RawMessage(`{"address":"http://0.0.0.0:9444"}`),
 		},
-	})
+		EngineEndpoints: map[string]EndpointSpec{
+			"automation": {
+				Capability: "display.engine.automate",
+				Target:     9444, Published: 19444, Protocol: "tcp",
+			},
+		},
+		EngineVolumes: []VolumeSpec{{
+			Source: "browser-one-data", Target: "/engine-data",
+			Type: "named", Lifecycle: "retain",
+		}},
+	}, testOCIProviderManifest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +40,9 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	}
 	if !application.Networks["display"].Internal {
 		t.Fatal("display application network is not private")
+	}
+	if application.Networks["ingress"].Internal {
+		t.Fatal("display ingress network cannot publish loopback endpoints")
 	}
 	surface := application.Services["surface"]
 	provider := application.Services["engine-provider"]
@@ -40,18 +54,31 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	if provider.Environment["DISPLAY"] != "surface:99" {
 		t.Fatalf("provider environment = %#v", provider.Environment)
 	}
+	if len(surface.Networks) != 1 || len(provider.Networks) != 2 || len(gateway.Networks) != 2 {
+		t.Fatalf("display network isolation is incorrect: surface=%#v provider=%#v gateway=%#v", surface.Networks, provider.Networks, gateway.Networks)
+	}
+	if provider.Image != "example/engine-provider:1" || provider.Build == nil ||
+		provider.Build.Context != "providers/example" {
+		t.Fatalf("engine provider build = %#v", provider.Build)
+	}
+	if provider.PullPolicy != "never" {
+		t.Fatalf("engine provider pull policy = %q", provider.PullPolicy)
+	}
 	if provider.DependsOn["surface"].Condition != "service_healthy" {
 		t.Fatalf("provider dependency = %#v", provider.DependsOn)
 	}
-	if provider.Extension.Endpoints["provider"].Visibility != "private" ||
-		provider.Extension.Endpoints["cdp"].Visibility != "private" {
+	if provider.Extension.Endpoints["provider-api"].Visibility != "private" ||
+		provider.Extension.Endpoints["automation"].Visibility != "private" ||
+		provider.Extension.Endpoints["automation"].Target != 9444 ||
+		provider.Extension.Endpoints["automation"].Published != 19444 {
 		t.Fatalf("provider endpoints are not private: %#v", provider.Extension.Endpoints)
 	}
-	if provider.Secrets["JANGOLOVA_PROVIDER_TOKEN"].Environment != defaultProviderTokenEnv {
+	if provider.Secrets["PROVIDER_AUTH"].Environment != "TEST_PROVIDER_TOKEN" {
 		t.Fatalf("provider secret = %#v", provider.Secrets)
 	}
-	if len(provider.Volumes) != 1 || provider.Volumes[0].Lifecycle != "retain" {
-		t.Fatalf("browser profile is not retained: %#v", provider.Volumes)
+	if len(provider.Volumes) != 1 || provider.Volumes[0].Target != "/engine-data" ||
+		provider.Volumes[0].Lifecycle != "retain" {
+		t.Fatalf("engine volumes were not preserved: %#v", provider.Volumes)
 	}
 	if gateway.Environment["XALLET_VNC_UPSTREAM"] != "surface:5999" ||
 		gateway.Extension.Endpoints["vnc-websocket"].Published != 6080 ||
@@ -75,18 +102,22 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	}
 }
 
-func TestContainerDisplayEngineSpec(t *testing.T) {
+func TestOCIDisplaySessionPreservesOpaqueEngineOptions(t *testing.T) {
 	t.Parallel()
 
-	engine := containerDisplayEngineSpec(DisplayEngineSpec{Adapter: "chromium"})
-	var options map[string]any
-	if err := json.Unmarshal(engine.Options, &options); err != nil {
+	options := json.RawMessage(`{"engineOwned":true,"port":7447}`)
+	application, err := BuildOCIDisplaySessionApplication(OCIDisplaySessionSpec{
+		ID:     "opaque-engine",
+		Engine: DisplayEngineSpec{Adapter: "custom", Options: options},
+	}, testOCIProviderManifest())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if options["address"] != "http://0.0.0.0:9222" ||
-		options["profileDir"] != "/data/browser-profile" ||
-		options["allowRemoteDebugging"] != true {
-		t.Fatalf("container Chromium options = %#v", options)
+	if len(application.Services["engine-provider"].Extension.Endpoints) != 1 {
+		t.Fatalf("Xallet invented engine endpoints: %#v", application.Services["engine-provider"].Extension.Endpoints)
+	}
+	if string(options) != `{"engineOwned":true,"port":7447}` {
+		t.Fatalf("engine options changed = %s", options)
 	}
 }
 
@@ -107,10 +138,66 @@ func TestOCIDisplaySessionRejectsPortCollision(t *testing.T) {
 	t.Parallel()
 
 	_, err := BuildOCIDisplaySessionApplication(OCIDisplaySessionSpec{
-		ID: "browser", ProviderPort: 9222, CDPPort: 9222,
+		ID: "browser", ProviderPort: 9222,
 		Engine: DisplayEngineSpec{Adapter: "chromium"},
-	})
-	if err == nil || !strings.Contains(err.Error(), "ports must be unique") {
+		EngineEndpoints: map[string]EndpointSpec{
+			"automation": {Target: 9444, Published: 9222, Protocol: "tcp"},
+		},
+	}, testOCIProviderManifest())
+	if err == nil || !strings.Contains(err.Error(), "conflicts with provider") {
 		t.Fatalf("port collision error = %v", err)
+	}
+}
+
+func TestResolveDisplayEngineProviderWorkloadByCapability(t *testing.T) {
+	t.Parallel()
+	manifest := testOCIProviderManifest()
+	provider, err := resolveDisplayEngineProviderWorkload(
+		NewCatalog([]Manifest{manifest}),
+		OCIDisplaySessionSpec{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.Manifest.ServiceID != manifest.ServiceID ||
+		provider.EndpointName != "provider-api" ||
+		provider.CredentialEnvironment != "TEST_PROVIDER_TOKEN" {
+		t.Fatalf("resolved provider = %#v", provider)
+	}
+}
+
+func testOCIProviderManifest() Manifest {
+	return Manifest{
+		ID: "provider-workload", ServiceID: "example.engine-provider",
+		Name:         "Example engine provider",
+		Capabilities: []string{defaultEngineProviderCapability},
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {
+				Enabled: true,
+				Driver: &Driver{
+					Kind: DriverOCI, Image: "example/engine-provider:1",
+					Build:      &ImageBuildSpec{Context: "providers/example", File: "Containerfile"},
+					PullPolicy: "never",
+					Args:       []string{"serve", "--bind", "0.0.0.0:17391"},
+					Engine:     EnginePlacement{Pin: EngineDocker},
+					Endpoints: map[string]EndpointSpec{
+						"provider-api": {
+							Capability: engineProviderEndpointCapability,
+							Target:     17391, Published: 17391,
+							Protocol: "http", Visibility: "private",
+						},
+					},
+					Secrets: map[string]SecretReference{
+						"PROVIDER_AUTH": {
+							Environment: "TEST_PROVIDER_TOKEN", Required: true,
+							Purpose: engineProviderBearerPurpose,
+						},
+					},
+					ContainerHealth: &ContainerHealthSpec{
+						Command: []string{"provider-health"}, Retries: 3,
+					},
+				},
+			},
+		},
 	}
 }
