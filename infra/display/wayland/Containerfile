@@ -5,9 +5,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        jq \
+        sway \
         wayland-utils \
-        weston \
     && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --uid 1000 --create-home --shell /bin/sh xallet
 
 COPY entrypoint.sh /usr/local/bin/xallet-display-wayland
 RUN chmod 0755 /usr/local/bin/xallet-display-wayland
@@ -15,7 +18,8 @@ RUN chmod 0755 /usr/local/bin/xallet-display-wayland
 ENV WAYLAND_DISPLAY=wayland-0 \
     XDG_RUNTIME_DIR=/run/xallet-wayland \
     SURFACE_WIDTH=1920 \
-    SURFACE_HEIGHT=1080
+    SURFACE_HEIGHT=1080 \
+    MONITOR_LAYOUT="primary,0,0,1920,1080,1,normal,true"
 
 VOLUME ["/run/xallet-wayland"]
 

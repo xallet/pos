@@ -62,8 +62,9 @@ func TestDisplaySurfaceRuntimeHostX11(t *testing.T) {
 		t.Fatalf("surface = %#v", handle.Surface)
 	}
 	driver := workloads.started[0].Hosts[HostDesktop].Driver
-	if driver.Kind != DriverProcess || driver.Command != "Xvfb" ||
-		!strings.Contains(strings.Join(driver.Args, " "), "1280x720x24") {
+	if driver.Kind != DriverProcess || driver.Command != "sh" ||
+		!strings.Contains(strings.Join(driver.Args, " "), "infra/display/x11/host-entrypoint.sh") ||
+		driver.Environment["GEOMETRY"] != "1280x720x24" {
 		t.Fatalf("host X11 driver = %#v", driver)
 	}
 	if err := handle.Close(context.Background()); err != nil {

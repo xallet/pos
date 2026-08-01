@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,8 +36,9 @@ func TestStopOCIDisplaySessionDisconnectsProviderBeforeTarget(t *testing.T) {
 	})}
 
 	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
 	application, err := BuildOCIDisplaySessionApplication(
-		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		spec,
 		testOCIProviderManifest(), testOCITargetManifest(),
 	)
 	if err != nil {
@@ -46,7 +48,7 @@ func TestStopOCIDisplaySessionDisconnectsProviderBeforeTarget(t *testing.T) {
 	if _, err := store.SaveApplication(application, plan); err != nil {
 		t.Fatal(err)
 	}
-	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
 	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +99,15 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
+	spec.Surface.Width = 0
+	spec.Surface.Height = 0
+	spec.Surface.Monitors = []display.Monitor{
+		{ID: "left", Width: 1280, Height: 720, Scale: 1, Transform: "normal", Primary: true},
+		{ID: "right", X: 1280, Width: 1280, Height: 720, Scale: 1, Transform: "normal"},
+	}
 	application, err := BuildOCIDisplaySessionApplication(
-		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		spec,
 		testOCIProviderManifest(), testOCITargetManifest(),
 	)
 	if err != nil {
@@ -107,7 +116,7 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
 		t.Fatal(err)
 	}
-	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
 	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +138,9 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	restored, err := restoredStore.GetApplication(application.Name)
 	if err != nil || restored.DisplaySession == nil {
 		t.Fatalf("display recovery metadata was not reloaded: record=%+v err=%v", restored, err)
+	}
+	if len(restored.DisplaySession.Spec.Surface.Monitors) != 2 {
+		t.Fatalf("multi-monitor recovery metadata was not preserved: %+v", restored.DisplaySession.Spec.Surface)
 	}
 	operations := &[]string{}
 	inspect := map[string]EngineInstanceState{}
@@ -180,8 +192,9 @@ func TestReconcileOCIDisplaySessionReconnectsUnhealthyProvider(t *testing.T) {
 		}
 	})}
 	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
 	application, err := BuildOCIDisplaySessionApplication(
-		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		spec,
 		testOCIProviderManifest(), testOCITargetManifest(),
 	)
 	if err != nil {
@@ -190,7 +203,7 @@ func TestReconcileOCIDisplaySessionReconnectsUnhealthyProvider(t *testing.T) {
 	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
 		t.Fatal(err)
 	}
-	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
 	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
 		t.Fatal(err)
 	}
@@ -228,10 +241,10 @@ func testHTTPResponse(status int, body string) *http.Response {
 	}
 }
 
-func setTestDisplaySessionRuntime(t *testing.T, store *Store, application ApplicationSpec, providerBaseURL string) {
+func setTestDisplaySessionRuntime(t *testing.T, store *Store, application ApplicationSpec, spec OCIDisplaySessionSpec, providerBaseURL string) {
 	t.Helper()
 	if _, err := store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
-		Spec:                     testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		Spec:                     spec,
 		ProviderWorkload:         "example.interaction-provider",
 		TargetWorkload:           "example.browser-target",
 		ProviderBaseURL:          providerBaseURL,
@@ -420,6 +433,111 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 	}
 	if len(plan.Services) != 3 {
 		t.Fatalf("planned Wayland services = %#v", plan.Services)
+	}
+}
+
+func TestBuildOCIMultiMonitorDisplaySessions(t *testing.T) {
+	t.Parallel()
+
+	for _, placement := range []display.SurfacePlacement{display.SurfaceOCIX11, display.SurfaceOCIWayland} {
+		t.Run(string(placement), func(t *testing.T) {
+			spec := testOCIDisplaySessionSpec(placement)
+			spec.Surface.Width = 0
+			spec.Surface.Height = 0
+			spec.Surface.Monitors = []display.Monitor{
+				{ID: "left", Width: 1280, Height: 720, Scale: 1, Transform: "normal", Primary: true},
+				{ID: "right", X: 1280, Width: 1280, Height: 720, Scale: 1, Transform: "normal"},
+			}
+			application, err := BuildOCIDisplaySessionApplication(spec, testOCIProviderManifest(), testOCITargetManifest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			surface := application.Services["surface"]
+			wantLayout := "left,0,0,1280,720,1,normal,true\nright,1280,0,1280,720,1,normal,false"
+			if surface.Environment["MONITOR_LAYOUT"] != wantLayout {
+				t.Fatalf("monitor layout environment = %q", surface.Environment["MONITOR_LAYOUT"])
+			}
+			_, result := buildOCIDisplaySessionSurface(spec.withDefaults(), EnginePlacement{})
+			if !containsString(result.Capabilities, "display.surface.multi-monitor") ||
+				len(result.RequestedMonitors) != 2 || len(result.Monitors) != 2 {
+				t.Fatalf("multi-monitor surface result = %#v", result)
+			}
+		})
+	}
+}
+
+func TestBuildOCIRequiredGPUDisplaySession(t *testing.T) {
+	t.Parallel()
+
+	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
+	spec.Surface.Acceleration.Policy = display.AccelerationRequired
+	application, err := BuildOCIDisplaySessionApplication(spec, testOCIProviderManifest(), testOCITargetManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := application.Services["target"]
+	if !slices.Contains(target.Extension.Engine.Require, "device.gpu") || len(target.Resources.GPUs) != 1 || target.Resources.GPUs[0] != "all" {
+		t.Fatalf("required GPU target delegation = %#v", target)
+	}
+	planner := ApplicationPlanner{}
+	baseCapabilities := []string{"health.container", "image.oci", "network.user"}
+	if _, err := planner.Plan(application, []EngineInventory{{
+		EngineID: EngineDocker, Available: true, Capabilities: baseCapabilities,
+	}}); err == nil || !strings.Contains(err.Error(), "device.gpu") {
+		t.Fatalf("required GPU planning error = %v", err)
+	}
+	if _, err := planner.Plan(application, []EngineInventory{{
+		EngineID: EngineDocker, Available: true, Capabilities: append(baseCapabilities, "device.gpu"),
+	}}); err != nil {
+		t.Fatalf("plan required GPU session: %v", err)
+	}
+}
+
+func TestParseDisplayAcceleration(t *testing.T) {
+	t.Parallel()
+
+	software := parseDisplayAcceleration(map[string]string{
+		"opengl": "OpenGL vendor string: Mesa\nOpenGL renderer string: llvmpipe (LLVM 15.0)",
+	})
+	if software.Mode != "software" || software.Renderer == "" || !slices.Contains(software.APIs, "opengl") {
+		t.Fatalf("software acceleration observation = %#v", software)
+	}
+	gpu := parseDisplayAcceleration(map[string]string{
+		"egl":    "EGL vendor string: NVIDIA\nOpenGL core profile renderer: NVIDIA RTX 4090",
+		"vulkan": "deviceName: NVIDIA RTX 4090",
+	})
+	if gpu.Mode != "gpu" || gpu.Renderer == "" || len(gpu.APIs) != 2 {
+		t.Fatalf("GPU acceleration observation = %#v", gpu)
+	}
+}
+
+func TestParseEffectiveDisplayMonitorLayouts(t *testing.T) {
+	t.Parallel()
+
+	requested := []display.Monitor{
+		{ID: "left", Width: 1280, Height: 720, Scale: 1, Transform: "normal", Primary: true},
+		{ID: "right", X: 1280, Width: 1280, Height: 720, Scale: 1, Transform: "normal"},
+	}
+	x11, err := parseX11MonitorLayout(`Monitors: 2
+ 0: left 1280/338x720/190+0+0 screen
+ 1: right 1280/338x720/190+1280+0`, requested)
+	if err != nil || len(x11) != 2 || x11[1].X != 1280 {
+		t.Fatalf("X11 effective layout = %#v, %v", x11, err)
+	}
+	wayland, err := parseWaylandMonitorLayout([]byte(`[
+  {"name":"HEADLESS-1","active":true,"rect":{"x":0,"y":0,"width":1280,"height":720},"scale":1,"transform":"normal"},
+  {"name":"HEADLESS-2","active":true,"rect":{"x":1280,"y":0,"width":1280,"height":720},"scale":1,"transform":"normal"}
+]`), requested)
+	if err != nil || len(wayland) != 2 || wayland[0].ID != "left" {
+		t.Fatalf("Wayland effective layout = %#v, %v", wayland, err)
+	}
+	if _, err := parseWaylandMonitorLayout([]byte(`[{"active":true,"rect":{"x":0,"y":0,"width":640,"height":480},"scale":1,"transform":"normal"}]`), requested); err == nil {
+		t.Fatal("mismatched Wayland effective layout was accepted")
+	}
+	if _, err := parseX11MonitorLayout(`Monitors: 2
+ 0: left 1280/338x720/190+0+0
+ 1: right 1280/338x720/190+1280+0 screen`, requested); err == nil {
+		t.Fatal("mismatched X11 primary monitor was accepted")
 	}
 }
 

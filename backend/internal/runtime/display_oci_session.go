@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -17,6 +19,7 @@ import (
 )
 
 var displayInteractionHandlePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,127}$`)
+var xrandrMonitorPattern = regexp.MustCompile(`^\s*\d+:\s+[+*]*([^ ]+)\s+(\d+)/(\d+)x(\d+)/(\d+)\+(\d+)\+(\d+)(?:\s+(\S+))?\s*$`)
 
 const (
 	defaultEngineProviderCapability  = "interaction.engine.provider.oci"
@@ -495,6 +498,17 @@ func buildOCIDisplaySessionTarget(
 			return ApplicationService{}, err
 		}
 	}
+	resources := target.Driver.Resources
+	resources.GPUs = append([]string(nil), resources.GPUs...)
+	engineRequirements := append([]string(nil), target.Driver.Engine.Require...)
+	if spec.Surface.GPUEnabled {
+		if len(resources.GPUs) == 0 {
+			resources.GPUs = []string{"all"}
+		}
+		if !slices.Contains(engineRequirements, "device.gpu") {
+			engineRequirements = append(engineRequirements, "device.gpu")
+		}
+	}
 	return ApplicationService{
 		Image:       target.Driver.Image,
 		Build:       cloneImageBuildSpec(target.Driver.Build),
@@ -508,7 +522,7 @@ func buildOCIDisplaySessionTarget(
 		DependsOn: map[string]Dependency{
 			"surface": {Condition: "service_healthy"},
 		},
-		Resources:  target.Driver.Resources,
+		Resources:  resources,
 		Devices:    append([]DeviceSpec(nil), target.Driver.Devices...),
 		Health:     cloneContainerHealthSpec(target.Driver.ContainerHealth),
 		User:       target.Driver.User,
@@ -518,7 +532,7 @@ func buildOCIDisplaySessionTarget(
 		Extension: ApplicationServiceExtension{
 			Engine: EnginePlacement{
 				Pin:     sessionEngine,
-				Require: append([]string(nil), target.Driver.Engine.Require...),
+				Require: engineRequirements,
 			},
 			Endpoints: endpoints,
 		},
@@ -595,7 +609,13 @@ func buildOCIDisplaySessionSurface(
 	surface := display.Surface{
 		ID: spec.Surface.ID, Placement: spec.Surface.Placement,
 		Backend: spec.Surface.Backend(), WorkloadID: "display-session-" + spec.ID,
-		Monitors: append([]display.Monitor(nil), spec.Surface.Monitors...),
+		RequestedMonitors:     append([]display.Monitor(nil), spec.Surface.Monitors...),
+		Monitors:              append([]display.Monitor(nil), spec.Surface.Monitors...),
+		RequestedAcceleration: spec.Surface.Acceleration,
+	}
+	accelerationCapability := "display.acceleration.software"
+	if spec.Surface.GPUEnabled {
+		accelerationCapability = "display.acceleration.gpu.requested"
 	}
 	if spec.Surface.Placement == display.SurfaceOCIWayland {
 		runtimeVolume := displaySurfaceWorkloadID(spec.Surface.ID) + "-wayland-runtime"
@@ -613,8 +633,11 @@ func buildOCIDisplaySessionSurface(
 			"wayland.socket":            spec.Surface.WaylandDisplay,
 		}
 		surface.Capabilities = []string{
-			"display.surface", "display.surface.wayland", "display.acceleration.software",
+			"display.surface", "display.surface.wayland", accelerationCapability,
 			"display.handle.wayland-socket-volume",
+		}
+		if len(spec.Surface.Monitors) > 1 {
+			surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 		}
 		return ApplicationService{
 			Image: spec.Surface.OCIImage,
@@ -624,6 +647,7 @@ func buildOCIDisplaySessionSurface(
 				"XDG_RUNTIME_DIR": spec.Surface.RuntimeDirectory,
 				"SURFACE_WIDTH":   strconv.Itoa(spec.Surface.Width),
 				"SURFACE_HEIGHT":  strconv.Itoa(spec.Surface.Height),
+				"MONITOR_LAYOUT":  displayMonitorLayout(spec.Surface.Monitors),
 			},
 			Volumes:  []VolumeSpec{runtimeMount},
 			Networks: []string{"display"},
@@ -649,8 +673,11 @@ func buildOCIDisplaySessionSurface(
 		Visibility: "private",
 	}}
 	surface.Capabilities = []string{
-		"display.surface", "display.surface.x11", "display.acceleration.software",
+		"display.surface", "display.surface.x11", accelerationCapability,
 		"display.transport.vnc.websocket.authenticated",
+	}
+	if len(spec.Surface.Monitors) > 1 {
+		surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 	}
 	return ApplicationService{
 		Image: spec.Surface.OCIImage,
@@ -658,6 +685,7 @@ func buildOCIDisplaySessionSurface(
 		Environment: map[string]string{
 			"DISPLAY_NUMBER": strconv.Itoa(spec.Surface.DisplayNumber),
 			"GEOMETRY":       geometry,
+			"MONITOR_LAYOUT": displayMonitorLayout(spec.Surface.Monitors),
 			"VNC_PORT":       strconv.Itoa(5900 + spec.Surface.DisplayNumber),
 		},
 		Networks: []string{"display"},
@@ -762,13 +790,27 @@ func (s *Server) startOCIDisplaySession(
 			spec.GatewayTokenEnvironment,
 		)
 	}
+	inventories := s.engines.List()
+	if len(inventories) == 0 {
+		inventories = s.engines.ProbeAll(ctx)
+	}
 	application, err := buildOCIDisplaySessionApplication(spec, provider, target)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
+	if spec.Surface.Acceleration.Policy == display.AccelerationAuto {
+		engineID := application.Services["target"].Extension.Engine.Pin
+		for _, inventory := range inventories {
+			if inventory.EngineID == engineID && inventory.Available &&
+				slices.Contains(inventory.Capabilities, "device.gpu") {
+				spec.Surface.GPUEnabled = true
+				application, err = buildOCIDisplaySessionApplication(spec, provider, target)
+				if err != nil {
+					return OCIDisplaySession{}, err
+				}
+				break
+			}
+		}
 	}
 	plan, err := s.planner.Plan(application, inventories)
 	if err != nil {
@@ -823,6 +865,21 @@ func (s *Server) startOCIDisplaySession(
 	if observed, observeErr := s.applicationController.Observe(ctx, application.Name); observeErr == nil {
 		record = observed
 	}
+	effectiveMonitors, err := observeOCIDisplaySessionMonitors(ctx, s.applicationController, record, session.Surface)
+	if err != nil {
+		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
+		return OCIDisplaySession{}, fmt.Errorf("observe display monitor layout: %w", err)
+	}
+	session.Surface.Monitors = effectiveMonitors
+	acceleration, accelerationCapabilities, err := observeOCIDisplaySessionAcceleration(
+		ctx, s.applicationController, record, spec.Surface.Acceleration,
+	)
+	if err != nil {
+		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
+		return OCIDisplaySession{}, fmt.Errorf("observe display acceleration: %w", err)
+	}
+	session.Surface.Acceleration = acceleration
+	session.Surface.Capabilities = append(session.Surface.Capabilities, accelerationCapabilities...)
 	session.Observations = displaySessionObservations(record, &interaction, time.Now().UTC())
 	return session, nil
 }
@@ -881,13 +938,26 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 		return OCIDisplaySession{}, errors.New("application is not an OCI display session")
 	}
 	record, observeErr := s.applicationController.Observe(ctx, record.ID)
-	_, surface := buildOCIDisplaySessionSurface(runtimeSpec.Spec, EnginePlacement{})
+	effectiveSpec := runtimeSpec.Spec
+	effectiveSpec.Surface.GPUEnabled = len(record.Spec.Services["target"].Resources.GPUs) > 0
+	_, surface := buildOCIDisplaySessionSurface(effectiveSpec, EnginePlacement{})
 	session := OCIDisplaySession{
 		ID: id, ApplicationID: record.ID, Status: record.Status,
 		ProviderWorkload: runtimeSpec.ProviderWorkload,
 		TargetWorkload:   runtimeSpec.TargetWorkload,
 		ProviderBaseURL:  runtimeSpec.ProviderBaseURL,
 		Surface:          surface, Target: runtimeSpec.Spec.Target,
+	}
+	if record.Status == ApplicationRunning {
+		if monitors, monitorErr := observeOCIDisplaySessionMonitors(ctx, s.applicationController, record, session.Surface); monitorErr == nil {
+			session.Surface.Monitors = monitors
+		}
+		if acceleration, capabilities, accelerationErr := observeOCIDisplaySessionAcceleration(
+			ctx, s.applicationController, record, runtimeSpec.Spec.Surface.Acceleration,
+		); accelerationErr == nil {
+			session.Surface.Acceleration = acceleration
+			session.Surface.Capabilities = append(session.Surface.Capabilities, capabilities...)
+		}
 	}
 	var interaction *DisplayEngineInstance
 	providerObservationError := ""
@@ -915,6 +985,218 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 		session.Observations["provider"] = providerObservation
 	}
 	return session, observeErr
+}
+
+func observeOCIDisplaySessionMonitors(
+	ctx context.Context,
+	controller *ApplicationController,
+	record ApplicationRecord,
+	surface display.Surface,
+) ([]display.Monitor, error) {
+	if controller == nil {
+		return nil, errors.New("application controller is unavailable")
+	}
+	instanceID := ""
+	for _, instance := range record.Instances {
+		if instance.ServiceID == "surface" && instance.Status == InstanceRunning {
+			instanceID = instance.ID
+			break
+		}
+	}
+	if instanceID == "" {
+		return nil, errors.New("running surface instance is unavailable")
+	}
+	requested := append([]display.Monitor(nil), surface.RequestedMonitors...)
+	if len(requested) == 0 {
+		requested = append([]display.Monitor(nil), surface.Monitors...)
+	}
+	var output string
+	var err error
+	switch surface.Backend {
+	case display.SurfaceBackendX11:
+		displayValue := record.Spec.Services["surface"].Environment["DISPLAY_NUMBER"]
+		output, err = controller.Exec(ctx, record.ID, instanceID, []string{
+			"xrandr", "--display", ":" + displayValue, "--listmonitors",
+		})
+		if err != nil {
+			return nil, err
+		}
+		return parseX11MonitorLayout(output, requested)
+	case display.SurfaceBackendWayland:
+		runtimeDirectory := record.Spec.Services["surface"].Environment["XDG_RUNTIME_DIR"]
+		output, err = controller.Exec(ctx, record.ID, instanceID, []string{
+			"swaymsg", "--socket", runtimeDirectory + "/sway-ipc.sock",
+			"--type", "get_outputs", "--raw",
+		})
+		if err != nil {
+			return nil, err
+		}
+		return parseWaylandMonitorLayout([]byte(output), requested)
+	default:
+		return requested, nil
+	}
+}
+
+func parseX11MonitorLayout(output string, requested []display.Monitor) ([]display.Monitor, error) {
+	observed := map[string]display.Monitor{}
+	for _, line := range strings.Split(output, "\n") {
+		match := xrandrMonitorPattern.FindStringSubmatch(line)
+		if len(match) != 9 {
+			continue
+		}
+		values := make([]int, 6)
+		for index := range values {
+			value, err := strconv.Atoi(match[index+2])
+			if err != nil {
+				return nil, fmt.Errorf("decode X11 monitor %q: %w", match[1], err)
+			}
+			values[index] = value
+		}
+		scaleX := float64(values[0]) * 25.4 / (float64(values[1]) * 96)
+		scaleY := float64(values[2]) * 25.4 / (float64(values[3]) * 96)
+		observed[match[1]] = display.Monitor{
+			ID: match[1], Width: values[0], Height: values[2], X: values[4], Y: values[5],
+			Scale: (scaleX + scaleY) / 2, Transform: "normal", Primary: match[8] != "",
+		}
+	}
+	effective := make([]display.Monitor, 0, len(requested))
+	for _, monitor := range requested {
+		value, ok := observed[monitor.ID]
+		if !ok || value.X != monitor.X || value.Y != monitor.Y || value.Width != monitor.Width || value.Height != monitor.Height ||
+			math.Abs(value.Scale-monitor.Scale) > 0.05 || value.Primary != monitor.Primary {
+			return nil, fmt.Errorf("X11 monitor %q does not match requested geometry", monitor.ID)
+		}
+		value.Scale = monitor.Scale
+		effective = append(effective, value)
+	}
+	return effective, nil
+}
+
+func parseWaylandMonitorLayout(payload []byte, requested []display.Monitor) ([]display.Monitor, error) {
+	var outputs []struct {
+		Active    bool    `json:"active"`
+		Scale     float64 `json:"scale"`
+		Transform string  `json:"transform"`
+		Rect      struct {
+			X, Y, Width, Height int
+		} `json:"rect"`
+	}
+	if err := json.Unmarshal(payload, &outputs); err != nil {
+		return nil, fmt.Errorf("decode Wayland outputs: %w", err)
+	}
+	effective := make([]display.Monitor, 0, len(requested))
+	used := make([]bool, len(outputs))
+	for _, monitor := range requested {
+		matched := -1
+		for index, output := range outputs {
+			if used[index] || !output.Active || output.Rect.X != monitor.X || output.Rect.Y != monitor.Y ||
+				output.Rect.Width != monitor.Width || output.Rect.Height != monitor.Height ||
+				output.Scale != monitor.Scale || output.Transform != monitor.Transform {
+				continue
+			}
+			matched = index
+			break
+		}
+		if matched < 0 {
+			return nil, fmt.Errorf("Wayland monitor %q does not match requested effective layout", monitor.ID)
+		}
+		used[matched] = true
+		effective = append(effective, monitor)
+	}
+	return effective, nil
+}
+
+func observeOCIDisplaySessionAcceleration(
+	ctx context.Context,
+	controller *ApplicationController,
+	record ApplicationRecord,
+	request display.AccelerationRequest,
+) (display.AccelerationObservation, []string, error) {
+	if controller == nil {
+		return display.AccelerationObservation{}, nil, errors.New("application controller is unavailable")
+	}
+	instanceID := ""
+	for _, instance := range record.Instances {
+		if instance.ServiceID == "target" && instance.Status == InstanceRunning {
+			instanceID = instance.ID
+			break
+		}
+	}
+	if instanceID == "" {
+		return display.AccelerationObservation{}, nil, errors.New("running target instance is unavailable")
+	}
+	outputs := map[string]string{}
+	for api, command := range map[string][]string{
+		"egl":    {"eglinfo", "-B"},
+		"opengl": {"glxinfo", "-B"},
+		"vulkan": {"vulkaninfo", "--summary"},
+	} {
+		if output, err := controller.Exec(ctx, record.ID, instanceID, command); err == nil {
+			outputs[api] = output
+		}
+	}
+	observation := parseDisplayAcceleration(outputs)
+	observation.ObservedAt = time.Now().UTC()
+	if observation.Mode == "" {
+		observation.Mode = "unavailable"
+		observation.Reason = "no EGL, OpenGL, or Vulkan renderer probe succeeded"
+	}
+	if request.Policy == display.AccelerationRequired && observation.Mode != "gpu" {
+		return observation, nil, fmt.Errorf("GPU acceleration is required but target renderer is %s", observation.Mode)
+	}
+	if request.Policy == display.AccelerationAuto && observation.Mode != "gpu" {
+		observation.Reason = "GPU acceleration was unavailable; auto policy selected software rendering"
+	}
+	capabilities := []string{"display.acceleration." + observation.Mode}
+	for _, api := range observation.APIs {
+		capabilities = append(capabilities, "display.acceleration.api."+api)
+	}
+	return observation, capabilities, nil
+}
+
+func parseDisplayAcceleration(outputs map[string]string) display.AccelerationObservation {
+	observation := display.AccelerationObservation{APIs: []string{}}
+	for _, api := range []string{"egl", "opengl", "vulkan"} {
+		output := strings.TrimSpace(outputs[api])
+		if output == "" {
+			continue
+		}
+		observation.APIs = append(observation.APIs, api)
+		for _, line := range strings.Split(output, "\n") {
+			key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+			if !ok || strings.TrimSpace(value) == "" {
+				continue
+			}
+			key = strings.ToLower(strings.TrimSpace(key))
+			value = strings.TrimSpace(value)
+			switch {
+			case observation.Renderer == "" && (strings.Contains(key, "renderer") || key == "devicename"):
+				observation.Renderer = value
+			case observation.Driver == "" && (strings.Contains(key, "vendor") || strings.Contains(key, "driver")):
+				observation.Driver = value
+			case observation.Device == "" && strings.Contains(key, "device"):
+				observation.Device = value
+			}
+		}
+	}
+	if len(observation.APIs) == 0 {
+		return observation
+	}
+	if observation.Renderer == "" && observation.Device == "" {
+		observation.APIs = nil
+		return observation
+	}
+	softwareText := strings.ToLower(strings.Join([]string{
+		observation.Renderer, observation.Device, observation.Driver,
+	}, " "))
+	observation.Mode = "gpu"
+	for _, marker := range []string{"llvmpipe", "softpipe", "swiftshader", "software rasterizer", "lavapipe"} {
+		if strings.Contains(softwareText, marker) {
+			observation.Mode = "software"
+			break
+		}
+	}
+	return observation
 }
 
 func displaySessionObservations(record ApplicationRecord, interaction *DisplayEngineInstance, now time.Time) map[string]DisplaySessionObservation {

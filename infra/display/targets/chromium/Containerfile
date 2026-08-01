@@ -8,7 +8,10 @@ RUN apt-get update \
         chromium \
         curl \
         fonts-liberation \
+        mesa-utils \
+        mesa-utils-extra \
         nginx-light \
+        vulkan-tools \
     && rm -rf /var/lib/apt/lists/*
 
 COPY infra/display/targets/chromium/entrypoint.sh /usr/local/bin/xallet-chromium-target

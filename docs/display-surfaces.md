@@ -18,10 +18,11 @@ The OCI session contract is
   `DISPLAY` environment.
 - `oci-x11` runs Xvfb through Xallet's managed OCI path and supplies private
   X11 and raw VNC endpoints to workloads in the application.
-- `oci-wayland` runs headless Weston, exposes no host display port, and shares
+- `oci-wayland` runs a headless wlroots/Sway compositor, exposes no host display port, and shares
   its socket with a target through an application-lifecycle named volume.
 
-Every surface reports its effective `backend`, `monitors`, and
+Every surface reports its requested layout as `requestedMonitors` and its
+actively observed compositor layout as `monitors`, alongside `backend` and
 `capabilities`. OCI Wayland also returns scoped handles such as:
 
 ```json
@@ -32,9 +33,15 @@ Every surface reports its effective `backend`, `monitors`, and
 }
 ```
 
-The current X11 and Wayland implementations provide one software-rendered
-monitor. Unsupported multi-monitor requests fail instead of reporting outputs
-that were not created.
+X11 and Wayland surfaces accept ordered layouts of up to 32 logical monitors.
+Each monitor has a stable ID, logical position and dimensions, scale,
+transform, and one unambiguous primary selection. Layouts must begin at `0,0`,
+must not overlap, and their bounds must match the surface dimensions. Xallet
+configures RandR logical monitors for X11 and headless wlroots outputs for
+Wayland, then probes the running surface before returning it. X11 supports
+position, scale metadata, and primary selection; transforms are rejected
+because Xvfb's RandR logical-monitor interface cannot apply them. Wayland
+supports the full transform set in the schema.
 
 ## Standalone surfaces
 
@@ -60,6 +67,37 @@ Create a host-managed X11 display:
   "width": 1920,
   "height": 1080,
   "depth": 24
+}
+```
+
+Create a two-monitor Wayland layout (omitted `width` and `height` are derived
+from the layout bounds):
+
+```json
+{
+  "id": "dual-display",
+  "placement": "oci-wayland",
+  "monitors": [
+    {
+      "id": "left",
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720,
+      "scale": 1,
+      "transform": "normal",
+      "primary": true
+    },
+    {
+      "id": "portrait",
+      "x": 1280,
+      "y": 0,
+      "width": 720,
+      "height": 1280,
+      "scale": 1,
+      "transform": "90"
+    }
+  ]
 }
 ```
 

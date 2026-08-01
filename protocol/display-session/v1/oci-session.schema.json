@@ -31,9 +31,10 @@
         "monitors": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "maxItems": 32,
           "items": { "$ref": "#/$defs/monitor" }
         },
+        "acceleration": { "$ref": "#/$defs/acceleration" },
         "ociImage": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
@@ -120,6 +121,13 @@
     }
   ],
   "$defs": {
+    "acceleration": {
+      "type": "object",
+      "properties": {
+        "policy": { "enum": ["software", "auto", "required"] }
+      },
+      "additionalProperties": false
+    },
     "interactionTarget": {
       "type": "object",
       "required": ["kind"],
@@ -156,6 +164,9 @@
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
         "scale": { "type": "number", "exclusiveMinimum": 0 },
+        "transform": {
+          "enum": ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
+        },
         "primary": { "type": "boolean" }
       },
       "additionalProperties": false

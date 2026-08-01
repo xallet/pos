@@ -21,7 +21,7 @@ probe.
 - [x] Host-native attachment contract
 - [x] Host-managed X11/Xvfb surface
 - [x] OCI X11/Xvfb surface
-- [x] OCI Wayland/Weston surface
+- [x] OCI Wayland/wlroots surface
 - [x] Typed surface backend, environment, handles, monitors, and capabilities
 - [x] X11/Wayland OCI session composition
 - [x] Private X11/VNC networking and authenticated VNC-WebSocket gateway
@@ -59,17 +59,19 @@ are fully removed by Xallet.
 
 ## D1: multi-monitor surfaces
 
-- [ ] Extend the surface request contract from one monitor to an ordered
+- [x] Extend the surface request contract from one monitor to an ordered
   logical-output layout.
-- [ ] Validate unique monitor IDs, positive geometry and scale, non-ambiguous
+- [x] Validate unique monitor IDs, positive geometry and scale, non-ambiguous
   primary selection, and layout bounds.
-- [ ] Implement multiple X11 logical outputs.
-- [ ] Implement multiple Wayland outputs.
-- [ ] Support output position, scale, transform, and primary-display selection.
-- [ ] Probe the compositor after startup and return the effective layout.
-- [ ] Report requested and effective layouts separately when the compositor
+- [x] Implement multiple X11 logical outputs.
+- [x] Implement multiple Wayland outputs.
+- [x] Support output position, scale, transform, and primary-display selection.
+  Wayland implements all transforms; X11 rejects transforms that its RandR
+  logical-monitor interface cannot apply.
+- [x] Probe the compositor after startup and return the effective layout.
+- [x] Report requested and effective layouts separately when the compositor
   adjusts a request.
-- [ ] Add unit, planner, container, restart, and layout-discovery tests.
+- [x] Add unit, planner, container, restart, and layout-discovery tests.
 
 Acceptance: a two-or-more-monitor request produces matching compositor outputs
 and Xallet returns their observed geometry, scale, and primary selection.

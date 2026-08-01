@@ -73,8 +73,14 @@ func runOCIDisplaySessionSmoke(
 	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetWorkload)
 	id := fmt.Sprintf("oci-smoke-%s-%d", strings.TrimPrefix(string(placement), "oci-"), time.Now().UnixNano())
 	spec := OCIDisplaySessionSpec{
-		ID:               id,
-		Surface:          display.SurfaceSpec{Placement: placement},
+		ID: id,
+		Surface: display.SurfaceSpec{
+			Placement: placement,
+			Monitors: []display.Monitor{
+				{ID: "left", Width: 960, Height: 1080, Scale: 1, Transform: "normal", Primary: true},
+				{ID: "right", X: 960, Width: 960, Height: 1080, Scale: 1, Transform: "normal"},
+			},
+		},
 		ProviderPort:     providerPort,
 		GatewayPort:      gatewayPort,
 		ProviderWorkload: "jangolova.engine-provider.oci",
@@ -124,6 +130,10 @@ func runOCIDisplaySessionSmoke(
 	}
 	if session.Surface.Placement != placement {
 		t.Fatalf("surface placement = %q, want %q", session.Surface.Placement, placement)
+	}
+	if len(session.Surface.Monitors) != 2 ||
+		!containsString(session.Surface.Capabilities, "display.surface.multi-monitor") {
+		t.Fatalf("effective multi-monitor surface = %#v", session.Surface)
 	}
 	if endpoint, ok := session.Target.Endpoint("cdp"); !ok || endpoint.URL != "http://target:9222" {
 		t.Fatalf("session target = %#v", session.Target)

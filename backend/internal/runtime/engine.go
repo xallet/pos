@@ -121,7 +121,8 @@ func (p *CLIEngineProbe) probeDocker(ctx context.Context, now time.Time) EngineI
 	}
 	platform := enginePlatform(engineStringValue(info, "OSType"), engineStringValue(info, "Architecture"))
 	rootless := containsJSONText(info["SecurityOptions"], "rootless")
-	return availableEngine(EngineDocker, strings.TrimSpace(string(versionOutput)), platform, rootless, now)
+	gpu := containsJSONText(info["Runtimes"], "nvidia") || containsJSONText(info["GenericResources"], "gpu")
+	return availableEngine(EngineDocker, strings.TrimSpace(string(versionOutput)), platform, rootless, gpu, now)
 }
 
 func (p *CLIEngineProbe) probePodman(ctx context.Context, now time.Time) EngineInventory {
@@ -139,7 +140,7 @@ func (p *CLIEngineProbe) probePodman(ctx context.Context, now time.Time) EngineI
 	security := objectValue(host, "security")
 	platform := enginePlatform(engineStringValue(host, "os"), engineStringValue(host, "arch"))
 	rootless := boolValue(security, "rootless")
-	return availableEngine(EnginePodman, engineStringValue(version, "Version", "version"), platform, rootless, now)
+	return availableEngine(EnginePodman, engineStringValue(version, "Version", "version"), platform, rootless, false, now)
 }
 
 func (p *CLIEngineProbe) probeAppleContainer(ctx context.Context, now time.Time) EngineInventory {
@@ -157,6 +158,7 @@ func (p *CLIEngineProbe) probeAppleContainer(ctx context.Context, now time.Time)
 		version,
 		enginePlatform("linux", runtime.GOARCH),
 		false,
+		false,
 		now,
 	)
 	inventory.Limitations = []string{
@@ -171,7 +173,7 @@ func (p *CLIEngineProbe) probeAppleContainer(ctx context.Context, now time.Time)
 	return inventory
 }
 
-func availableEngine(id EngineID, version, platform string, rootless bool, observedAt time.Time) EngineInventory {
+func availableEngine(id EngineID, version, platform string, rootless, gpu bool, observedAt time.Time) EngineInventory {
 	capabilities := []string{
 		"health.exec",
 		"image.oci",
@@ -195,7 +197,7 @@ func availableEngine(id EngineID, version, platform string, rootless bool, obser
 			"volume.lifecycle",
 		)
 	}
-	if id == EngineDocker {
+	if gpu {
 		capabilities = append(capabilities, "device.gpu")
 	}
 	if platform != "" {

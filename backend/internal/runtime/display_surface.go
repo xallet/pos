@@ -57,9 +57,11 @@ func (r *DisplaySurfaceRuntime) Open(
 	if spec.Placement == display.SurfaceHostNative {
 		return &DisplaySurfaceHandle{Surface: display.Surface{
 			ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(),
-			Environment:  map[string]string{},
-			Monitors:     append([]display.Monitor(nil), spec.Monitors...),
-			Capabilities: []string{"display.surface", "display.surface.native"},
+			Environment:           map[string]string{},
+			RequestedMonitors:     append([]display.Monitor(nil), spec.Monitors...),
+			Monitors:              append([]display.Monitor(nil), spec.Monitors...),
+			RequestedAcceleration: spec.Acceleration,
+			Capabilities:          []string{"display.surface", "display.surface.native", "display.acceleration.software"},
 		}}, nil
 	}
 	if r == nil || r.store == nil || r.workloads == nil {
@@ -89,9 +91,14 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 	driver := &Driver{}
 	surface := display.Surface{
 		ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(), WorkloadID: id,
-		Environment:  map[string]string{"DISPLAY": displayValue},
-		Monitors:     append([]display.Monitor(nil), spec.Monitors...),
-		Capabilities: []string{"display.surface", "display.surface.x11", "display.acceleration.software"},
+		Environment:           map[string]string{"DISPLAY": displayValue},
+		RequestedMonitors:     append([]display.Monitor(nil), spec.Monitors...),
+		Monitors:              append([]display.Monitor(nil), spec.Monitors...),
+		RequestedAcceleration: spec.Acceleration,
+		Capabilities:          []string{"display.surface", "display.surface.x11", "display.acceleration.software"},
+	}
+	if len(spec.Monitors) > 1 {
+		surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 	}
 	serviceID := "display.surface.x11"
 	name := "X11 Display Surface"
@@ -99,10 +106,12 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 	switch spec.Placement {
 	case display.SurfaceHostX11:
 		driver.Kind = DriverProcess
-		driver.Command = "Xvfb"
-		driver.Args = []string{
-			displayValue, "-screen", "0", geometry,
-			"-ac", "+extension", "GLX", "+render", "-noreset",
+		driver.Command = "sh"
+		driver.Args = []string{"infra/display/x11/host-entrypoint.sh"}
+		driver.Environment = map[string]string{
+			"DISPLAY_NUMBER": strconv.Itoa(spec.DisplayNumber),
+			"GEOMETRY":       geometry,
+			"MONITOR_LAYOUT": displayMonitorLayout(spec.Monitors),
 		}
 		driver.Detached = true
 	case display.SurfaceOCIX11:
@@ -118,6 +127,7 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 		driver.Environment = map[string]string{
 			"DISPLAY_NUMBER": strconv.Itoa(spec.DisplayNumber),
 			"GEOMETRY":       geometry,
+			"MONITOR_LAYOUT": displayMonitorLayout(spec.Monitors),
 			"VNC_PORT":       strconv.Itoa(5900 + spec.DisplayNumber),
 		}
 		driver.Endpoints = map[string]EndpointSpec{
@@ -162,6 +172,7 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 			"XDG_RUNTIME_DIR": spec.RuntimeDirectory,
 			"SURFACE_WIDTH":   strconv.Itoa(spec.Width),
 			"SURFACE_HEIGHT":  strconv.Itoa(spec.Height),
+			"MONITOR_LAYOUT":  displayMonitorLayout(spec.Monitors),
 		}
 		driver.Volumes = []VolumeSpec{{
 			Source: runtimeVolume, Target: spec.RuntimeDirectory,
@@ -184,6 +195,9 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 			"display.surface", "display.surface.wayland", "display.acceleration.software",
 			"display.handle.wayland-socket-volume",
 		}
+		if len(spec.Monitors) > 1 {
+			surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
+		}
 	}
 
 	manifest := Manifest{
@@ -196,6 +210,20 @@ func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface
 		},
 	}
 	return manifest, surface
+}
+
+func displayMonitorLayout(monitors []display.Monitor) string {
+	lines := make([]string, 0, len(monitors))
+	for _, monitor := range monitors {
+		lines = append(lines, strings.Join([]string{
+			monitor.ID,
+			strconv.Itoa(monitor.X), strconv.Itoa(monitor.Y),
+			strconv.Itoa(monitor.Width), strconv.Itoa(monitor.Height),
+			strconv.FormatFloat(monitor.Scale, 'f', -1, 64),
+			monitor.Transform, strconv.FormatBool(monitor.Primary),
+		}, ","))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func displaySurfaceWorkloadID(id string) string {

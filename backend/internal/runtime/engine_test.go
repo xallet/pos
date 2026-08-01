@@ -53,6 +53,27 @@ func TestDockerProbeParsesInventory(t *testing.T) {
 	}
 }
 
+func TestDockerProbeReportsOnlyDiscoveredGPUCapability(t *testing.T) {
+	for _, test := range []struct {
+		name, info string
+		wantGPU    bool
+	}{
+		{name: "nvidia runtime", info: `{"OSType":"linux","Architecture":"amd64","Runtimes":{"nvidia":{"path":"nvidia-container-runtime"}}}`, wantGPU: true},
+		{name: "no gpu runtime", info: `{"OSType":"linux","Architecture":"amd64","Runtimes":{"runc":{"path":"runc"}}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runner := fakeProbeRunner{results: map[string]probeResult{
+				"docker version --format {{.Server.Version}}": {output: "28.3.0\n"},
+				"docker info --format {{json .}}":             {output: test.info},
+			}}
+			inventory := NewCLIEngineProbe(EngineDocker, runner).Probe(context.Background())
+			if got := containsString(inventory.Capabilities, "device.gpu"); got != test.wantGPU {
+				t.Fatalf("device.gpu capability = %t, want %t: %v", got, test.wantGPU, inventory.Capabilities)
+			}
+		})
+	}
+}
+
 func TestPodmanProbeParsesInventory(t *testing.T) {
 	runner := fakeProbeRunner{results: map[string]probeResult{
 		"podman info --format json": {
