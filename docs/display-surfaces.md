@@ -109,9 +109,10 @@ export XALLET_VNC_GATEWAY_TOKEN="viewer-session-secret"
 
 ### Browser example
 
-The example assumes the registry contains `example.chromium-target.oci`. That
-workload—not Xallet core and not Jangolova—declares the Chromium image,
-command, CDP port, health check, profile storage, and surface capabilities.
+The repository includes the test/reference workload
+`xallet.chromium-target.oci`. That workload—not Xallet core and not
+Jangolova—declares the Chromium image/build, command, private CDP port, health
+check, and surface capabilities.
 
 ```http
 POST /api/display/sessions
@@ -120,7 +121,7 @@ Content-Type: application/json
 {
   "id": "browser-one",
   "providerWorkload": "jangolova.engine-provider.oci",
-  "targetWorkload": "example.chromium-target.oci",
+  "targetWorkload": "xallet.chromium-target.oci",
   "engine": {
     "adapter": "playwright"
   },
@@ -158,6 +159,27 @@ target workload. Endpoint URLs must use the private `target` service alias;
 Xallet forces target endpoints to application-only visibility and never
 publishes them on the host. Browser, CDP, profile, sandbox, Unity, or Unreal
 defaults do not exist in Xallet session code.
+
+The Chromium workload is intentionally a local test/reference image. Xallet's
+application planner builds `xallet/chromium-target:local` from
+`infra/display/targets/chromium`. Build the unpublished Jangolova provider
+image from its repository before running the live integration test:
+
+```sh
+docker build \
+  -f deploy/engine-runtime/Containerfile \
+  -t jangolova/engine-runtime:latest \
+  /path/to/jangolova
+
+cd /path/to/xallet/backend
+XALLET_OCI_DISPLAY_SMOKE=1 \
+  go test ./internal/runtime -run TestOCIDisplaySessionSmoke -v -count=1
+```
+
+The smoke runs both X11 and Wayland. It verifies provider connection, a
+semantic browser `describe` call, X11 viewer authentication, and complete
+application cleanup. Set `XALLET_OCI_DISPLAY_TARGET_WORKLOAD` only to test a
+different registered target.
 
 ### Wayland example
 

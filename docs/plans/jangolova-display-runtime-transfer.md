@@ -147,7 +147,8 @@ implement only the target-in model.
   application network.
 - [x] Interaction health, calls, events, and disconnect are represented in the
   Xallet client.
-- [ ] Publish or locally supply compatible provider and target OCI workloads.
-- [ ] Run live X11 and Wayland target-in smoke tests.
+- [x] Locally supply compatible provider and Chromium target OCI workloads.
+- [x] Run live X11 and Wayland target-in smoke tests with semantic browser
+  interaction and authenticated X11 viewing.
 - [ ] Verify restart, partial-start rollback, and cleanup across both
   workloads and the surface.

@@ -154,7 +154,7 @@ embedding a transport or operating-system implementation.
 | Typed backend, handles, and capabilities | Implemented |
 | X11/Wayland OCI session composition | Implemented |
 | Target surface capability matching | Implemented |
-| Target-in interaction-provider protocol | Implemented; live OCI conformance pending |
+| Target-in interaction-provider protocol | Implemented and live-tested on OCI X11 and Wayland |
 | Multi-monitor | Planned |
 | GPU/EGL/Vulkan delegation and probes | Planned |
 | Audio | Planned |

@@ -39,10 +39,11 @@ can connect to that target end to end.
   `interaction.engine/v1alpha1` target-in lifecycle semantics.
 - [x] Separate the target workload from the interaction-provider workload in
   OCI session composition.
-- [ ] Publish or locally supply compatible target and interaction-provider OCI
-  images through workload registry data.
-- [ ] Run live X11 and Wayland session smoke tests through Xallet's OCI
-  controller.
+- [x] Locally supply compatible target and interaction-provider OCI images;
+  the Chromium target is registry-defined and the unpublished Jangolova image
+  has an explicit local build.
+- [x] Run live X11 and Wayland target-in smoke tests through Xallet's OCI
+  controller, including a semantic call and authenticated X11 viewing.
 - [ ] Verify restart, failure, and cleanup behavior for the surface, target,
   provider, networks, secrets, and shared volumes.
 
