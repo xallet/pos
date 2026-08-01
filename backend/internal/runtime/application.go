@@ -157,16 +157,17 @@ type PlannedEndpoint struct {
 }
 
 type ApplicationRecord struct {
-	ID        string                `json:"id"`
-	Revision  int                   `json:"revision"`
-	Spec      ApplicationSpec       `json:"spec"`
-	Plan      ApplicationPlan       `json:"plan"`
-	Status    ApplicationStatus     `json:"status"`
-	Desired   ApplicationStatus     `json:"desiredStatus"`
-	Instances []ApplicationInstance `json:"instances"`
-	LastError string                `json:"lastError,omitempty"`
-	CreatedAt time.Time             `json:"createdAt"`
-	UpdatedAt time.Time             `json:"updatedAt"`
+	ID             string                    `json:"id"`
+	Revision       int                       `json:"revision"`
+	Spec           ApplicationSpec           `json:"spec"`
+	Plan           ApplicationPlan           `json:"plan"`
+	Status         ApplicationStatus         `json:"status"`
+	Desired        ApplicationStatus         `json:"desiredStatus"`
+	Instances      []ApplicationInstance     `json:"instances"`
+	LastError      string                    `json:"lastError,omitempty"`
+	DisplaySession *OCIDisplaySessionRuntime `json:"displaySession,omitempty"`
+	CreatedAt      time.Time                 `json:"createdAt"`
+	UpdatedAt      time.Time                 `json:"updatedAt"`
 }
 
 type ApplicationStatus string
@@ -197,6 +198,9 @@ type ApplicationInstance struct {
 	EngineNativeID string                    `json:"engineNativeId"`
 	Status         ApplicationInstanceStatus `json:"status"`
 	LastError      string                    `json:"lastError,omitempty"`
+	Health         string                    `json:"health,omitempty"`
+	Healthy        bool                      `json:"healthy"`
+	ObservedAt     time.Time                 `json:"observedAt,omitempty"`
 	CreatedAt      time.Time                 `json:"createdAt"`
 	UpdatedAt      time.Time                 `json:"updatedAt"`
 }
@@ -595,6 +599,9 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 	}
 	record.Spec = spec
 	record.Plan = plan
+	// Recovery metadata is controller-owned. A generic application save must
+	// not preserve or create display-session reconciliation behavior.
+	record.DisplaySession = nil
 	record.UpdatedAt = now
 	s.applications[record.ID] = cloneApplicationRecord(record)
 	if err := s.persistLocked(); err != nil {
@@ -637,6 +644,23 @@ func (s *Store) SetApplicationDesired(id string, desired ApplicationStatus) (App
 		return ApplicationRecord{}, ErrApplicationNotFound
 	}
 	record.Desired = desired
+	record.UpdatedAt = time.Now().UTC()
+	s.applications[id] = cloneApplicationRecord(record)
+	if err := s.persistLocked(); err != nil {
+		return ApplicationRecord{}, err
+	}
+	return cloneApplicationRecord(record), nil
+}
+
+func (s *Store) SetApplicationDisplaySession(id string, value OCIDisplaySessionRuntime) (ApplicationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.applications[id]
+	if !ok {
+		return ApplicationRecord{}, ErrApplicationNotFound
+	}
+	cloned := value
+	record.DisplaySession = &cloned
 	record.UpdatedAt = time.Now().UTC()
 	s.applications[id] = cloneApplicationRecord(record)
 	if err := s.persistLocked(); err != nil {

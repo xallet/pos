@@ -35,6 +35,11 @@ func main() {
 	defer stop()
 	supervisor.StartReconciler(ctx, catalog, 0)
 	server := runtime.NewServer(host, catalog, store, supervisor)
+	reconcileContext, cancelReconcile := context.WithTimeout(ctx, 2*time.Minute)
+	for _, reconcileErr := range server.ReconcileOCIDisplaySessions(reconcileContext) {
+		log.Printf("display session recovery: %v", reconcileErr)
+	}
+	cancelReconcile()
 	hostName, bindPort, splitErr := net.SplitHostPort(bind)
 	if splitErr != nil {
 		log.Fatalf("invalid XALLET_BIND: %v", splitErr)

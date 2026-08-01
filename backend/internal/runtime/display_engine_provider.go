@@ -117,6 +117,16 @@ type DisplayEngineProviderClient struct {
 	client  *http.Client
 }
 
+type DisplayEngineProviderHTTPError struct {
+	StatusCode int
+	Code       string
+	Message    string
+}
+
+func (e *DisplayEngineProviderHTTPError) Error() string {
+	return fmt.Sprintf("display engine provider %s: %s", e.Code, e.Message)
+}
+
 func NewDisplayEngineProviderClient(
 	config DisplayEngineProviderClientConfig,
 ) (*DisplayEngineProviderClient, error) {
@@ -333,11 +343,11 @@ func (c *DisplayEngineProviderClient) do(
 		if providerError.Message == "" {
 			providerError.Message = response.Status
 		}
-		return fmt.Errorf(
-			"display engine provider %s: %s",
-			providerError.Code,
-			providerError.Message,
-		)
+		return &DisplayEngineProviderHTTPError{
+			StatusCode: response.StatusCode,
+			Code:       providerError.Code,
+			Message:    providerError.Message,
+		}
 	}
 	if output == nil || response.StatusCode == http.StatusNoContent {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))

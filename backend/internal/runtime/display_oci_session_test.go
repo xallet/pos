@@ -1,12 +1,268 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
 )
+
+func TestStopOCIDisplaySessionDisconnectsProviderBeforeTarget(t *testing.T) {
+	t.Setenv("TEST_PROVIDER_TOKEN", "provider-secret")
+	operations := []string{}
+	var operationsMu sync.Mutex
+	recordOperation := func(value string) {
+		operationsMu.Lock()
+		defer operationsMu.Unlock()
+		operations = append(operations, value)
+	}
+	providerClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/v1/instances/session-browser-one" {
+			return testHTTPResponse(http.StatusBadRequest, `{"message":"unexpected request"}`), nil
+		}
+		if r.Header.Get("Authorization") != "Bearer provider-secret" {
+			return testHTTPResponse(http.StatusUnauthorized, `{"message":"unauthorized"}`), nil
+		}
+		recordOperation("provider disconnect")
+		return testHTTPResponse(http.StatusNoContent, ""), nil
+	})}
+
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	application, err := BuildOCIDisplaySessionApplication(
+		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		testOCIProviderManifest(), testOCITargetManifest(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := displaySessionTestPlan(application)
+	if _, err := store.SaveApplication(application, plan); err != nil {
+		t.Fatal(err)
+	}
+	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	instances := displaySessionTestInstances(application, now)
+	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, instances, ""); err != nil {
+		t.Fatal(err)
+	}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &operationsMu, ops: &operations}
+	supervisor := NewSupervisor(".", HostDesktop, store, nil)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server.SetContainerEngines(NewContainerEngineRegistry(engine))
+	server.displayProviderHTTPClient = providerClient
+
+	if err := server.stopOCIDisplaySession(context.Background(), "browser-one"); err != nil {
+		t.Fatal(err)
+	}
+	disconnectIndex, targetStopIndex := -1, -1
+	for index, operation := range operations {
+		if operation == "provider disconnect" {
+			disconnectIndex = index
+		}
+		if strings.Contains(operation, "stop xallet-display-session-browser-one-target-1") {
+			targetStopIndex = index
+		}
+	}
+	if disconnectIndex < 0 || targetStopIndex < 0 || disconnectIndex >= targetStopIndex {
+		t.Fatalf("provider disconnect did not precede target stop: %v", operations)
+	}
+}
+
+func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
+	t.Setenv("TEST_PROVIDER_TOKEN", "provider-secret")
+	providerClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/instances/session-browser-one" {
+			return testHTTPResponse(http.StatusBadRequest, `{"message":"unexpected request"}`), nil
+		}
+		payload, _ := json.Marshal(DisplayEngineInstance{
+			APIVersion: DisplayEngineProviderAPIVersion, InstanceID: "session-browser-one",
+			Adapter: "playwright", Status: "connected",
+			Health: DisplayEngineHealth{Status: "connected", ObservedAt: time.Now().UTC()},
+		})
+		return testHTTPResponse(http.StatusOK, string(payload)), nil
+	})}
+
+	statePath := filepath.Join(t.TempDir(), ".xallet", "state.json")
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application, err := BuildOCIDisplaySessionApplication(
+		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		testOCIProviderManifest(), testOCITargetManifest(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
+		t.Fatal(err)
+	}
+	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, displaySessionTestInstances(application, time.Now().UTC()), ""); err != nil {
+		t.Fatal(err)
+	}
+	if control := store.ControlPlane(); control != nil {
+		_ = control.Close()
+	}
+	restoredStore, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if control := restoredStore.ControlPlane(); control != nil {
+			_ = control.Close()
+		}
+	}()
+	restored, err := restoredStore.GetApplication(application.Name)
+	if err != nil || restored.DisplaySession == nil {
+		t.Fatalf("display recovery metadata was not reloaded: record=%+v err=%v", restored, err)
+	}
+	operations := &[]string{}
+	inspect := map[string]EngineInstanceState{}
+	for _, instance := range displaySessionTestInstances(application, time.Now().UTC()) {
+		inspect[instance.EngineNativeID] = EngineInstanceState{Exists: true, Running: true, Healthy: true, Health: "healthy", Status: "running"}
+	}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations, inspect: inspect}
+	supervisor := NewSupervisor(".", HostDesktop, restoredStore, nil)
+	server := NewServer(HostDesktop, NewCatalog(nil), restoredStore, supervisor)
+	server.SetContainerEngines(NewContainerEngineRegistry(engine))
+	server.displayProviderHTTPClient = providerClient
+
+	if failures := server.ReconcileOCIDisplaySessions(context.Background()); len(failures) != 0 {
+		t.Fatalf("reconcile failures: %v", failures)
+	}
+	joined := strings.Join(*operations, "\n")
+	if strings.Contains(joined, " create ") || strings.Contains(joined, " start ") || strings.Contains(joined, " stop ") {
+		t.Fatalf("recovery duplicated or restarted instances:\n%s", joined)
+	}
+	if count := strings.Count(joined, "inspect "); count != len(application.Services) {
+		t.Fatalf("expected one inspection per existing service, got %d:\n%s", count, joined)
+	}
+}
+
+func TestReconcileOCIDisplaySessionReconnectsUnhealthyProvider(t *testing.T) {
+	t.Setenv("TEST_PROVIDER_TOKEN", "provider-secret")
+	methods := []string{}
+	providerClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		methods = append(methods, r.Method)
+		switch r.Method {
+		case http.MethodGet:
+			payload, _ := json.Marshal(DisplayEngineInstance{
+				APIVersion: DisplayEngineProviderAPIVersion, InstanceID: "session-browser-one",
+				Adapter: "playwright", Status: "disconnected",
+				Health: DisplayEngineHealth{Status: "unhealthy", Message: "target connection lost", ObservedAt: time.Now().UTC()},
+			})
+			return testHTTPResponse(http.StatusOK, string(payload)), nil
+		case http.MethodDelete:
+			return testHTTPResponse(http.StatusNoContent, ""), nil
+		case http.MethodPost:
+			payload, _ := json.Marshal(DisplayEngineInstance{
+				APIVersion: DisplayEngineProviderAPIVersion, InstanceID: "session-browser-one",
+				Adapter: "playwright", Status: "connected",
+				Health: DisplayEngineHealth{Status: "connected", ObservedAt: time.Now().UTC()},
+			})
+			return testHTTPResponse(http.StatusCreated, string(payload)), nil
+		default:
+			return testHTTPResponse(http.StatusMethodNotAllowed, `{"message":"unexpected method"}`), nil
+		}
+	})}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	application, err := BuildOCIDisplaySessionApplication(
+		testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		testOCIProviderManifest(), testOCITargetManifest(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
+		t.Fatal(err)
+	}
+	setTestDisplaySessionRuntime(t, store, application, "http://127.0.0.1:17391")
+	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+		t.Fatal(err)
+	}
+	instances := displaySessionTestInstances(application, time.Now().UTC())
+	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, instances, ""); err != nil {
+		t.Fatal(err)
+	}
+	inspect := map[string]EngineInstanceState{}
+	for _, instance := range instances {
+		inspect[instance.EngineNativeID] = EngineInstanceState{Exists: true, Running: true, Healthy: true, Health: "healthy", Status: "running"}
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations, inspect: inspect}
+	supervisor := NewSupervisor(".", HostDesktop, store, nil)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server.SetContainerEngines(NewContainerEngineRegistry(engine))
+	server.displayProviderHTTPClient = providerClient
+	server.displayProviderWait = func(context.Context, string) error { return nil }
+
+	if failures := server.ReconcileOCIDisplaySessions(context.Background()); len(failures) != 0 {
+		t.Fatalf("reconcile failures: %v", failures)
+	}
+	if got := strings.Join(methods, " "); got != "GET DELETE POST" {
+		t.Fatalf("unexpected provider recovery sequence: %s", got)
+	}
+	if joined := strings.Join(*operations, "\n"); strings.Contains(joined, " stop ") || strings.Contains(joined, " create ") {
+		t.Fatalf("provider reconnection restarted healthy Xallet-owned services:\n%s", joined)
+	}
+}
+
+func testHTTPResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status, Status: http.StatusText(status),
+		Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func setTestDisplaySessionRuntime(t *testing.T, store *Store, application ApplicationSpec, providerBaseURL string) {
+	t.Helper()
+	if _, err := store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
+		Spec:                     testOCIDisplaySessionSpec(display.SurfaceOCIX11),
+		ProviderWorkload:         "example.interaction-provider",
+		TargetWorkload:           "example.browser-target",
+		ProviderBaseURL:          providerBaseURL,
+		ProviderTokenEnvironment: "TEST_PROVIDER_TOKEN",
+		InteractionInstanceID:    "session-browser-one",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func displaySessionTestPlan(application ApplicationSpec) ApplicationPlan {
+	services := make([]PlannedService, 0, len(application.Services))
+	for _, serviceID := range sortedServiceIDs(application.Services) {
+		services = append(services, PlannedService{ServiceID: serviceID, EngineID: EngineDocker})
+	}
+	return ApplicationPlan{ApplicationID: application.Name, Name: application.Name, Services: services}
+}
+
+func displaySessionTestInstances(application ApplicationSpec, now time.Time) []ApplicationInstance {
+	order, _ := applicationServiceOrder(application)
+	instances := make([]ApplicationInstance, 0, len(order))
+	for _, serviceID := range order {
+		instances = append(instances, ApplicationInstance{
+			ID: application.Name + "." + serviceID + ".1", ServiceID: serviceID, Replica: 1,
+			EngineID: EngineDocker, EngineNativeID: engineInstanceName(application.Name, serviceID, 1),
+			Status: InstanceRunning, Healthy: true, Health: "healthy", ObservedAt: now,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	return instances
+}
 
 func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	t.Parallel()

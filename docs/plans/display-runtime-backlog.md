@@ -44,8 +44,13 @@ can connect to that target end to end.
   has an explicit local build.
 - [x] Run live X11 and Wayland target-in smoke tests through Xallet's OCI
   controller, including a semantic call and authenticated X11 viewing.
-- [ ] Verify restart, failure, and cleanup behavior for the surface, target,
-  provider, networks, secrets, and shared volumes.
+- [~] Verify restart, failure, and cleanup behavior for the surface, target,
+  provider, networks, secrets, and shared volumes. Verified: graceful provider
+  disconnect ordering; configured OCI health failure observation; persisted
+  daemon-restart reuse without duplicate instances; unhealthy interaction
+  reconnection; partial-start network and application-volume rollback; and
+  explicit retained-volume survival. Remaining: live forced-exit coverage for
+  each role and orphan reconciliation beyond persisted instance IDs.
 
 Acceptance: a target selected only through registry metadata starts on X11 and
 Wayland and receives the surface attachment; a separately selected interaction
@@ -160,17 +165,23 @@ surfaces.
 
 ## D7: runtime hardening
 
-- [ ] Add active surface, target, and provider health discovery with observed
-  timestamps and failure reasons.
+- [~] Add active surface, target, and provider health discovery with observed
+  timestamps and failure reasons. OCI display-session GET observation is
+  implemented; transport-specific active probes remain for later workstreams.
 - [ ] Add authorization checks for view, input, audio, capture, and recording.
 - [ ] Emit audit records for session lifecycle, access, input grants, media,
   and artifacts.
 - [ ] Add an architectural boundary test that prevents agent/model or
   interaction-engine implementation from entering Xallet's surface and target
   runtime.
-- [ ] Add daemon-restart recovery for surfaces, sessions, shared volumes,
-  transports, and captures.
-- [ ] Add partial-start rollback and orphan-resource reconciliation tests.
+- [~] Add daemon-restart recovery for surfaces, sessions, shared volumes,
+  transports, and captures. Persisted OCI display applications now inspect and
+  reuse healthy instances or reconcile desired state and provider connection;
+  future transport and capture resources remain.
+- [~] Add partial-start rollback and orphan-resource reconciliation tests.
+  Application containers, networks, and application-lifecycle volumes are
+  covered, including retained-volume behavior; label-based orphan discovery is
+  not yet implemented.
 - [ ] Add secret-rotation, credential-expiry, denial, and revocation tests.
 - [ ] Add resource limits and abuse controls for viewers, input, recordings,
   frame rate, bandwidth, and storage.

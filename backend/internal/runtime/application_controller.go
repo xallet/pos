@@ -389,10 +389,23 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 			failures = append(failures, instance.ServiceID+": container is missing")
 			continue
 		}
-		instance.UpdatedAt = time.Now().UTC()
+		observedAt := time.Now().UTC()
+		instance.UpdatedAt = observedAt
+		instance.ObservedAt = observedAt
+		instance.Health = state.Health
+		instance.Healthy = state.Healthy
 		instance.LastError = ""
 		if state.Running {
 			instance.Status = InstanceRunning
+			service := record.Spec.Services[instance.ServiceID]
+			if service.Health != nil && !state.Healthy {
+				reason := "container health is " + state.Health
+				if state.Health == "" {
+					reason = "container health is unavailable"
+				}
+				instance.LastError = reason
+				failures = append(failures, instance.ServiceID+": "+reason)
+			}
 		} else {
 			instance.Status = InstanceStopped
 			failures = append(failures, instance.ServiceID+": container is "+state.Status)

@@ -48,15 +48,32 @@ type OCIDisplaySessionSpec struct {
 }
 
 type OCIDisplaySession struct {
-	ID               string                   `json:"id"`
-	ApplicationID    string                   `json:"applicationId"`
-	Status           ApplicationStatus        `json:"status"`
-	ProviderWorkload string                   `json:"providerWorkload"`
-	TargetWorkload   string                   `json:"targetWorkload"`
-	ProviderBaseURL  string                   `json:"providerBaseUrl"`
-	Surface          display.Surface          `json:"surface"`
-	Target           DisplayInteractionTarget `json:"target"`
-	Interaction      *DisplayEngineInstance   `json:"interaction,omitempty"`
+	ID               string                               `json:"id"`
+	ApplicationID    string                               `json:"applicationId"`
+	Status           ApplicationStatus                    `json:"status"`
+	ProviderWorkload string                               `json:"providerWorkload"`
+	TargetWorkload   string                               `json:"targetWorkload"`
+	ProviderBaseURL  string                               `json:"providerBaseUrl"`
+	Surface          display.Surface                      `json:"surface"`
+	Target           DisplayInteractionTarget             `json:"target"`
+	Interaction      *DisplayEngineInstance               `json:"interaction,omitempty"`
+	Observations     map[string]DisplaySessionObservation `json:"observations,omitempty"`
+}
+
+type OCIDisplaySessionRuntime struct {
+	Spec                     OCIDisplaySessionSpec `json:"spec"`
+	ProviderWorkload         string                `json:"providerWorkload"`
+	TargetWorkload           string                `json:"targetWorkload"`
+	ProviderBaseURL          string                `json:"providerBaseUrl"`
+	ProviderTokenEnvironment string                `json:"providerTokenEnvironment"`
+	InteractionInstanceID    string                `json:"interactionInstanceId"`
+}
+
+type DisplaySessionObservation struct {
+	Status     string    `json:"status"`
+	Healthy    bool      `json:"healthy"`
+	ObservedAt time.Time `json:"observedAt"`
+	Reason     string    `json:"reason,omitempty"`
 }
 
 func (s OCIDisplaySessionSpec) withDefaults() OCIDisplaySessionSpec {
@@ -760,6 +777,16 @@ func (s *Server) startOCIDisplaySession(
 	if _, err := s.store.SaveApplication(application, plan); err != nil {
 		return OCIDisplaySession{}, err
 	}
+	if _, err := s.store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
+		Spec:                     spec,
+		ProviderWorkload:         provider.Manifest.ServiceID,
+		TargetWorkload:           target.Manifest.ServiceID,
+		ProviderBaseURL:          fmt.Sprintf("http://127.0.0.1:%d", providerPort),
+		ProviderTokenEnvironment: provider.CredentialEnvironment,
+		InteractionInstanceID:    displayInteractionInstanceID(spec.ID),
+	}); err != nil {
+		return OCIDisplaySession{}, err
+	}
 	if _, err := s.store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -793,6 +820,10 @@ func (s *Server) startOCIDisplaySession(
 		return OCIDisplaySession{}, fmt.Errorf("connect interaction engine: %w", err)
 	}
 	session.Interaction = &interaction
+	if observed, observeErr := s.applicationController.Observe(ctx, application.Name); observeErr == nil {
+		record = observed
+	}
+	session.Observations = displaySessionObservations(record, &interaction, time.Now().UTC())
 	return session, nil
 }
 
@@ -801,11 +832,186 @@ func (s *Server) stopOCIDisplaySession(
 	id string,
 ) error {
 	applicationID := "display-session-" + id
+	record, getErr := s.store.GetApplication(applicationID)
+	if getErr != nil {
+		return getErr
+	}
 	if _, err := s.store.SetApplicationDesired(applicationID, ApplicationStopped); err != nil {
 		return err
 	}
-	_, err := s.applicationController.Down(ctx, applicationID)
-	return err
+	disconnectErr := s.disconnectOCIDisplaySession(ctx, record)
+	_, downErr := s.applicationController.Down(ctx, applicationID)
+	return errors.Join(disconnectErr, downErr)
+}
+
+func (s *Server) disconnectOCIDisplaySession(ctx context.Context, record ApplicationRecord) error {
+	runtimeSpec := record.DisplaySession
+	if runtimeSpec == nil {
+		return nil
+	}
+	token := os.Getenv(runtimeSpec.ProviderTokenEnvironment)
+	if token == "" {
+		return fmt.Errorf("display provider token environment %s is not set", runtimeSpec.ProviderTokenEnvironment)
+	}
+	client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
+		BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
+	})
+	if err != nil {
+		return err
+	}
+	disconnectContext, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := client.Disconnect(disconnectContext, runtimeSpec.InteractionInstanceID); err != nil {
+		var providerErr *DisplayEngineProviderHTTPError
+		if errors.As(err, &providerErr) && providerErr.StatusCode == 404 {
+			return nil
+		}
+		return fmt.Errorf("disconnect interaction provider: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDisplaySession, error) {
+	record, err := s.store.GetApplication("display-session-" + id)
+	if err != nil {
+		return OCIDisplaySession{}, err
+	}
+	runtimeSpec := record.DisplaySession
+	if runtimeSpec == nil {
+		return OCIDisplaySession{}, errors.New("application is not an OCI display session")
+	}
+	record, observeErr := s.applicationController.Observe(ctx, record.ID)
+	_, surface := buildOCIDisplaySessionSurface(runtimeSpec.Spec, EnginePlacement{})
+	session := OCIDisplaySession{
+		ID: id, ApplicationID: record.ID, Status: record.Status,
+		ProviderWorkload: runtimeSpec.ProviderWorkload,
+		TargetWorkload:   runtimeSpec.TargetWorkload,
+		ProviderBaseURL:  runtimeSpec.ProviderBaseURL,
+		Surface:          surface, Target: runtimeSpec.Spec.Target,
+	}
+	var interaction *DisplayEngineInstance
+	providerObservationError := ""
+	if token := os.Getenv(runtimeSpec.ProviderTokenEnvironment); token != "" {
+		client, clientErr := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
+			BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
+		})
+		if clientErr == nil {
+			if value, instanceErr := client.Instance(ctx, runtimeSpec.InteractionInstanceID); instanceErr == nil {
+				interaction = &value
+				session.Interaction = interaction
+			} else {
+				providerObservationError = instanceErr.Error()
+			}
+		} else {
+			providerObservationError = clientErr.Error()
+		}
+	} else {
+		providerObservationError = "provider token environment is not set"
+	}
+	session.Observations = displaySessionObservations(record, interaction, time.Now().UTC())
+	if providerObservationError != "" {
+		providerObservation := session.Observations["provider"]
+		providerObservation.Reason = providerObservationError
+		session.Observations["provider"] = providerObservation
+	}
+	return session, observeErr
+}
+
+func displaySessionObservations(record ApplicationRecord, interaction *DisplayEngineInstance, now time.Time) map[string]DisplaySessionObservation {
+	observations := map[string]DisplaySessionObservation{}
+	for _, role := range []string{"surface", "target", "engine-provider"} {
+		observation := DisplaySessionObservation{Status: "missing", ObservedAt: now, Reason: "service instance is missing"}
+		for _, instance := range record.Instances {
+			if instance.ServiceID != role {
+				continue
+			}
+			observation.Status = string(instance.Status)
+			observation.Healthy = instance.Status == InstanceRunning && (record.Spec.Services[role].Health == nil || instance.Healthy)
+			observation.ObservedAt = instance.ObservedAt
+			if observation.ObservedAt.IsZero() {
+				observation.ObservedAt = instance.UpdatedAt
+			}
+			observation.Reason = instance.LastError
+			break
+		}
+		observations[role] = observation
+	}
+	provider := observations["engine-provider"]
+	if interaction == nil {
+		provider.Healthy = false
+		if provider.Reason == "" {
+			provider.Reason = "interaction instance is unavailable"
+		}
+	} else {
+		provider.Status = interaction.Health.Status
+		provider.Healthy = interaction.Health.Status == "connected" || interaction.Health.Status == "healthy"
+		provider.ObservedAt = interaction.Health.ObservedAt
+		provider.Reason = interaction.Health.Message
+	}
+	observations["provider"] = provider
+	delete(observations, "engine-provider")
+	return observations
+}
+
+func (s *Server) ReconcileOCIDisplaySessions(ctx context.Context) []error {
+	failures := []error{}
+	for _, record := range s.store.ListApplications() {
+		runtimeSpec := record.DisplaySession
+		if runtimeSpec == nil {
+			continue
+		}
+		if record.Desired == ApplicationStopped {
+			if err := s.stopOCIDisplaySession(ctx, runtimeSpec.Spec.ID); err != nil {
+				failures = append(failures, fmt.Errorf("reconcile display session %s stopped: %w", runtimeSpec.Spec.ID, err))
+			}
+			continue
+		}
+		observed, observeErr := s.applicationController.Observe(ctx, record.ID)
+		if observeErr != nil || observed.Status != ApplicationRunning {
+			_ = s.disconnectOCIDisplaySession(ctx, observed)
+			if _, err := s.applicationController.Up(ctx, record.ID); err != nil {
+				failures = append(failures, fmt.Errorf("reconcile display session %s application: %w", runtimeSpec.Spec.ID, err))
+				continue
+			}
+		}
+		token := os.Getenv(runtimeSpec.ProviderTokenEnvironment)
+		client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
+			BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
+		})
+		if err != nil {
+			failures = append(failures, fmt.Errorf("reconcile display session %s provider: %w", runtimeSpec.Spec.ID, err))
+			continue
+		}
+		if interaction, err := client.Instance(ctx, runtimeSpec.InteractionInstanceID); err == nil {
+			if interaction.Health.Status == "connected" || interaction.Health.Status == "healthy" {
+				continue
+			}
+			_ = client.Disconnect(ctx, runtimeSpec.InteractionInstanceID)
+		} else {
+			var providerErr *DisplayEngineProviderHTTPError
+			if !errors.As(err, &providerErr) || providerErr.StatusCode != 404 {
+				failures = append(failures, fmt.Errorf("reconcile display session %s provider observation: %w", runtimeSpec.Spec.ID, err))
+				continue
+			}
+		}
+		providerCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		wait := s.displayProviderWait
+		if wait == nil {
+			wait = waitForDisplayProvider
+		}
+		if err := wait(providerCtx, runtimeSpec.ProviderBaseURL); err == nil {
+			_, err = client.Connect(providerCtx, DisplayEngineConnectRequest{
+				InstanceID: runtimeSpec.InteractionInstanceID,
+				Engine:     runtimeSpec.Spec.Engine,
+				Target:     runtimeSpec.Spec.Target,
+			})
+		}
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("reconcile display session %s connection: %w", runtimeSpec.Spec.ID, err))
+		}
+	}
+	return failures
 }
 
 func connectOCIDisplaySessionEngine(

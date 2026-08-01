@@ -14,22 +14,24 @@ import (
 )
 
 type Server struct {
-	host                  HostKind
-	catalog               Catalog
-	store                 *Store
-	supervisor            *Supervisor
-	engines               *EngineRegistry
-	planner               ApplicationPlanner
-	containerEngines      *ContainerEngineRegistry
-	applicationController *ApplicationController
-	controlAdvertiseURL   string
-	ingressCounter        uint64
-	ingressTransport      http.RoundTripper
-	adminToken            string
-	requireAdmin          bool
-	surfaceRuntime        *DisplaySurfaceRuntime
-	surfaceMu             sync.Mutex
-	surfaces              map[string]*DisplaySurfaceHandle
+	host                      HostKind
+	catalog                   Catalog
+	store                     *Store
+	supervisor                *Supervisor
+	engines                   *EngineRegistry
+	planner                   ApplicationPlanner
+	containerEngines          *ContainerEngineRegistry
+	applicationController     *ApplicationController
+	controlAdvertiseURL       string
+	ingressCounter            uint64
+	ingressTransport          http.RoundTripper
+	adminToken                string
+	requireAdmin              bool
+	surfaceRuntime            *DisplaySurfaceRuntime
+	surfaceMu                 sync.Mutex
+	surfaces                  map[string]*DisplaySurfaceHandle
+	displayProviderHTTPClient *http.Client
+	displayProviderWait       func(context.Context, string) error
 }
 
 func (s *Server) RequireAdminToken(token string) error {

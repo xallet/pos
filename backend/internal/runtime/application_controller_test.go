@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestApplicationControllerResolvesSecretsWithoutPersistingValues(t *testing.T) {
@@ -44,6 +45,7 @@ type fakeContainerEngine struct {
 	mu      *sync.Mutex
 	ops     *[]string
 	fail    map[string]error
+	inspect map[string]EngineInstanceState
 	logText string
 }
 
@@ -109,6 +111,9 @@ func (e *fakeContainerEngine) Inspect(_ context.Context, instance EngineInstance
 	e.record("inspect " + instance.ID)
 	if err := e.failure("inspect"); err != nil {
 		return EngineInstanceState{}, err
+	}
+	if state, ok := e.inspect[instance.ID]; ok {
+		return state, nil
 	}
 	return EngineInstanceState{Exists: true, Running: true, Status: "running"}, nil
 }
@@ -271,6 +276,92 @@ func TestApplicationControllerRollsBackPartialStartup(t *testing.T) {
 		if !strings.Contains(got, expected) {
 			t.Fatalf("expected rollback operation %q in\n%s", expected, got)
 		}
+	}
+}
+
+func TestApplicationControllerRollbackRemovesScopedResourcesAndRetainsExplicitVolumes(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{
+		Name:     "rollback-resources",
+		Networks: map[string]NetworkSpec{"private": {Internal: true}},
+		Services: map[string]ApplicationService{"target": {
+			Image:    "example/target:1",
+			Networks: []string{"private"},
+			Volumes: []VolumeSpec{
+				{Source: "session-runtime", Target: "/run/session", Type: "named", Lifecycle: "application"},
+				{Source: "target-profile", Target: "/data/profile", Type: "named", Lifecycle: "retain"},
+			},
+			Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+		}},
+	}
+	plan := ApplicationPlan{ApplicationID: spec.Name, Name: spec.Name, Services: []PlannedService{{
+		ServiceID: "target", EngineID: EngineDocker,
+	}}}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatal(err)
+	}
+	operations := &[]string{}
+	engine := &fakeVolumeContainerEngine{fakeContainerEngine: &fakeContainerEngine{
+		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
+		fail: map[string]error{"start": errors.New("target start failed")},
+	}}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err == nil {
+		t.Fatal("expected startup failure")
+	}
+	joined := strings.Join(*operations, "\n")
+	for _, expected := range []string{
+		"docker ensure-volume session-runtime",
+		"docker ensure-volume target-profile",
+		"docker ensure-network xallet-rollback-resources-private",
+		"docker remove xallet-rollback-resources-target-1",
+		"docker remove-network xallet-rollback-resources-private",
+		"docker remove-volume session-runtime",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing rollback operation %q in:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "remove-volume target-profile") {
+		t.Fatalf("explicitly retained volume was removed:\n%s", joined)
+	}
+}
+
+func TestApplicationControllerMarksConfiguredUnhealthyServiceFailed(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{Name: "health-failure", Services: map[string]ApplicationService{
+		"target": {
+			Image: "example/target:1", Health: &ContainerHealthSpec{Command: []string{"check"}},
+			Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+		},
+	}}
+	plan := ApplicationPlan{ApplicationID: spec.Name, Name: spec.Name, Services: []PlannedService{{ServiceID: "target", EngineID: EngineDocker}}}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	instances := []ApplicationInstance{{
+		ID: "health-failure.target.1", ServiceID: "target", Replica: 1,
+		EngineID: EngineDocker, EngineNativeID: "xallet-health-failure-target-1",
+		Status: InstanceRunning, CreatedAt: now, UpdatedAt: now,
+	}}
+	if _, err := store.SetApplicationRuntime(spec.Name, ApplicationRunning, instances, ""); err != nil {
+		t.Fatal(err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{
+		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
+		inspect: map[string]EngineInstanceState{"xallet-health-failure-target-1": {
+			Exists: true, Running: true, Status: "running", Health: "unhealthy", Healthy: false,
+		}},
+	}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	record, err := controller.Observe(context.Background(), spec.Name)
+	if err == nil || record.Status != ApplicationFailed || !strings.Contains(record.LastError, "target: container health is unhealthy") {
+		t.Fatalf("unexpected unhealthy observation: record=%+v err=%v", record, err)
+	}
+	if record.Instances[0].ObservedAt.IsZero() || record.Instances[0].Health != "unhealthy" {
+		t.Fatalf("health observation was not persisted: %+v", record.Instances[0])
 	}
 }
 

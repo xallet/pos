@@ -154,6 +154,11 @@ healthy, and then sends an `interaction.engine/v1alpha1` connect request.
 The session response contains the Xallet-owned target plus the connected
 Jangolova interaction instance and its semantic capabilities.
 
+`GET /api/display/sessions/{sessionId}` actively inspects the managed OCI
+instances and the provider interaction instance. The response includes
+timestamped `surface`, `target`, and `provider` observations with status,
+health, and a failure reason when one is available.
+
 Target endpoint names and ports must match endpoints declared by the selected
 target workload. Endpoint URLs must use the private `target` service alias;
 Xallet forces target endpoints to application-only visibility and never
@@ -250,5 +255,13 @@ Stop the complete session:
 DELETE /api/display/sessions/browser-one
 ```
 
-Application dependency order ensures the interaction provider stops before
-the target, and the target stops before the surface and its scoped resources.
+Xallet first requests provider-neutral interaction disconnect, then application
+dependency order stops the provider container before the target and the target
+before the surface. Application-lifecycle networks and volumes are removed;
+target volumes survive only when their lifecycle is explicitly `retain`.
+
+Persisted display-session metadata contains provider endpoint and token
+environment names, never token values. On daemon restart Xallet inspects the
+persisted OCI instance IDs, reuses healthy instances, reconciles desired
+stopped/running state, and reconnects a missing or unhealthy interaction
+instance without duplicating healthy target or surface containers.

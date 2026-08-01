@@ -41,8 +41,17 @@ func (s *Server) handleOCIDisplaySession(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
+	if r.Method == http.MethodGet {
+		session, err := s.observeOCIDisplaySession(r.Context(), id)
+		if err != nil && session.ID == "" {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, session, http.StatusOK)
+		return
+	}
 	if r.Method != http.MethodDelete {
-		w.Header().Set("Allow", http.MethodDelete)
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodDelete)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
