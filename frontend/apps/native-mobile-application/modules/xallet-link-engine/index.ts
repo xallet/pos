@@ -13,6 +13,7 @@ import type {
   BrowserPassportSnapshot,
   BrowserPassportStatus,
 } from '@/services/browser-passport';
+import type { BrowserOpenURLEvent } from '@/services/browser-workspace';
 
 export type NativeLinkEngineModule = {
   addListener(
@@ -22,6 +23,10 @@ export type NativeLinkEngineModule = {
   addListener(
     eventName: 'onCapabilityEvent',
     listener: (event: XalletCapabilityEvent) => void,
+  ): EventSubscription;
+  addListener(
+    eventName: 'onBrowserOpenURL',
+    listener: (event: BrowserOpenURLEvent) => void,
   ): EventSubscription;
   isSupported(): boolean;
   start(
@@ -60,6 +65,8 @@ export type NativeLinkEngineModule = {
   requestBrowserPassportImport(): Promise<BrowserPassportImportResult>;
   getBrowserPassportSnapshot(): Promise<BrowserPassportSnapshot>;
   listBrowserPassportRecords(kind: string | null, limit: number): Promise<BrowserPassportRecord[]>;
+  takePendingBrowserURL(): string | null;
+  saveBrowserBookmark(url: string, title: string | null): Promise<BrowserPassportSnapshot>;
 };
 
 export default requireOptionalNativeModule<NativeLinkEngineModule>('XalletLinkEngine');

@@ -1,5 +1,6 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
+import { Platform } from 'react-native';
 
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
@@ -11,11 +12,20 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      initialRouteName={Platform.OS === 'ios' ? 'browser' : 'index'}
       screenOptions={{
         tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
         headerShown: false,
         tabBarButton: HapticTab,
       }}>
+      <Tabs.Screen
+        name="browser"
+        options={{
+          title: 'Browser',
+          href: Platform.OS === 'ios' ? undefined : null,
+          tabBarIcon: ({ color }) => <IconSymbol size={28} name="globe" color={color} />,
+        }}
+      />
       <Tabs.Screen
         name="index"
         options={{

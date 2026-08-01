@@ -75,6 +75,12 @@ import time, and only the fields BrowserKit supplies for that kind.
   experience and managed entitlement are both configured. BrowserKit being
   present on the OS is necessary but not sufficient.
 
+Implementation state: the in-app WebKit workspace, address/search field,
+direct navigation, and incoming-URL handoff are implemented. Managed browser
+registration remains disabled pending entitlement approval; the HTTP/HTTPS URL
+scheme declarations and Browser Passport feature flag must be enabled together
+after approval.
+
 ### 1. iOS import foundation
 
 - Add BrowserKit availability detection behind compile-time and iOS-version

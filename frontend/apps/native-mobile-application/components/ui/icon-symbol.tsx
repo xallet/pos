@@ -27,6 +27,7 @@ const MAPPING = {
   'heart.fill': 'favorite',
   'mic.fill': 'mic',
   'antenna.radiowaves.left.and.right': 'wifi',
+  'globe': 'public',
 } as IconMapping;
 
 /**

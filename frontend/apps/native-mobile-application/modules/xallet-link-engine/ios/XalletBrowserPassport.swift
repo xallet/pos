@@ -209,7 +209,7 @@ final class XalletBrowserPassport {
       "id": XalletBrowserPassportStore.stableID(kind: kind, components: stableComponents),
       "kind": kind,
       "importedAt": importedAt,
-      "data": data.compactMapValues { value in
+      "data": data.compactMapValues { value -> Any? in
         if value is NSNull { return nil }
         return value
       },
@@ -239,7 +239,22 @@ public final class XalletBrowserPassportAppDelegateSubscriber: ExpoAppDelegateSu
     continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([any UIUserActivityRestoring]?) -> Void
   ) -> Bool {
-    XalletBrowserPassport.shared.handle(userActivity)
+    if XalletBrowserPassport.shared.handle(userActivity) {
+      return true
+    }
+    if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+       let url = userActivity.webpageURL {
+      return XalletBrowserWorkspace.capture(url)
+    }
+    return false
+  }
+
+  public func application(
+    _ application: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    XalletBrowserWorkspace.capture(url)
   }
 }
 

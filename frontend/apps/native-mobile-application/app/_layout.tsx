@@ -22,6 +22,7 @@ export default function RootLayout() {
           name="browser-passport"
           options={{ title: 'Browser Passport', headerBackTitle: 'Mobile' }}
         />
+        <Stack.Screen name="browser" options={{ title: 'Xallet Browser', headerBackTitle: 'Mobile' }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
       </Stack>
       <StatusBar style="auto" />

@@ -11,6 +11,7 @@ Pod::Spec.new do |spec|
   spec.static_framework = true
 
   spec.dependency 'ExpoModulesCore'
+  spec.frameworks = 'WebKit'
 
   spec.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

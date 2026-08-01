@@ -105,6 +105,12 @@ export default function LinkScreen() {
               {Platform.OS === 'ios' ? 'Open Browser Passport' : 'View iOS availability'}
             </Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/browser')}
+            style={styles.browserButton}>
+            <Text style={styles.browserButtonText}>Open Xallet Browser</Text>
+          </Pressable>
         </View>
 
         {!runtime.pairing ? (
@@ -208,6 +214,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   passportButtonText: { color: '#07120e', fontWeight: '800' },
+  browserButton: {
+    alignItems: 'center', borderColor: '#397b69', borderRadius: 12, borderWidth: 1,
+    minHeight: 44, justifyContent: 'center', paddingHorizontal: 14,
+  },
+  browserButtonText: { color: '#8ce8c2', fontWeight: '800' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   online: { backgroundColor: '#70e1b2' },

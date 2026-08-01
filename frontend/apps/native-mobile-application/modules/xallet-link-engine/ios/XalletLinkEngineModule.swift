@@ -15,11 +15,24 @@ public final class XalletLinkEngineModule: Module {
   private var sequence = 0
   private var cachedIdentity: StoredLinkIdentity?
   private var browserPassportObserver: NSObjectProtocol?
+  private var browserOpenURLObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("XalletLinkEngine")
 
-    Events("onLinkEvent", "onCapabilityEvent")
+    Events("onLinkEvent", "onCapabilityEvent", "onBrowserOpenURL")
+
+    View(XalletBrowserView.self) {
+      Events("onStateChange")
+
+      Prop("url") { (view: XalletBrowserView, url: String?) in
+        view.load(url)
+      }
+
+      Prop("navigationCommand") { (view: XalletBrowserView, command: [String: Any]?) in
+        view.apply(command: command)
+      }
+    }
 
     OnCreate {
       self.browserPassportObserver = NotificationCenter.default.addObserver(
@@ -27,7 +40,20 @@ public final class XalletLinkEngineModule: Module {
         object: nil,
         queue: .main
       ) { [weak self] notification in
-        self?.sendEvent("onCapabilityEvent", notification.userInfo ?? [:])
+        self?.sendEvent(
+          "onCapabilityEvent",
+          Self.stringKeyedPayload(notification.userInfo)
+        )
+      }
+      self.browserOpenURLObserver = NotificationCenter.default.addObserver(
+        forName: .xalletBrowserOpenURL,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        self?.sendEvent(
+          "onBrowserOpenURL",
+          Self.stringKeyedPayload(notification.userInfo)
+        )
       }
     }
 
@@ -193,12 +219,25 @@ public final class XalletLinkEngineModule: Module {
       try XalletBrowserPassportStore.list(kind: kind, limit: limit)
     }
 
+    Function("takePendingBrowserURL") {
+      XalletBrowserWorkspace.takePendingURL()
+    }
+
+    AsyncFunction("saveBrowserBookmark") {
+      (url: String, title: String?) throws -> [String: Any] in
+      try XalletBrowserWorkspace.saveBookmark(url: url, title: title)
+    }
+
     OnDestroy {
       self.state = "stopped"
       self.cachedIdentity = nil
       if let observer = self.browserPassportObserver {
         NotificationCenter.default.removeObserver(observer)
         self.browserPassportObserver = nil
+      }
+      if let observer = self.browserOpenURLObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.browserOpenURLObserver = nil
       }
     }
 
@@ -209,6 +248,13 @@ public final class XalletLinkEngineModule: Module {
 
     OnAppEntersBackground {
       self.emitLifecycle("app.backgrounded")
+    }
+  }
+
+  private static func stringKeyedPayload(_ userInfo: [AnyHashable: Any]?) -> [String: Any?] {
+    (userInfo ?? [:]).reduce(into: [String: Any?]()) { payload, entry in
+      guard let key = entry.key as? String else { return }
+      payload[key] = entry.value
     }
   }
 
@@ -368,6 +414,7 @@ public final class XalletLinkEngineModule: Module {
       "link.inbox",
       "device.share",
       "device.keyboard",
+      "device.browser-workspace",
     ]
     if XalletBrowserPassport.shared.status()["supported"] as? Bool == true {
       capabilities.append("device.browser-passport")

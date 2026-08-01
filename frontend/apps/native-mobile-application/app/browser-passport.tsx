@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -20,6 +20,7 @@ import {
 } from '@/services/browser-passport';
 
 export default function BrowserPassportScreen() {
+  const router = useRouter();
   const status = getBrowserPassportStatus();
   const [snapshot, setSnapshot] = useState<BrowserPassportSnapshot>();
   const [records, setRecords] = useState<BrowserPassportRecord[]>([]);
@@ -78,6 +79,12 @@ export default function BrowserPassportScreen() {
               Apple&apos;s transfer sheet lets you choose browser data to bring into Xallet. Records
               stay encrypted on this device and are not sent to a paired host automatically.
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/browser')}
+              style={styles.workspaceButton}>
+              <Text style={styles.workspaceButtonText}>Open Xallet Browser</Text>
+            </Pressable>
 
             <View style={[styles.statusCard, !status.supported && styles.statusCardUnavailable]}>
               <View style={styles.statusHeading}>
@@ -177,6 +184,11 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#70e1b2', fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { color: '#f5f8fc', fontSize: 34, fontWeight: '800', lineHeight: 39 },
   body: { color: '#a9bac8', fontSize: 15, lineHeight: 22, marginBottom: 4 },
+  workspaceButton: {
+    alignItems: 'center', borderColor: '#326b5c', borderRadius: 12, borderWidth: 1,
+    minHeight: 46, justifyContent: 'center', paddingHorizontal: 16,
+  },
+  workspaceButtonText: { color: '#8ce8c2', fontWeight: '800' },
   statusCard: {
     backgroundColor: '#10241f', borderColor: '#296453', borderRadius: 18, borderWidth: 1,
     gap: 14, padding: 18,

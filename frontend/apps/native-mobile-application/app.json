@@ -21,6 +21,15 @@
         "NSUserActivityTypes": [
           "BEBrowserDataExchangeImportActivity"
         ],
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLName": "co.xallet.browser",
+            "CFBundleURLSchemes": [
+              "http",
+              "https"
+            ]
+          }
+        ],
         "NSLocalNetworkUsageDescription": "Xallet uses your local network to connect directly to nearby devices.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
