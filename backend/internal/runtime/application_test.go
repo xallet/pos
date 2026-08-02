@@ -116,6 +116,157 @@ func TestApplicationPlannerAllowsBindVolumeAcrossEngines(t *testing.T) {
 	}
 }
 
+func TestApplicationPlannerPlansXalletVolumeAcrossEngines(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	spec.Volumes = map[string]ApplicationVolumeSpec{
+		"shared-data": {Driver: "xallet-local", Scope: "host", Access: "shared", Lifecycle: "retain"},
+	}
+	api := spec.Services["api"]
+	api.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Services["api"] = api
+	worker := spec.Services["worker"]
+	worker.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Services["worker"] = worker
+
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatalf("plan Xallet volume: %v", err)
+	}
+	if len(plan.Volumes) != 1 || len(plan.Volumes[0].Mounts) != 2 {
+		t.Fatalf("unexpected volume plan %+v", plan.Volumes)
+	}
+	if plan.Volumes[0].ID != "shared-data" || plan.Volumes[0].Scope != "host" {
+		t.Fatalf("unexpected planned volume %+v", plan.Volumes[0])
+	}
+}
+
+func TestApplicationPlannerRejectsEngineLocalLogicalVolumeAcrossEngines(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	spec.Volumes = map[string]ApplicationVolumeSpec{
+		"shared-data": {Driver: "engine-local", Scope: "engine", Access: "shared"},
+	}
+	api := spec.Services["api"]
+	api.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Services["api"] = api
+	worker := spec.Services["worker"]
+	worker.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Services["worker"] = worker
+
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "engine-local") {
+		t.Fatalf("expected engine-local volume placement error, got %v", err)
+	}
+}
+
+func TestApplicationPlannerEnforcesVolumeAccessModes(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	spec.Volumes = map[string]ApplicationVolumeSpec{
+		"reference-data": {Access: "read-only-many"},
+	}
+	api := spec.Services["api"]
+	api.Mounts = []ApplicationVolumeMount{{Volume: "reference-data", Target: "/data"}}
+	spec.Services["api"] = api
+
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "read-only-many") {
+		t.Fatalf("expected read-only-many validation error, got %v", err)
+	}
+}
+
+func TestApplicationStoreGeneratesAndPreservesVolumeUUID(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := ApplicationSpec{
+		Name: "volume-identity",
+		Volumes: map[string]ApplicationVolumeSpec{
+			"data": {Driver: "xallet-local"},
+		},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", Mounts: []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Volumes) != 1 || first.Volumes[0].ID == "" || first.Volumes[0].ID == "data" {
+		t.Fatalf("expected a generated internal volume UUID, got %+v", first.Volumes)
+	}
+	second, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Volumes[0].ID != first.Volumes[0].ID {
+		t.Fatalf("volume UUID changed from %s to %s", first.Volumes[0].ID, second.Volumes[0].ID)
+	}
+	restoredStore, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := restoredStore.GetApplication(spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Volumes[0].ID != first.Volumes[0].ID {
+		t.Fatalf("volume UUID was not durable: got %s, want %s", restored.Volumes[0].ID, first.Volumes[0].ID)
+	}
+}
+
+func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	spec := ApplicationSpec{
+		Name:    "volume-api",
+		Volumes: map[string]ApplicationVolumeSpec{"data": {Driver: "xallet-local"}},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", Mounts: []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeID := record.Volumes[0].ID
+
+	request := httptest.NewRequest(http.MethodGet, "/api/volumes/"+volumeID, nil)
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected volume status 200, got %d: %s", response.Code, response.Body.String())
+	}
+	var volume ApplicationVolumeView
+	if err := json.NewDecoder(response.Body).Decode(&volume); err != nil {
+		t.Fatal(err)
+	}
+	if volume.ID != volumeID || volume.ManifestID != "data" || volume.ApplicationID != spec.Name {
+		t.Fatalf("unexpected volume response %+v", volume)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/applications/"+spec.Name+"/volumes", nil)
+	response = httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), volumeID) {
+		t.Fatalf("expected application volume inventory, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
 func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
 	spec := ApplicationSpec{
 		Name:     "route-demo",

@@ -10,7 +10,7 @@ The control-plane foundation is implemented:
 
 - Docker, Podman, and Apple Container capability probes;
 - `GET /api/engines` and `POST /api/engines/probe`;
-- strict JSON application parsing and schema;
+- strict application parsing and JSON Schema validation;
 - deterministic `pin`, `prefer`, `avoid`, capability, and platform placement;
 - `POST /api/applications/plan` for read-only planning;
 - persisted application plans through `GET|POST /api/applications` and
@@ -20,6 +20,8 @@ The control-plane foundation is implemented:
 - dependency-ordered startup and reverse-order shutdown;
 - rollback when a service fails during pull, create, or start;
 - direct image builds, published host ports, and named/bind volume mounts;
+- top-level logical volumes with generated runtime UUIDs, access policies,
+  attachment inventory, usage reporting, and lifecycle cleanup;
 - desired-versus-observed inspection and repair for registry OCI workloads;
 - `POST /api/applications/{id}/up` and
   `POST /api/applications/{id}/down`;
@@ -33,7 +35,8 @@ allocates a listener and loopback-only backend ports, persists resolved `.xt`
 routes, injects `XALLET_SERVICE_<SERVICE>_<ENDPOINT>_URL`, and forwards across
 healthy reachable replicas. Application-only routes enforce a local/private
 source boundary and gateway connection outcomes enter the durable entity audit
-stream. Xallet-managed same-host volumes are implemented with `type: xallet`.
+stream. Xallet-managed same-host volumes are declared at application scope and
+mounted by logical manifest ID; durable volume records use generated UUIDs.
 Application DNS, cryptographic workload identity, cross-engine UDP, Apple
 Container gateway access, and synchronized cross-node storage remain future
 slices.
@@ -157,6 +160,13 @@ x-xallet:
   placement:
     strategy: prefer-local
 
+volumes:
+  data:
+    driver: engine-local
+    scope: engine
+    access: single-writer
+    lifecycle: retain
+
 services:
   api:
     image: ghcr.io/example/api:1.4.0
@@ -196,10 +206,9 @@ services:
           target: 5432
           protocol: tcp
           visibility: application
-      volumes:
-        data:
-          target: /var/lib/postgresql/data
-          scope: engine-local
+    mounts:
+      - volume: data
+        target: /var/lib/postgresql/data
     healthcheck:
       test: [CMD-SHELL, pg_isready -U postgres]
       interval: 5s
@@ -213,8 +222,6 @@ secrets:
     x-xallet:
       source: local-secret-store
 
-volumes:
-  data: {}
 ```
 
 The MVP extension surface should remain small:
@@ -496,21 +503,27 @@ that require direct addressability or protocols the gateway cannot carry.
 
 ## Volumes and Data
 
-Volume scope must be explicit:
+The implemented application storage model has two explicit drivers:
 
-- `instance`: disposable and tied to one instance;
-- `engine-local`: durable but owned by one engine;
-- `host-bind`: a host directory bind-mounted where the engine supports it;
-- `xallet-managed`: data copied or synchronized by Xallet under an explicit
-  policy.
+- `engine-local` with `scope: engine` creates an engine-native named volume;
+- `xallet-local` with `scope: host` creates a UUID-backed Xallet host directory
+  that compatible engines on that host can bind mount.
 
-The MVP supports `engine-local` and `host-bind`. Moving a service between
-engines is rejected when it owns an engine-local volume unless an explicit
-export/import operation is requested.
+The YAML volume key is a stable manifest ID. It is never the runtime volume
+identity. Xallet generates a UUID when the application is first saved and uses
+`/api/volumes/{uuid}` for canonical storage lookup.
 
-Never mount the same writable host directory into multiple engines merely to
-simulate a shared volume. Filesystem semantics, VM sharing, permissions, and
-locking differ.
+Access is explicit: `single-writer`, `shared`, or `read-only-many`. Planning
+rejects an engine-local volume used across engines, multiple writable instances
+for single-writer storage, and writable mounts for read-only-many storage.
+Runtime records track ownership, resolved location, instance attachments,
+status, lifecycle, and host-directory byte usage. `retain` survives application
+shutdown; `application` is deleted during shutdown or failed-start rollback.
+Stopped, unattached retained storage can be explicitly deleted through its
+UUID path before removing the logical volume from the application definition.
+
+This is a same-host bridge. Snapshot/export/import, quotas, encryption,
+cross-node replication, and stateful migration remain later storage slices.
 
 ## Secrets
 

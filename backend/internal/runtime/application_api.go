@@ -306,6 +306,8 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 		s.handleApplicationInstances(w, r, id)
 	case len(parts) == 2 && parts[1] == "routes":
 		s.handleApplicationRoutes(w, r, id)
+	case len(parts) == 2 && parts[1] == "volumes":
+		s.handleApplicationVolumes(w, r, id)
 	case len(parts) == 2 && parts[1] == "desired":
 		s.handleApplicationDesired(w, r, id)
 	case len(parts) == 4 && parts[1] == "instances" && parts[2] != "" && parts[3] != "":
@@ -315,6 +317,75 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/volumes" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	volumes, err := s.applicationController.VolumeViews(r.URL.Query().Get("applicationId"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"volumes": volumes}, http.StatusOK)
+}
+
+func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/volumes/"), "/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	var volume ApplicationVolumeView
+	var err error
+	switch r.Method {
+	case http.MethodGet:
+		volume, err = s.applicationController.VolumeView(id)
+	case http.MethodDelete:
+		volume, err = s.applicationController.DeleteVolume(r.Context(), id)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if errors.Is(err, ErrApplicationVolumeNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, ErrApplicationVolumeInUse) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, volume, http.StatusOK)
+}
+
+func (s *Server) handleApplicationVolumes(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, err := s.store.GetApplication(id); errors.Is(err, ErrApplicationNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	} else if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	volumes, err := s.applicationController.VolumeViews(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"applicationId": id, "volumes": volumes}, http.StatusOK)
 }
 
 func (s *Server) handleApplicationRoutes(w http.ResponseWriter, r *http.Request, id string) {

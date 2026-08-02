@@ -19,11 +19,12 @@ var (
 )
 
 type ApplicationSpec struct {
-	Schema    string                        `json:"$schema,omitempty"`
-	Name      string                        `json:"name"`
-	Extension ApplicationExtension          `json:"x-xallet,omitempty"`
-	Networks  map[string]NetworkSpec        `json:"networks,omitempty"`
-	Services  map[string]ApplicationService `json:"services"`
+	Schema    string                           `json:"$schema,omitempty"`
+	Name      string                           `json:"name"`
+	Extension ApplicationExtension             `json:"x-xallet,omitempty"`
+	Networks  map[string]NetworkSpec           `json:"networks,omitempty"`
+	Volumes   map[string]ApplicationVolumeSpec `json:"volumes,omitempty"`
+	Services  map[string]ApplicationService    `json:"services"`
 }
 
 type ApplicationExtension struct {
@@ -44,6 +45,7 @@ type ApplicationService struct {
 	Environment map[string]string           `json:"environment,omitempty"`
 	Secrets     map[string]SecretReference  `json:"secrets,omitempty"`
 	Volumes     []VolumeSpec                `json:"volumes,omitempty"`
+	Mounts      []ApplicationVolumeMount    `json:"mounts,omitempty"`
 	Networks    []string                    `json:"networks,omitempty"`
 	Resources   ResourceSpec                `json:"resources,omitempty"`
 	Devices     []DeviceSpec                `json:"devices,omitempty"`
@@ -127,15 +129,49 @@ type VolumeSpec struct {
 	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
+// ApplicationVolumeSpec declares logical storage owned by Xallet. The map key
+// in ApplicationSpec.Volumes is its manifest-facing ID; Xallet assigns the
+// durable runtime UUID when the application is saved.
+type ApplicationVolumeSpec struct {
+	Driver    string `json:"driver,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	Access    string `json:"access,omitempty"`
+	Lifecycle string `json:"lifecycle,omitempty"`
+}
+
+type ApplicationVolumeMount struct {
+	Volume   string `json:"volume"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+}
+
 type ApplicationPlan struct {
 	ApplicationID string           `json:"applicationId"`
 	Name          string           `json:"name"`
 	Domain        string           `json:"domain"`
 	Services      []PlannedService `json:"services"`
+	Volumes       []PlannedVolume  `json:"volumes,omitempty"`
 	Routes        []PlannedRoute   `json:"routes,omitempty"`
 	Warnings      []string         `json:"warnings"`
 	Fingerprint   string           `json:"fingerprint"`
 	CreatedAt     time.Time        `json:"createdAt"`
+}
+
+type PlannedVolume struct {
+	ID        string               `json:"id"`
+	Driver    string               `json:"driver"`
+	Scope     string               `json:"scope"`
+	Access    string               `json:"access"`
+	Lifecycle string               `json:"lifecycle"`
+	Mounts    []PlannedVolumeMount `json:"mounts,omitempty"`
+}
+
+type PlannedVolumeMount struct {
+	ServiceID string   `json:"serviceId"`
+	EngineID  EngineID `json:"engineId"`
+	Target    string   `json:"target"`
+	ReadOnly  bool     `json:"readOnly,omitempty"`
+	Replicas  int      `json:"replicas"`
 }
 
 type PlannedRoute struct {
@@ -184,6 +220,7 @@ type ApplicationRecord struct {
 	Status         ApplicationStatus         `json:"status"`
 	Desired        ApplicationStatus         `json:"desiredStatus"`
 	Instances      []ApplicationInstance     `json:"instances"`
+	Volumes        []ApplicationVolumeRecord `json:"volumes,omitempty"`
 	LastError      string                    `json:"lastError,omitempty"`
 	DisplaySession *OCIDisplaySessionRuntime `json:"displaySession,omitempty"`
 	CreatedAt      time.Time                 `json:"createdAt"`
@@ -250,7 +287,20 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	planned := make([]PlannedService, 0, len(serviceIDs))
 	for _, serviceID := range serviceIDs {
 		service := spec.Services[serviceID]
-		inventory, reason, err := selectEngine(service, available)
+		placementService := service
+		placementService.Extension.Engine.Require = append([]string(nil), service.Extension.Engine.Require...)
+		for _, mount := range service.Mounts {
+			volume := normalizeApplicationVolumeSpec(spec.Volumes[mount.Volume])
+			if volume.Driver == "engine-local" {
+				placementService.Extension.Engine.Require = append(placementService.Extension.Engine.Require, "volume.named")
+			} else {
+				placementService.Extension.Engine.Require = append(placementService.Extension.Engine.Require, "volume.bind")
+			}
+			if volume.Lifecycle == "application" {
+				placementService.Extension.Engine.Require = append(placementService.Extension.Engine.Require, "volume.lifecycle")
+			}
+		}
+		inventory, reason, err := selectEngine(placementService, available)
 		if err != nil {
 			return ApplicationPlan{}, fmt.Errorf("service %s: %w", serviceID, err)
 		}
@@ -270,6 +320,10 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	if err := validatePlannedVolumeScopes(spec, planned); err != nil {
 		return ApplicationPlan{}, err
 	}
+	volumes, err := planApplicationVolumes(spec, planned)
+	if err != nil {
+		return ApplicationPlan{}, err
+	}
 	routes, err := planApplicationRoutes(spec, planned, domain)
 	if err != nil {
 		return ApplicationPlan{}, err
@@ -280,6 +334,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 		Name:          spec.Name,
 		Domain:        domain,
 		Services:      planned,
+		Volumes:       volumes,
 		Routes:        routes,
 		Warnings:      []string{},
 		CreatedAt:     time.Now().UTC(),
@@ -430,6 +485,9 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 	if len(spec.Services) == 0 {
 		return errors.New("at least one service is required")
 	}
+	if err := validateApplicationVolumeSpecs(spec); err != nil {
+		return err
+	}
 	mode := spec.Extension.Mode
 	if mode != "" && mode != "strict" && mode != "loose" {
 		return errors.New("x-xallet.mode must be strict or loose")
@@ -551,6 +609,7 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 		if service.PullPolicy != "" && service.PullPolicy != "always" && service.PullPolicy != "never" {
 			return fmt.Errorf("service %s pull policy must be always or never", serviceID)
 		}
+		mountTargets := map[string]bool{}
 		for index, volume := range service.Volumes {
 			if strings.TrimSpace(volume.Source) == "" || strings.TrimSpace(volume.Target) == "" {
 				return fmt.Errorf("service %s volume %d requires source and target", serviceID, index)
@@ -564,6 +623,22 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if volume.Lifecycle != "" && volume.Lifecycle != "retain" && volume.Lifecycle != "application" {
 				return fmt.Errorf("service %s volume %d lifecycle must be retain or application", serviceID, index)
 			}
+			if mountTargets[volume.Target] {
+				return fmt.Errorf("service %s has more than one mount at %s", serviceID, volume.Target)
+			}
+			mountTargets[volume.Target] = true
+		}
+		for index, mount := range service.Mounts {
+			if strings.TrimSpace(mount.Volume) == "" || strings.TrimSpace(mount.Target) == "" {
+				return fmt.Errorf("service %s mount %d requires volume and target", serviceID, index)
+			}
+			if _, ok := spec.Volumes[mount.Volume]; !ok {
+				return fmt.Errorf("service %s mount %d references unknown volume %s", serviceID, index, mount.Volume)
+			}
+			if mountTargets[mount.Target] {
+				return fmt.Errorf("service %s has more than one mount at %s", serviceID, mount.Target)
+			}
+			mountTargets[mount.Target] = true
 		}
 	}
 	if _, err := applicationServiceOrder(spec); err != nil {
@@ -800,6 +875,9 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 			CreatedAt: now,
 		}
 	} else {
+		if err := validateApplicationVolumeUpdate(record.Volumes, plan.Volumes); err != nil {
+			return ApplicationRecord{}, err
+		}
 		record.Revision++
 		if record.Status == "" {
 			record.Status = ApplicationPlanned
@@ -810,6 +888,7 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 	}
 	record.Spec = spec
 	record.Plan = plan
+	record.Volumes = reconcileApplicationVolumeRecords(record.ID, record.Volumes, plan.Volumes, now)
 	// Recovery metadata is controller-owned. A generic application save must
 	// not preserve or create display-session reconciliation behavior.
 	record.DisplaySession = nil

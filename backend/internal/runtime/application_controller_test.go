@@ -196,6 +196,137 @@ func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
 	}
 }
 
+func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
+	operations := &[]string{}
+	created := &[]InstanceSpec{}
+	mu := &sync.Mutex{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations, specs: created}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	root := t.TempDir()
+	controller.SetRoot(root)
+	spec := ApplicationSpec{
+		Name: "tracked-volume",
+		Volumes: map[string]ApplicationVolumeSpec{
+			"data": {Driver: "xallet-local", Scope: "host", Access: "single-writer", Lifecycle: "retain"},
+		},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", PullPolicy: "never",
+				Mounts:    []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.Up(context.Background(), record.ID); err != nil {
+		t.Fatalf("start application: %v", err)
+	}
+	if len(*created) != 1 || len((*created)[0].Volumes) != 1 {
+		t.Fatalf("unexpected created instance specs %+v", *created)
+	}
+	volumeID := record.Volumes[0].ID
+	wantPath := filepath.Join(root, ".xallet", "storage", "volumes", volumeID)
+	mount := (*created)[0].Volumes[0]
+	if mount.Source != wantPath || mount.Type != "bind" || mount.Target != "/data" {
+		t.Fatalf("unexpected resolved volume mount %+v", mount)
+	}
+	if err := os.WriteFile(filepath.Join(wantPath, "payload"), []byte("xallet"), 0o600); err != nil {
+		t.Fatalf("write volume payload: %v", err)
+	}
+	view, err := controller.VolumeView(volumeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !view.UsageAvailable || view.UsageBytes != 6 || view.Status != ApplicationVolumeAttached || len(view.Attachments) != 1 {
+		t.Fatalf("unexpected tracked volume %+v", view)
+	}
+	if _, err := controller.DeleteVolume(context.Background(), volumeID); !errors.Is(err, ErrApplicationVolumeInUse) {
+		t.Fatalf("expected attached-volume deletion refusal, got %v", err)
+	}
+	if _, err := controller.Down(context.Background(), record.ID); err != nil {
+		t.Fatalf("stop application: %v", err)
+	}
+	view, err = controller.VolumeView(volumeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != ApplicationVolumeReady || len(view.Attachments) != 0 || view.UsageBytes != 6 {
+		t.Fatalf("retained volume was not released correctly %+v", view)
+	}
+	view, err = controller.DeleteVolume(context.Background(), volumeID)
+	if err != nil {
+		t.Fatalf("delete retained volume: %v", err)
+	}
+	if view.Status != ApplicationVolumeReleased {
+		t.Fatalf("unexpected deleted volume status %+v", view)
+	}
+	if _, err := os.Stat(wantPath); !os.IsNotExist(err) {
+		t.Fatalf("expected retained volume data to be deleted, got %v", err)
+	}
+}
+
+func TestApplicationControllerDeletesApplicationLifecycleVolume(t *testing.T) {
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	root := t.TempDir()
+	controller.SetRoot(root)
+	spec := ApplicationSpec{
+		Name: "temporary-volume",
+		Volumes: map[string]ApplicationVolumeSpec{
+			"scratch": {Driver: "xallet-local", Lifecycle: "application"},
+		},
+		Services: map[string]ApplicationService{
+			"worker": {
+				Image: "example/worker:1", PullPolicy: "never",
+				Mounts:    []ApplicationVolumeMount{{Volume: "scratch", Target: "/scratch"}},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			},
+		},
+	}
+	inventories := testEngineInventories()
+	for index := range inventories {
+		inventories[index].Capabilities = append(inventories[index].Capabilities, "volume.lifecycle")
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, inventories)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.Up(context.Background(), record.ID); err != nil {
+		t.Fatal(err)
+	}
+	path := controller.applicationVolumePath(record.Volumes[0].ID)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected prepared volume: %v", err)
+	}
+	if _, err := controller.Down(context.Background(), record.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected application-lifecycle volume removal, got %v", err)
+	}
+	view, err := controller.VolumeView(record.Volumes[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != ApplicationVolumeReleased || !view.UsageAvailable || view.UsageBytes != 0 {
+		t.Fatalf("unexpected released volume view %+v", view)
+	}
+}
+
 func TestApplicationControllerPreparesAndCleansXalletVolume(t *testing.T) {
 	root := t.TempDir()
 	controller := NewApplicationController(NewStore(HostDesktop, NewCatalog(nil)), nil)

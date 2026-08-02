@@ -164,7 +164,9 @@ Applications can declare:
 - replicas, with stable replica identities;
 - engine pin/prefer/avoid and capability requirements;
 - named application networks and service DNS aliases;
-- retained or application-lifecycle named volumes;
+- UUID-backed Xallet volumes and engine-local named volumes;
+- `single-writer`, `shared`, and `read-only-many` access policy;
+- retained or application-lifecycle storage;
 - CPU, memory, PID, GPU, and host-device constraints;
 - environment and file-backed secret references;
 - container commands, users, working directories, read-only root filesystems,
@@ -179,39 +181,64 @@ engines can run in separate Linux VMs. Xallet therefore rejects an application
 that tries to attach one named-volume source to services placed on different
 engines.
 
-For services on different engines on the same Xallet host, prefer a
-Xallet-managed volume. Its source is a logical ID, and `xalletd` provisions the
-host directory under `.xallet/storage/applications/<application>/<source>`:
+For services on different engines on the same Xallet host, prefer a top-level
+Xallet-managed volume. The YAML map key is its stable manifest ID; it is not
+the runtime storage ID. When the application is first saved, `xalletd`
+generates and persists a separate volume UUID and provisions the host directory
+at `.xallet/storage/volumes/<volume-uuid>`:
 
 ```yaml
+volumes:
+  shared-data:
+    driver: xallet-local
+    scope: host
+    access: shared
+    lifecycle: retain
+
 services:
   producer:
     image: example/producer:1
-    volumes:
-      - source: shared-data
+    mounts:
+      - volume: shared-data
         target: /shared
-        type: xallet
     x-xallet:
       engine:
         pin: docker
   consumer:
     image: example/consumer:1
-    volumes:
-      - source: shared-data
+    mounts:
+      - volume: shared-data
         target: /shared
-        type: xallet
     x-xallet:
       engine:
         pin: podman
 ```
 
-Raw `bind` sources remain available and relative paths resolve from the Xallet
-workspace root. Both `bind` and `xallet` are same-host bridges, not automatic
-cross-node storage. `xallet` volumes with `lifecycle: application` are removed
-when the application is brought down; otherwise they are retained. Both
-workloads must be safe to access the directory concurrently. Databases and
-other single-writer formats should stay on one engine or use a purpose-built
-network storage service.
+`driver: engine-local` creates an engine-native named volume and requires
+`scope: engine`; planning rejects mounts that span engines. `driver:
+xallet-local` requires `scope: host` and can bridge Docker and Podman when both
+engines can bind the Xallet host path. This is still same-host storage, not
+automatic cross-node replication.
+
+Access policy is enforced during planning. `single-writer` permits one writable
+service instance, `read-only-many` requires every mount to set `readOnly: true`,
+and `shared` permits concurrent writers. Workloads remain responsible for using
+a data format that is safe under the selected policy.
+
+The volume record tracks its UUID, manifest ID, driver, ownership, status,
+resolved host or engine location, instance attachments, and byte usage.
+`lifecycle: application` storage is deleted on application shutdown;
+`lifecycle: retain` storage survives and becomes ready for the next start.
+
+Storage inventory uses UUID paths:
+
+- `GET /api/volumes`
+- `GET /api/volumes/{volumeUuid}`
+- `DELETE /api/volumes/{volumeUuid}` after its application is stopped
+- `GET /api/applications/{applicationId}/volumes`
+
+Raw `bind` mounts and the older per-service `type: xallet` form remain accepted
+for compatibility, but they do not provide the full logical-volume inventory.
 
 ### Networking across engines
 

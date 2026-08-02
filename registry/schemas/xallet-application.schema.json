@@ -20,6 +20,11 @@
       "propertyNames": { "$ref": "#/$defs/id" },
       "additionalProperties": { "$ref": "#/$defs/network" }
     },
+    "volumes": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/applicationVolume" }
+    },
     "services": {
       "type": "object",
       "minProperties": 1,
@@ -111,6 +116,10 @@
             "$ref": "#/$defs/volume"
           }
         },
+        "mounts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/applicationVolumeMount" }
+        },
         "networks": {
           "type": "array",
           "items": { "$ref": "#/$defs/id" },
@@ -184,6 +193,38 @@
           "type": "string",
           "enum": ["retain", "application"]
         }
+      }
+    },
+    "applicationVolume": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "type": "string",
+          "enum": ["xallet-local", "engine-local"]
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["host", "engine"]
+        },
+        "access": {
+          "type": "string",
+          "enum": ["single-writer", "shared", "read-only-many"]
+        },
+        "lifecycle": {
+          "type": "string",
+          "enum": ["retain", "application"]
+        }
+      }
+    },
+    "applicationVolumeMount": {
+      "type": "object",
+      "required": ["volume", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "volume": { "$ref": "#/$defs/id" },
+        "target": { "type": "string", "minLength": 1 },
+        "readOnly": { "type": "boolean" }
       }
     },
     "secretReference": {

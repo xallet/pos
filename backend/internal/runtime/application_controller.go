@@ -171,7 +171,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				SensitiveEnvironment: sensitiveEnvironment,
 				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
 				Endpoints:            c.gateway.Endpoints(record.ID, serviceID, replica, service.Extension.Endpoints),
-				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
+				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
 				NetworkAliases:       []string{serviceID},
 				Resources:            service.Resources,
@@ -214,6 +214,9 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 			}
 			instances[len(instances)-1].Status = InstanceRunning
 			instances[len(instances)-1].UpdatedAt = time.Now().UTC()
+			if err := c.attachApplicationVolumes(id, serviceID, instances[len(instances)-1], service.Mounts); err != nil {
+				return c.failStart(id, instances, fmt.Errorf("persist volume attachments for service %s: %w", serviceID, err))
+			}
 			if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, instances, ""); err != nil {
 				return c.failStart(id, instances, fmt.Errorf("persist running service %s: %w", serviceID, err))
 			}
@@ -243,6 +246,9 @@ func (c *ApplicationController) Update(
 	}
 	if hasPublishedEndpoints(previous.Spec) || hasPublishedEndpoints(spec) {
 		return previous, errors.New("rolling update with fixed published host ports requires an ingress; stop the application before updating")
+	}
+	if !applicationVolumeTopologyEqual(previous.Spec, spec) {
+		return previous, errors.New("rolling update cannot change logical volumes or mounts; stop the application before updating storage")
 	}
 
 	record, err := c.store.SaveApplication(spec, plan)
@@ -307,7 +313,7 @@ func (c *ApplicationController) Update(
 				SensitiveEnvironment: secrets,
 				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
-				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
+				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
 				NetworkAliases:       []string{serviceID},
 				Resources:            service.Resources,
@@ -344,6 +350,9 @@ func (c *ApplicationController) Update(
 			}
 			replacements[len(replacements)-1].Status = InstanceRunning
 			replacements[len(replacements)-1].UpdatedAt = time.Now().UTC()
+			if err := c.attachApplicationVolumes(record.ID, serviceID, replacements[len(replacements)-1], service.Mounts); err != nil {
+				return c.rollbackUpdate(ctx, previous, replacements, err)
+			}
 			combined := append(append([]ApplicationInstance(nil), previous.Instances...), replacements...)
 			if _, err := c.store.SetApplicationRuntime(record.ID, ApplicationStarting, combined, "rolling update"); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, err)
@@ -364,6 +373,9 @@ func (c *ApplicationController) Update(
 		}
 		return failed, errors.New(message)
 	}
+	if err := c.detachApplicationVolumes(record.ID, previous.Instances); err != nil {
+		return ApplicationRecord{}, err
+	}
 	return c.store.SetApplicationRuntime(record.ID, ApplicationRunning, replacements, "")
 }
 
@@ -374,6 +386,9 @@ func (c *ApplicationController) rollbackUpdate(
 	cause error,
 ) (ApplicationRecord, error) {
 	_, cleanupErrors := c.cleanupInstances(ctx, replacements)
+	if err := c.detachApplicationVolumes(previous.ID, replacements); err != nil {
+		cleanupErrors = append(cleanupErrors, "detach replacement volumes: "+err.Error())
+	}
 	if _, err := c.store.SaveApplication(previous.Spec, previous.Plan); err != nil {
 		return ApplicationRecord{}, errors.Join(cause, err)
 	}
@@ -892,8 +907,36 @@ func (c *ApplicationController) resolveVolumes(applicationID string, volumes []V
 	return resolved
 }
 
+func (c *ApplicationController) resolveServiceVolumes(
+	record ApplicationRecord,
+	legacy []VolumeSpec,
+	mounts []ApplicationVolumeMount,
+) []VolumeSpec {
+	resolved := c.resolveVolumes(record.ID, legacy)
+	for _, mount := range mounts {
+		volume, ok := applicationVolumeByManifestID(record, mount.Volume)
+		if !ok {
+			continue
+		}
+		spec := VolumeSpec{Target: mount.Target, ReadOnly: mount.ReadOnly}
+		if volume.Driver == "engine-local" {
+			spec.Source = managedApplicationVolumeName(volume.ID)
+			spec.Type = "named"
+		} else {
+			spec.Source = c.applicationVolumePath(volume.ID)
+			spec.Type = "bind"
+		}
+		resolved = append(resolved, spec)
+	}
+	return resolved
+}
+
 func (c *ApplicationController) xalletVolumePath(applicationID, source string) string {
 	return filepath.Join(c.root, ".xallet", "storage", "applications", applicationID, source)
+}
+
+func (c *ApplicationController) applicationVolumePath(id string) string {
+	return filepath.Join(c.root, ".xallet", "storage", "volumes", id)
 }
 
 func applicationRouteEnvironment(plan ApplicationPlan, serviceID string, environment map[string]string) map[string]string {
@@ -996,6 +1039,78 @@ func (c *ApplicationController) cleanupNetworks(ctx context.Context, record Appl
 }
 
 func (c *ApplicationController) ensureVolumes(ctx context.Context, record ApplicationRecord) error {
+	volumeRecords := append([]ApplicationVolumeRecord(nil), record.Volumes...)
+	for index := range volumeRecords {
+		volume := &volumeRecords[index]
+		volume.LastError = ""
+		switch volume.Driver {
+		case "xallet-local":
+			path := c.applicationVolumePath(volume.ID)
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				volume.Status, volume.LastError = ApplicationVolumeFailed, err.Error()
+				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				return fmt.Errorf("prepare Xallet volume %s: %w", volume.ManifestID, err)
+			}
+			info, err := os.Stat(path)
+			if err != nil || !info.IsDir() {
+				problem := fmt.Errorf("Xallet volume %s is not a directory", volume.ManifestID)
+				volume.Status, volume.LastError = ApplicationVolumeFailed, problem.Error()
+				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				return problem
+			}
+			volume.HostPath = path
+			volume.EngineID = ""
+			volume.EngineName = ""
+			if len(volume.Attachments) == 0 {
+				volume.Status = ApplicationVolumeReady
+			}
+		case "engine-local":
+			engineIDs := plannedVolumeEngineIDs(record.Plan, volume.ManifestID)
+			if len(engineIDs) == 0 {
+				volume.Status = ApplicationVolumePlanned
+				continue
+			}
+			if volume.EngineID != "" && volume.EngineID != engineIDs[0] && volume.Status != ApplicationVolumeReleased {
+				return fmt.Errorf(
+					"volume %s is owned by engine %s and cannot move to %s without export/import",
+					volume.ManifestID, volume.EngineID, engineIDs[0],
+				)
+			}
+			engine, ok := c.engines.Get(engineIDs[0])
+			if !ok {
+				return fmt.Errorf("engine adapter %s is unavailable", engineIDs[0])
+			}
+			manager, ok := engine.(ContainerVolumeManager)
+			if !ok {
+				return fmt.Errorf("engine %s does not support managed volumes", engineIDs[0])
+			}
+			name := managedApplicationVolumeName(volume.ID)
+			labels := map[string]string{
+				"co.xallet.application": record.ID,
+				"co.xallet.volume.id":   volume.ID,
+				"co.xallet.volume.name": volume.ManifestID,
+			}
+			if err := manager.EnsureVolume(ctx, name, labels); err != nil {
+				volume.Status, volume.LastError = ApplicationVolumeFailed, err.Error()
+				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				return fmt.Errorf("ensure volume %s on %s: %w", volume.ManifestID, engineIDs[0], err)
+			}
+			volume.EngineName = name
+			volume.EngineID = engineIDs[0]
+			volume.HostPath = ""
+			if len(volume.Attachments) == 0 {
+				volume.Status = ApplicationVolumeReady
+			}
+		}
+		volume.UpdatedAt = time.Now().UTC()
+		c.auditApplicationVolume("APPLICATION_VOLUME_PREPARED", *volume, nil)
+	}
+	if len(volumeRecords) > 0 {
+		if _, err := c.store.SetApplicationVolumes(record.ID, volumeRecords); err != nil {
+			return fmt.Errorf("persist application volumes: %w", err)
+		}
+	}
+
 	plans := map[string]PlannedService{}
 	for _, planned := range record.Plan.Services {
 		plans[planned.ServiceID] = planned
@@ -1011,10 +1126,6 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 		if !ok {
 			return fmt.Errorf("engine adapter %s is unavailable", planned.EngineID)
 		}
-		manager, ok := engine.(ContainerVolumeManager)
-		if !ok {
-			continue
-		}
 		for _, volume := range service.Volumes {
 			if volume.Type == "xallet" {
 				path := c.xalletVolumePath(record.ID, volume.Source)
@@ -1029,6 +1140,10 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 			}
 			if volume.Type == "bind" {
 				continue
+			}
+			manager, ok := engine.(ContainerVolumeManager)
+			if !ok {
+				return fmt.Errorf("engine %s does not support managed volumes", planned.EngineID)
 			}
 			key := string(planned.EngineID) + "\x00" + volume.Source
 			if ensured[key] {
@@ -1053,6 +1168,68 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 		plans[planned.ServiceID] = planned
 	}
 	failures := []string{}
+	volumeRecords := append([]ApplicationVolumeRecord(nil), record.Volumes...)
+	for index := range volumeRecords {
+		volume := &volumeRecords[index]
+		deleteFailures := []string{}
+		if volume.Lifecycle == "application" {
+			switch volume.Driver {
+			case "xallet-local":
+				if err := os.RemoveAll(c.applicationVolumePath(volume.ID)); err != nil {
+					failures = append(failures, fmt.Sprintf("remove Xallet volume %s: %v", volume.ManifestID, err))
+					deleteFailures = append(deleteFailures, err.Error())
+				}
+			case "engine-local":
+				engineIDs := plannedVolumeEngineIDs(record.Plan, volume.ManifestID)
+				if volume.EngineID != "" {
+					engineIDs = []EngineID{volume.EngineID}
+				}
+				for _, engineID := range engineIDs {
+					engine, ok := c.engines.Get(engineID)
+					if !ok {
+						failures = append(failures, fmt.Sprintf("remove volume %s: engine %s unavailable", volume.ManifestID, engineID))
+						deleteFailures = append(deleteFailures, "engine "+string(engineID)+" unavailable")
+						continue
+					}
+					manager, ok := engine.(ContainerVolumeManager)
+					if !ok {
+						failures = append(failures, fmt.Sprintf("remove volume %s: engine %s does not support managed volumes", volume.ManifestID, engineID))
+						deleteFailures = append(deleteFailures, "engine "+string(engineID)+" does not support managed volumes")
+						continue
+					}
+					if err := manager.RemoveVolume(ctx, managedApplicationVolumeName(volume.ID)); err != nil {
+						failures = append(failures, fmt.Sprintf("remove volume %s on %s: %v", volume.ManifestID, engineID, err))
+						deleteFailures = append(deleteFailures, err.Error())
+					}
+				}
+			}
+			if len(deleteFailures) == 0 {
+				volume.Status = ApplicationVolumeReleased
+				volume.HostPath = ""
+				volume.EngineID = ""
+				volume.EngineName = ""
+				volume.LastError = ""
+			} else {
+				volume.Status = ApplicationVolumeFailed
+				volume.LastError = strings.Join(deleteFailures, "; ")
+			}
+		} else {
+			volume.Status = ApplicationVolumeReady
+			volume.LastError = ""
+		}
+		volume.Attachments = []ApplicationVolumeAttachment{}
+		volume.UpdatedAt = time.Now().UTC()
+		event := "APPLICATION_VOLUME_RELEASED"
+		if len(deleteFailures) > 0 {
+			event = "APPLICATION_VOLUME_RELEASE_FAILED"
+		}
+		c.auditApplicationVolume(event, *volume, map[string]any{"deleted": volume.Lifecycle == "application" && len(deleteFailures) == 0})
+	}
+	if len(volumeRecords) > 0 {
+		if _, err := c.store.SetApplicationVolumes(record.ID, volumeRecords); err != nil {
+			failures = append(failures, "persist released application volumes: "+err.Error())
+		}
+	}
 	removed := map[string]bool{}
 	for _, serviceID := range sortedServiceIDs(record.Spec.Services) {
 		service := record.Spec.Services[serviceID]
@@ -1091,6 +1268,250 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 		}
 	}
 	return failures
+}
+
+func plannedVolumeEngineIDs(plan ApplicationPlan, manifestID string) []EngineID {
+	seen := map[EngineID]bool{}
+	for _, volume := range plan.Volumes {
+		if volume.ID != manifestID {
+			continue
+		}
+		for _, mount := range volume.Mounts {
+			seen[mount.EngineID] = true
+		}
+	}
+	ids := make([]EngineID, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (c *ApplicationController) attachApplicationVolumes(
+	applicationID string,
+	serviceID string,
+	instance ApplicationInstance,
+	mounts []ApplicationVolumeMount,
+) error {
+	if len(mounts) == 0 {
+		return nil
+	}
+	record, err := c.store.GetApplication(applicationID)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for index := range record.Volumes {
+		volume := &record.Volumes[index]
+		for _, mount := range mounts {
+			if mount.Volume != volume.ManifestID {
+				continue
+			}
+			attachments := volume.Attachments[:0]
+			for _, attachment := range volume.Attachments {
+				if attachment.InstanceID != instance.ID || attachment.Target != mount.Target {
+					attachments = append(attachments, attachment)
+				}
+			}
+			volume.Attachments = append(attachments, ApplicationVolumeAttachment{
+				InstanceID: instance.ID, ServiceID: serviceID, EngineID: instance.EngineID,
+				Target: mount.Target, ReadOnly: mount.ReadOnly, AttachedAt: time.Now().UTC(),
+			})
+			volume.Status = ApplicationVolumeAttached
+			volume.UpdatedAt = time.Now().UTC()
+			volume.LastError = ""
+			changed = true
+			c.auditApplicationVolume("APPLICATION_VOLUME_ATTACHED", *volume, map[string]any{
+				"instanceId": instance.ID, "serviceId": serviceID, "engineId": instance.EngineID,
+				"target": mount.Target, "readOnly": mount.ReadOnly,
+			})
+		}
+	}
+	if !changed {
+		return nil
+	}
+	_, err = c.store.SetApplicationVolumes(applicationID, record.Volumes)
+	return err
+}
+
+func (c *ApplicationController) detachApplicationVolumes(applicationID string, instances []ApplicationInstance) error {
+	if len(instances) == 0 {
+		return nil
+	}
+	instanceIDs := make(map[string]bool, len(instances))
+	for _, instance := range instances {
+		instanceIDs[instance.ID] = true
+	}
+	record, err := c.store.GetApplication(applicationID)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for index := range record.Volumes {
+		volume := &record.Volumes[index]
+		kept := volume.Attachments[:0]
+		for _, attachment := range volume.Attachments {
+			if instanceIDs[attachment.InstanceID] {
+				changed = true
+				c.auditApplicationVolume("APPLICATION_VOLUME_DETACHED", *volume, map[string]any{
+					"instanceId": attachment.InstanceID, "serviceId": attachment.ServiceID,
+					"engineId": attachment.EngineID, "target": attachment.Target,
+				})
+				continue
+			}
+			kept = append(kept, attachment)
+		}
+		volume.Attachments = kept
+		if len(kept) == 0 && volume.Status == ApplicationVolumeAttached {
+			volume.Status = ApplicationVolumeReady
+		}
+		volume.UpdatedAt = time.Now().UTC()
+	}
+	if !changed {
+		return nil
+	}
+	_, err = c.store.SetApplicationVolumes(applicationID, record.Volumes)
+	return err
+}
+
+func (c *ApplicationController) auditApplicationVolume(kind string, volume ApplicationVolumeRecord, details map[string]any) {
+	control := c.store.ControlPlane()
+	if control == nil {
+		return
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		return
+	}
+	if details == nil {
+		details = map[string]any{}
+	}
+	details["applicationId"] = volume.ApplicationID
+	details["manifestId"] = volume.ManifestID
+	details["driver"] = volume.Driver
+	details["scope"] = volume.Scope
+	details["access"] = volume.Access
+	details["lifecycle"] = volume.Lifecycle
+	if volume.EngineID != "" {
+		details["engineId"] = volume.EngineID
+	}
+	control.audit(entity.ID, kind, volume.ID, details)
+}
+
+func (c *ApplicationController) VolumeViews(applicationID string) ([]ApplicationVolumeView, error) {
+	volumes := c.store.ListApplicationVolumes()
+	views := make([]ApplicationVolumeView, 0, len(volumes))
+	for _, volume := range volumes {
+		if applicationID != "" && volume.ApplicationID != applicationID {
+			continue
+		}
+		usage, available, err := c.applicationVolumeUsage(volume)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, ApplicationVolumeView{
+			ApplicationVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
+		})
+	}
+	return views, nil
+}
+
+func (c *ApplicationController) VolumeView(id string) (ApplicationVolumeView, error) {
+	volume, err := c.store.GetApplicationVolume(id)
+	if err != nil {
+		return ApplicationVolumeView{}, err
+	}
+	usage, available, err := c.applicationVolumeUsage(volume)
+	if err != nil {
+		return ApplicationVolumeView{}, err
+	}
+	return ApplicationVolumeView{
+		ApplicationVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
+	}, nil
+}
+
+func (c *ApplicationController) DeleteVolume(ctx context.Context, id string) (ApplicationVolumeView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	volume, err := c.store.GetApplicationVolume(id)
+	if err != nil {
+		return ApplicationVolumeView{}, err
+	}
+	application, err := c.store.GetApplication(volume.ApplicationID)
+	if err != nil {
+		return ApplicationVolumeView{}, err
+	}
+	if len(volume.Attachments) > 0 || len(application.Instances) > 0 || application.Status == ApplicationStarting ||
+		application.Status == ApplicationRunning || application.Status == ApplicationStopping {
+		return ApplicationVolumeView{}, fmt.Errorf("%w: stop application %s before deleting volume %s", ErrApplicationVolumeInUse, application.ID, id)
+	}
+	switch volume.Driver {
+	case "xallet-local":
+		if err := os.RemoveAll(c.applicationVolumePath(volume.ID)); err != nil {
+			return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
+		}
+	case "engine-local":
+		if volume.EngineID != "" {
+			engine, ok := c.engines.Get(volume.EngineID)
+			if !ok {
+				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: engine %s is unavailable", id, volume.EngineID)
+			}
+			manager, ok := engine.(ContainerVolumeManager)
+			if !ok {
+				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: engine %s does not support managed volumes", id, volume.EngineID)
+			}
+			if err := manager.RemoveVolume(ctx, managedApplicationVolumeName(volume.ID)); err != nil {
+				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
+			}
+		}
+	}
+	for index := range application.Volumes {
+		if application.Volumes[index].ID != id {
+			continue
+		}
+		application.Volumes[index].Status = ApplicationVolumeReleased
+		application.Volumes[index].HostPath = ""
+		application.Volumes[index].EngineID = ""
+		application.Volumes[index].EngineName = ""
+		application.Volumes[index].Attachments = []ApplicationVolumeAttachment{}
+		application.Volumes[index].LastError = ""
+		application.Volumes[index].UpdatedAt = time.Now().UTC()
+		volume = application.Volumes[index]
+		break
+	}
+	if _, err := c.store.SetApplicationVolumes(application.ID, application.Volumes); err != nil {
+		return ApplicationVolumeView{}, err
+	}
+	c.auditApplicationVolume("APPLICATION_VOLUME_DELETED", volume, nil)
+	return ApplicationVolumeView{ApplicationVolumeRecord: volume, UsageAvailable: volume.Driver == "xallet-local"}, nil
+}
+
+func (c *ApplicationController) applicationVolumeUsage(volume ApplicationVolumeRecord) (int64, bool, error) {
+	if volume.Driver != "xallet-local" {
+		return 0, false, nil
+	}
+	path := volume.HostPath
+	if path == "" {
+		path = c.applicationVolumePath(volume.ID)
+	}
+	var total int64
+	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("measure volume %s: %w", volume.ID, err)
+	}
+	return total, true, nil
 }
 
 func (c *ApplicationController) resolveEnvironment(service ApplicationService) (map[string]string, error) {
