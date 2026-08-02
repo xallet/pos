@@ -42,7 +42,7 @@ func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 	if plan.Services[2].ServiceID != "worker" || plan.Services[2].EngineID != EnginePodman {
 		t.Fatalf("expected worker on podman, got %+v", plan.Services[2])
 	}
-	if plan.Services[0].Endpoints[0].Hostname != "api.dev.mixed-runtime-demo.xallet" {
+	if plan.Services[0].Endpoints[0].Hostname != "api.dev.mixed-runtime-demo.xt" {
 		t.Fatalf("unexpected api hostname %q", plan.Services[0].Endpoints[0].Hostname)
 	}
 	if !strings.HasPrefix(plan.Fingerprint, "sha256:") {
@@ -63,6 +63,15 @@ func TestApplicationPlannerRejectsUnavailablePinnedEngine(t *testing.T) {
 	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories()[:2])
 	if err == nil || !strings.Contains(err.Error(), "pinned engine apple-container is unavailable") {
 		t.Fatalf("expected unavailable pinned engine error, got %v", err)
+	}
+}
+
+func TestApplicationPlannerRejectsNonXTDomain(t *testing.T) {
+	spec := testFederatedApplicationSpec()
+	spec.Extension.Domain = "dev.mixed-runtime-demo.xallet"
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "lowercase .xt domain") {
+		t.Fatalf("expected .xt domain validation error, got %v", err)
 	}
 }
 
@@ -136,7 +145,8 @@ func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
 	}
 	route := plan.Routes[0]
 	if route.FromService != "worker" || route.ToService != "api" ||
-		route.URL != "http://host.containers.internal:18080" ||
+		route.Hostname != "api.route-demo.xt" ||
+		route.URL != "http://api.route-demo.xt:18080" ||
 		route.Environment != "XALLET_SERVICE_API_HTTP_URL" {
 		t.Fatalf("unexpected route %+v", route)
 	}
@@ -287,7 +297,7 @@ func testFederatedApplicationSpec() ApplicationSpec {
 		Name: "mixed-runtime-demo",
 		Extension: ApplicationExtension{
 			Mode:   "strict",
-			Domain: "dev.mixed-runtime-demo.xallet",
+			Domain: "dev.mixed-runtime-demo.xt",
 		},
 		Services: map[string]ApplicationService{
 			"api": {

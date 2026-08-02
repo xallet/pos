@@ -247,9 +247,10 @@ services:
 ```
 
 The plan records the Docker-to-Podman boundary and injects
-`XALLET_SERVICE_API_HTTP_URL=http://host.containers.internal:18080` into the
-worker. A Docker consumer receives the corresponding
-`host.docker.internal` route. Same-engine members continue to use their native
+`XALLET_SERVICE_API_HTTP_URL=http://api.<application>.xt:18080` into the
+worker. Xallet maps the `.xt` name to the selected engine's host gateway when
+it creates the consumer container. Docker and Podman gateway names therefore
+remain adapter details. Same-engine members continue to use their native
 network and service DNS.
 
 The current host-route transport supports HTTP, WebSocket, and TCP endpoints

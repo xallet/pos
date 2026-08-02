@@ -3,7 +3,7 @@
   "name": "mixed-runtime-demo",
   "x-xallet": {
     "mode": "strict",
-    "domain": "dev.mixed-runtime-demo.xallet",
+    "domain": "dev.mixed-runtime-demo.xt",
     "placement": {
       "strategy": "prefer-local"
     }
@@ -13,7 +13,7 @@
       "image": "ghcr.io/example/api:1.4.0",
       "platform": "linux/arm64",
       "environment": {
-        "DATABASE_URL": "tcp://database.dev.mixed-runtime-demo.xallet:5432"
+        "DATABASE_URL": "tcp://database.dev.mixed-runtime-demo.xt:5432"
       },
       "depends_on": {
         "database": {
@@ -38,7 +38,7 @@
       "image": "ghcr.io/example/worker:1.4.0",
       "platform": "linux/arm64",
       "environment": {
-        "API_URL": "http://api.dev.mixed-runtime-demo.xallet:8080"
+        "API_URL": "http://api.dev.mixed-runtime-demo.xt:8080"
       },
       "x-xallet": {
         "engine": {

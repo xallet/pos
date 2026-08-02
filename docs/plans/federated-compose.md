@@ -81,9 +81,9 @@ The desktop application should expose the same operations as a visual plan:
 
 ```text
 SERVICE    ENGINE           ENDPOINT                     STATUS
-api        docker           http://api.xallet:8080       healthy
+api        docker           http://api.myapp.xt:8080     healthy
 worker     podman           -                            running
-database   apple-container  tcp://database.xallet:5432   healthy
+database   apple-container  tcp://database.myapp.xt:5432 healthy
 ```
 
 Before applying a plan, Xallet should explain:
@@ -107,8 +107,8 @@ Before applying a plan, Xallet should explain:
   service.
 - **Gateway:** the Xallet-owned host process that connects endpoints across
   otherwise isolated engine networks.
-- **Application domain:** a stable DNS suffix assigned to an application, such
-  as `dev.myapp.xallet`.
+- **Application domain:** a stable `.xt` DNS suffix assigned to an application,
+  such as `dev.myapp.xt`.
 
 Use `engine` for Docker/Podman/Apple selection. Xallet's application format is
 owned by Xallet and is not delegated to another orchestration parser.
@@ -150,7 +150,7 @@ name: mixed-runtime-demo
 
 x-xallet:
   mode: strict
-  domain: dev.mixed-runtime-demo.xallet
+  domain: dev.mixed-runtime-demo.xt
   placement:
     strategy: prefer-local
 
@@ -169,7 +169,7 @@ services:
           protocol: http
           visibility: application
     environment:
-      DATABASE_URL: tcp://database.dev.mixed-runtime-demo.xallet:5432
+      DATABASE_URL: tcp://database.dev.mixed-runtime-demo.xt:5432
     depends_on:
       database:
         condition: service_healthy
@@ -181,7 +181,7 @@ services:
         require: [platform.linux]
         avoid: [docker]
     environment:
-      API_URL: http://api.dev.mixed-runtime-demo.xallet:8080
+      API_URL: http://api.dev.mixed-runtime-demo.xt:8080
 
   database:
     image: postgres:18
@@ -446,8 +446,8 @@ Containers receive an engine-specific route to the host gateway:
 Xallet should expose stable logical names such as:
 
 ```text
-api.dev.mixed-runtime-demo.xallet
-database.dev.mixed-runtime-demo.xallet
+api.dev.mixed-runtime-demo.xt
+database.dev.mixed-runtime-demo.xt
 ```
 
 The exact first implementation can use either:
@@ -459,7 +459,7 @@ The exact first implementation can use either:
 Injected hosts entries are the smaller MVP. Application DNS is the desired
 steady state because instances and aliases can change without recreation.
 
-Port preservation is important. If `database.xallet:5432` is promised, the
+Port preservation is important. If `database.myapp.xt:5432` is promised, the
 gateway should listen on the advertised logical port from the container's
 perspective. When multiple applications reuse the same ports, give each
 application a distinct gateway IP where the host supports it; otherwise inject

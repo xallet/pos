@@ -120,6 +120,7 @@ func TestPodmanContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 		ApplicationID: "demo",
 		ServiceID:     "worker",
 		Image:         "example/worker:1",
+		ExtraHosts:    map[string]string{"api.demo.xt": "host-gateway"},
 		Volumes:       []VolumeSpec{{Source: "/workspace/shared", Target: "/shared", Type: "bind"}},
 	}
 	instance, err := engine.Create(context.Background(), spec)
@@ -137,7 +138,7 @@ func TestPodmanContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	}
 
 	want := []string{
-		"podman create --name xallet-demo-worker-1 --label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=worker --volume /workspace/shared:/shared example/worker:1",
+		"podman create --name xallet-demo-worker-1 --label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=worker --add-host api.demo.xt:host-gateway --volume /workspace/shared:/shared example/worker:1",
 		"podman start xallet-demo-worker-1",
 		"podman inspect --format json xallet-demo-worker-1",
 		"podman exec xallet-demo-worker-1 cat /shared/marker",

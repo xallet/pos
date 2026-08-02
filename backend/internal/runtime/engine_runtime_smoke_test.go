@@ -76,7 +76,11 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 			ServiceID:     string(id),
 			Image:         image,
 			Platform:      "linux/arm64",
-			Command:       []string{"sh", "-c", "echo xallet-" + string(id) + "-ready; while :; do printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\n" + string(id) + "\\n' | nc -l -p 8080; done"},
+			ExtraHosts: map[string]string{
+				"docker.smoke.xt": "host-gateway",
+				"podman.smoke.xt": "host-gateway",
+			},
+			Command: []string{"sh", "-c", "echo xallet-" + string(id) + "-ready; while :; do printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\n" + string(id) + "\\n' | nc -l -p 8080; done"},
 			Endpoints: map[string]EndpointSpec{
 				"http": {Target: 8080, Published: publishedPorts[id], Protocol: "http", Visibility: "application"},
 			},
@@ -119,10 +123,10 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 	if _, err := docker.engine.Exec(ctx, docker.instance, []string{"test", "!", "-e", "/engine-volume/podman.txt"}); err != nil {
 		t.Fatalf("Docker and Podman unexpectedly shared a named volume: %v", err)
 	}
-	if output, err := podman.engine.Exec(ctx, podman.instance, []string{"wget", "-qO-", fmt.Sprintf("http://host.containers.internal:%d", publishedPorts[EngineDocker])}); err != nil || strings.TrimSpace(output) != "docker" {
+	if output, err := podman.engine.Exec(ctx, podman.instance, []string{"wget", "-qO-", fmt.Sprintf("http://docker.smoke.xt:%d", publishedPorts[EngineDocker])}); err != nil || strings.TrimSpace(output) != "docker" {
 		t.Fatalf("Podman reach Docker through host route: %q err=%v", output, err)
 	}
-	if output, err := docker.engine.Exec(ctx, docker.instance, []string{"wget", "-qO-", fmt.Sprintf("http://host.docker.internal:%d", publishedPorts[EnginePodman])}); err != nil || strings.TrimSpace(output) != "podman" {
+	if output, err := docker.engine.Exec(ctx, docker.instance, []string{"wget", "-qO-", fmt.Sprintf("http://podman.smoke.xt:%d", publishedPorts[EnginePodman])}); err != nil || strings.TrimSpace(output) != "podman" {
 		t.Fatalf("Docker reach Podman through host route: %q err=%v", output, err)
 	}
 }

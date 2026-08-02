@@ -127,6 +127,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				Command:              append([]string(nil), service.Command...),
 				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: sensitiveEnvironment,
+				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
 				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -259,6 +260,7 @@ func (c *ApplicationController) Update(
 				Command:              append([]string(nil), service.Command...),
 				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: secrets,
+				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
 				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -810,6 +812,16 @@ func applicationRouteEnvironment(plan ApplicationPlan, serviceID string, environ
 		}
 	}
 	return resolved
+}
+
+func applicationRouteHosts(plan ApplicationPlan, serviceID string) map[string]string {
+	hosts := map[string]string{}
+	for _, route := range plan.Routes {
+		if route.FromService == serviceID {
+			hosts[route.Hostname] = "host-gateway"
+		}
+	}
+	return hosts
 }
 
 func (c *ApplicationController) resolveNetworks(applicationID string, networks []string) []string {

@@ -20,6 +20,7 @@ type InstanceSpec struct {
 	Command              []string
 	Environment          map[string]string
 	SensitiveEnvironment map[string]string
+	ExtraHosts           map[string]string
 	Endpoints            map[string]EndpointSpec
 	Volumes              []VolumeSpec
 	Networks             []string
@@ -506,6 +507,17 @@ func (e *CLIContainerEngine) createCommand(spec InstanceSpec) (string, []string,
 	sort.Strings(secretKeys)
 	for _, key := range secretKeys {
 		args = append(args, "--env", key)
+	}
+	hostnames := make([]string, 0, len(spec.ExtraHosts))
+	for hostname := range spec.ExtraHosts {
+		hostnames = append(hostnames, hostname)
+	}
+	sort.Strings(hostnames)
+	for _, hostname := range hostnames {
+		if e.id != EngineDocker && e.id != EnginePodman {
+			return "", nil, fmt.Errorf("%s does not support Xallet .xt service host mappings", e.id)
+		}
+		args = append(args, "--add-host", hostname+":"+spec.ExtraHosts[hostname])
 	}
 	endpointNames := make([]string, 0, len(spec.Endpoints))
 	for endpointName := range spec.Endpoints {

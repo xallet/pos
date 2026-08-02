@@ -143,6 +143,7 @@ type PlannedRoute struct {
 	ToService    string   `json:"toService"`
 	Endpoint     string   `json:"endpoint"`
 	Protocol     string   `json:"protocol"`
+	Hostname     string   `json:"hostname"`
 	URL          string   `json:"url"`
 	Environment  string   `json:"environment"`
 	FromEngineID EngineID `json:"fromEngineId"`
@@ -238,7 +239,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 
 	domain := strings.TrimSpace(spec.Extension.Domain)
 	if domain == "" {
-		domain = spec.Name + ".xallet"
+		domain = spec.Name + ".xt"
 	}
 	serviceIDs := sortedServiceIDs(spec.Services)
 	planned := make([]PlannedService, 0, len(serviceIDs))
@@ -264,7 +265,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	if err := validatePlannedVolumeScopes(spec, planned); err != nil {
 		return ApplicationPlan{}, err
 	}
-	routes, err := planApplicationRoutes(spec, planned)
+	routes, err := planApplicationRoutes(spec, planned, domain)
 	if err != nil {
 		return ApplicationPlan{}, err
 	}
@@ -286,7 +287,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	return plan, nil
 }
 
-func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService) ([]PlannedRoute, error) {
+func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domain string) ([]PlannedRoute, error) {
 	engines := make(map[string]EngineID, len(planned))
 	for _, service := range planned {
 		engines[service.ServiceID] = service.EngineID
@@ -312,9 +313,8 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService) ([]Pl
 		}
 		for _, consumerID := range members {
 			consumerEngine := engines[consumerID]
-			host, err := crossEngineHostGateway(consumerEngine)
-			if err != nil {
-				return nil, fmt.Errorf("network %s service %s: %w", networkName, consumerID, err)
+			if !supportsXTServiceHosts(consumerEngine) {
+				return nil, fmt.Errorf("network %s service %s: engine %s does not have verified .xt service-name routing", networkName, consumerID, consumerEngine)
 			}
 			for _, producerID := range members {
 				producerEngine := engines[producerID]
@@ -337,10 +337,12 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService) ([]Pl
 					if endpoint.Published == 0 {
 						return nil, fmt.Errorf("network %s endpoint %s.%s crosses from %s to %s and requires an explicit published port", networkName, producerID, endpointName, producerEngine, consumerEngine)
 					}
+					hostname := producerID + "." + domain
 					routes = append(routes, PlannedRoute{
 						Network: networkName, FromService: consumerID, ToService: producerID,
 						Endpoint: endpointName, Protocol: endpoint.Protocol,
-						URL:          fmt.Sprintf("%s://%s:%d", endpoint.Protocol, host, endpoint.Published),
+						Hostname:     hostname,
+						URL:          fmt.Sprintf("%s://%s:%d", endpoint.Protocol, hostname, endpoint.Published),
 						Environment:  routeEnvironmentName(producerID, endpointName),
 						FromEngineID: consumerEngine, ToEngineID: producerEngine,
 					})
@@ -356,14 +358,12 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService) ([]Pl
 	return routes, nil
 }
 
-func crossEngineHostGateway(engineID EngineID) (string, error) {
+func supportsXTServiceHosts(engineID EngineID) bool {
 	switch engineID {
-	case EngineDocker:
-		return "host.docker.internal", nil
-	case EnginePodman:
-		return "host.containers.internal", nil
+	case EngineDocker, EnginePodman:
+		return true
 	default:
-		return "", fmt.Errorf("engine %s does not have a verified Xallet host-gateway route", engineID)
+		return false
 	}
 }
 
@@ -425,6 +425,10 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 	strategy := spec.Extension.Placement.Strategy
 	if strategy != "" && strategy != "prefer-local" {
 		return errors.New("x-xallet.placement.strategy must be prefer-local")
+	}
+	if domain := strings.TrimSpace(spec.Extension.Domain); domain != "" &&
+		(!applicationNamePattern.MatchString(domain) || !strings.HasSuffix(domain, ".xt")) {
+		return errors.New("x-xallet.domain must be a lowercase .xt domain")
 	}
 	for networkName, network := range spec.Networks {
 		if network.Scope != "" && network.Scope != "engine-local" && network.Scope != "xallet" {
