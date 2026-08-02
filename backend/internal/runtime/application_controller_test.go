@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,6 +288,62 @@ func TestApplicationControllerPublishesServicesThroughXalletGateway(t *testing.T
 	if worker.Environment["XALLET_SERVICE_API_HTTP_URL"] != record.Plan.Routes[0].URL ||
 		worker.ExtraHosts["api.gateway-controller-demo.xt"] != "host-gateway" {
 		t.Fatalf("worker route was not injected: env=%+v hosts=%+v", worker.Environment, worker.ExtraHosts)
+	}
+}
+
+func TestApplicationGatewayWritesDurableConnectionAudit(t *testing.T) {
+	store, err := NewPersistentStore(
+		HostDesktop,
+		NewCatalog(nil),
+		filepath.Join(t.TempDir(), ".xallet", "state.json"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-audit", DisplayName: "Gateway Audit"}); err != nil {
+		t.Fatal(err)
+	}
+	controller := NewApplicationController(store, nil)
+	plan, err := controller.gateway.Prepare(ApplicationPlan{
+		ApplicationID: "audit-demo",
+		Services:      []PlannedService{{ServiceID: "api", Replicas: 1}},
+		Routes: []PlannedRoute{{
+			FromService: "worker", ToService: "api", Endpoint: "tcp",
+			Protocol: "tcp", Visibility: "application", Hostname: "api.audit-demo.xt",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.gateway.Stop("audit-demo")
+	connection, err := net.DialTimeout(
+		"tcp",
+		fmt.Sprintf("127.0.0.1:%d", plan.Routes[0].GatewayPort),
+		time.Second,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = connection.Close()
+	deadline := time.Now().Add(time.Second)
+	for {
+		entries, listErr := store.ControlPlane().ListAudit()
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		accepted, unavailable := false, false
+		for _, entry := range entries {
+			accepted = accepted || entry.Kind == "APPLICATION_GATEWAY_CONNECTION_ACCEPTED"
+			unavailable = unavailable || entry.Kind == "APPLICATION_GATEWAY_UPSTREAM_UNAVAILABLE"
+		}
+		if accepted && unavailable {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("gateway audit events were not persisted: %+v", entries)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

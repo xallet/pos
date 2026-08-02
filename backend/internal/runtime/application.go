@@ -144,6 +144,7 @@ type PlannedRoute struct {
 	ToService     string   `json:"toService"`
 	Endpoint      string   `json:"endpoint"`
 	Protocol      string   `json:"protocol"`
+	Visibility    string   `json:"visibility"`
 	Hostname      string   `json:"hostname"`
 	URL           string   `json:"url"`
 	RequestedPort int      `json:"requestedPort,omitempty"`
@@ -339,6 +340,10 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domai
 						return nil, fmt.Errorf("network %s endpoint %s.%s: cross-engine UDP routing is not supported", networkName, producerID, endpointName)
 					}
 					hostname := producerID + "." + domain
+					visibility := endpoint.Visibility
+					if visibility == "" {
+						visibility = "application"
+					}
 					url := fmt.Sprintf("%s://%s", endpoint.Protocol, hostname)
 					if endpoint.Published > 0 {
 						url += ":" + strconv.Itoa(endpoint.Published)
@@ -346,6 +351,7 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domai
 					routes = append(routes, PlannedRoute{
 						Network: networkName, FromService: consumerID, ToService: producerID,
 						Endpoint: endpointName, Protocol: endpoint.Protocol,
+						Visibility:    visibility,
 						Hostname:      hostname,
 						URL:           url,
 						RequestedPort: endpoint.Published,

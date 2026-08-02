@@ -31,10 +31,12 @@ The Xallet host gateway is implemented for Docker and Podman HTTP, WebSocket,
 and TCP traffic. Networks opt in with `scope: xallet`; application start
 allocates a listener and loopback-only backend ports, persists resolved `.xt`
 routes, injects `XALLET_SERVICE_<SERVICE>_<ENDPOINT>_URL`, and forwards across
-healthy reachable replicas. Xallet-managed same-host volumes are implemented
-with `type: xallet`. Application DNS, listener authorization, cross-engine UDP,
-Apple Container gateway access, and synchronized cross-node storage remain
-future slices.
+healthy reachable replicas. Application-only routes enforce a local/private
+source boundary and gateway connection outcomes enter the durable entity audit
+stream. Xallet-managed same-host volumes are implemented with `type: xallet`.
+Application DNS, cryptographic workload identity, cross-engine UDP, Apple
+Container gateway access, and synchronized cross-node storage remain future
+slices.
 
 ## Summary
 

@@ -27,7 +27,9 @@ func NewApplicationController(store *Store, engines *ContainerEngineRegistry) *A
 	if engines == nil {
 		engines = NewContainerEngineRegistry()
 	}
-	return &ApplicationController{store: store, engines: engines, gateway: NewApplicationGateway(), root: "."}
+	controller := &ApplicationController{store: store, engines: engines, gateway: NewApplicationGateway(), root: "."}
+	controller.configureGatewayAudit()
+	return controller
 }
 
 func (c *ApplicationController) SetGateway(gateway *ApplicationGateway) {
@@ -35,6 +37,29 @@ func (c *ApplicationController) SetGateway(gateway *ApplicationGateway) {
 		gateway = NewApplicationGateway()
 	}
 	c.gateway = gateway
+	c.configureGatewayAudit()
+}
+
+func (c *ApplicationController) configureGatewayAudit() {
+	c.gateway.SetAuditSink(func(event ApplicationGatewayAuditEvent) {
+		control := c.store.ControlPlane()
+		if control == nil {
+			return
+		}
+		entity, err := control.GetEntity()
+		if err != nil {
+			return
+		}
+		details := map[string]any{
+			"applicationId": event.ApplicationID, "serviceId": event.ServiceID,
+			"endpoint": event.Endpoint, "visibility": event.Visibility,
+			"remoteAddress": event.RemoteAddress,
+		}
+		if event.Upstream != "" {
+			details["upstream"] = event.Upstream
+		}
+		control.audit(entity.ID, event.Kind, event.ApplicationID+"/"+event.ServiceID+"/"+event.Endpoint, details)
+	})
 }
 
 func (c *ApplicationController) SetRoot(root string) {

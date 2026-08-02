@@ -18,6 +18,7 @@ type ApplicationGateway struct {
 	applications map[string]*applicationGatewayRuntime
 	listen       func(string, string) (net.Listener, error)
 	dial         func(context.Context, string, string) (net.Conn, error)
+	audit        func(ApplicationGatewayAuditEvent)
 }
 
 type applicationGatewayRuntime struct {
@@ -25,16 +26,33 @@ type applicationGatewayRuntime struct {
 }
 
 type applicationGatewayRoute struct {
-	listener     net.Listener
-	upstreams    []string
-	next         atomic.Uint64
-	connections  atomic.Uint64
-	dialFailures atomic.Uint64
+	applicationID string
+	serviceID     string
+	endpoint      string
+	visibility    string
+	listener      net.Listener
+	upstreams     []string
+	next          atomic.Uint64
+	connections   atomic.Uint64
+	dialFailures  atomic.Uint64
+	rejected      atomic.Uint64
 }
 
 type ApplicationGatewayRouteStats struct {
 	Connections  uint64 `json:"connections"`
 	DialFailures uint64 `json:"dialFailures"`
+	Rejected     uint64 `json:"rejected"`
+}
+
+type ApplicationGatewayAuditEvent struct {
+	Kind          string
+	ApplicationID string
+	ServiceID     string
+	Endpoint      string
+	Visibility    string
+	RemoteAddress string
+	Upstream      string
+	OccurredAt    time.Time
 }
 
 type ApplicationGatewayRouteView struct {
@@ -49,6 +67,12 @@ func NewApplicationGateway() *ApplicationGateway {
 		listen:       net.Listen,
 		dial:         dialer.DialContext,
 	}
+}
+
+func (g *ApplicationGateway) SetAuditSink(sink func(ApplicationGatewayAuditEvent)) {
+	g.mu.Lock()
+	g.audit = sink
+	g.mu.Unlock()
 }
 
 func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, error) {
@@ -116,7 +140,17 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 			backendPorts[index] = port
 			allocated[port] = true
 		}
-		routeRuntime := &applicationGatewayRoute{listener: listener}
+		visibility := "application"
+		for _, route := range plan.Routes {
+			if applicationGatewayTargetKey(route.ToService, route.Endpoint) == key {
+				visibility = route.Visibility
+				break
+			}
+		}
+		routeRuntime := &applicationGatewayRoute{
+			applicationID: plan.ApplicationID, serviceID: target.service,
+			endpoint: target.endpoint, visibility: visibility, listener: listener,
+		}
 		for _, port := range backendPorts {
 			routeRuntime.upstreams = append(routeRuntime.upstreams, "127.0.0.1:"+strconv.Itoa(port))
 		}
@@ -192,7 +226,7 @@ func (g *ApplicationGateway) Stats(applicationID, serviceID, endpoint string) Ap
 		return ApplicationGatewayRouteStats{}
 	}
 	return ApplicationGatewayRouteStats{
-		Connections: route.connections.Load(), DialFailures: route.dialFailures.Load(),
+		Connections: route.connections.Load(), DialFailures: route.dialFailures.Load(), Rejected: route.rejected.Load(),
 	}
 }
 
@@ -202,7 +236,14 @@ func (g *ApplicationGateway) serveRoute(route *applicationGatewayRoute) {
 		if err != nil {
 			return
 		}
+		if !applicationGatewaySourceAllowed(route.visibility, connection.RemoteAddr()) {
+			route.rejected.Add(1)
+			g.emitAudit(route, "APPLICATION_GATEWAY_CONNECTION_REJECTED", connection.RemoteAddr().String(), "")
+			_ = connection.Close()
+			continue
+		}
 		route.connections.Add(1)
+		g.emitAudit(route, "APPLICATION_GATEWAY_CONNECTION_ACCEPTED", connection.RemoteAddr().String(), "")
 		go g.forwardConnection(route, connection)
 	}
 }
@@ -221,11 +262,13 @@ func (g *ApplicationGateway) forwardConnection(route *applicationGatewayRoute, d
 		cancel()
 		if err == nil {
 			upstream = connection
+			g.emitAudit(route, "APPLICATION_GATEWAY_CONNECTION_FORWARDED", downstream.RemoteAddr().String(), candidate)
 			break
 		}
 		route.dialFailures.Add(1)
 	}
 	if upstream == nil {
+		g.emitAudit(route, "APPLICATION_GATEWAY_UPSTREAM_UNAVAILABLE", downstream.RemoteAddr().String(), "")
 		return
 	}
 	defer upstream.Close()
@@ -239,6 +282,32 @@ func (g *ApplicationGateway) forwardConnection(route *applicationGatewayRoute, d
 	}()
 	_, _ = io.Copy(downstream, upstream)
 	<-done
+}
+
+func (g *ApplicationGateway) emitAudit(route *applicationGatewayRoute, kind, remoteAddress, upstream string) {
+	g.mu.RLock()
+	sink := g.audit
+	g.mu.RUnlock()
+	if sink == nil {
+		return
+	}
+	sink(ApplicationGatewayAuditEvent{
+		Kind: kind, ApplicationID: route.applicationID, ServiceID: route.serviceID,
+		Endpoint: route.endpoint, Visibility: route.visibility,
+		RemoteAddress: remoteAddress, Upstream: upstream, OccurredAt: time.Now().UTC(),
+	})
+}
+
+func applicationGatewaySourceAllowed(visibility string, address net.Addr) bool {
+	if visibility != "application" && visibility != "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(address.String())
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 func closeApplicationGatewayRuntime(runtime *applicationGatewayRuntime) {

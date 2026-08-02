@@ -130,3 +130,22 @@ func TestApplicationGatewayRestoresPersistedPorts(t *testing.T) {
 		t.Fatalf("gateway did not restore persisted allocation: before=%+v after=%+v", prepared.Routes[0], restored.Routes[0])
 	}
 }
+
+func TestApplicationGatewaySourcePolicy(t *testing.T) {
+	cases := []struct {
+		visibility string
+		ip         string
+		allowed    bool
+	}{
+		{visibility: "application", ip: "127.0.0.1", allowed: true},
+		{visibility: "application", ip: "10.44.0.2", allowed: true},
+		{visibility: "application", ip: "8.8.8.8", allowed: false},
+		{visibility: "host", ip: "8.8.8.8", allowed: true},
+	}
+	for _, test := range cases {
+		address := &net.TCPAddr{IP: net.ParseIP(test.ip), Port: 1234}
+		if got := applicationGatewaySourceAllowed(test.visibility, address); got != test.allowed {
+			t.Errorf("visibility=%s ip=%s allowed=%t, want %t", test.visibility, test.ip, got, test.allowed)
+		}
+	}
+}

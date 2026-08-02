@@ -258,12 +258,15 @@ The gateway provides transparent HTTP, WebSocket, and TCP forwarding,
 round-robin selection across replicas, and connection-level failover when an
 upstream cannot be reached. `GET /api/applications/{id}/routes` reports the
 resolved URLs, gateway/backend ports, connection count, and failed upstream
-dials.
+dials. Application-visible listeners reject source addresses that are neither
+loopback nor private; broader `host` and `entity` visibility remains explicit.
+Accepted, forwarded, rejected, and unavailable-upstream events are written to
+Xallet's durable entity audit stream and are visible through `GET /api/audit`.
 
 Cross-engine UDP, `internal` Xallet networks, Apple Container gateway access,
-application DNS, authorization at the listener, and cross-node overlay
-networking remain pending. Requested gateway-port collisions fail when the
-application starts.
+application DNS, cryptographic workload identity at the listener, and
+cross-node overlay networking remain pending. Requested gateway-port
+collisions fail when the application starts.
 
 A fixed published host port cannot be attached to multiple replicas. Such a
 service must use a `scope: xallet` application network so the gateway can
