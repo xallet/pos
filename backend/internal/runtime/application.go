@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -259,6 +261,7 @@ const (
 type ApplicationInstance struct {
 	ID             string                    `json:"id"`
 	ServiceID      string                    `json:"serviceId"`
+	PocketID       string                    `json:"pocketId"`
 	Replica        int                       `json:"replica"`
 	EngineID       EngineID                  `json:"engineId"`
 	EngineNativeID string                    `json:"engineNativeId"`
@@ -372,7 +375,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 
 func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]PlannedPocket, error) {
 	type pocketGroup struct {
-		pocketID string
+		name     string
 		members  []string
 		engineID EngineID
 		explicit bool
@@ -383,17 +386,17 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 		serviceSpec := spec.Services[service.ServiceID]
 		requested := strings.TrimSpace(serviceSpec.Extension.Pocket)
 		groupID := "svc:" + service.ServiceID
-		pocketID := service.ServiceID
+		pocketName := service.ServiceID
 		if requested != "" {
 			if !applicationNamePattern.MatchString(requested) {
 				return nil, fmt.Errorf("service %s pocket %q must match ^[a-z0-9][a-z0-9.-]*$", service.ServiceID, requested)
 			}
 			groupID = "pocket:" + requested
-			pocketID = requested
+			pocketName = requested
 		}
 		entry := groups[groupID]
 		if entry == nil {
-			groups[groupID] = &pocketGroup{pocketID: pocketID, engineID: service.EngineID}
+			groups[groupID] = &pocketGroup{name: pocketName, engineID: service.EngineID}
 			entry = groups[groupID]
 		}
 		if service.EngineID != entry.engineID {
@@ -420,19 +423,24 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 			for _, serviceID := range serviceIDs {
 				if explicit {
 					if effectiveReplicas(spec.Services[serviceID]) != 1 {
-						return nil, fmt.Errorf("service %s and other services share pocket %s; explicit pocket groups only support replica 1 today", serviceID, group.pocketID)
+						return nil, fmt.Errorf("service %s and other services share pocket %s; explicit pocket groups only support replica 1 today", serviceID, group.name)
 					}
 				}
 			}
 		}
 		sort.Strings(serviceIDs)
 		pockets = append(pockets, PlannedPocket{
-			PocketID:   group.pocketID,
+			PocketID:   plannedPocketID(spec.Name, pocketID),
 			EngineID:   group.engineID,
 			ServiceIDs: serviceIDs,
 		})
 	}
 	return pockets, nil
+}
+
+func plannedPocketID(applicationID, groupID string) string {
+	seed := "xallet:pocket/" + applicationID + "/" + groupID
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed)).String()
 }
 
 func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domain string) ([]PlannedRoute, error) {

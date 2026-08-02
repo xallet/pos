@@ -196,6 +196,74 @@ func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
 	}
 }
 
+func TestApplicationControllerAssignsPocketIDFromPlan(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	controller := NewApplicationController(
+		store,
+		NewContainerEngineRegistry(
+			&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations},
+			&fakeContainerEngine{id: EnginePodman, mu: mu, ops: operations},
+		),
+	)
+	spec := ApplicationSpec{
+		Name: "pocket-id-demo",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+					Pocket: "backend-stack",
+				},
+			},
+			"worker": {
+				Image: "example/worker:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+					Pocket: "backend-stack",
+				},
+			},
+			"cron": {
+				Image: "example/cron:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EnginePodman},
+				},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.SaveApplication(spec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record, err = controller.Up(context.Background(), record.ID)
+	if err != nil {
+		t.Fatalf("up application: %v", err)
+	}
+	if len(record.Instances) != 3 {
+		t.Fatalf("expected 3 instances, got %+v", record.Instances)
+	}
+
+	pocketIDs := map[string]string{}
+	for _, instance := range record.Instances {
+		pocketIDs[instance.ServiceID] = instance.PocketID
+		if instance.PocketID == "" {
+			t.Fatalf("instance %s missing pocket id", instance.ServiceID)
+		}
+	}
+	if pocketIDs["api"] == "" || pocketIDs["worker"] == "" || pocketIDs["cron"] == "" {
+		t.Fatalf("expected all services to have pockets: %#v", pocketIDs)
+	}
+	if pocketIDs["api"] != pocketIDs["worker"] {
+		t.Fatalf("expected explicit pocket services to share a pocket: %#v", pocketIDs)
+	}
+	if pocketIDs["api"] == pocketIDs["cron"] {
+		t.Fatalf("expected non-overlapping pockets for cron and backend-stack: %#v", pocketIDs)
+	}
+}
+
 func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
 	operations := &[]string{}
 	created := &[]InstanceSpec{}

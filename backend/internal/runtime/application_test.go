@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type staticEngineProbe struct {
@@ -100,6 +102,9 @@ func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
 	}
 	if pocketsByService["api"] == pocketsByService["cron"] {
 		t.Fatalf("expected cron to have a separate pocket from ui-stack services: %#v", pocketsByService)
+	}
+	if _, err := uuid.Parse(pocketsByService["api"]); err != nil {
+		t.Fatalf("expected api pocket id to be UUID: %q", pocketsByService["api"])
 	}
 
 	var grouped []PlannedPocket

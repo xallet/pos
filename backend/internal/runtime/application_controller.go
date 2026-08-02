@@ -188,6 +188,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 			instance := ApplicationInstance{
 				ID:             fmt.Sprintf("%s.%s.%d", record.ID, serviceID, replica),
 				ServiceID:      serviceID,
+				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
 				EngineID:       engine.ID(),
 				EngineNativeID: engineInstance.ID,
@@ -330,6 +331,7 @@ func (c *ApplicationController) Update(
 			instance := ApplicationInstance{
 				ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
 				ServiceID:      serviceID,
+				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
 				EngineID:       engine.ID(),
 				EngineNativeID: engineInstance.ID,
