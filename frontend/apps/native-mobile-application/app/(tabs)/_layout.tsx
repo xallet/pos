@@ -12,7 +12,7 @@ export default function TabLayout() {
 
   return (
     <Tabs
-      initialRouteName={Platform.OS === 'ios' ? 'browser' : 'index'}
+      initialRouteName={Platform.OS === 'ios' || Platform.OS === 'android' ? 'browser' : 'index'}
       screenOptions={{
         tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
         headerShown: false,
@@ -22,7 +22,7 @@ export default function TabLayout() {
         name="browser"
         options={{
           title: 'Browser',
-          href: Platform.OS === 'ios' ? undefined : null,
+          href: Platform.OS === 'ios' || Platform.OS === 'android' ? undefined : null,
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="globe" color={color} />,
         }}
       />

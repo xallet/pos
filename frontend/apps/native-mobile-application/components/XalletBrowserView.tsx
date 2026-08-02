@@ -24,7 +24,7 @@ type NativeBrowserViewProps = ViewProps & {
 };
 
 let NativeBrowserView: ComponentType<NativeBrowserViewProps> | undefined;
-if (Platform.OS === 'ios') {
+if (Platform.OS === 'ios' || Platform.OS === 'android') {
   try {
     NativeBrowserView = requireNativeViewManager<NativeBrowserViewProps>('XalletLinkEngine');
   } catch {
@@ -36,9 +36,9 @@ export function XalletBrowserView(props: NativeBrowserViewProps) {
   if (!NativeBrowserView) {
     return (
       <View style={[styles.fallback, props.style]}>
-        <Text style={styles.fallbackTitle}>iOS browser workspace</Text>
+        <Text style={styles.fallbackTitle}>Native browser workspace</Text>
         <Text style={styles.fallbackText}>
-          The native WebKit surface is currently available on iOS only.
+          Use an iOS or Android development build to open the native browser surface.
         </Text>
       </View>
     );

@@ -1,12 +1,15 @@
 package co.xallet.link
 
+import android.app.role.RoleManager
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.functions.Queues
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.time.Instant
@@ -39,11 +42,28 @@ class XalletLinkEngineModule : Module() {
   @Volatile private var state = "stopped"
   @Volatile private var lastError: String? = null
   @Volatile private var sequence = 0
+  @Volatile private var lastBrowserIntentToken: Int? = null
 
   override fun definition() = ModuleDefinition {
     Name("XalletLinkEngine")
 
-    Events("onLinkEvent", "onCapabilityEvent")
+    Events("onLinkEvent", "onCapabilityEvent", "onBrowserOpenURL")
+
+    View(XalletBrowserView::class) {
+      Events("onStateChange")
+
+      Prop("url") { view: XalletBrowserView, url: String? ->
+        view.load(url)
+      }
+
+      Prop("navigationCommand") { view: XalletBrowserView, command: Map<String, Any?>? ->
+        view.apply(command)
+      }
+
+      OnViewDestroys { view ->
+        view.destroy()
+      }
+    }
 
     Function("isSupported") { true }
 
@@ -211,17 +231,70 @@ class XalletLinkEngineModule : Module() {
       ) { "Unable to persist the Xallet mobile extension state" }
     }
 
+    Function("getBrowserPassportStatus") {
+      mapOf(
+        "supported" to false,
+        "frameworkAvailable" to false,
+        "platform" to "android",
+        "minimumVersion" to "10",
+        "reason" to "Xallet-owned history and bookmarks are active. Cross-browser file import is not enabled yet.",
+      )
+    }
+
+    AsyncFunction("getBrowserPassportSnapshot") {
+      XalletBrowserPassportStore.snapshot(requireContext())
+    }
+
+    AsyncFunction("listBrowserPassportRecords") { kind: String?, limit: Int ->
+      XalletBrowserPassportStore.list(requireContext(), kind, limit)
+    }
+
+    Function("takePendingBrowserURL") {
+      XalletBrowserWorkspace.takePendingUrl(requireContext())
+    }
+
+    AsyncFunction("saveBrowserBookmark") { url: String, title: String? ->
+      XalletBrowserWorkspace.saveBookmark(requireContext(), url, title)
+    }
+
+    Function("getDefaultBrowserStatus") {
+      defaultBrowserStatus()
+    }
+
+    AsyncFunction("requestDefaultBrowserRole") {
+      val activity = appContext.currentActivity
+        ?: throw IllegalStateException("The Android activity is unavailable")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roleManager = activity.getSystemService(RoleManager::class.java)
+        check(roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+          "The browser role is unavailable on this device"
+        }
+        if (roleManager.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+          return@AsyncFunction mapOf("state" to "already-default")
+        }
+        activity.startActivity(roleManager.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
+      } else {
+        activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+      }
+      mapOf("state" to "system-prompt-opened")
+    }.runOnQueue(Queues.MAIN)
+
     OnDestroy {
       state = "stopped"
     }
 
     OnActivityEntersForeground {
+      captureBrowserIntent(appContext.currentActivity?.intent)
       emitLifecycle("app.foregrounded")
       emitCapabilityInbox()
     }
 
     OnActivityEntersBackground {
       emitLifecycle("app.backgrounded")
+    }
+
+    OnNewIntent { intent ->
+      captureBrowserIntent(intent)
     }
   }
 
@@ -397,6 +470,31 @@ class XalletLinkEngineModule : Module() {
   private fun requireContext() = appContext.reactContext
     ?: throw IllegalStateException("Android context is unavailable")
 
+  private fun captureBrowserIntent(intent: Intent?) {
+    intent ?: return
+    val token = System.identityHashCode(intent)
+    if (token == lastBrowserIntentToken) return
+    val url = XalletBrowserWorkspace.capture(requireContext(), intent) ?: return
+    lastBrowserIntentToken = token
+    sendEvent("onBrowserOpenURL", mapOf("url" to url))
+  }
+
+  private fun defaultBrowserStatus(): Map<String, Any> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      return mapOf(
+        "available" to true,
+        "isDefault" to false,
+        "platform" to "android",
+      )
+    }
+    val roleManager = requireContext().getSystemService(RoleManager::class.java)
+    return mapOf(
+      "available" to roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER),
+      "isDefault" to roleManager.isRoleHeld(RoleManager.ROLE_BROWSER),
+      "platform" to "android",
+    )
+  }
+
   @Synchronized
   private fun emit(kind: String, snapshot: Map<String, Any?>) {
     sequence += 1
@@ -421,6 +519,7 @@ class XalletLinkEngineModule : Module() {
       "link.inbox",
       "device.share",
       "device.keyboard",
+      "device.browser-workspace",
     ),
     "updatedAt" to Instant.now().toString(),
     "lastError" to lastError,

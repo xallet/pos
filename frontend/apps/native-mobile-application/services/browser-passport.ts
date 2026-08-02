@@ -48,20 +48,20 @@ const EMPTY_SNAPSHOT: BrowserPassportSnapshot = {
 };
 
 export function getBrowserPassportStatus(): BrowserPassportStatus {
-  if (Platform.OS !== 'ios') {
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
     return {
       supported: false,
-      platform: Platform.OS === 'android' ? 'android' : 'web',
+      platform: 'web',
       minimumVersion: '18.4',
-      reason: 'Browser Passport is currently available on iOS only.',
+      reason: 'Browser Passport requires a native Mobile build.',
     };
   }
   if (!NativeLinkEngine?.getBrowserPassportStatus) {
     return {
       supported: false,
-      platform: 'ios',
-      minimumVersion: '18.4',
-      reason: 'Use an iOS development build compiled with BrowserKit support.',
+      platform: Platform.OS,
+      minimumVersion: Platform.OS === 'ios' ? '18.4' : '10',
+      reason: 'Use a native Mobile development build with Browser Passport support.',
     };
   }
   return NativeLinkEngine.getBrowserPassportStatus();
@@ -76,7 +76,7 @@ export async function requestBrowserPassportImport(): Promise<BrowserPassportImp
 }
 
 export async function getBrowserPassportSnapshot(): Promise<BrowserPassportSnapshot> {
-  if (Platform.OS !== 'ios' || !NativeLinkEngine?.getBrowserPassportSnapshot) {
+  if (!NativeLinkEngine?.getBrowserPassportSnapshot) {
     return EMPTY_SNAPSHOT;
   }
   return NativeLinkEngine.getBrowserPassportSnapshot();
@@ -86,6 +86,6 @@ export async function listBrowserPassportRecords(
   kind?: BrowserPassportRecordKind,
   limit = 40,
 ): Promise<BrowserPassportRecord[]> {
-  if (Platform.OS !== 'ios' || !NativeLinkEngine?.listBrowserPassportRecords) return [];
+  if (!NativeLinkEngine?.listBrowserPassportRecords) return [];
   return NativeLinkEngine.listBrowserPassportRecords(kind ?? null, limit);
 }

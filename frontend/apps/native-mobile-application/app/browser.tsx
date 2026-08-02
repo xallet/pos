@@ -1,7 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,7 +19,13 @@ import {
   type XalletBrowserNavigationCommand,
   type XalletBrowserState,
 } from '@/components/XalletBrowserView';
-import { resolveBrowserInput, saveBrowserBookmark } from '@/services/browser-workspace';
+import {
+  getDefaultBrowserStatus,
+  requestDefaultBrowserRole,
+  resolveBrowserInput,
+  saveBrowserBookmark,
+  type DefaultBrowserStatus,
+} from '@/services/browser-workspace';
 
 const HOME = 'https://duckduckgo.com/';
 
@@ -40,14 +48,39 @@ export default function BrowserScreen() {
   const [address, setAddress] = useState(incomingURL ?? HOME);
   const [browser, setBrowser] = useState(INITIAL_STATE);
   const [command, setCommand] = useState<XalletBrowserNavigationCommand>();
-  const [commandID, setCommandID] = useState(0);
+  const commandID = useRef(0);
   const [message, setMessage] = useState<string>();
+  const [defaultBrowser, setDefaultBrowser] = useState<DefaultBrowserStatus | null>(
+    Platform.OS === 'android' ? getDefaultBrowserStatus() : null,
+  );
+  const sendCommand = useCallback((action: XalletBrowserNavigationCommand['action']) => {
+    commandID.current += 1;
+    setCommand({ id: commandID.current, action });
+  }, []);
 
   useEffect(() => {
     if (!incomingURL) return;
     setRequestedURL(incomingURL);
     setAddress(incomingURL);
   }, [incomingURL]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setDefaultBrowser(getDefaultBrowserStatus());
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!browser.canGoBack) return false;
+      sendCommand('back');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [browser.canGoBack, sendCommand]);
 
   function navigate() {
     const target = resolveBrowserInput(address);
@@ -60,17 +93,25 @@ export default function BrowserScreen() {
     setMessage(undefined);
   }
 
-  function sendCommand(action: XalletBrowserNavigationCommand['action']) {
-    const id = commandID + 1;
-    setCommandID(id);
-    setCommand({ id, action });
-  }
-
   async function bookmark() {
     if (!browser.url) return;
     try {
       await saveBrowserBookmark(browser.url, browser.title);
       setMessage('Saved to Browser Passport');
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function makeDefaultBrowser() {
+    try {
+      const result = await requestDefaultBrowserRole();
+      if (result.state === 'already-default') {
+        setDefaultBrowser(getDefaultBrowserStatus());
+        setMessage('Xallet is already your default browser');
+      } else {
+        setMessage('Choose Xallet in the Android browser-role prompt');
+      }
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : String(cause));
     }
@@ -112,6 +153,15 @@ export default function BrowserScreen() {
         {browser.loading ? (
           <View style={styles.progressTrack}>
             <View style={[styles.progress, { width: `${Math.max(4, browser.progress * 100)}%` }]} />
+          </View>
+        ) : null}
+
+        {Platform.OS === 'android' && defaultBrowser?.available && !defaultBrowser.isDefault ? (
+          <View style={styles.defaultBrowserRow}>
+            <Text style={styles.defaultBrowserText}>Open web links directly in Xallet.</Text>
+            <Pressable onPress={() => void makeDefaultBrowser()} style={styles.defaultBrowserButton}>
+              <Text style={styles.defaultBrowserButtonText}>Make default</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -200,6 +250,15 @@ const styles = StyleSheet.create({
   pageTitle: { color: '#91a5b6', flex: 1, fontSize: 12 },
   progressTrack: { backgroundColor: '#102536', height: 2 },
   progress: { backgroundColor: '#70e1b2', height: 2 },
+  defaultBrowserRow: {
+    alignItems: 'center', backgroundColor: '#10241f', flexDirection: 'row', gap: 10,
+    justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 8,
+  },
+  defaultBrowserText: { color: '#a8c8bc', flex: 1, fontSize: 12 },
+  defaultBrowserButton: {
+    backgroundColor: '#70e1b2', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8,
+  },
+  defaultBrowserButtonText: { color: '#06130e', fontSize: 12, fontWeight: '800' },
   webView: { backgroundColor: '#fff', flex: 1 },
   toolbar: {
     alignItems: 'center', backgroundColor: '#0b1722', borderTopColor: '#203648', borderTopWidth: 1,

@@ -13,7 +13,10 @@ import type {
   BrowserPassportSnapshot,
   BrowserPassportStatus,
 } from '@/services/browser-passport';
-import type { BrowserOpenURLEvent } from '@/services/browser-workspace';
+import type {
+  BrowserOpenURLEvent,
+  DefaultBrowserStatus,
+} from '@/services/browser-workspace';
 
 export type NativeLinkEngineModule = {
   addListener(
@@ -67,6 +70,10 @@ export type NativeLinkEngineModule = {
   listBrowserPassportRecords(kind: string | null, limit: number): Promise<BrowserPassportRecord[]>;
   takePendingBrowserURL(): string | null;
   saveBrowserBookmark(url: string, title: string | null): Promise<BrowserPassportSnapshot>;
+  getDefaultBrowserStatus(): DefaultBrowserStatus;
+  requestDefaultBrowserRole(): Promise<{
+    state: 'already-default' | 'system-prompt-opened';
+  }>;
 };
 
 export default requireOptionalNativeModule<NativeLinkEngineModule>('XalletLinkEngine');

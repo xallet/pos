@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  Platform,
 } from 'react-native';
 
 import {
@@ -73,11 +74,13 @@ export default function BrowserPassportScreen() {
         contentContainerStyle={styles.content}
         ListHeaderComponent={(
           <>
-            <Text style={styles.eyebrow}>MOBILE · IOS</Text>
+            <Text style={styles.eyebrow}>MOBILE · {Platform.OS.toUpperCase()}</Text>
             <Text style={styles.title}>Your browser context, portable.</Text>
             <Text style={styles.body}>
-              Apple&apos;s transfer sheet lets you choose browser data to bring into Xallet. Records
-              stay encrypted on this device and are not sent to a paired host automatically.
+              {Platform.OS === 'ios'
+                ? 'Apple’s transfer sheet lets you choose browser data to bring into Xallet. '
+                : 'Xallet records its own Android browser history and bookmarks. Cross-browser import will use explicit files or Xallet sync. '}
+              Records stay encrypted on this device and are not sent to a paired host automatically.
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -90,7 +93,7 @@ export default function BrowserPassportScreen() {
               <View style={styles.statusHeading}>
                 <View style={[styles.dot, status.supported ? styles.ready : styles.unavailable]} />
                 <Text style={styles.cardTitle}>
-                  {status.supported ? 'Ready to import' : 'Unavailable on this build'}
+                  {status.supported ? 'Ready to import' : 'Cross-browser import unavailable'}
                 </Text>
               </View>
               {!status.supported ? <Text style={styles.muted}>{status.reason}</Text> : null}
@@ -133,7 +136,7 @@ export default function BrowserPassportScreen() {
             <Text style={styles.sectionTitle}>Recent records</Text>
             {loading ? <ActivityIndicator style={styles.loader} /> : null}
             {!loading && records.length === 0 ? (
-              <Text style={styles.empty}>No browser records have been imported yet.</Text>
+              <Text style={styles.empty}>No browser records have been saved yet.</Text>
             ) : null}
           </>
         )}

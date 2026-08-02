@@ -91,18 +91,19 @@ export default function LinkScreen() {
         </View>
 
         <View style={styles.passportCard}>
-          <Text style={styles.passportEyebrow}>MOBILE CAPABILITY · IOS</Text>
+          <Text style={styles.passportEyebrow}>MOBILE CAPABILITY · {Platform.OS.toUpperCase()}</Text>
           <Text style={styles.cardTitle}>Browser Passport</Text>
           <Text style={styles.muted}>
-            Import browser history, bookmarks, Reading List items, and extension metadata through
-            Apple&apos;s private system transfer sheet.
+            {Platform.OS === 'ios'
+              ? 'Import browser history, bookmarks, Reading List items, and extension metadata through Apple’s private system transfer sheet.'
+              : 'Keep Xallet browser history and bookmarks encrypted on Android. Cross-browser imports will use explicit files or Xallet sync.'}
           </Text>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push('/browser-passport')}
             style={styles.passportButton}>
             <Text style={styles.passportButtonText}>
-              {Platform.OS === 'ios' ? 'Open Browser Passport' : 'View iOS availability'}
+              Open Browser Passport
             </Text>
           </Pressable>
           <Pressable

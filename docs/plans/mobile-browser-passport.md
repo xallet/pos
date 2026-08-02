@@ -4,11 +4,12 @@ Status: In progress
 
 ## Product boundary
 
-Browser Passport is a Mobile capability. The first implementation supports
-iOS only and uses Apple's BrowserKit framework. Android remains explicitly
-unsupported until a separate platform design is accepted.
+Browser Passport is a Mobile capability. iOS uses Apple's BrowserKit framework
+for consented browser-to-browser transfer. Android uses an Xallet-owned WebView
+profile and encrypted passport store; the platform does not expose a public
+cross-browser transfer API equivalent to BrowserKit.
 
-The iOS application remains a `role=link`, `placement=device` node. Browser
+The Mobile application remains a `role=link`, `placement=device` node. Browser
 Passport does not turn the phone into an always-on Xallet host and does not
 move browser data to `xalletd` without an explicit user grant.
 
@@ -127,14 +128,21 @@ after approval.
 - Do not pursue BrowserEngineKit or an alternative browser engine without a
   separate entitlement, distribution, security, and maintenance decision.
 
-### 6. Android discovery
+### 6. Android browser foundation
 
-- Research browser portability APIs and installed-browser interoperability on
-  supported Android versions.
-- Define an Android-native flow that preserves the same normalized record
-  contract without pretending platform parity where none exists.
-- Keep Android UI in an honest `unsupported` state until that implementation
-  is operational.
+- Provide an Android WebView surface using the same React Native contract as
+  the iOS workspace.
+- Store Xallet-owned history and bookmarks in an AES-GCM store protected by an
+  Android Keystore key and excluded from device backups.
+- Receive generic HTTP and HTTPS intents and support requesting Android's
+  user-controlled default-browser role.
+- Preserve the normalized Browser Passport record contract across platforms.
+- Add explicit bookmark-file/document-picker and Xallet-sync imports in a
+  later slice; do not claim access to another browser's private profile.
+
+Implementation state: the Android WebView surface, encrypted local passport,
+history/bookmark capture, incoming URL bridge, and default-browser role request
+are implemented. Cross-browser file import and Xallet sync remain future work.
 
 ## Security and privacy requirements
 
@@ -157,6 +165,7 @@ after approval.
 - Relaunch/activity handling works from cold and warm app states.
 - Imported records remain readable after restart and unreadable without the
   device-only Keychain key.
-- Android and Expo Go show unsupported UI and never advertise the capability.
+- Expo Go shows an unavailable native surface. Android native builds advertise
+  `device.browser-workspace` but do not claim BrowserKit-style import support.
 - A build without the managed default-browser entitlement does not present the
   BrowserKit sheet or advertise `device.browser-passport`.
