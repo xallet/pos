@@ -19,6 +19,7 @@ type ApplicationController struct {
 	mu      sync.Mutex
 	store   *Store
 	engines *ContainerEngineRegistry
+	gateway *ApplicationGateway
 	root    string
 }
 
@@ -26,7 +27,14 @@ func NewApplicationController(store *Store, engines *ContainerEngineRegistry) *A
 	if engines == nil {
 		engines = NewContainerEngineRegistry()
 	}
-	return &ApplicationController{store: store, engines: engines, root: "."}
+	return &ApplicationController{store: store, engines: engines, gateway: NewApplicationGateway(), root: "."}
+}
+
+func (c *ApplicationController) SetGateway(gateway *ApplicationGateway) {
+	if gateway == nil {
+		gateway = NewApplicationGateway()
+	}
+	c.gateway = gateway
 }
 
 func (c *ApplicationController) SetRoot(root string) {
@@ -53,6 +61,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 	}
 
 	if len(record.Instances) > 0 {
+		c.gateway.Stop(id)
 		remaining, cleanupErrors := c.cleanupInstances(ctx, record.Instances)
 		if len(cleanupErrors) > 0 {
 			message := "clean stale application instances: " + strings.Join(cleanupErrors, "; ")
@@ -66,6 +75,14 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 
 	if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, []ApplicationInstance{}, ""); err != nil {
 		return ApplicationRecord{}, err
+	}
+	preparedPlan, err := c.gateway.Prepare(record.Plan)
+	if err != nil {
+		return c.failStart(id, nil, err)
+	}
+	record, err = c.store.SetApplicationPlan(id, preparedPlan)
+	if err != nil {
+		return c.failStart(id, nil, err)
 	}
 
 	order, err := applicationServiceOrder(record.Spec)
@@ -128,7 +145,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: sensitiveEnvironment,
 				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
-				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
+				Endpoints:            c.gateway.Endpoints(record.ID, serviceID, replica, service.Extension.Endpoints),
 				Volumes:              c.resolveVolumes(record.ID, service.Volumes),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
 				NetworkAliases:       []string{serviceID},
@@ -195,6 +212,9 @@ func (c *ApplicationController) Update(
 	}
 	if previous.Status != ApplicationRunning {
 		return c.store.SaveApplication(spec, plan)
+	}
+	if len(plan.Routes) > 0 || len(previous.Plan.Routes) > 0 {
+		return previous, errors.New("rolling update of Xallet gateway routes is not supported yet; stop the application before updating")
 	}
 	if hasPublishedEndpoints(previous.Spec) || hasPublishedEndpoints(spec) {
 		return previous, errors.New("rolling update with fixed published host ports requires an ingress; stop the application before updating")
@@ -365,6 +385,11 @@ func (c *ApplicationController) Observe(ctx context.Context, id string) (Applica
 }
 
 func (c *ApplicationController) observeLocked(ctx context.Context, record ApplicationRecord) (ApplicationRecord, error) {
+	var err error
+	record, err = c.ensureGateway(record)
+	if err != nil {
+		return record, err
+	}
 	if len(record.Instances) == 0 {
 		return c.store.SetApplicationRuntime(record.ID, ApplicationStopped, []ApplicationInstance{}, "")
 	}
@@ -425,6 +450,22 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 	return failed, errors.New(message)
 }
 
+func (c *ApplicationController) ensureGateway(record ApplicationRecord) (ApplicationRecord, error) {
+	if len(record.Plan.Routes) == 0 || c.gateway.Has(record.ID) {
+		return record, nil
+	}
+	prepared, err := c.gateway.Prepare(record.Plan)
+	if err != nil {
+		return record, err
+	}
+	updated, err := c.store.SetApplicationPlan(record.ID, prepared)
+	if err != nil {
+		c.gateway.Stop(record.ID)
+		return record, err
+	}
+	return updated, nil
+}
+
 func (c *ApplicationController) Down(ctx context.Context, id string) (ApplicationRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -433,12 +474,16 @@ func (c *ApplicationController) Down(ctx context.Context, id string) (Applicatio
 	if err != nil {
 		return ApplicationRecord{}, err
 	}
+	c.gateway.Stop(id)
 	if len(record.Instances) == 0 {
 		if networkErrors := c.cleanupNetworks(ctx, record); len(networkErrors) > 0 {
 			return c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, strings.Join(networkErrors, "; "))
 		}
 		if volumeErrors := c.cleanupVolumes(ctx, record); len(volumeErrors) > 0 {
 			return c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, strings.Join(volumeErrors, "; "))
+		}
+		if _, err := c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
+			return ApplicationRecord{}, err
 		}
 		return c.store.SetApplicationRuntime(id, ApplicationStopped, []ApplicationInstance{}, "")
 	}
@@ -469,6 +514,9 @@ func (c *ApplicationController) Down(ctx context.Context, id string) (Applicatio
 			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
+	}
+	if _, err := c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
+		return ApplicationRecord{}, err
 	}
 	return c.store.SetApplicationRuntime(id, ApplicationStopped, []ApplicationInstance{}, "")
 }
@@ -524,6 +572,21 @@ func (c *ApplicationController) Stats(
 	return operator.Stats(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
 }
 
+func (c *ApplicationController) GatewayRoutes(id string) ([]ApplicationGatewayRouteView, error) {
+	record, err := c.store.GetApplication(id)
+	if err != nil {
+		return nil, err
+	}
+	routes := make([]ApplicationGatewayRouteView, 0, len(record.Plan.Routes))
+	for _, route := range record.Plan.Routes {
+		routes = append(routes, ApplicationGatewayRouteView{
+			PlannedRoute: route,
+			Stats:        c.gateway.Stats(id, route.ToService, route.Endpoint),
+		})
+	}
+	return routes, nil
+}
+
 func (c *ApplicationController) applicationInstance(
 	id string,
 	instanceID string,
@@ -550,6 +613,10 @@ func (c *ApplicationController) failStart(
 	instances []ApplicationInstance,
 	cause error,
 ) (ApplicationRecord, error) {
+	c.gateway.Stop(id)
+	if record, err := c.store.GetApplication(id); err == nil {
+		_, _ = c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan))
+	}
 	rollbackContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	remaining, cleanupErrors := c.cleanupInstances(rollbackContext, instances)

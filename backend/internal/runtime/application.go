@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -138,16 +139,19 @@ type ApplicationPlan struct {
 }
 
 type PlannedRoute struct {
-	Network      string   `json:"network"`
-	FromService  string   `json:"fromService"`
-	ToService    string   `json:"toService"`
-	Endpoint     string   `json:"endpoint"`
-	Protocol     string   `json:"protocol"`
-	Hostname     string   `json:"hostname"`
-	URL          string   `json:"url"`
-	Environment  string   `json:"environment"`
-	FromEngineID EngineID `json:"fromEngineId"`
-	ToEngineID   EngineID `json:"toEngineId"`
+	Network       string   `json:"network"`
+	FromService   string   `json:"fromService"`
+	ToService     string   `json:"toService"`
+	Endpoint      string   `json:"endpoint"`
+	Protocol      string   `json:"protocol"`
+	Hostname      string   `json:"hostname"`
+	URL           string   `json:"url"`
+	RequestedPort int      `json:"requestedPort,omitempty"`
+	GatewayPort   int      `json:"gatewayPort,omitempty"`
+	BackendPorts  []int    `json:"backendPorts,omitempty"`
+	Environment   string   `json:"environment"`
+	FromEngineID  EngineID `json:"fromEngineId"`
+	ToEngineID    EngineID `json:"toEngineId"`
 }
 
 type PlannedService struct {
@@ -334,17 +338,19 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domai
 					if endpoint.Protocol == "udp" {
 						return nil, fmt.Errorf("network %s endpoint %s.%s: cross-engine UDP routing is not supported", networkName, producerID, endpointName)
 					}
-					if endpoint.Published == 0 {
-						return nil, fmt.Errorf("network %s endpoint %s.%s crosses from %s to %s and requires an explicit published port", networkName, producerID, endpointName, producerEngine, consumerEngine)
-					}
 					hostname := producerID + "." + domain
+					url := fmt.Sprintf("%s://%s", endpoint.Protocol, hostname)
+					if endpoint.Published > 0 {
+						url += ":" + strconv.Itoa(endpoint.Published)
+					}
 					routes = append(routes, PlannedRoute{
 						Network: networkName, FromService: consumerID, ToService: producerID,
 						Endpoint: endpointName, Protocol: endpoint.Protocol,
-						Hostname:     hostname,
-						URL:          fmt.Sprintf("%s://%s:%d", endpoint.Protocol, hostname, endpoint.Published),
-						Environment:  routeEnvironmentName(producerID, endpointName),
-						FromEngineID: consumerEngine, ToEngineID: producerEngine,
+						Hostname:      hostname,
+						URL:           url,
+						RequestedPort: endpoint.Published,
+						Environment:   routeEnvironmentName(producerID, endpointName),
+						FromEngineID:  consumerEngine, ToEngineID: producerEngine,
 					})
 				}
 			}
@@ -511,7 +517,7 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if endpoint.Published < 0 || endpoint.Published > 65535 {
 				return fmt.Errorf("service %s endpoint %s published port must be between 1 and 65535", serviceID, endpointName)
 			}
-			if effectiveReplicas(service) > 1 && endpoint.Published > 0 {
+			if effectiveReplicas(service) > 1 && endpoint.Published > 0 && !serviceUsesXalletNetwork(spec, service) {
 				return fmt.Errorf("service %s cannot publish a fixed host port with multiple replicas; use an application network or ingress", serviceID)
 			}
 			if endpoint.Published > 0 {
@@ -558,6 +564,15 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 		return err
 	}
 	return nil
+}
+
+func serviceUsesXalletNetwork(spec ApplicationSpec, service ApplicationService) bool {
+	for _, networkName := range service.Networks {
+		if spec.Networks[networkName].Scope == "xallet" {
+			return true
+		}
+	}
+	return false
 }
 
 func validateEngineIDs(placement EnginePlacement) error {
@@ -733,6 +748,7 @@ func containsEngine(values []EngineID, wanted EngineID) bool {
 }
 
 func planFingerprint(plan ApplicationPlan) (string, error) {
+	plan = resetApplicationRouteRuntime(plan)
 	plan.Fingerprint = ""
 	plan.CreatedAt = time.Time{}
 	payload, err := json.Marshal(plan)
@@ -741,6 +757,19 @@ func planFingerprint(plan ApplicationPlan) (string, error) {
 	}
 	sum := sha256.Sum256(payload)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func resetApplicationRouteRuntime(plan ApplicationPlan) ApplicationPlan {
+	plan.Routes = append([]PlannedRoute(nil), plan.Routes...)
+	for index := range plan.Routes {
+		plan.Routes[index].BackendPorts = nil
+		plan.Routes[index].GatewayPort = 0
+		plan.Routes[index].URL = fmt.Sprintf("%s://%s", plan.Routes[index].Protocol, plan.Routes[index].Hostname)
+		if plan.Routes[index].RequestedPort > 0 {
+			plan.Routes[index].URL += ":" + strconv.Itoa(plan.Routes[index].RequestedPort)
+		}
+	}
+	return plan
 }
 
 func cloneApplicationRecord(record ApplicationRecord) ApplicationRecord {
@@ -801,6 +830,22 @@ func (s *Store) SetApplicationRuntime(
 	record.Status = status
 	record.Instances = append([]ApplicationInstance(nil), instances...)
 	record.LastError = lastError
+	record.UpdatedAt = time.Now().UTC()
+	s.applications[id] = cloneApplicationRecord(record)
+	if err := s.persistLocked(); err != nil {
+		return ApplicationRecord{}, err
+	}
+	return cloneApplicationRecord(record), nil
+}
+
+func (s *Store) SetApplicationPlan(id string, plan ApplicationPlan) (ApplicationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.applications[id]
+	if !ok {
+		return ApplicationRecord{}, ErrApplicationNotFound
+	}
+	record.Plan = plan
 	record.UpdatedAt = time.Now().UTC()
 	s.applications[id] = cloneApplicationRecord(record)
 	if err := s.persistLocked(); err != nil {

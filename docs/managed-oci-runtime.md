@@ -234,7 +234,6 @@ services:
       endpoints:
         http:
           target: 8080
-          published: 18080
           protocol: http
           visibility: application
 
@@ -246,21 +245,29 @@ services:
         pin: podman
 ```
 
-The plan records the Docker-to-Podman boundary and injects
-`XALLET_SERVICE_API_HTTP_URL=http://api.<application>.xt:18080` into the
-worker. Xallet maps the `.xt` name to the selected engine's host gateway when
-it creates the consumer container. Docker and Podman gateway names therefore
-remain adapter details. Same-engine members continue to use their native
-network and service DNS.
+At application start, Xallet allocates a gateway listener plus one loopback
+backend port per producer replica. The plan is updated with those runtime
+allocations and the worker receives a URL such as
+`XALLET_SERVICE_API_HTTP_URL=http://api.<application>.xt:49152`. The OCI engine
+publishes `container:8080` only to its assigned loopback backend port; consumers
+connect to the Xallet listener instead of directly to Docker or Podman.
 
-The current host-route transport supports HTTP, WebSocket, and TCP endpoints
-with explicit published ports. Cross-engine UDP, `internal` Xallet networks,
-Apple Container host routes, automatic port allocation, and cross-node overlay
-networking fail during planning until their transports are implemented and
-tested. Published-port collisions also fail during planning.
+`published` is now optional for cross-engine application endpoints. When set,
+it requests a stable Xallet gateway port; when omitted, Xallet chooses one.
+The gateway provides transparent HTTP, WebSocket, and TCP forwarding,
+round-robin selection across replicas, and connection-level failover when an
+upstream cannot be reached. `GET /api/applications/{id}/routes` reports the
+resolved URLs, gateway/backend ports, connection count, and failed upstream
+dials.
+
+Cross-engine UDP, `internal` Xallet networks, Apple Container gateway access,
+application DNS, authorization at the listener, and cross-node overlay
+networking remain pending. Requested gateway-port collisions fail when the
+application starts.
 
 A fixed published host port cannot be attached to multiple replicas. Such a
-service must use an application network and a separate ingress or proxy.
+service must use a `scope: xallet` application network so the gateway can
+allocate separate replica backends.
 
 ## Engine operations
 

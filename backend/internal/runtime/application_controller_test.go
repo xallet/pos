@@ -47,6 +47,7 @@ type fakeContainerEngine struct {
 	fail    map[string]error
 	inspect map[string]EngineInstanceState
 	logText string
+	specs   *[]InstanceSpec
 }
 
 type fakeVolumeContainerEngine struct {
@@ -81,6 +82,11 @@ func (e *fakeContainerEngine) Build(_ context.Context, image string, _ ImageBuil
 
 func (e *fakeContainerEngine) Create(_ context.Context, spec InstanceSpec) (EngineInstance, error) {
 	e.record("create " + spec.ServiceID)
+	if e.specs != nil {
+		e.mu.Lock()
+		*e.specs = append(*e.specs, spec)
+		e.mu.Unlock()
+	}
 	if err := e.failure("create"); err != nil {
 		return EngineInstance{}, err
 	}
@@ -217,6 +223,70 @@ func TestApplicationControllerPreparesAndCleansXalletVolume(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("application-lifecycle Xallet volume still exists: %v", err)
+	}
+}
+
+func TestApplicationControllerPublishesServicesThroughXalletGateway(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := ApplicationSpec{
+		Name:     "gateway-controller-demo",
+		Networks: map[string]NetworkSpec{"services": {Scope: "xallet"}},
+		Services: map[string]ApplicationService{
+			"api": {
+				Image: "example/api:1", PullPolicy: "never", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{
+					Engine: EnginePlacement{Pin: EngineDocker},
+					Endpoints: map[string]EndpointSpec{
+						"http": {Target: 8080, Protocol: "http", Visibility: "application"},
+					},
+				},
+			},
+			"worker": {
+				Image: "example/worker:1", PullPolicy: "never", Networks: []string{"services"},
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Routes[0].GatewayPort != 0 || plan.Routes[0].RequestedPort != 0 {
+		t.Fatalf("planning must not allocate runtime ports: %+v", plan.Routes[0])
+	}
+	if _, err := store.SaveApplication(spec, plan); err != nil {
+		t.Fatal(err)
+	}
+	operations := &[]string{}
+	created := &[]InstanceSpec{}
+	mu := &sync.Mutex{}
+	controller := NewApplicationController(store, NewContainerEngineRegistry(
+		&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations, specs: created},
+		&fakeContainerEngine{id: EnginePodman, mu: mu, ops: operations, specs: created},
+	))
+	record, err := controller.Up(context.Background(), spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = controller.Down(context.Background(), spec.Name) })
+	if record.Plan.Routes[0].GatewayPort == 0 || len(record.Plan.Routes[0].BackendPorts) != 1 {
+		t.Fatalf("gateway ports were not persisted: %+v", record.Plan.Routes[0])
+	}
+	var api, worker InstanceSpec
+	for _, instance := range *created {
+		switch instance.ServiceID {
+		case "api":
+			api = instance
+		case "worker":
+			worker = instance
+		}
+	}
+	if api.Endpoints["http"].Published != record.Plan.Routes[0].BackendPorts[0] || api.Endpoints["http"].Visibility != "private" {
+		t.Fatalf("API was not published behind the gateway: %+v", api.Endpoints)
+	}
+	if worker.Environment["XALLET_SERVICE_API_HTTP_URL"] != record.Plan.Routes[0].URL ||
+		worker.ExtraHosts["api.gateway-controller-demo.xt"] != "host-gateway" {
+		t.Fatalf("worker route was not injected: env=%+v hosts=%+v", worker.Environment, worker.ExtraHosts)
 	}
 }
 

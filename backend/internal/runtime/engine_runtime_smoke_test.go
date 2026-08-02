@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,10 +34,22 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(shared) })
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	volumeName := "xallet-smoke-shared-" + suffix
-	publishedPorts := map[EngineID]int{
-		EngineDocker: smokeAvailablePort(t),
-		EnginePodman: smokeAvailablePort(t),
+	gateway := NewApplicationGateway()
+	gatewayPlan, err := gateway.Prepare(ApplicationPlan{
+		ApplicationID: "docker-podman-smoke",
+		Services: []PlannedService{
+			{ServiceID: "docker", EngineID: EngineDocker, Replicas: 1},
+			{ServiceID: "podman", EngineID: EnginePodman, Replicas: 1},
+		},
+		Routes: []PlannedRoute{
+			{FromService: "podman", ToService: "docker", Endpoint: "http", Protocol: "http", Hostname: "docker.smoke.xt"},
+			{FromService: "docker", ToService: "podman", Endpoint: "http", Protocol: "http", Hostname: "podman.smoke.xt"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("prepare Xallet gateway: %v", err)
 	}
+	t.Cleanup(func() { gateway.Stop("docker-podman-smoke") })
 
 	type runningEngine struct {
 		engine   *CLIContainerEngine
@@ -70,6 +81,9 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 		if err := engine.EnsureVolume(ctx, volumeName, map[string]string{"co.xallet.smoke": "true"}); err != nil {
 			t.Fatalf("%s ensure named volume: %v", id, err)
 		}
+		endpoints := gateway.Endpoints("docker-podman-smoke", string(id), 1, map[string]EndpointSpec{
+			"http": {Target: 8080, Protocol: "http", Visibility: "application"},
+		})
 		instance, err := engine.Create(ctx, InstanceSpec{
 			Name:          "xallet-smoke-" + string(id) + "-" + suffix,
 			ApplicationID: "docker-podman-smoke",
@@ -80,10 +94,8 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 				"docker.smoke.xt": "host-gateway",
 				"podman.smoke.xt": "host-gateway",
 			},
-			Command: []string{"sh", "-c", "echo xallet-" + string(id) + "-ready; while :; do printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\n" + string(id) + "\\n' | nc -l -p 8080; done"},
-			Endpoints: map[string]EndpointSpec{
-				"http": {Target: 8080, Published: publishedPorts[id], Protocol: "http", Visibility: "application"},
-			},
+			Command:   []string{"sh", "-c", "echo xallet-" + string(id) + "-ready; while :; do printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nConnection: close\\r\\n\\r\\n" + string(id) + "\\n' | nc -l -p 8080; done"},
+			Endpoints: endpoints,
 			Volumes: []VolumeSpec{
 				{Source: shared, Target: "/shared", Type: "bind"},
 				{Source: volumeName, Target: "/engine-volume", Type: "named"},
@@ -123,20 +135,12 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 	if _, err := docker.engine.Exec(ctx, docker.instance, []string{"test", "!", "-e", "/engine-volume/podman.txt"}); err != nil {
 		t.Fatalf("Docker and Podman unexpectedly shared a named volume: %v", err)
 	}
-	if output, err := podman.engine.Exec(ctx, podman.instance, []string{"wget", "-qO-", fmt.Sprintf("http://docker.smoke.xt:%d", publishedPorts[EngineDocker])}); err != nil || strings.TrimSpace(output) != "docker" {
+	dockerURL := gatewayPlan.Routes[0].URL
+	podmanURL := gatewayPlan.Routes[1].URL
+	if output, err := podman.engine.Exec(ctx, podman.instance, []string{"wget", "-qO-", dockerURL}); err != nil || strings.TrimSpace(output) != "docker" {
 		t.Fatalf("Podman reach Docker through host route: %q err=%v", output, err)
 	}
-	if output, err := docker.engine.Exec(ctx, docker.instance, []string{"wget", "-qO-", fmt.Sprintf("http://podman.smoke.xt:%d", publishedPorts[EnginePodman])}); err != nil || strings.TrimSpace(output) != "podman" {
+	if output, err := docker.engine.Exec(ctx, docker.instance, []string{"wget", "-qO-", podmanURL}); err != nil || strings.TrimSpace(output) != "podman" {
 		t.Fatalf("Docker reach Podman through host route: %q err=%v", output, err)
 	}
-}
-
-func smokeAvailablePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
 }

@@ -325,7 +325,8 @@
         "published": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 65535
+          "maximum": 65535,
+          "description": "Optional requested Xallet gateway port; omitted ports are allocated when the application starts."
         },
         "protocol": {
           "type": "string",

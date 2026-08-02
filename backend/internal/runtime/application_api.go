@@ -304,6 +304,8 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 		s.handleApplicationDown(w, r, id)
 	case len(parts) == 2 && parts[1] == "instances":
 		s.handleApplicationInstances(w, r, id)
+	case len(parts) == 2 && parts[1] == "routes":
+		s.handleApplicationRoutes(w, r, id)
 	case len(parts) == 2 && parts[1] == "desired":
 		s.handleApplicationDesired(w, r, id)
 	case len(parts) == 4 && parts[1] == "instances" && parts[2] != "" && parts[3] != "":
@@ -313,6 +315,23 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleApplicationRoutes(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	routes, err := s.applicationController.GatewayRoutes(id)
+	if errors.Is(err, ErrApplicationNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"applicationId": id, "routes": routes}, http.StatusOK)
 }
 
 func (s *Server) handleApplicationUp(w http.ResponseWriter, r *http.Request, id string) {

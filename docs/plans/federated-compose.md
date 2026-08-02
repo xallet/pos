@@ -27,13 +27,14 @@ The control-plane foundation is implemented:
   `GET /api/applications/{id}/logs/{serviceId}`; and
 - a three-engine example at `examples/federated-compose.xallet.yaml`.
 
-The first cross-engine host-route transport is implemented for Docker and
-Podman. Networks opt in with `scope: xallet`; the planner records each route
-and injects engine-specific `XALLET_SERVICE_<SERVICE>_<ENDPOINT>_URL` values.
-Xallet-managed same-host volumes are implemented with `type: xallet`.
-Application DNS, a policy-enforcing listener, cross-engine UDP, Apple Container
-host-route discovery, and synchronized cross-node storage remain future
-slices.
+The Xallet host gateway is implemented for Docker and Podman HTTP, WebSocket,
+and TCP traffic. Networks opt in with `scope: xallet`; application start
+allocates a listener and loopback-only backend ports, persists resolved `.xt`
+routes, injects `XALLET_SERVICE_<SERVICE>_<ENDPOINT>_URL`, and forwards across
+healthy reachable replicas. Xallet-managed same-host volumes are implemented
+with `type: xallet`. Application DNS, listener authorization, cross-engine UDP,
+Apple Container gateway access, and synchronized cross-node storage remain
+future slices.
 
 ## Summary
 
@@ -423,14 +424,16 @@ application + service + endpoint
     -> visibility and grant policy
 ```
 
-The gateway should initially support:
+The implemented gateway supports:
 
-- TCP stream forwarding;
-- HTTP and WebSocket forwarding with optional application metadata;
-- connection and request audit without logging sensitive bodies by default.
+- transparent TCP stream forwarding, including HTTP and WebSocket traffic;
+- automatic listener and per-replica backend-port allocation;
+- round-robin replica selection with failed-dial fallback; and
+- connection and failed-upstream counters exposed by the application routes
+  API.
 
-UDP should be deferred until its engine-specific forwarding behavior has a
-dedicated test matrix.
+HTTP-aware policy, request audit, and UDP remain deferred until their dedicated
+transport and security test matrices are implemented.
 
 ### Stable Service Discovery
 
