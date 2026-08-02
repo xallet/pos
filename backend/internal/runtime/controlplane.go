@@ -137,6 +137,9 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("deliveries", "content_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := c.ensureColumn("host_runtime_inventories", "display", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
+	}
 	if err := c.ensureColumn("remote_workload_commands", "approval_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}

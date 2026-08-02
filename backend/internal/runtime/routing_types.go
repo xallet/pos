@@ -279,10 +279,40 @@ type ReplicationPeerState struct {
 }
 
 type HostRuntimeInventory struct {
-	NodeID     string            `json:"nodeId"`
-	EntityID   string            `json:"entityId"`
-	Engines    []EngineInventory `json:"engines"`
-	ObservedAt time.Time         `json:"observedAt"`
+	NodeID       string             `json:"nodeId"`
+	EntityID     string             `json:"entityId"`
+	Engines      []EngineInventory  `json:"engines"`
+	DisplayProbe HostRuntimeDisplay `json:"displayProbe"`
+	ObservedAt   time.Time          `json:"observedAt"`
+}
+
+type HostRuntimeDisplay struct {
+	Platform      string                    `json:"platform"`
+	Containerized bool                      `json:"containerized"`
+	Native        bool                      `json:"native"`
+	Capabilities  []string                  `json:"capabilities"`
+	X11           HostRuntimeDisplayX11     `json:"x11"`
+	Wayland       HostRuntimeDisplayWayland `json:"wayland"`
+	Reason        string                    `json:"reason,omitempty"`
+}
+
+type HostRuntimeDisplayX11 struct {
+	Available bool   `json:"available"`
+	Display   string `json:"display,omitempty"`
+	Socket    string `json:"socket,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type HostRuntimeDisplayWayland struct {
+	Available        bool   `json:"available"`
+	Display          string `json:"display,omitempty"`
+	RuntimeDirectory string `json:"runtimeDirectory,omitempty"`
+	Socket           string `json:"socket,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (probe HostRuntimeDisplay) NodeCapabilities() []string {
+	return uniqueSortedStrings(append([]string{}, probe.Capabilities...))
 }
 
 type WorkloadPlacementStatus string

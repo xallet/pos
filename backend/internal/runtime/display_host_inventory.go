@@ -1,0 +1,159 @@
+package runtime
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+const (
+	x11SocketDirectory               = "/tmp/.X11-unix"
+	hostDisplayCapabilityNative      = "runtime.display.native"
+	hostDisplayCapabilityHostX11     = "runtime.display.host-x11"
+	hostDisplayCapabilityHostWayland = "runtime.display.host-wayland"
+	hostDisplayCapabilityContainer   = "runtime.display.container"
+	hostDisplayProbeUnsupported      = "host-native display probing is currently supported only on Linux hosts"
+)
+
+func probeHostRuntimeDisplay() HostRuntimeDisplay {
+	probe := HostRuntimeDisplay{
+		Platform:      runtime.GOOS,
+		Containerized: isContainerizedRuntime(),
+	}
+	if probe.Platform != "linux" {
+		probe.Reason = hostDisplayProbeUnsupported
+		return probe
+	}
+
+	probe.X11 = probeHostX11Display()
+	probe.Wayland = probeHostWaylandDisplay()
+	probe.Native = probe.X11.Available || probe.Wayland.Available
+
+	if probe.X11.Available {
+		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityHostX11)
+	}
+	if probe.Wayland.Available {
+		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityHostWayland)
+	}
+	if probe.Native {
+		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityNative)
+	}
+	if probe.Containerized {
+		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityContainer)
+	}
+	if !probe.Native {
+		if probe.X11.Reason != "" {
+			probe.Reason = probe.X11.Reason
+		} else if probe.Wayland.Reason != "" {
+			probe.Reason = probe.Wayland.Reason
+		}
+	}
+	return probe
+}
+
+func probeHostX11Display() HostRuntimeDisplayX11 {
+	result := HostRuntimeDisplayX11{}
+	display := strings.TrimSpace(os.Getenv("DISPLAY"))
+	if display == "" {
+		result.Reason = "DISPLAY environment variable is not set"
+		return result
+	}
+
+	socket, err := resolveX11Socket(display)
+	if err != nil {
+		result.Display = display
+		result.Reason = err.Error()
+		return result
+	}
+
+	if _, err := os.Stat(socket); err != nil {
+		result.Display = display
+		result.Socket = socket
+		result.Reason = "X11 socket was not found at " + socket
+		return result
+	}
+
+	result.Available = true
+	result.Display = display
+	result.Socket = socket
+	return result
+}
+
+func probeHostWaylandDisplay() HostRuntimeDisplayWayland {
+	result := HostRuntimeDisplayWayland{}
+	display := strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY"))
+	if display == "" {
+		result.Reason = "WAYLAND_DISPLAY environment variable is not set"
+		return result
+	}
+	runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
+	if runtimeDir == "" {
+		result.Reason = "XDG_RUNTIME_DIR environment variable is not set"
+		return result
+	}
+	socket := filepath.Join(runtimeDir, display)
+	if _, err := os.Stat(socket); err != nil {
+		result.Display = display
+		result.RuntimeDirectory = runtimeDir
+		result.Socket = socket
+		result.Reason = "Wayland socket was not found at " + socket
+		return result
+	}
+	result.Available = true
+	result.Display = display
+	result.RuntimeDirectory = runtimeDir
+	result.Socket = socket
+	return result
+}
+
+func resolveX11Socket(display string) (string, error) {
+	display = strings.TrimSpace(display)
+	if display == "" {
+		return "", fmt.Errorf("DISPLAY value is empty")
+	}
+
+	host, remainder, found := strings.Cut(display, ":")
+	if !found {
+		return "", fmt.Errorf("DISPLAY value %q has no display number", display)
+	}
+	if host != "" {
+		host = strings.TrimSpace(host)
+		if host != "localhost" && host != "unix" {
+			return "", fmt.Errorf("DISPLAY value %q points to a non-local display host", display)
+		}
+	}
+
+	remainder = strings.TrimSpace(remainder)
+	if strings.Contains(remainder, ".") {
+		remainder = strings.SplitN(remainder, ".", 2)[0]
+	}
+	if remainder == "" {
+		remainder = "0"
+	}
+	server, err := strconv.Atoi(remainder)
+	if err != nil {
+		return "", fmt.Errorf("DISPLAY value %q server number is invalid", display)
+	}
+
+	return filepath.Join(x11SocketDirectory, "X"+strconv.Itoa(server)), nil
+}
+
+func isContainerizedRuntime() bool {
+	if value := strings.TrimSpace(os.Getenv("container")); value != "" {
+		return true
+	}
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return true
+	}
+	if data, err := os.ReadFile("/proc/1/cgroup"); err == nil {
+		content := strings.ToLower(string(data))
+		return strings.Contains(content, "/docker/") ||
+			strings.Contains(content, "/containerd/") ||
+			strings.Contains(content, "/podman/") ||
+			strings.Contains(content, "/kubepods/")
+	}
+	return false
+}
