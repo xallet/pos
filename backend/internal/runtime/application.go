@@ -63,6 +63,7 @@ type Dependency struct {
 
 type ApplicationServiceExtension struct {
 	Engine    EnginePlacement         `json:"engine"`
+	Pocket    string                  `json:"pocket,omitempty"`
 	Endpoints map[string]EndpointSpec `json:"endpoints,omitempty"`
 }
 
@@ -150,6 +151,7 @@ type ApplicationPlan struct {
 	Name          string           `json:"name"`
 	Domain        string           `json:"domain"`
 	Services      []PlannedService `json:"services"`
+	Pockets       []PlannedPocket  `json:"pockets,omitempty"`
 	Volumes       []PlannedVolume  `json:"volumes,omitempty"`
 	Routes        []PlannedRoute   `json:"routes,omitempty"`
 	Warnings      []string         `json:"warnings"`
@@ -191,8 +193,15 @@ type PlannedRoute struct {
 	ToEngineID    EngineID `json:"toEngineId"`
 }
 
+type PlannedPocket struct {
+	PocketID   string   `json:"pocketId"`
+	EngineID   EngineID `json:"engineId"`
+	ServiceIDs []string `json:"serviceIds"`
+}
+
 type PlannedService struct {
 	ServiceID    string            `json:"serviceId"`
+	PocketID     string            `json:"pocketId"`
 	InstanceID   string            `json:"instanceId"`
 	Replicas     int               `json:"replicas"`
 	EngineID     EngineID          `json:"engineId"`
@@ -285,6 +294,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	}
 	serviceIDs := sortedServiceIDs(spec.Services)
 	planned := make([]PlannedService, 0, len(serviceIDs))
+	pocketAssignments := make(map[string]string, len(serviceIDs))
 	for _, serviceID := range serviceIDs {
 		service := spec.Services[serviceID]
 		placementService := service
@@ -317,6 +327,18 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 			Endpoints:    endpoints,
 		})
 	}
+	pockets, err := planApplicationPockets(spec, planned)
+	if err != nil {
+		return ApplicationPlan{}, err
+	}
+	for _, pocket := range pockets {
+		for _, serviceID := range pocket.ServiceIDs {
+			pocketAssignments[serviceID] = pocket.PocketID
+		}
+	}
+	for index := range planned {
+		planned[index].PocketID = pocketAssignments[planned[index].ServiceID]
+	}
 	if err := validatePlannedVolumeScopes(spec, planned); err != nil {
 		return ApplicationPlan{}, err
 	}
@@ -334,6 +356,7 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 		Name:          spec.Name,
 		Domain:        domain,
 		Services:      planned,
+		Pockets:       pockets,
 		Volumes:       volumes,
 		Routes:        routes,
 		Warnings:      []string{},
@@ -345,6 +368,71 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 	}
 	plan.Fingerprint = fingerprint
 	return plan, nil
+}
+
+func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]PlannedPocket, error) {
+	type pocketGroup struct {
+		pocketID string
+		members  []string
+		engineID EngineID
+		explicit bool
+	}
+
+	groups := map[string]*pocketGroup{}
+	for _, service := range planned {
+		serviceSpec := spec.Services[service.ServiceID]
+		requested := strings.TrimSpace(serviceSpec.Extension.Pocket)
+		groupID := "svc:" + service.ServiceID
+		pocketID := service.ServiceID
+		if requested != "" {
+			if !applicationNamePattern.MatchString(requested) {
+				return nil, fmt.Errorf("service %s pocket %q must match ^[a-z0-9][a-z0-9.-]*$", service.ServiceID, requested)
+			}
+			groupID = "pocket:" + requested
+			pocketID = requested
+		}
+		entry := groups[groupID]
+		if entry == nil {
+			groups[groupID] = &pocketGroup{pocketID: pocketID, engineID: service.EngineID}
+			entry = groups[groupID]
+		}
+		if service.EngineID != entry.engineID {
+			return nil, fmt.Errorf("services in pocket %s must use the same engine: %s uses %s, %s uses %s", groupID, entry.members[0], entry.engineID, service.ServiceID, service.EngineID)
+		}
+		entry.members = append(entry.members, service.ServiceID)
+		if requested != "" {
+			entry.explicit = true
+		}
+	}
+
+	pocketIDs := make([]string, 0, len(groups))
+	for pocketID := range groups {
+		pocketIDs = append(pocketIDs, pocketID)
+	}
+	sort.Strings(pocketIDs)
+
+	pockets := make([]PlannedPocket, 0, len(groups))
+	for _, pocketID := range pocketIDs {
+		group := groups[pocketID]
+		serviceIDs := append([]string(nil), group.members...)
+		if len(serviceIDs) > 1 {
+			explicit := group.explicit
+			for _, serviceID := range serviceIDs {
+				if explicit {
+					if effectiveReplicas(spec.Services[serviceID]) != 1 {
+						return nil, fmt.Errorf("service %s and other services share pocket %s; explicit pocket groups only support replica 1 today", serviceID, group.pocketID)
+					}
+				}
+			}
+		}
+		sort.Strings(serviceIDs)
+		pockets = append(pockets, PlannedPocket{
+			PocketID:   group.pocketID,
+			EngineID:   group.engineID,
+			ServiceIDs: serviceIDs,
+		})
+	}
+	return pockets, nil
 }
 
 func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domain string) ([]PlannedRoute, error) {

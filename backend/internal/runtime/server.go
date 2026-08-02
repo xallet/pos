@@ -113,6 +113,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
+	mux.HandleFunc("/api/pockets", s.handlePockets)
+	mux.HandleFunc("/api/pockets/", s.handlePocket)
 	mux.HandleFunc("/api/engines", s.handleEngines)
 	mux.HandleFunc("/api/engines/", s.handleEngineOperation)
 	mux.HandleFunc("/api/engines/probe", s.handleEngineProbe)
@@ -143,6 +145,11 @@ func isControlPlanePath(path string) bool {
 		return true
 	}
 	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	for _, prefix := range []string{"/api/pockets"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -218,6 +225,27 @@ func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
 	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
 		state, _ := s.store.Get(workload.ID)
 		views = append(views, WorkloadView{Manifest: workload, State: state})
+	}
+	writeJSON(w, views, http.StatusOK)
+}
+
+func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/pockets" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	views := make([]PocketView, 0)
+	serviceID := strings.TrimSpace(r.URL.Query().Get("serviceId"))
+	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
+		if serviceID != "" && workload.ServiceID != serviceID {
+			continue
+		}
+		state, _ := s.store.Get(workload.ID)
+		views = append(views, newPocketView(workload, state))
 	}
 	writeJSON(w, views, http.StatusOK)
 }
@@ -586,6 +614,46 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/pockets/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := uuid.Parse(parts[0]); err != nil {
+		http.Error(w, "pocket id must be a UUID", http.StatusBadRequest)
+		return
+	}
+	workload, ok := s.store.GetRuntimeManifest(parts[0])
+	if !ok {
+		http.Error(w, "pocket not found", http.StatusNotFound)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		state, _ := s.store.Get(workload.ID)
+		w.Header().Set("Content-Location", "/api/pockets/"+workload.ID)
+		writeJSON(w, newPocketView(workload, state), http.StatusOK)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "status" {
+		s.handleStatus(w, r, workload)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "logs" {
+		s.handleLogs(w, r, workload)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "desired" {
+		s.handleDesired(w, r, workload)
+		return
+	}
+	if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
+		s.handleAction(w, r, workload, parts[1])
+		return
+	}
+	http.NotFound(w, r)
+}
+
 func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, workload Manifest) {
 	if r.Method != http.MethodPut {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -791,6 +859,7 @@ func (s *Server) discovery() NodeDiscovery {
 		Endpoints: map[string]string{
 			"discovery":         "/api/discovery",
 			"identity":          "/api/identity",
+			"pockets":           "/api/pockets",
 			"pairingToken":      "/api/pairing/tokens",
 			"pairingClaim":      "/api/pairing/claim",
 			"nodes":             "/api/nodes",

@@ -139,6 +139,13 @@ select a trusted host and dispatch signed desired state to it. Replicas,
 failover, migration, and entity ingress are not yet coordinated across hosts.
 Those additions extend this model without changing the workload format.
 
+The next internal scheduling unit is a **Pocket**. Each service replica compiles
+to a Pocket with a generated UUID, selected host and runtime, container
+observations, and network/volume attachments. The proposed XRI, XNI, and XSI
+boundaries adapt the working engine, gateway, and volume systems without
+claiming Kubernetes CRI/CNI/CSI protocol compatibility. See
+[Pockets and Runtime Interfaces](pockets-runtime-interfaces.md).
+
 ## Applications
 
 The application API accepts JSON because it is an HTTP API; YAML is the

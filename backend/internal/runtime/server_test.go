@@ -226,6 +226,99 @@ func TestServerResolvesWorkloadByServiceID(t *testing.T) {
 	}
 }
 
+func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	telegram, ok := catalog.GetByServiceID("telegram-headless")
+	if !ok {
+		t.Fatal("expected telegram registry workload")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/pockets", nil)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected pockets list status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var pockets []PocketView
+	if err := json.NewDecoder(res.Body).Decode(&pockets); err != nil {
+		t.Fatalf("decode pockets list: %v", err)
+	}
+	found := false
+	for _, pocket := range pockets {
+		if pocket.PocketID == telegram.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected pocket list to include telegram workload id %q", telegram.ID)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+telegram.ID, nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected pocket view status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var view PocketView
+	if err := json.NewDecoder(res.Body).Decode(&view); err != nil {
+		t.Fatalf("decode pocket view: %v", err)
+	}
+	if view.PocketID != telegram.ID || view.Manifest.ID != telegram.ID {
+		t.Fatalf("expected pocket and workload id %q, got %q", telegram.ID, view.PocketID)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/telegram-headless", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected non-UUID pocket path to be rejected, got %d", res.Code)
+	}
+}
+
+func TestServerPocketDesiredUsesWorkloadState(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(
+		HostDesktop,
+		catalog,
+		store,
+		NewSupervisor(root, HostDesktop, store, &fakeRunner{}),
+	)
+	whatsapp, ok := catalog.GetByServiceID("whatsapp-headless")
+	if !ok {
+		t.Fatal("expected whatsapp registry workload")
+	}
+
+	req := httptest.NewRequest(
+		http.MethodPut,
+		"/api/pockets/"+whatsapp.ID+"/desired",
+		strings.NewReader(`{"status":"running"}`),
+	)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusAccepted {
+		t.Fatalf("expected desired-state status 202, got %d: %s", res.Code, res.Body.String())
+	}
+	state, ok := store.Get(whatsapp.ID)
+	if !ok {
+		t.Fatal("missing whatsapp state")
+	}
+	if state.DesiredStatus != StatusRunning {
+		t.Fatalf("expected desired running status, got %q", state.DesiredStatus)
+	}
+}
+
 func TestPersistentStoreKeepsGeneratedWorkloadIDAcrossRestart(t *testing.T) {
 	root := writeTestRegistry(t)
 	firstCatalog, err := NewCatalogFromRegistry(root)

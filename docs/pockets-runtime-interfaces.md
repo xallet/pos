@@ -1,0 +1,359 @@
+# Xallet Pockets and Runtime Interfaces
+
+Status: architecture proposal for the next backend implementation
+
+## Purpose
+
+Xallet needs a stable unit between a workload definition and the individual
+containers created by Docker, Podman, Apple Container, or another OCI engine.
+That unit is a **Pocket**.
+
+A Pocket is Xallet's pod-like placement, identity, lifecycle, networking, and
+storage unit. The design takes the useful separation behind Kubernetes CRI,
+CNI, and CSI, but it does not make Xallet a Kubernetes implementation and does
+not claim compatibility with those protocols.
+
+The Xallet-native interfaces are provisionally named:
+
+- **XRI — Xallet Runtime Interface:** prepares and supervises a Pocket on a
+  runtime adapter.
+- **XNI — Xallet Network Interface:** gives a Pocket network attachments,
+  service identity, routes, and policy.
+- **XSI — Xallet Storage Interface:** provisions logical volumes and manages
+  Pocket mount lifecycle.
+
+The names describe control-plane boundaries. Their first implementations can
+remain internal Go interfaces. A versioned remote/plugin protocol should be
+introduced only when an out-of-process adapter is required.
+
+## Pocket Model
+
+A Pocket is the smallest resource Xallet schedules onto a host. It has one
+generated UUID and contains one or more cooperating containers.
+
+The rules are:
+
+1. A Pocket is placed on exactly one Xallet `host` node.
+2. A Pocket selects exactly one runtime adapter for all of its containers.
+3. A service replica normally compiles to one Pocket. Three replicas produce
+   three Pocket UUIDs.
+4. Init containers and sidecars can later share the Pocket's network and
+   storage attachments when the selected runtime supports that behavior.
+5. Services placed on different OCI engines are separate Pockets. XNI and XSI
+   connect them through explicit Xallet-owned resources; Xallet must not
+   pretend Docker and Podman share a native namespace.
+6. An application is a desired-state group of Pockets, networks, volumes,
+   routes, and policies. It is not itself the scheduling unit.
+
+This preserves the existing user-facing service model. Initially, `xalletd`
+can compile every application service replica or registry workload instance
+into an internal Pocket. An explicit multi-container `pockets:` YAML surface
+can be added later without changing the runtime resource model.
+
+### Identity
+
+Definition IDs remain human-readable YAML identifiers. Runtime resources use
+generated UUIDs:
+
+```text
+service definition id     example-api             portable authoring identity
+workload id               UUID                    desired workload identity
+pocket id                 UUID                    scheduled replica identity
+container native id       engine-owned value      private adapter detail
+volume id                 UUID                    durable storage identity
+network attachment id     UUID                    runtime attachment identity
+```
+
+The definition must never choose the Pocket UUID. Canonical runtime APIs use
+the UUID; list and resolver APIs expose the relationship to the definition,
+service, and replica.
+
+### Pocket Record
+
+A durable Pocket record should contain at least:
+
+```yaml
+pocketId: 018f4f85-7f55-7d8e-b6f4-1a3cd40d2b93
+workloadId: 018f4f82-4018-7bc8-a062-07de8e33d932
+applicationId: mixed-runtime-demo
+serviceId: api
+replica: 1
+revision: 3
+nodeId: 018f4e28-3ac4-7e72-a187-c59444fe0e37
+runtimeClass: podman
+desiredPhase: running
+observedPhase: running
+containers: []
+networkAttachments: []
+volumeAttachments: []
+conditions: []
+createdAt: 2026-08-02T12:00:00Z
+updatedAt: 2026-08-02T12:00:04Z
+```
+
+The record persists Xallet identity and observed state. Engine-native IDs are
+stored only inside its container observations and never become public Pocket
+identity.
+
+### Lifecycle
+
+The Pocket controller owns this state progression:
+
+```text
+planned -> scheduled -> preparing -> starting -> running
+                                      |            |
+                                      v            v
+                                    failed <- stopping -> stopped
+```
+
+Preparation is ordered:
+
+1. validate the grant, placement revision, runtime capabilities, and secrets;
+2. prepare XSI volumes and reserve access modes;
+3. prepare XNI networks, names, listeners, and policy;
+4. ask XRI to create init and application containers;
+5. start containers in declared order;
+6. publish healthy endpoints and observed state.
+
+Rollback runs in reverse order. Desired state is idempotent: retrying the same
+revision must converge on the same Pocket rather than create another one.
+
+## XRI — Xallet Runtime Interface
+
+XRI is conceptually related to Kubernetes CRI. It separates the Pocket
+controller from a specific OCI engine.
+
+An XRI runtime adapter is responsible for:
+
+- probing availability, platform, version, and capabilities;
+- pulling an OCI image or building it from the declared `Containerfile`;
+- creating, starting, stopping, removing, and inspecting Pocket containers;
+- applying command, environment, secrets, resources, devices, user, and
+  filesystem settings;
+- reporting container status, health, native IDs, exit information, and
+  timestamps;
+- providing logs, exec, metrics, and bounded event reads when supported; and
+- implementing engine-local network and volume primitives requested by XNI or
+  XSI.
+
+The Pocket controller, not the adapter, owns UUIDs, desired state, retries,
+placement, grants, audit, and cross-engine policy.
+
+Runtime classes initially map to the existing adapters:
+
+```text
+docker            Docker XRI adapter
+podman            Podman XRI adapter
+apple-container   Apple Container XRI adapter
+<future id>       another capability-advertising adapter
+```
+
+The existing `ContainerEngine` and its optional network, volume, registry, and
+operator interfaces are the prototype for XRI. The next implementation should
+move their arguments from application/service-shaped data to Pocket-shaped
+prepare and observe requests without exposing CLI behavior to clients.
+
+## XNI — Xallet Network Interface
+
+XNI is conceptually related to Kubernetes CNI, but it manages Xallet service
+identity and governed routes in addition to native engine attachments.
+
+XNI owns:
+
+- logical network definitions and generated attachment UUIDs;
+- attaching and detaching a Pocket from a network;
+- Pocket-local aliases and stable `.xt` service names;
+- endpoint publication, listener allocation, and backend registration;
+- application, host, and entity visibility policy;
+- health-aware HTTP, WebSocket, and TCP routing;
+- source policy, grants, audit, and route observations; and
+- future peer tunnels, entity DNS, UDP, and isolated network support.
+
+XNI has two initial driver families:
+
+- **engine-local:** ask the selected XRI adapter to create and attach a native
+  Docker, Podman, or Apple Container network. It cannot span engines.
+- **xallet:** attach the Pocket to the Xallet gateway and stable `.xt` naming
+  layer. This can connect separate Docker and Podman Pockets on one host
+  without claiming they share a native bridge.
+
+The network identity belongs to the Pocket. Individual containers receive the
+attachment details required by their runtime, but consumers address the Pocket
+through its declared service endpoints.
+
+The existing application gateway, route environment injection, `.xt` host
+mapping, network planning, visibility rules, and durable connection audit form
+the first XNI implementation.
+
+## XSI — Xallet Storage Interface
+
+XSI is conceptually related to Kubernetes CSI. It separates logical storage
+identity and policy from Docker or Podman volume commands.
+
+XSI owns:
+
+- logical volume definitions and generated volume UUIDs;
+- provisioning, attachment, detachment, deletion, and usage observation;
+- Pocket mount targets and read-only state;
+- `single-writer`, `shared`, and `read-only-many` access arbitration;
+- `retain` and `application` lifecycle policy;
+- host and engine ownership records;
+- preventing unsafe runtime movement without export/import; and
+- future snapshot, restore, clone, quota, encryption, export/import,
+  replication, and migration operations.
+
+The initial drivers are:
+
+- **xallet-local / host scope:** a UUID-backed Xallet directory that compatible
+  engines on the same host can bind mount;
+- **engine-local / engine scope:** a named volume owned by one runtime adapter.
+
+An XSI volume can attach to multiple Pockets only when its access policy allows
+that topology. A host-scoped directory is not automatically cross-node storage.
+Moving it to another host requires a future replication or export/import
+driver with explicit consistency semantics.
+
+The existing logical-volume planner, UUID records, attachment inventory, usage
+reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
+form the first XSI implementation.
+
+## Workload Compilation
+
+The canonical authoring format remains service-oriented YAML:
+
+```yaml
+name: mixed-runtime-demo
+
+networks:
+  services:
+    scope: xallet
+
+volumes:
+  shared-data:
+    driver: xallet-local
+    scope: host
+    access: shared
+    lifecycle: retain
+
+services:
+  api:
+    image: example/api:1
+    replicas: 2
+    networks: [services]
+    mounts:
+      - volume: shared-data
+        target: /data
+    x-xallet:
+      engine:
+        pin: docker
+      endpoints:
+        http:
+          target: 8080
+          protocol: http
+          visibility: application
+
+  worker:
+    image: example/worker:1
+    networks: [services]
+    mounts:
+      - volume: shared-data
+        target: /data
+    x-xallet:
+      engine:
+        pin: podman
+```
+
+The planner compiles this definition into three Pockets: two Docker API
+Pockets and one Podman worker Pocket. XNI connects all three through the
+`services` network and XSI attaches the same UUID-backed host volume under the
+declared `shared` policy.
+
+## API Direction
+
+The first Pocket API should be read and desired-state oriented:
+
+- `GET /api/pockets`
+- `GET /api/pockets/{pocketId}`
+- `PUT /api/pockets/{pocketId}/desired`
+- `GET /api/pockets/{pocketId}/containers`
+- `GET /api/pockets/{pocketId}/network-attachments`
+- `GET /api/pockets/{pocketId}/volume-attachments`
+- `GET /api/pockets/{pocketId}/containers/{containerId}/logs`
+- `POST /api/pockets/{pocketId}/containers/{containerId}/exec`
+
+Application and workload operations remain the normal user entry points. The
+Pocket API exposes the compiled runtime and gives controllers a stable
+reconciliation boundary; clients should not construct engine-native container,
+network, or volume IDs.
+
+## Security and Distributed Placement
+
+A Pocket inherits entity and workload authority but receives only the minimum
+resources required by its spec:
+
+- remote placement requires a compatible trusted host and workload grant;
+- resolved secrets remain on the target host;
+- XNI endpoint visibility and route use remain policy-controlled;
+- XSI attachments validate ownership and access mode before XRI creation;
+- every placement, prepare, attach, start, route, detach, stop, and delete
+  transition is auditable; and
+- replicated desired/observed state uses Pocket UUID and revision, while
+  runtime-native IDs remain host-private.
+
+Cross-host replicas are separate Pockets. Failover must not start a replacement
+Pocket for stateful storage until leases and XSI consistency rules make that
+safe.
+
+## Relationship to Kubernetes
+
+The correspondence is conceptual:
+
+| Xallet | Kubernetes |
+| --- | --- |
+| Pocket | Pod |
+| XRI | CRI |
+| XNI | CNI plus parts of Service/Ingress |
+| XSI | CSI |
+| Xallet host node | Kubernetes Node |
+| Pocket controller | kubelet/controllers |
+| `.xt` service route | Service DNS and Ingress route |
+| entity grants/approvals | RBAC/admission concepts |
+
+Important differences remain:
+
+- Xallet has no kube-apiserver, etcd, kubelet, CNI plugin protocol, or CSI
+  plugin protocol.
+- Xallet explicitly models heterogeneous OCI engines and personal/entity nodes.
+- Xallet owns digital-account identity, grants, approvals, peer routing, and
+  local-first execution in addition to container lifecycle.
+- Kubernetes can later be an XRI deployment target: Xallet would retain
+  workload identity and authorization while an adapter creates Kubernetes
+  Pods, Deployments, Services, Ingresses, and PVCs.
+
+## Current State and Implementation Sequence
+
+The Pocket resource and XRI/XNI/XSI boundaries are not yet first-class backend
+APIs. Current behavior is distributed across application plans, application
+instances, container-engine adapters, the application gateway, and logical
+volume records.
+
+Implement in this order:
+
+1. Add durable `PocketSpec`, `PocketRecord`, container observation, condition,
+   and attachment types with generated UUIDs.
+2. Compile each existing service replica and registry workload instance into a
+   Pocket while keeping current application/workload APIs compatible.
+3. Reframe the existing container-engine registry as XRI Pocket prepare,
+   lifecycle, and observe operations.
+4. Move existing network plans and gateway allocations behind XNI attachment
+   records and Pocket endpoint publication.
+5. Move existing logical volumes behind XSI attachment records and enforce
+   access reservations against Pocket UUIDs.
+6. Make the reconciler converge Pocket desired/observed phases and recover
+   attachments after daemon restart.
+7. Replicate Pocket placement and observation across host peers; add cross-node
+   XNI/XSI drivers only when their security and consistency contracts are
+   explicit.
+
+This sequence turns current capabilities into stable interfaces without
+discarding the working OCI, gateway, volume, workload, or peer systems.

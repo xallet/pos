@@ -100,6 +100,11 @@ workloads explicitly name their `Containerfile`. The application definition is
 Compose-like, while persisted desired state and reconciliation are
 Kubernetes-like.
 
+The next runtime abstraction is a **Pocket**: Xallet's pod-like scheduling and
+lifecycle unit. Pocket execution, networking, and storage are separated behind
+the proposed XRI, XNI, and XSI boundaries. See
+[docs/pockets-runtime-interfaces.md](docs/pockets-runtime-interfaces.md).
+
 Control-plane clients update a workload through
 `PUT /api/workloads/{workloadId}/desired` with `{"status":"running"}` or
 `{"status":"stopped"}`. The API persists the request, wakes the controller,

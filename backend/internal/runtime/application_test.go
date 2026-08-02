@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("plan application: %v", err)
+	}
+	if len(plan.Pockets) != 3 {
+		t.Fatalf("expected three planned pockets, got %d", len(plan.Pockets))
 	}
 	if len(plan.Services) != 3 {
 		t.Fatalf("expected three planned services, got %d", len(plan.Services))
@@ -55,6 +59,107 @@ func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 	}
 	if replanned.Fingerprint != plan.Fingerprint {
 		t.Fatalf("expected deterministic fingerprint\nfirst:  %s\nsecond: %s", plan.Fingerprint, replanned.Fingerprint)
+	}
+}
+
+func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
+	spec := ApplicationSpec{
+		Name: "pocket-demo",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image:     "ghcr.io/example/api:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+			},
+			"worker": {
+				Image:     "ghcr.io/example/worker:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+			},
+			"cron": {
+				Image:     "ghcr.io/example/cron:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+			},
+		},
+	}
+	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatalf("plan pockets: %v", err)
+	}
+	if len(plan.Pockets) != 2 {
+		t.Fatalf("expected two planned pockets, got %d", len(plan.Pockets))
+	}
+
+	pocketsByService := make(map[string]string)
+	for _, service := range plan.Services {
+		pocketsByService[service.ServiceID] = service.PocketID
+	}
+	if pocketsByService["api"] == "" || pocketsByService["worker"] == "" || pocketsByService["cron"] == "" {
+		t.Fatalf("expected each service to get a pocket id: %#v", pocketsByService)
+	}
+	if pocketsByService["api"] != pocketsByService["worker"] {
+		t.Fatalf("expected api and worker to be colocated in one pocket: %#v", pocketsByService)
+	}
+	if pocketsByService["api"] == pocketsByService["cron"] {
+		t.Fatalf("expected cron to have a separate pocket from ui-stack services: %#v", pocketsByService)
+	}
+
+	var grouped []PlannedPocket
+	for _, pocket := range plan.Pockets {
+		if len(pocket.ServiceIDs) == 0 {
+			t.Fatalf("expected pocket %s to have at least one service", pocket.PocketID)
+		}
+		if containsString(pocket.ServiceIDs, "api") && containsString(pocket.ServiceIDs, "worker") {
+			grouped = append(grouped, pocket)
+		}
+	}
+	if len(grouped) != 1 || len(grouped[0].ServiceIDs) != 2 {
+		t.Fatalf("expected one shared ui-stack pocket with api and worker, got %#v", grouped)
+	}
+
+	serviceIDs := append([]string(nil), grouped[0].ServiceIDs...)
+	sort.Strings(serviceIDs)
+	if serviceIDs[0] != "api" || serviceIDs[1] != "worker" {
+		t.Fatalf("expected pocket service list to be api + worker, got %v", serviceIDs)
+	}
+}
+
+func TestApplicationPlannerRejectsExplicitPocketWithMixedEngines(t *testing.T) {
+	spec := ApplicationSpec{
+		Name: "mixed-pocket-demo",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image:     "ghcr.io/example/api:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+			},
+			"worker": {
+				Image:     "ghcr.io/example/worker:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}, Pocket: "ui-stack"},
+			},
+		},
+	}
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "services in pocket") {
+		t.Fatalf("expected mixed-engine pocket error, got %v", err)
+	}
+}
+
+func TestApplicationPlannerRejectsExplicitPocketWithReplicas(t *testing.T) {
+	spec := ApplicationSpec{
+		Name: "replica-pocket-demo",
+		Services: map[string]ApplicationService{
+			"api": {
+				Image:     "ghcr.io/example/api:1.4.0",
+				Replicas:  2,
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+			},
+			"worker": {
+				Image:     "ghcr.io/example/worker:1.4.0",
+				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+			},
+		},
+	}
+	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	if err == nil || !strings.Contains(err.Error(), "replica 1") {
+		t.Fatalf("expected explicit pocket replica error, got %v", err)
 	}
 }
 

@@ -41,6 +41,15 @@ endpoints. The OCI engine itself remains private to the selected host.
    lifecycle transition is auditable and idempotent.
 6. Entity-visible endpoints require an advertised address and secure transport;
    loopback addresses are never presented as remotely reachable.
+7. A service replica is scheduled as a UUID-addressed Pocket. The Pocket is the
+   host placement and attachment boundary; XRI, XNI, and XSI keep runtime,
+   networking, and storage adapters replaceable.
+
+The Pocket and interface architecture is specified in
+[Pockets and Runtime Interfaces](pockets-runtime-interfaces.md). Current
+application instances are the migration source for Pocket records; the new
+resource must preserve existing workload UUIDs, placement grants, gateway
+routes, and logical-volume identity.
 
 ## Delivery phases
 
