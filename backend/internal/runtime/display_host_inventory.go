@@ -15,7 +15,7 @@ const (
 	hostDisplayCapabilityHostX11     = "runtime.display.host-x11"
 	hostDisplayCapabilityHostWayland = "runtime.display.host-wayland"
 	hostDisplayCapabilityContainer   = "runtime.display.container"
-	hostDisplayProbeUnsupported      = "host-native display probing is currently supported only on Linux hosts"
+	hostDisplayProbeUnsupported      = "host-native display probing is not available on this platform"
 )
 
 func probeHostRuntimeDisplay() HostRuntimeDisplay {
@@ -23,14 +23,13 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 		Platform:      runtime.GOOS,
 		Containerized: isContainerizedRuntime(),
 	}
-	if probe.Platform != "linux" {
-		probe.Reason = hostDisplayProbeUnsupported
-		return probe
-	}
-
 	probe.X11 = probeHostX11Display()
 	probe.Wayland = probeHostWaylandDisplay()
-	probe.Native = probe.X11.Available || probe.Wayland.Available
+	if probe.Platform == "linux" {
+		probe.Native = probe.X11.Available || probe.Wayland.Available
+	} else {
+		probe.Native, probe.Reason = probeHostNativeDisplay()
+	}
 
 	if probe.X11.Available {
 		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityHostX11)
@@ -44,7 +43,7 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 	if probe.Containerized {
 		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityContainer)
 	}
-	if !probe.Native {
+	if !probe.Native && probe.Reason == "" {
 		if probe.X11.Reason != "" {
 			probe.Reason = probe.X11.Reason
 		} else if probe.Wayland.Reason != "" {
@@ -52,6 +51,42 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 		}
 	}
 	return probe
+}
+
+func probeHostNativeDisplay() (bool, string) {
+	switch runtime.GOOS {
+	case "darwin":
+		return probeHostDarwinDisplay()
+	case "windows":
+		return probeHostWindowsDisplay()
+	default:
+		return false, hostDisplayProbeUnsupported
+	}
+}
+
+func probeHostDarwinDisplay() (bool, string) {
+	if strings.TrimSpace(os.Getenv("CI")) != "" {
+		return false, "macOS CI environment is not expected to expose an interactive desktop"
+	}
+
+	if strings.TrimSpace(os.Getenv("SSH_CONNECTION")) != "" || strings.TrimSpace(os.Getenv("SSH_CLIENT")) != "" || strings.TrimSpace(os.Getenv("SSH_TTY")) != "" {
+		if strings.TrimSpace(os.Getenv("DISPLAY")) == "" {
+			return false, "SSH session does not expose a local macOS display"
+		}
+	}
+
+	return true, ""
+}
+
+func probeHostWindowsDisplay() (bool, string) {
+	session := strings.TrimSpace(os.Getenv("SESSIONNAME"))
+	if session == "" {
+		return false, "WINDOWS SESSIONNAME is not set"
+	}
+	if strings.EqualFold(session, "Services") {
+		return false, "Windows session is running under service context"
+	}
+	return true, ""
 }
 
 func probeHostX11Display() HostRuntimeDisplayX11 {
