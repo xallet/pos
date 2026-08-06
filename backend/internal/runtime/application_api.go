@@ -310,6 +310,8 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 		s.handleApplicationVolumes(w, r, id)
 	case len(parts) == 2 && parts[1] == "desired":
 		s.handleApplicationDesired(w, r, id)
+	case len(parts) == 2 && parts[1] == "services":
+		s.handleApplicationServices(w, r, id)
 	case len(parts) == 4 && parts[1] == "instances" && parts[2] != "" && parts[3] != "":
 		s.handleApplicationInstanceAction(w, r, id, parts[2], parts[3])
 	case len(parts) == 3 && parts[1] == "logs" && parts[2] != "":
@@ -500,6 +502,26 @@ func (s *Server) handleApplicationInstances(w http.ResponseWriter, r *http.Reque
 		"applicationId": id,
 		"status":        record.Status,
 		"instances":     record.Instances,
+	}, http.StatusOK)
+}
+
+func (s *Server) handleApplicationServices(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	views, err := s.applicationController.ServiceHealth(r.Context(), id)
+	if errors.Is(err, ErrApplicationNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"applicationId": id,
+		"services":      views,
 	}, http.StatusOK)
 }
 
