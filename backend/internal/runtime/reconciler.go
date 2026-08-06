@@ -9,6 +9,8 @@ import (
 
 const defaultReconcileInterval = 10 * time.Second
 
+const defaultOrphanSweepInterval = 30 * time.Second
+
 func (s *Supervisor) StartReconciler(ctx context.Context, catalog Catalog, interval time.Duration) {
 	if interval <= 0 {
 		interval = defaultReconcileInterval
@@ -57,6 +59,21 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		}
 	}
 	s.reconcileApplications(ctx)
+	s.reconcileOrphans(ctx)
+}
+
+func (s *Supervisor) reconcileOrphans(ctx context.Context) {
+	now := s.now()
+	if !s.lastOrphanSweep.IsZero() && now.Sub(s.lastOrphanSweep) < defaultOrphanSweepInterval {
+		return
+	}
+	s.lastOrphanSweep = now
+	for _, failure := range s.applicationController.ReconcileOrphans(ctx) {
+		if ctx.Err() != nil {
+			return
+		}
+		s.store.AppendLog("orphan-sweep", "%v", failure)
+	}
 }
 
 func (s *Supervisor) reconcileApplications(ctx context.Context) {

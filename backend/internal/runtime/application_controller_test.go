@@ -55,6 +55,25 @@ type fakeVolumeContainerEngine struct {
 	*fakeContainerEngine
 }
 
+type fakeContainerListerEngine struct {
+	*fakeVolumeContainerEngine
+	containers []string
+	networks   []string
+	volumes    []string
+}
+
+func (e *fakeContainerListerEngine) ListContainers(_ context.Context) ([]string, error) {
+	return append([]string(nil), e.containers...), nil
+}
+
+func (e *fakeContainerListerEngine) ListNetworks(_ context.Context) ([]string, error) {
+	return append([]string(nil), e.networks...), nil
+}
+
+func (e *fakeContainerListerEngine) ListVolumes(_ context.Context) ([]string, error) {
+	return append([]string(nil), e.volumes...), nil
+}
+
 func (e *fakeVolumeContainerEngine) EnsureVolume(
 	_ context.Context,
 	name string,

@@ -81,6 +81,15 @@ type ContainerRegistryAuthenticator interface {
 	Login(context.Context, string, string, string) error
 }
 
+// ContainerResourceLister lists engine resources owned by Xallet (labelled
+// co.xallet.managed=true) so the runtime can discover resources that are no
+// longer referenced by any persisted application record.
+type ContainerResourceLister interface {
+	ListContainers(context.Context) ([]string, error)
+	ListNetworks(context.Context) ([]string, error)
+	ListVolumes(context.Context) ([]string, error)
+}
+
 type CLIContainerEngine struct {
 	id     EngineID
 	runner ProbeCommandRunner
@@ -468,6 +477,56 @@ func (e *CLIContainerEngine) PruneVolumes(ctx context.Context) (string, error) {
 	return string(output), nil
 }
 
+func (e *CLIContainerEngine) ListContainers(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, fmt.Errorf("%s container listing is not supported", e.id)
+	}
+	output, err := e.runner.Run(
+		ctx, e.binary(), "ps", "-a", "-q", "--filter", "label=co.xallet.managed=true",
+	)
+	if err != nil {
+		return nil, engineCommandError(e.id, "list containers", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListNetworks(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, nil
+	}
+	output, err := e.runner.Run(
+		ctx, e.binary(), "network", "ls", "-q", "--filter", "label=co.xallet.managed=true",
+	)
+	if err != nil {
+		return nil, engineCommandError(e.id, "list networks", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListVolumes(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, nil
+	}
+	output, err := e.runner.Run(
+		ctx, e.binary(), "volume", "ls", "-q", "--filter", "label=co.xallet.managed=true",
+	)
+	if err != nil {
+		return nil, engineCommandError(e.id, "list volumes", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func splitListOutput(output []byte) []string {
+	items := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			items = append(items, line)
+		}
+	}
+	return items
+}
+
 func (e *CLIContainerEngine) binary() string {
 	if e.id == EngineAppleContainer {
 		return "container"
@@ -634,6 +693,19 @@ func NewContainerEngineRegistry(engines ...ContainerEngine) *ContainerEngineRegi
 		registry.engines[engine.ID()] = engine
 	}
 	return registry
+}
+
+func (r *ContainerEngineRegistry) List() []ContainerEngine {
+	ids := make([]EngineID, 0, len(r.engines))
+	for id := range r.engines {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	engines := make([]ContainerEngine, 0, len(ids))
+	for _, id := range ids {
+		engines = append(engines, r.engines[id])
+	}
+	return engines
 }
 
 func (r *ContainerEngineRegistry) Get(id EngineID) (ContainerEngine, bool) {

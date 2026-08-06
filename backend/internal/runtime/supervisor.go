@@ -43,6 +43,7 @@ type Supervisor struct {
 	reconcileWake         chan struct{}
 	processes             map[string]ManagedProcess
 	now                   func() time.Time
+	lastOrphanSweep       time.Time
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
