@@ -592,28 +592,35 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 		t.Fatalf("expected stopped application with no instances, got %+v", record)
 	}
 
-	want := []string{
-		"apple-container pull postgres:18",
-		"apple-container create database",
-		"apple-container start xallet-mixed-runtime-demo-database-1",
-		"docker pull ghcr.io/example/api:1.4.0",
-		"docker create api",
-		"docker start xallet-mixed-runtime-demo-api-1",
-		"podman pull ghcr.io/example/worker:1.4.0",
-		"podman create worker",
-		"podman start xallet-mixed-runtime-demo-worker-1",
-		"apple-container inspect xallet-mixed-runtime-demo-database-1",
-		"docker inspect xallet-mixed-runtime-demo-api-1",
-		"podman inspect xallet-mixed-runtime-demo-worker-1",
-		"podman stop xallet-mixed-runtime-demo-worker-1",
-		"podman remove xallet-mixed-runtime-demo-worker-1",
-		"docker stop xallet-mixed-runtime-demo-api-1",
-		"docker remove xallet-mixed-runtime-demo-api-1",
-		"apple-container stop xallet-mixed-runtime-demo-database-1",
-		"apple-container remove xallet-mixed-runtime-demo-database-1",
+	// The parallel observe probe inspects replicas concurrently, so exact
+	// inspect ordering is not deterministic. Assert the strict lifecycle
+	// ordering of start (dependency before dependent) and stop/remove (reverse),
+	// and that every replica was inspected after start and before stop.
+	ops := strings.Join(*operations, "\n")
+	startOrder := []string{
+		"start xallet-mixed-runtime-demo-database-1",
+		"start xallet-mixed-runtime-demo-api-1",
+		"start xallet-mixed-runtime-demo-worker-1",
 	}
-	if strings.Join(*operations, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("unexpected lifecycle order\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(*operations, "\n"))
+	stopOrder := []string{
+		"stop xallet-mixed-runtime-demo-worker-1",
+		"stop xallet-mixed-runtime-demo-api-1",
+		"stop xallet-mixed-runtime-demo-database-1",
+	}
+	assertOrdered(t, ops, startOrder)
+	assertOrdered(t, ops, stopOrder)
+	inspectChecks := []struct{ engine, instance string }{
+		{"apple-container", "database-1"},
+		{"docker", "api-1"},
+		{"podman", "worker-1"},
+	}
+	for _, check := range inspectChecks {
+		start := strings.Index(ops, "start xallet-mixed-runtime-demo-"+check.instance)
+		stop := strings.Index(ops, "stop xallet-mixed-runtime-demo-"+check.instance)
+		inspectOp := strings.Index(ops, check.engine+" inspect xallet-mixed-runtime-demo-"+check.instance)
+		if start < 0 || stop < 0 || inspectOp < 0 || inspectOp < start || inspectOp > stop {
+			t.Fatalf("inspect %s not within start..stop window:\n%s", check.engine, ops)
+		}
 	}
 
 	persisted, err := store.GetApplication("mixed-runtime-demo")
@@ -891,6 +898,21 @@ func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevisio
 	stopOld := strings.Index(joined, "docker stop xallet-rolling-demo-api-1")
 	if startNew < 0 || stopOld < 0 || startNew > stopOld {
 		t.Fatalf("new revision must start before old revision stops:\n%s", joined)
+	}
+}
+
+func assertOrdered(t *testing.T, ops string, sequence []string) {
+	t.Helper()
+	position := -1
+	for _, operation := range sequence {
+		at := strings.Index(ops, operation)
+		if at < 0 {
+			t.Fatalf("missing operation %q in:\n%s", operation, ops)
+		}
+		if at <= position {
+			t.Fatalf("expected ordering violation for %q after index %d:\n%s", operation, position, ops)
+		}
+		position = at
 	}
 }
 

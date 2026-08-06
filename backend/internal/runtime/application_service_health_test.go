@@ -144,3 +144,39 @@ func TestServiceHealthViewObservedAtUsesLatestInstance(t *testing.T) {
 		t.Fatalf("expected latest observedAt, got %v", views[0].ObservedAt)
 	}
 }
+
+func TestServiceHealthViewExposesDependencyTopology(t *testing.T) {
+	record := ApplicationRecord{
+		ID:     "stack",
+		Status: ApplicationRunning,
+		Spec: ApplicationSpec{Services: map[string]ApplicationService{
+			"api": {DependsOn: map[string]Dependency{"db": {Condition: "service_healthy"}}},
+			"db":  {Health: &ContainerHealthSpec{}},
+		}},
+		Plan: ApplicationPlan{Services: []PlannedService{
+			{ServiceID: "db", Replicas: 1},
+			{ServiceID: "api", Replicas: 1},
+		}},
+		Instances: []ApplicationInstance{
+			{ServiceID: "db", Replica: 1, Status: InstanceRunning, Healthy: true},
+			{ServiceID: "api", Replica: 1, Status: InstanceRunning, Healthy: true},
+		},
+	}
+
+	views := buildServiceHealthViews(record)
+	byID := make(map[string]ServiceHealthView, len(views))
+	for _, view := range views {
+		byID[view.ServiceID] = view
+	}
+	db := byID["db"]
+	api := byID["api"]
+	if db.Order != 0 || api.Order != 1 {
+		t.Fatalf("expected db order 0 and api order 1, got db=%d api=%d", db.Order, api.Order)
+	}
+	if len(api.DependsOn) != 1 || api.DependsOn[0].ServiceID != "db" || api.DependsOn[0].Condition != "service_healthy" {
+		t.Fatalf("expected api to depend on db (healthy), got %+v", api.DependsOn)
+	}
+	if len(db.DependsOn) != 0 {
+		t.Fatalf("expected db to have no dependencies, got %+v", db.DependsOn)
+	}
+}

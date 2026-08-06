@@ -667,3 +667,47 @@ export type XalletRegistryTargetView = {
   command: string;
   runner: XalletRegistryRunner;
 };
+
+export type XalletServiceHealthStatus =
+  | 'unknown'
+  | 'starting'
+  | 'degraded'
+  | 'healthy'
+  | 'failed';
+
+export type XalletServiceDependencyView = {
+  serviceId: string;
+  condition?: 'service_started' | 'service_healthy';
+};
+
+export type XalletServiceReplicaView = {
+  id: string;
+  replica: number;
+  engineId: string;
+  status: 'created' | 'running' | 'stopped' | 'failed';
+  health?: string;
+  healthy: boolean;
+  lastError?: string;
+  observedAt?: string;
+};
+
+export type XalletServiceHealthView = {
+  applicationId: string;
+  serviceId: string;
+  status: XalletServiceHealthStatus;
+  desired: number;
+  running: number;
+  ready: number;
+  failed: number;
+  stopped: number;
+  order: number;
+  dependsOn?: { serviceId: string; condition?: string }[];
+  message?: string;
+  replicas: XalletServiceReplicaView[];
+  observedAt?: string;
+};
+
+export type XalletApplicationServicesResponse = {
+  applicationId: string;
+  services: XalletServiceHealthView[];
+};

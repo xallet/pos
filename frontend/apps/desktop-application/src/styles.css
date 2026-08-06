@@ -791,3 +791,7 @@ nav button:hover {
 .routing-list strong, .routing-list span { overflow-wrap: anywhere; }
 .routing-list span { color: #8fa2b3; font-size: 12px; }
 .routing-list.compact article { padding-block: 8px; }
+.service-health-healthy { color: #4ecb8d; font-style: normal; }
+.service-health-degraded, .service-health-starting { color: #e5b53d; font-style: normal; }
+.service-health-failed { color: #e56b4a; font-style: normal; }
+.service-health-unknown { color: #8fa2b3; font-style: normal; }

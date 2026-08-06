@@ -15,6 +15,18 @@ import (
 
 var engineNamePattern = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 
+const defaultStartupDeadline = 30 * time.Second
+
+const probeConcurrency = 4
+
+type dependencyConditionKind int
+
+const (
+	dependencyConditionNone dependencyConditionKind = iota
+	dependencyConditionStarted
+	dependencyConditionHealthy
+)
+
 type ApplicationController struct {
 	mu      sync.Mutex
 	store   *Store
@@ -438,20 +450,26 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 	observed := make([]ApplicationInstance, 0, len(record.Instances))
 	failures := []string{}
 	for _, instance := range record.Instances {
-		engine, ok := c.engines.Get(instance.EngineID)
-		if !ok {
+		if _, ok := c.engines.Get(instance.EngineID); !ok {
 			instance.Status = InstanceFailed
 			instance.LastError = "engine adapter is unavailable"
 			observed = append(observed, instance)
 			failures = append(failures, instance.ServiceID+": engine adapter is unavailable")
+		}
+	}
+	states, probeErr := c.probeInstances(ctx, "", record.Instances)
+	probeIndex := 0
+	for _, instance := range record.Instances {
+		if _, ok := c.engines.Get(instance.EngineID); !ok {
 			continue
 		}
-		state, err := engine.Inspect(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
-		if err != nil {
+		state := states[probeIndex]
+		probeIndex++
+		if probeErr != nil {
 			instance.Status = InstanceFailed
-			instance.LastError = err.Error()
+			instance.LastError = probeErr.Error()
 			observed = append(observed, instance)
-			failures = append(failures, instance.ServiceID+": "+err.Error())
+			failures = append(failures, instance.ServiceID+": "+probeErr.Error())
 			continue
 		}
 		if !state.Exists {
@@ -728,47 +746,19 @@ func (c *ApplicationController) waitForDependencies(
 ) error {
 	dependencies := spec.Services[serviceID].DependsOn
 	for dependencyID, policy := range dependencies {
-		if policy.Condition != "service_healthy" {
+		condition := dependencyCondition(policy.Condition)
+		if condition == dependencyConditionNone {
 			continue
 		}
 		dependency := spec.Services[dependencyID]
-		if dependency.Health == nil {
+		if condition == dependencyConditionHealthy && dependency.Health == nil {
 			// Images may not expose an engine-level health check. Preserve
 			// dependency ordering and treat a started dependency as ready.
 			continue
 		}
-		deadline := time.Now().Add(healthWaitLimit(dependency.Health))
-		for {
-			allHealthy := true
-			found := 0
-			for _, instance := range instances {
-				if instance.ServiceID != dependencyID {
-					continue
-				}
-				found++
-				engine, ok := c.engines.Get(instance.EngineID)
-				if !ok {
-					return fmt.Errorf("wait for dependency %s: engine %s unavailable", dependencyID, instance.EngineID)
-				}
-				state, err := engine.Inspect(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
-				if err != nil {
-					return fmt.Errorf("inspect dependency %s: %w", dependencyID, err)
-				}
-				if !state.Running || !state.Healthy {
-					allHealthy = false
-				}
-			}
-			if found == effectiveReplicas(dependency) && allHealthy {
-				break
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("dependency %s did not become healthy", dependencyID)
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(500 * time.Millisecond):
-			}
+		deadline := time.Now().Add(serviceStartupDeadline(dependency, policy.Condition))
+		if err := c.waitForService(ctx, spec, dependencyID, instances, readinessForCondition(condition), deadline); err != nil {
+			return fmt.Errorf("dependency %s: %w", dependencyID, err)
 		}
 	}
 	return nil
@@ -781,35 +771,44 @@ func (c *ApplicationController) waitForServiceHealth(
 	instances []ApplicationInstance,
 ) error {
 	service := spec.Services[serviceID]
-	if service.Health == nil {
-		return nil
+	ready := readinessRunningAndHealthy
+	if policy := service.Startup; policy != nil && policy.Condition == "service_started" {
+		ready = readinessRunning
 	}
-	deadline := time.Now().Add(healthWaitLimit(service.Health))
+	if service.Health == nil {
+		ready = readinessRunning
+	}
+	deadline := time.Now().Add(serviceStartupDeadline(service, ""))
+	return c.waitForService(ctx, spec, serviceID, instances, ready, deadline)
+}
+
+// waitForService polls the running state of a service's replicas until every
+// replica satisfies ready, probing concurrently within a bounded window.
+func (c *ApplicationController) waitForService(
+	ctx context.Context,
+	spec ApplicationSpec,
+	serviceID string,
+	instances []ApplicationInstance,
+	ready func(EngineInstanceState) bool,
+	deadline time.Time,
+) error {
+	target := effectiveReplicas(spec.Services[serviceID])
 	for {
-		found := 0
-		allHealthy := true
-		for _, instance := range instances {
-			if instance.ServiceID != serviceID {
-				continue
-			}
-			found++
-			engine, ok := c.engines.Get(instance.EngineID)
-			if !ok {
-				return fmt.Errorf("wait for service %s: engine %s unavailable", serviceID, instance.EngineID)
-			}
-			state, err := engine.Inspect(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
-			if err != nil {
-				return fmt.Errorf("inspect service %s: %w", serviceID, err)
-			}
-			if !state.Running || !state.Healthy {
-				allHealthy = false
-			}
-		}
-		if found == effectiveReplicas(service) && allHealthy {
-			return nil
-		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("service %s did not become healthy during rolling update", serviceID)
+			return fmt.Errorf("service %s did not become ready before startup deadline", serviceID)
+		}
+		states, err := c.probeInstances(ctx, serviceID, instances)
+		if err != nil {
+			return err
+		}
+		readyCount := 0
+		for _, state := range states {
+			if ready(state) {
+				readyCount++
+			}
+		}
+		if readyCount == target && len(states) == target {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -817,6 +816,92 @@ func (c *ApplicationController) waitForServiceHealth(
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// probeInstances inspects the engine state for every replica of serviceID (or
+// every instance when serviceID is empty) using a bounded amount of
+// parallelism. It returns one state per matching instance in original order.
+// A nil probeErr means every engine was reachable; individual probe
+// failures are surfaced via the returned error for simpler bounded callers.
+func (c *ApplicationController) probeInstances(
+	ctx context.Context,
+	serviceID string,
+	instances []ApplicationInstance,
+) ([]EngineInstanceState, error) {
+	replicas := make([]ApplicationInstance, 0, len(instances))
+	for _, instance := range instances {
+		if serviceID != "" && instance.ServiceID != serviceID {
+			continue
+		}
+		replicas = append(replicas, instance)
+	}
+	states := make([]EngineInstanceState, len(replicas))
+	errs := make([]error, len(replicas))
+	var wg sync.WaitGroup
+	semaphore := make(chan struct{}, probeConcurrency)
+	for index := range replicas {
+		engine, ok := c.engines.Get(replicas[index].EngineID)
+		if !ok {
+			errs[index] = fmt.Errorf("engine %s unavailable", replicas[index].EngineID)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case semaphore <- struct{}{}:
+		}
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			defer func() { <-semaphore }()
+			state, err := engine.Inspect(ctx, EngineInstance{ID: replicas[index].EngineNativeID, EngineID: replicas[index].EngineID})
+			if err != nil {
+				errs[index] = err
+				return
+			}
+			states[index] = state
+		}(index)
+	}
+	wg.Wait()
+	return states, errors.Join(errs...)
+}
+
+func dependencyCondition(condition string) dependencyConditionKind {
+	switch condition {
+	case "service_started":
+		return dependencyConditionStarted
+	case "service_healthy":
+		return dependencyConditionHealthy
+	default:
+		return dependencyConditionNone
+	}
+}
+
+func readinessForCondition(kind dependencyConditionKind) func(EngineInstanceState) bool {
+	switch kind {
+	case dependencyConditionStarted:
+		return readinessRunning
+	default:
+		return readinessRunningAndHealthy
+	}
+}
+
+func serviceStartupDeadline(service ApplicationService, condition string) time.Duration {
+	if service.Startup != nil && service.Startup.DeadlineSeconds > 0 {
+		return time.Duration(service.Startup.DeadlineSeconds) * time.Second
+	}
+	if health := service.Health; health != nil {
+		return healthWaitLimit(health)
+	}
+	return defaultStartupDeadline
+}
+
+func readinessRunningAndHealthy(state EngineInstanceState) bool {
+	return state.Running && state.Healthy
+}
+
+func readinessRunning(state EngineInstanceState) bool {
+	return state.Running
 }
 
 func healthWaitLimit(health *ContainerHealthSpec) time.Duration {

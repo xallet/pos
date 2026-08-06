@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import type {
   XalletAccountBinding, XalletAccountLink, XalletAuditEntry, XalletDelivery, XalletEntity, XalletGrant,
   XalletNodeEndpoint, XalletNodeRecord, XalletQuarantinedEvent, XalletRoute,
-	XalletReplicationPeerState,
+	XalletReplicationPeerState, XalletServiceHealthView,
 } from '@xallet/runtime-core';
 
 const base = 'http://localhost:8090';
@@ -24,6 +24,8 @@ export function RoutingConsole({ nodes }: { nodes: XalletNodeRecord[] }) {
   const [audit, setAudit] = useState<XalletAuditEntry[]>([]);
   const [endpoints, setEndpoints] = useState<XalletNodeEndpoint[]>([]);
   const [replicationPeers, setReplicationPeers] = useState<XalletReplicationPeerState[]>([]);
+  const [applicationIds, setApplicationIds] = useState<string[]>([]);
+  const [services, setServices] = useState<XalletServiceHealthView[]>([]);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [entityForm, setEntityForm] = useState({ id: 'entity-local', displayName: 'My Xallet', coordinatorNodeId: '' });
@@ -53,7 +55,13 @@ export function RoutingConsole({ nodes }: { nodes: XalletNodeRecord[] }) {
       setRoutes(routeResult.routes); setDeliveries(deliveryResult.deliveries);
       setQuarantine(quarantineResult.events); setAudit(auditResult.entries);
 	  setReplicationPeers(peerResult.peers);
-      if (endpointForm.nodeId) setEndpoints((await api<{ endpoints: XalletNodeEndpoint[] }>(`/api/nodes/${endpointForm.nodeId}/endpoints`)).endpoints);
+	  const appResult = await api<{ applications: { id: string }[] }>('/api/applications').catch(() => ({ applications: [] }));
+	  setApplicationIds(appResult.applications.map((value) => value.id));
+	  if (appResult.applications.length > 0) {
+	    const serviceResults = await Promise.all(appResult.applications.map((app) => api<{ services: XalletServiceHealthView[] }>(`/api/applications/${app.id}/services`).catch(() => null)));
+	    setServices(serviceResults.flatMap((value) => (value ? value.services : [])));
+	  } else { setServices([]); }
+	  if (endpointForm.nodeId) setEndpoints((await api<{ endpoints: XalletNodeEndpoint[] }>(`/api/nodes/${endpointForm.nodeId}/endpoints`)).endpoints);
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
 
@@ -147,6 +155,7 @@ export function RoutingConsole({ nodes }: { nodes: XalletNodeRecord[] }) {
     <ConfigList title="Grants" values={grants.map((value) => ({ id: value.id, title: value.name, detail: `${value.approval} · ${value.allowedFields.join(', ')}`, enabled: value.enabled, toggle: () => mutate(`/api/grants/${value.id}`, { name: value.name, accountLinkId: value.accountLinkId, eventTypes: value.eventTypes, allowedFields: value.allowedFields, approval: value.approval, enabled: !value.enabled }) }))} busy={busy} />
     <ConfigList title="Routes" values={routes.map((value) => ({ id: value.id, title: value.name, detail: `${value.eventType || '*'} → ${value.targetCapability}`, enabled: value.enabled, toggle: () => mutate(`/api/routes/${value.id}`, { name: value.name, accountLinkId: value.accountLinkId, eventType: value.eventType, grantId: value.grantId, targetCapability: value.targetCapability, targetPlacement: value.targetPlacement, preferredNodeId: value.preferredNodeId, enabled: !value.enabled }) }))} busy={busy} />
     <ConfigList title="Node endpoints" values={endpoints.map((value) => ({ id: value.id, title: value.capability, detail: `${value.url}${value.lastError ? ` · ${value.lastError}` : ''}`, enabled: value.enabled, toggle: () => mutate(`/api/nodes/${value.nodeId}/endpoints/${value.id}`, { capability: value.capability, url: value.url, enabled: !value.enabled }) }))} busy={busy} />
+	<section className="node-section"><div className="section-heading"><p className="eyebrow">Applications</p><h4>{applicationIds.length} managed services</h4></div><div className="routing-list">{services.length === 0 && <p className="empty-state">No applications defined.</p>}{applicationIds.map((applicationId) => { const group = services.filter((value) => value.applicationId === applicationId).sort((a, b) => a.order - b.order); return group.length ? <article key={applicationId}><div><strong>{applicationId}</strong>{group.map((service) => <span key={service.serviceId}>· {service.serviceId} <em className={`service-health-${service.status}`}>{service.status}</em> ({service.ready}/{service.desired}){service.dependsOn?.length ? ` after ${service.dependsOn.map((d) => d.serviceId).join(', ')}` : ''}</span>)}</div></article> : <article key={applicationId}><div><strong>{applicationId}</strong><span>· no instances reported</span></div></article>; })}</div></section>
 	<section className="node-section"><div className="section-heading"><p className="eyebrow">Host replication</p><h4>{replicationPeers.length} sync peers</h4></div><div className="routing-list">{replicationPeers.length === 0 && <p className="empty-state">Register a sync.control endpoint on another host+sync node.</p>}{replicationPeers.map((peer) => <article key={peer.nodeId}><div><strong>{peer.nodeId}</strong><span>pull {peer.pullCursor} · push {peer.pushCursor} · {peer.lastError || (peer.lastSyncAt ? `synced ${new Date(peer.lastSyncAt).toLocaleString()}` : 'waiting')}</span></div></article>)}</div></section>
 
     <section className="node-section"><div className="section-heading"><p className="eyebrow">Needs attention</p><h4>{quarantine.filter((value) => !value.resolvedAt).length} quarantined events</h4></div><div className="routing-list">{quarantine.filter((value) => !value.resolvedAt).map((value) => <article key={value.event.id}><div><strong>{value.event.providerAccountId || 'Unknown account'}</strong><span>{value.event.adapterId} · {value.event.provider} · {value.reason}</span></div><button onClick={() => linkQuarantined(value)} disabled={busy || !entity}>Link and reprocess</button></article>)}</div></section>

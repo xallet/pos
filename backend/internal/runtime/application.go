@@ -52,6 +52,7 @@ type ApplicationService struct {
 	Resources   ResourceSpec                `json:"resources,omitempty"`
 	Devices     []DeviceSpec                `json:"devices,omitempty"`
 	Health      *ContainerHealthSpec        `json:"health,omitempty"`
+	Startup     *StartupPolicy              `json:"startup,omitempty"`
 	User        string                      `json:"user,omitempty"`
 	WorkingDir  string                      `json:"workingDir,omitempty"`
 	ReadOnly    bool                        `json:"readOnly,omitempty"`
@@ -61,6 +62,14 @@ type ApplicationService struct {
 
 type Dependency struct {
 	Condition string `json:"condition,omitempty"`
+}
+
+// StartupPolicy configures how long a service is allowed to take before it is
+// considered ready. A zero DeadlineSeconds falls back to the health-derived
+// wait limit. Condition accepts "service_started" or "service_healthy".
+type StartupPolicy struct {
+	Condition       string `json:"condition,omitempty"`
+	DeadlineSeconds int    `json:"deadlineSeconds,omitempty"`
 }
 
 type ApplicationServiceExtension struct {

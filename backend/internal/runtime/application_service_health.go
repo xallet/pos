@@ -19,9 +19,18 @@ type ServiceHealthView struct {
 	Ready         int                       `json:"ready"`
 	Failed        int                       `json:"failed"`
 	Stopped       int                       `json:"stopped"`
+	Order         int                       `json:"order"`
+	DependsOn     []DependencyView          `json:"dependsOn,omitempty"`
 	Message       string                    `json:"message,omitempty"`
 	Replicas      []ApplicationInstanceView `json:"replicas"`
 	ObservedAt    time.Time                 `json:"observedAt,omitempty"`
+}
+
+// DependencyView describes a service dependency and the readiness condition
+// that must be satisfied before the dependent service is created or updated.
+type DependencyView struct {
+	ServiceID string `json:"serviceId"`
+	Condition string `json:"condition,omitempty"`
 }
 
 type ApplicationServiceHealth string
@@ -69,6 +78,7 @@ func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
 		grouped[instance.ServiceID] = append(grouped[instance.ServiceID], instance)
 	}
 	sort.Strings(order)
+	orderIndex := serviceOrderIndex(record)
 	views := make([]ServiceHealthView, 0, len(order))
 	for _, serviceID := range order {
 		instances := grouped[serviceID]
@@ -77,6 +87,8 @@ func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
 			ServiceID:     serviceID,
 			Desired:       desiredReplicas(record, serviceID),
 			Replicas:      make([]ApplicationInstanceView, 0, len(instances)),
+			Order:         orderIndex[serviceID],
+			DependsOn:     dependencyViews(record.Spec, serviceID),
 		}
 		healthy, running, failed, stopped := 0, 0, 0, 0
 		message := ""
@@ -162,6 +174,7 @@ func summarizeServiceHealth(view ServiceHealthView, record ApplicationRecord) Ap
 
 func buildPlannedServiceViews(record ApplicationRecord) []ServiceHealthView {
 	serviceIDs := sortedServiceIDs(record.Spec.Services)
+	orderIndex := serviceOrderIndex(record)
 	views := make([]ServiceHealthView, 0, len(serviceIDs))
 	for _, serviceID := range serviceIDs {
 		views = append(views, ServiceHealthView{
@@ -170,6 +183,43 @@ func buildPlannedServiceViews(record ApplicationRecord) []ServiceHealthView {
 			Status:        ServiceHealthUnknown,
 			Desired:       desiredReplicas(record, serviceID),
 			Replicas:      []ApplicationInstanceView{},
+			Order:         orderIndex[serviceID],
+			DependsOn:     dependencyViews(record.Spec, serviceID),
+		})
+	}
+	return views
+}
+
+// serviceOrderIndex maps service IDs to their topological startup position
+// (0 = started first). Services with no dependencies sort by stable name.
+func serviceOrderIndex(record ApplicationRecord) map[string]int {
+	index := make(map[string]int, len(record.Plan.Services))
+	for position, planned := range record.Plan.Services {
+		index[planned.ServiceID] = position
+	}
+	if len(index) == 0 {
+		for position, serviceID := range sortedServiceIDs(record.Spec.Services) {
+			index[serviceID] = position
+		}
+	}
+	return index
+}
+
+func dependencyViews(spec ApplicationSpec, serviceID string) []DependencyView {
+	service, ok := spec.Services[serviceID]
+	if !ok {
+		return nil
+	}
+	ids := make([]string, 0, len(service.DependsOn))
+	for dependency := range service.DependsOn {
+		ids = append(ids, dependency)
+	}
+	sort.Strings(ids)
+	views := make([]DependencyView, 0, len(ids))
+	for _, dependency := range ids {
+		views = append(views, DependencyView{
+			ServiceID: dependency,
+			Condition: service.DependsOn[dependency].Condition,
 		})
 	}
 	return views
