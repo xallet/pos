@@ -1,0 +1,96 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: browserless
+name: Browserless
+version: 0.1.0
+publisher: xallet
+category: browser-automation
+summary: Managed headless browser service (Chrome/Firefox/WebKit) with CDP,
+  Puppeteer, Playwright, REST scraping, screenshots, PDF, and stealth.
+capabilities:
+  - browserless.service
+  - browser.cdp
+  - browser.puppeteer
+  - browser.playwright
+  - browser.screenshot
+  - browser.pdf
+  - browser.scrape
+commands:
+  - browser.navigate
+  - browser.screenshot
+  - browser.pdf
+  - browser.scrape
+  - browser.crawl
+  - browser.connect
+ports:
+  - name: browserless-api
+    port: 3000
+    protocol: http
+  - name: cdp
+    port: 9222
+    protocol: http
+secrets:
+  - key: BROWSERLESS_TOKEN
+    label: Browserless API token
+    required: false
+    description: Optional bearer token for the Browserless REST/WebSocket API.
+  - key: BROWSERLESS_CONCURRENT_REQUESTS
+    label: Max concurrent sessions
+    required: false
+    description: Limits parallel browser sessions (e.g. "5").
+health:
+  url: http://127.0.0.1:3000/healthz
+restart:
+  mode: on-failure
+  maxAttempts: 5
+  baseDelaySeconds: 2
+  maxDelaySeconds: 30
+  unhealthyThreshold: 3
+runners:
+  local:
+    name: Browserless Chromium
+    driver: oci
+    image: browserless/chromium:latest
+    pullPolicy: never
+    engine:
+      pin: docker
+    endpoints:
+      browserless-api:
+        target: 3000
+        published: 3000
+        protocol: http
+        visibility: application
+      cdp:
+        target: 9222
+        published: 9222
+        protocol: http
+        visibility: application
+    secrets:
+      BROWSERLESS_TOKEN:
+        environment: TOKEN
+        required: false
+      BROWSERLESS_CONCURRENT_REQUESTS:
+        environment: CONCURRENT_REQUESTS
+        required: false
+    containerHealth:
+      command:
+        - curl
+        - --fail
+        - --silent
+        - http://127.0.0.1:3000/healthz
+      intervalSeconds: 5
+      timeoutSeconds: 3
+      retries: 12
+    message: Xallet directly manages the Browserless OCI container and exposes
+      CDP plus REST endpoints for browser automation.
+  cloudflare:
+    name: Cloudflare Worker
+    driver: remote-control
+    supported: false
+    message: Browserless Cloud requires a separate Browserless account; the
+      local OCI runner is the Xallet-native path.
+  vercel:
+    name: Vercel
+    driver: remote-control
+    supported: false
+    message: Browserless Cloud requires a separate Browserless account; the
+      local OCI runner is the Xallet-native path.
