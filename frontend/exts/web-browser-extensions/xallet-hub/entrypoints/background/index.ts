@@ -14,6 +14,13 @@ import type {
   XalletSyncEventBatchResult,
 } from '@xallet/runtime-core';
 
+type XalletControlEventLike = {
+  id?: string;
+  kind: string;
+  payload?: Record<string, unknown>;
+  occurredAt?: string;
+};
+
 type BrowserUseCommand =
   | 'open_url'
   | 'get_active_tab'
@@ -138,6 +145,18 @@ export default defineBackground(() => {
     },
     peers: [],
   };
+
+  browser.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+    if (message?.type === 'SPOKE_REPORT_EVENT' && sender.id) {
+      reportSpokeEvent(sender.id, message.payload?.event)
+        .then(sendResponse)
+        .catch((error) => {
+          sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        });
+      return true;
+    }
+    return undefined;
+  });
 
   browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'GET_HUB_RUNTIME_STATE') {
@@ -552,6 +571,26 @@ export default defineBackground(() => {
       return Date.parse(event.occurredAt) - Date.parse(item.occurredAt) > 30000;
     });
     await saveOutbox([...deduped, event].slice(-100));
+  }
+
+  async function reportSpokeEvent(spokeId: string, event: XalletControlEventLike) {
+    const pairing = await loadPairing();
+    if (!pairing) {
+      return { ok: false, error: 'Hub is not paired with a host yet.' };
+    }
+    const controlEvent: XalletControlEvent = {
+      id: event.id ?? `spoke_${spokeId}_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      entityId: pairing.entityId,
+      nodeId: pairing.nodeId,
+      sourceNodeId: pairing.nodeId,
+      kind: event.kind,
+      payload: { ...(event.payload ?? {}), spokeId },
+      occurredAt: event.occurredAt ?? new Date().toISOString(),
+    };
+    await saveOutbox([...(await loadOutbox()), controlEvent].slice(-200));
+    updateLinkState({ outboxDepth: (await loadOutbox()).length });
+    await flushOutbox();
+    return { ok: true, queued: true, eventId: controlEvent.id };
   }
 
   async function flushOutbox() {

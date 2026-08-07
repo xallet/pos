@@ -10,9 +10,17 @@ export type SpokeInfo = {
   uiPath?: string; // Path to the spoke's own UI entrypoint
 };
 
+export type XalletControlEventLike = {
+  id?: string;
+  kind: string;
+  payload?: Record<string, unknown>;
+  occurredAt?: string;
+};
+
 export type XalletMessage = 
   | { type: 'REGISTER_SPOKE'; payload: { name: string; initialState?: any; uiPath?: string } }
   | { type: 'UPDATE_SPOKE_STATE'; payload: any }
+  | { type: 'SPOKE_REPORT_EVENT'; payload: { event: XalletControlEventLike } }
   | { type: 'GET_IDENTITY' }
   | { type: 'GET_ACTIVE_SPOKES' }
   | { type: 'SPOKES_UPDATED' }

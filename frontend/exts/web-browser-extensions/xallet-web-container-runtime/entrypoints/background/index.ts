@@ -1,4 +1,5 @@
 import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
+import type { XalletControlEventLike } from '@xallet/browser-ext-sdk';
 import {
   type XalletRegistryRunner,
   type XalletRegistryServiceManifest,
@@ -41,6 +42,18 @@ export default defineBackground(() => {
     }).catch(() => {}); // Ignore if UI not open
   }
 
+  async function report(kind: string, payload: Record<string, unknown> = {}) {
+    const event: XalletControlEventLike = {
+      kind,
+      payload,
+      occurredAt: new Date().toISOString(),
+    };
+    const result = await sdk.reportEvent(event);
+    if (result && result.ok) {
+      appendOutput(`Reported ${kind} to paired host.`);
+    }
+  }
+
   function appendOutput(line: string) {
     updateInternalState({ output: [...currentState.output, line].slice(-500) });
   }
@@ -68,6 +81,7 @@ export default defineBackground(() => {
 
     updateInternalState({ status: 'Booting WebContainer...' });
     webcontainerInstance = await WebContainer.boot();
+    await report('WEBCONTAINER_READY', {});
     updateInternalState({ status: 'WebContainer ready', booted: true });
     return webcontainerInstance;
   }
@@ -162,6 +176,7 @@ export default defineBackground(() => {
     );
 
     updateInternalState({ status: `${service.name} running` });
+    await report('WEBCONTAINER_SERVICE_STARTED', { serviceId: service.id, startCommand: runner.startCommand });
   }
 
   function splitCommand(command: string) {

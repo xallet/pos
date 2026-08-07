@@ -1,4 +1,4 @@
-import { HUB_NAME, XalletMessage } from './types';
+import { HUB_NAME, XalletControlEventLike, XalletMessage } from './types';
 
 export class XalletSpokeSDK {
   private hubId: string | null = null;
@@ -65,6 +65,24 @@ export class XalletSpokeSDK {
       return await browser.runtime.sendMessage(this.hubId, { type: 'GET_IDENTITY' });
     } catch (e) {
       return null;
+    }
+  }
+
+  /**
+   * Report a control-plane event from this spoke to the desktop/remote host
+   * through the paired hub. The hub stamps entity/node identity and flushes
+   * through its sync outbox, so a spoke does not need its own host credentials.
+   * Returns { ok: false } when no paired hub is available yet (no-op).
+   */
+  public async reportEvent(event: XalletControlEventLike) {
+    if (!this.hubId) return { ok: false, error: 'hub-unavailable' };
+    try {
+      return await browser.runtime.sendMessage(this.hubId, {
+        type: 'SPOKE_REPORT_EVENT',
+        payload: { event },
+      });
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
   }
 }

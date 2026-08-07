@@ -30,6 +30,32 @@ const botStarterFiles = {
   ].join('\n'),
 };
 
+const nodepodStarterFiles = {
+  '/package.json': JSON.stringify(
+    {
+      name: 'xallet-nodepod-starter',
+      type: 'module',
+      scripts: {
+        start: 'node /server.js',
+      },
+      dependencies: {},
+    },
+    null,
+    2,
+  ),
+  '/server.js': [
+    "import http from 'node:http';",
+    '',
+    'const port = Number(process.env.PORT || 3220);',
+    'const server = http.createServer((req, res) => {',
+    "  res.setHeader('content-type', 'application/json');",
+    "  res.end(JSON.stringify({ service: 'nodepod-starter', ok: true, path: req.url }));",
+    '});',
+    '',
+    "server.listen(port, () => console.log(`Nodepod starter listening on ${port}`));",
+  ].join('\n'),
+};
+
 export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
   {
     $schema: '../schemas/xallet-service.schema.json',
@@ -264,6 +290,26 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
         startCommand: 'npm run start',
         previewPort: 3210,
         message: 'Runs inside the browser extension WebContainer runtime.',
+      },
+    },
+  },
+  {
+    $schema: '../schemas/xallet-service.schema.json',
+    id: 'node-sandbox-starter',
+    name: 'Node Sandbox Starter',
+    version: '0.1.0',
+    publisher: 'xallet',
+    category: 'bot',
+    summary: 'A lightweight action-handler starter that runs an HTTP server inside the browser extension Nodepod runtime.',
+    capabilities: ['nodepod', 'network-listener'],
+    ports: [{ name: 'Preview', port: 3220, protocol: 'http' }],
+    runners: {
+      'web-extension': {
+        name: 'Nodepod',
+        driver: 'nodepod',
+        entry: 'node /server.js',
+        files: nodepodStarterFiles,
+        message: 'Runs inside the browser extension Nodepod runtime.',
       },
     },
   },
