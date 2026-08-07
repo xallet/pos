@@ -704,7 +704,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, workload M
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 	defer cancel()
 
 	var (
