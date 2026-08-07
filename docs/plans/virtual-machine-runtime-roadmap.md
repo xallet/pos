@@ -188,13 +188,25 @@ Implemented in the current slice:
 - restart-safe restore: restoring requires the VM to be stopped; and
 - graceful QEMU powerdown: a QMP monitor socket is added when a runtime
   directory is set, and `Stop` asks the guest to shut down before falling back
-  to the managed-process stop path.
+  to the managed-process stop path;
+- `utm` external adapter: routes through a one-shot `utmctl` command (boot/stop
+  synthesized when the manifest does not pin one), switchable via advanced
+  configuration;
+- `vz` adapter: an in-process Apple Virtualization.framework binding
+  (`darwin && cgo` build tag) that validates and boots a Linux kernel with a
+  raw disk, NAT networking, and a serial console through the shared
+  `VirtualMachineManager` contract; and
+- advanced-configuration switch: `ConfigureVMAdapters` + `XALLET_VM_ADAPTERS`
+  selects which backends are registered per host (`qemu,vz` by default, `utm`/
+  `deploy-command` as external one-shot drivers).
 
 Remaining in this milestone:
 
-- the `vz` adapter via a Virtualization.framework (cgo) binding on macOS;
-- QMP graceful powerdown is implemented; live snapshot of a running guest is
-  not.
+- live snapshot of a running guest is not implemented (QEMU snapshot restore is
+  gated on a stopped VM);
+- the `vz` adapter cannot be verified end-to-end here: it requires the
+  `com.apple.security.virtualization` entitlement and a signed binary, and only
+  boots a kernel+initrd with a raw disk (no whole-appliance image, no qcow2).
 
 ### Milestone 4: Cross-host VM placement and guest identity
 
@@ -276,10 +288,13 @@ the manifest schema, mapped in `@xallet/runtime-core`, validated and planned by
 the catalog, and supervised end-to-end by `xalletd` through the QEMU adapter
 with persisted state and restart recovery. Milestone 3 adds qcow2 disk
 provisioning, guest networking and guest-health probing, snapshot
-create/list/restore with retention, the QMP graceful powerdown, and the
-`deploy-command` remote-virtualiser fallback. A sample manifest
-(`registry/services/vm-benign-linux.xallet.yaml`) exercises the VM runner shape
-and is verified by a catalog test. Existing process and OCI supervision, health,
-leases, and cross-host placement remain the foundation; the VM runtime reuses
-their contracts instead of adding a parallel control plane. The next slice is
-the Apple `vz` adapter via a Virtualization.framework (cgo) binding.
+create/list/restore with retention, the QMP graceful powerdown, the external
+`utm` adapter, and the in-process `vz` (Virtualization.framework) adapter,
+selectable per host through the `XALLET_VM_ADAPTERS` advanced-configuration
+switch. A sample manifest (`registry/services/vm-benign-linux.xallet.yaml`)
+exercises the VM runner shape and is verified by a catalog test. Existing
+process and OCI supervision, health, leases, and cross-host placement remain
+the foundation; the VM runtime reuses their contracts instead of adding a
+parallel control plane. The remaining work is live snapshotting of running
+guests and a full vz boot verification against a signed, entitled macOS
+binary.

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -159,8 +160,8 @@ func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error
 		return s.startManagedProcess(workload, driver)
 	}
 	if driver.Kind == DriverVirtualMachine {
-		if driver.Hypervisor == HypervisorDeployCommand {
-			return s.runVMDeployCommand(ctx, workload, driver)
+		if isExternalVMHypervisor(driver.Hypervisor) {
+			return s.runExternalVMCommand(ctx, workload, driver)
 		}
 		return s.startVirtualMachine(ctx, workload, driver)
 	}
@@ -203,6 +204,11 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 		return s.stopOCIWorkload(ctx, workload)
 	}
 	if driver.Kind == DriverVirtualMachine {
+		if isExternalVMHypervisor(driver.Hypervisor) {
+			// External hypervisors (deploy-command, utm) own their guest as a
+			// one-shot command; there is no supervised process handle to stop.
+			return s.runExternalVMStop(ctx, workload, driver)
+		}
 		return s.stopVirtualMachine(ctx, workload.ID, driver)
 	}
 	if driver.Kind == DriverProcess {
@@ -452,35 +458,46 @@ func (s *Supervisor) SetVirtualMachineManagers(managers map[VMHypervisor]Virtual
 	}
 }
 
+// ConfigureVMAdapters is the advanced-configuration switch for virtual machine
+// backends. It rebuilds the available adapters to exactly the requested set so
+// an operator can select qemu, vz, or an external hypervisor (deploy-command,
+// utm) per host. Adapters unavailable in this build (vz outside darwin+cgo) are
+// simply not registered, leaving the domain's requirement recorded by the
+// reconciler as unsupported.
+func (s *Supervisor) ConfigureVMAdapters(adapters ...VMHypervisor) {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	if len(adapters) == 0 {
+		return
+	}
+	configured := make(map[VMHypervisor]VirtualMachineManager, len(adapters))
+	for _, hypervisor := range adapters {
+		if manager, ok := newVirtualMachineAdapter(hypervisor); ok {
+			configured[hypervisor] = manager
+		}
+	}
+	if len(configured) > 0 {
+		s.vmManagers = configured
+	}
+}
+
+// AvailableVMAdapters lists in-process adapters currently enabled on this host.
+func (s *Supervisor) AvailableVMAdapters() []VMHypervisor {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	adapters := make([]VMHypervisor, 0, len(s.vmManagers))
+	for hypervisor := range s.vmManagers {
+		adapters = append(adapters, hypervisor)
+	}
+	sort.Slice(adapters, func(i, j int) bool { return adapters[i] < adapters[j] })
+	return adapters
+}
+
 func (s *Supervisor) vmManagerFor(hypervisor VMHypervisor) (VirtualMachineManager, bool) {
 	s.reconcileMu.Lock()
 	manager, ok := s.vmManagers[hypervisor]
 	s.reconcileMu.Unlock()
 	return manager, ok
-}
-
-// runVMDeployCommand executes a remote or local virtualiser through the generic
-// deploy-command fallback. It is a one-shot operation: the command owns the VM
-// lifecycle and Xallet records only the result.
-func (s *Supervisor) runVMDeployCommand(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
-	workloadID := workload.ID
-	fields := strings.Fields(strings.TrimSpace(driver.Command))
-	if len(fields) == 0 {
-		err := errors.New("deploy-command hypervisor requires a command")
-		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
-	}
-	s.store.SetStatus(workloadID, StatusStarting, "deploying virtual machine")
-	out, err := s.runner.Run(ctx, s.root, driver.Environment, fields[0], fields[1:]...)
-	if len(out) > 0 {
-		s.store.AppendLog(workloadID, "%s", out)
-	}
-	if err != nil {
-		s.store.AppendLog(workloadID, "deploy failed: %v", err)
-		s.store.SetDesiredStatus(workloadID, StatusStopped)
-		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
-	}
-	s.store.SetDesiredStatus(workloadID, StatusStopped)
-	return s.store.SetStatus(workloadID, StatusStopped, "virtual machine deployed"), nil
 }
 
 func (s *Supervisor) startVirtualMachine(ctx context.Context, workload Manifest, driver *Driver) (State, error) {

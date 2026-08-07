@@ -135,6 +135,12 @@ func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, workload Manif
 		}
 		return
 	}
+	if isExternalVMHypervisor(driver.Hypervisor) {
+		// External hypervisors deploy one-shot and record their own desired
+		// state; there is nothing to keep supervised or restart.
+		s.store.SetDesiredStatus(workload.ID, StatusStopped)
+		return
+	}
 	if manager, ok := s.vmManagerFor(driver.Hypervisor); !ok {
 		s.store.SetStatus(workload.ID, StatusUnsupported,
 			fmt.Sprintf("hypervisor %s has no adapter on this host", driver.Hypervisor))

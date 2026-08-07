@@ -34,6 +34,11 @@ func main() {
 		log.Fatalf("load runtime state: %v", err)
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
+	vmAdapters, vmAdaptersErr := runtime.ParseVMAdapters(envOr("XALLET_VM_ADAPTERS", "qemu,vz"))
+	if vmAdaptersErr != nil {
+		log.Fatalf("vm adapters: %v", vmAdaptersErr)
+	}
+	supervisor.ConfigureVMAdapters(vmAdapters...)
 	supervisor.ReconcileProcesses()
 	supervisor.ReconcileVirtualMachines()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
