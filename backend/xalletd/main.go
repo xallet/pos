@@ -20,17 +20,22 @@ func main() {
 	root := envOr("XALLET_ROOT", ".")
 	host := runtime.HostKind(envOr("XALLET_HOST_KIND", string(runtime.HostDesktop)))
 	statePath := envOr("XALLET_STATE_PATH", runtime.DefaultStatePath(root))
+	stateBackend, err := runtime.ParseStateBackend(envOr("XALLET_STATE_BACKEND", string(runtime.StateBackendFS)))
+	if err != nil {
+		log.Fatalf("state backend: %v", err)
+	}
 
 	catalog, err := runtime.NewCatalogFromRegistry(root)
 	if err != nil {
 		log.Fatalf("load registry catalog: %v", err)
 	}
-	store, err := runtime.NewPersistentStore(host, catalog, statePath)
+	store, err := runtime.NewStoreWithBackend(host, catalog, statePath, stateBackend)
 	if err != nil {
 		log.Fatalf("load runtime state: %v", err)
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
 	supervisor.ReconcileProcesses()
+	supervisor.ReconcileVirtualMachines()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	supervisor.StartReconciler(ctx, catalog, 0)

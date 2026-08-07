@@ -1,0 +1,602 @@
+package runtime
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeVM struct {
+	mu        sync.Mutex
+	pid       int
+	alive     bool
+	identity  string
+	stopCalls int
+	waited    chan error
+	once      sync.Once
+}
+
+func (m *fakeVM) PID() int { return m.pid }
+
+func (m *fakeVM) Identity() string {
+	if m.identity == "" {
+		return "fake-vm"
+	}
+	return m.identity
+}
+
+func (m *fakeVM) Alive() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.alive
+}
+
+func (m *fakeVM) Wait() error { return <-m.waited }
+
+func (m *fakeVM) Stop(context.Context, time.Duration) error {
+	m.mu.Lock()
+	m.stopCalls++
+	m.mu.Unlock()
+	m.complete(errors.New("terminated"))
+	return nil
+}
+
+func (m *fakeVM) complete(err error) {
+	m.once.Do(func() {
+		m.mu.Lock()
+		m.alive = false
+		m.mu.Unlock()
+		m.waited <- err
+	})
+}
+
+type fakeVirtualMachineManager struct {
+	mu         sync.Mutex
+	hypervisor VMHypervisor
+	available  bool
+	starts     []VMSpec
+	nextPID    int
+	machines   map[int]*fakeVM
+	startErr   error
+}
+
+func newFakeVirtualMachineManager(hypervisor VMHypervisor) *fakeVirtualMachineManager {
+	return &fakeVirtualMachineManager{
+		hypervisor: hypervisor,
+		available:  true,
+		nextPID:    5000,
+		machines:   map[int]*fakeVM{},
+	}
+}
+
+func (m *fakeVirtualMachineManager) Hypervisor() VMHypervisor { return m.hypervisor }
+
+func (m *fakeVirtualMachineManager) Available() bool { return m.available }
+
+func (m *fakeVirtualMachineManager) Start(_ context.Context, spec VMSpec, stdout, stderr io.Writer) (VirtualMachine, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.startErr != nil {
+		return nil, m.startErr
+	}
+	m.nextPID++
+	machine := &fakeVM{pid: m.nextPID, alive: true, waited: make(chan error, 1)}
+	m.starts = append(m.starts, spec)
+	m.machines[machine.pid] = machine
+	return machine, nil
+}
+
+func virtualMachineTestWorkload(hypervisor VMHypervisor) Manifest {
+	return Manifest{
+		ID:        "22222222-2222-4222-8222-222222222222",
+		ServiceID: "vm-test",
+		Name:      "VM Test",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {
+				Enabled: true,
+				Driver: &Driver{
+					Kind:       DriverVirtualMachine,
+					Image:      "xallet-vm/ubuntu:24.04",
+					Hypervisor: hypervisor,
+					Disk:       "40G",
+					Graphics:   "headless",
+				},
+			},
+		},
+	}
+}
+
+func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
+	workload := virtualMachineTestWorkload(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	manager := newFakeVirtualMachineManager(HypervisorQEMU)
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
+		HypervisorQEMU: manager,
+	})
+
+	state, err := supervisor.Start(context.Background(), workload)
+	if err != nil {
+		t.Fatalf("start virtual machine: %v", err)
+	}
+	if state.Status != StatusRunning || state.VirtualMachine == nil || state.VirtualMachine.Process == nil {
+		t.Fatalf("expected running VM state, got %+v", state)
+	}
+	if state.VirtualMachine.Hypervisor != HypervisorQEMU ||
+		state.VirtualMachine.Image != "xallet-vm/ubuntu:24.04" ||
+		!strings.HasSuffix(state.VirtualMachine.Disk, "disk.qcow2") {
+		t.Fatalf("VM metadata not persisted: %+v", state.VirtualMachine)
+	}
+	if len(manager.starts) != 1 {
+		t.Fatalf("expected one VM start, got %d", len(manager.starts))
+	}
+	spec := manager.starts[0]
+	if spec.Hypervisor != HypervisorQEMU || spec.WorkloadID != workload.ID || spec.Graphics != "headless" {
+		t.Fatalf("unexpected VM spec: %+v", spec)
+	}
+
+	state, err = supervisor.Start(context.Background(), workload)
+	if err != nil {
+		t.Fatalf("repeat start virtual machine: %v", err)
+	}
+	if state.Status != StatusRunning || len(manager.starts) != 1 {
+		t.Fatalf("repeat start created a duplicate VM: state=%+v starts=%d", state, len(manager.starts))
+	}
+
+	state, err = supervisor.Stop(context.Background(), workload)
+	if err != nil {
+		t.Fatalf("stop virtual machine: %v", err)
+	}
+	if state.Status != StatusStopped || state.DesiredStatus != StatusStopped {
+		t.Fatalf("expected stopped VM state, got %+v", state)
+	}
+	machine := manager.machines[state.VirtualMachine.Process.PID]
+	if machine.stopCalls != 1 || machine.Alive() {
+		t.Fatalf("expected one real VM stop, got calls=%d alive=%v", machine.stopCalls, machine.Alive())
+	}
+}
+
+func TestSupervisorRejectsUnsupportedHypervisor(t *testing.T) {
+	workload := virtualMachineTestWorkload(HypervisorVirtualization)
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	manager := newFakeVirtualMachineManager(HypervisorQEMU)
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
+		HypervisorQEMU: manager,
+	})
+
+	state, err := supervisor.Start(context.Background(), workload)
+	if err == nil {
+		t.Fatalf("expected unsupported hypervisor error, got %+v", state)
+	}
+	if state.Status != StatusUnsupported {
+		t.Fatalf("expected unsupported status, got %+v", state)
+	}
+}
+
+func TestSupervisorMarksUnavailableHypervisorUnsupported(t *testing.T) {
+	workload := virtualMachineTestWorkload(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	manager := newFakeVirtualMachineManager(HypervisorQEMU)
+	manager.available = false
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
+		HypervisorQEMU: manager,
+	})
+	store.SetDesiredStatus(workload.ID, StatusRunning)
+
+	supervisor.reconcileVirtualMachine(context.Background(), workload, workload.Hosts[HostDesktop].Driver)
+
+	state, _ := store.Get(workload.ID)
+	if state.Status != StatusUnsupported {
+		t.Fatalf("expected unsupported status for unavailable hypervisor, got %+v", state)
+	}
+}
+
+func TestSupervisorReconciledPersistedVirtualMachine(t *testing.T) {
+	workload := virtualMachineTestWorkload(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{workload})
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	store.SetVirtualMachineStarted(workload.ID, 5101, "fake-process", []string{"qemu-system-x86_64"}, HypervisorQEMU, "xallet-vm/ubuntu:24.04", "40G")
+	if err := store.ControlPlane().Close(); err != nil {
+		t.Fatalf("close first control plane: %v", err)
+	}
+
+	restored, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	defer restored.ControlPlane().Close()
+	processManager := newFakeProcessManager()
+	processManager.processes[5101] = &fakeManagedProcess{pid: 5101, alive: true, waited: make(chan error, 1)}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, restored, &fakeRunner{})
+	supervisor.SetProcessManager(processManager)
+	supervisor.ReconcileVirtualMachines()
+
+	state, _ := restored.Get(workload.ID)
+	if state.Status != StatusRunning || state.VirtualMachine == nil || state.VirtualMachine.Process.PID != 5101 {
+		t.Fatalf("expected reconciled running VM, got %+v", state)
+	}
+}
+
+func TestQEMURuntimeArgs(t *testing.T) {
+	spec := VMSpec{
+		WorkloadID: "vm-1",
+		Image:      "xallet-vm/ubuntu:24.04",
+		Disk:       "/data/vm-1.qcow2",
+		Graphics:   "headless",
+		Cpus:       "4",
+		Memory:     "8G",
+	}
+	args, err := qemuRuntimeArgs(spec, "amd64")
+	if err != nil {
+		t.Fatalf("build qemu args: %v", err)
+	}
+	joined := strings.Join(args, " ")
+	for _, wanted := range []string{"-m", "8G", "-smp", "4", "vm-1.qcow2", "qcow2"} {
+		if !strings.Contains(joined, wanted) {
+			t.Fatalf("qemu args missing %q: %s", wanted, joined)
+		}
+	}
+
+	byImage, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-2", Image: "xallet-vm/debian", Graphics: "vnc"}, "arm64")
+	if err != nil {
+		t.Fatalf("qemu args by image: %v", err)
+	}
+	if !strings.Contains(strings.Join(byImage, " "), "-snapshot") {
+		t.Fatalf("image-only boot should be snapshot: %v", byImage)
+	}
+
+	if _, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-3"}, "amd64"); err == nil {
+		t.Fatal("expected error when no image or disk")
+	}
+}
+
+func TestPrepareVirtualMachineDisk(t *testing.T) {
+	root := t.TempDir()
+	runner := &fakeRunner{}
+	ctx := context.Background()
+
+	path, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "", runner)
+	if err != nil || created || path != "" {
+		t.Fatalf("expected no disk for empty size, got path=%q created=%t err=%v", path, created, err)
+	}
+
+	path, created, err = prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", runner)
+	if err != nil || !created || path == "" {
+		t.Fatalf("expected disk creation, got path=%q created=%t err=%v", path, created, err)
+	}
+	if len(runner.calls) != 1 || !strings.HasPrefix(runner.calls[0], "qemu-img create") {
+		t.Fatalf("expected qemu-img create call, got %v", runner.calls)
+	}
+
+	// Idempotence: the backing file now exists, so no second create.
+	if err := os.WriteFile(path, []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", runner)
+	if err != nil || created || again != path {
+		t.Fatalf("expected reused disk, got path=%q created=%t err=%v", again, created, err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("expected no second qemu-img create, got %v", runner.calls)
+	}
+}
+
+func TestParseVMSnapshotImageNames(t *testing.T) {
+	output := "Snapshot list:\n" +
+		"ID        TAG                 VM SIZE                DATE     VM CLOCK     ICOUNT\n" +
+		"1         baseline             0 B 2026-01-01 00:00 00:00:00.000 0\n" +
+		"2         after-setup          0 B 2026-01-01 00:05 00:00:05.000 0\n"
+	names := parseVMSnapshotImageNames(output)
+	if len(names) != 2 || names[0] != "baseline" || names[1] != "after-setup" {
+		t.Fatalf("unexpected snapshot names: %v", names)
+	}
+}
+
+func TestCreateVMSnapshotPrunesBeyondRetention(t *testing.T) {
+	ctx := context.Background()
+
+	// With an empty snapshot list nothing is pruned.
+	empty := &snapshotFakeRunner{listOutput: ""}
+	if err := createVMSnapshot(ctx, "/data/disk.qcow2", "new", 2, empty); err != nil {
+		t.Fatalf("create snapshot without pruning: %v", err)
+	}
+	if len(empty.prunes) != 0 {
+		t.Fatalf("expected no pruning, got %v", empty.prunes)
+	}
+
+	// With more snapshots than retention, the oldest are pruned.
+	listOutput := "Snapshot list:\nID        TAG\n1         old\n2         mid\n3         new\n"
+	runner := &snapshotFakeRunner{listOutput: listOutput}
+	if err := createVMSnapshot(ctx, "/data/disk.qcow2", "new", 1, runner); err != nil {
+		t.Fatalf("create snapshot with pruning: %v", err)
+	}
+	if runner.prunes["old"] != true || runner.prunes["mid"] != true {
+		t.Fatalf("expected pruning of old and mid, got %v", runner.prunes)
+	}
+	if runner.prunes["new"] {
+		t.Fatal("current snapshot must not be pruned")
+	}
+}
+
+type snapshotFakeRunner struct {
+	listOutput string
+	prunes     map[string]bool
+}
+
+func (r *snapshotFakeRunner) Run(ctx context.Context, _ string, _ map[string]string, name string, args ...string) ([]byte, error) {
+	if name == "qemu-img" && len(args) >= 2 && args[0] == "snapshot" && args[1] == "-d" {
+		if r.prunes == nil {
+			r.prunes = map[string]bool{}
+		}
+		r.prunes[args[2]] = true
+	}
+	if name == "qemu-img" && len(args) >= 2 && args[0] == "snapshot" && args[1] == "-l" {
+		return []byte(r.listOutput), nil
+	}
+	return []byte("ok"), nil
+}
+
+func TestGuestHealthAddress(t *testing.T) {
+	driver := &Driver{
+		GuestHealth: &GuestHealthSpec{Kind: "ssh", Port: 2222},
+		Endpoints:   map[string]EndpointSpec{"api": {Target: 80, Published: 8080}},
+	}
+	address, ok := guestHealthAddress(driver)
+	if !ok || address != "127.0.0.1:2222" {
+		t.Fatalf("expected guest health port first, got %q %t", address, ok)
+	}
+
+	driver.GuestHealth = nil
+	address, ok = guestHealthAddress(driver)
+	if !ok || address != "127.0.0.1:8080" {
+		t.Fatalf("expected endpoint fallback, got %q %t", address, ok)
+	}
+}
+
+func TestQEMUNetArgsHostForwarding(t *testing.T) {
+	spec := VMSpec{
+		Endpoints: map[string]EndpointSpec{
+			"api": {Target: 80, Published: 8080},
+			"ssh": {Target: 22},
+		},
+	}
+	args := qemuNetArgs(spec)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:8080-:80") {
+		t.Fatalf("missing published hostfwd: %s", joined)
+	}
+	if !strings.Contains(joined, "hostfwd=tcp:127.0.0.1:22-:22") {
+		t.Fatalf("missing implied hostfwd: %s", joined)
+	}
+	if !strings.Contains(joined, "virtio-net-pci") {
+		t.Fatalf("missing NIC device: %s", joined)
+	}
+}
+
+func TestProbeVMGuestReachability(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	if err := probeVMGuest(context.Background(), listener.Addr().String()); err != nil {
+		t.Fatalf("expected reachable guest, got %v", err)
+	}
+
+	unused, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := unused.Addr().String()
+	_ = unused.Close()
+	if err := probeVMGuest(context.Background(), address); err == nil {
+		t.Fatal("expected unreachable guest to fail")
+	}
+}
+
+func TestSupervisorRunsVMDeployCommand(t *testing.T) {
+	workload := Manifest{
+		ID:        "33333333-3333-4333-8333-333333333333",
+		ServiceID: "vm-deploy",
+		Name:      "VM Deploy",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {
+				Enabled: true,
+				Driver: &Driver{
+					Kind:       DriverVirtualMachine,
+					Hypervisor: HypervisorDeployCommand,
+					Image:      "remote-vm/image",
+					Command:    "limactl start template",
+				},
+			},
+		},
+	}
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	runner := &fakeRunner{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+
+	state, err := supervisor.Start(context.Background(), workload)
+	if err != nil {
+		t.Fatalf("deploy virtual machine: %v", err)
+	}
+	if state.Status != StatusStopped {
+		t.Fatalf("expected one-shot deploy to finish stopped, got %+v", state)
+	}
+	if len(runner.calls) != 1 || runner.calls[0] != "limactl start template" {
+		t.Fatalf("expected deploy command run, got %v", runner.calls)
+	}
+}
+
+func TestSupervisorObservesGuestHealth(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	defer listener.Close()
+
+	workload := virtualMachineTestWorkload(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	driver := &Driver{
+		Kind:        DriverVirtualMachine,
+		Hypervisor:  HypervisorQEMU,
+		Image:       "xallet-vm/ubuntu:24.04",
+		GuestHealth: &GuestHealthSpec{Kind: "tcp", Port: port},
+	}
+
+	supervisor.observeVMGuestHealth(context.Background(), workload.ID, driver)
+	healthy, _ := store.Get(workload.ID)
+	if healthy.Health.Status != HealthHealthy {
+		t.Fatalf("expected healthy guest, got %+v", healthy.Health)
+	}
+
+	supervisor.observeVMGuestHealth(context.Background(), workload.ID, &Driver{GuestHealth: &GuestHealthSpec{Kind: "tcp", Port: 1}})
+	unhealthy, _ := store.Get(workload.ID)
+	if unhealthy.Health.Status != HealthUnhealthy {
+		t.Fatalf("expected unhealthy guest, got %+v", unhealthy.Health)
+	}
+}
+
+func TestQEMURuntimeArgsEnableQMPWithDirectory(t *testing.T) {
+	args, err := qemuRuntimeArgs(VMSpec{
+		WorkloadID: "vm-qmp",
+		Image:      "xallet-vm/ubuntu:24.04",
+		Directory:  "/tmp/vm-qmp",
+	}, "amd64")
+	if err != nil {
+		t.Fatalf("build qemu args: %v", err)
+	}
+	want := "unix:/tmp/vm-qmp/qmp.sock,server=on,wait=off"
+	if !contains(args, "-qmp", want) {
+		t.Fatalf("expected -qmp %q, got: %v", want, args)
+	}
+}
+
+func TestQEMURuntimeArgsNoQMPWithoutDirectory(t *testing.T) {
+	args, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-x", Image: "img"}, "amd64")
+	if err != nil {
+		t.Fatalf("build qemu args: %v", err)
+	}
+	for _, arg := range args {
+		if arg == "-qmp" {
+			t.Fatalf("unexpected -qmp when directory unset: %v", args)
+		}
+	}
+	if qemuQMPSocket("") != "" {
+		t.Fatal("expected empty qmp socket without directory")
+	}
+}
+
+func TestQMPPowerdown(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "qmp.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		if _, err := fmt.Fprintln(conn, `{"return":{}}`); err != nil {
+			serverErr <- err
+			return
+		}
+		reader := bufio.NewReader(conn)
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		if !strings.Contains(line, "qmp_capabilities") {
+			serverErr <- fmt.Errorf("expected capabilities command, got %s", line)
+			return
+		}
+		if _, err := fmt.Fprintln(conn, `{"return":{}}`); err != nil {
+			serverErr <- err
+			return
+		}
+		line, err = reader.ReadString('\n')
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		if !strings.Contains(line, "system_powerdown") {
+			serverErr <- fmt.Errorf("expected system_powerdown, got %s", line)
+			return
+		}
+		if _, err := fmt.Fprintln(conn, `{"return":{}}`); err != nil {
+			serverErr <- err
+			return
+		}
+		serverErr <- nil
+	}()
+
+	if err := qmpPowerdown(socket); err != nil {
+		t.Fatalf("powerdown: %v", err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("server: %v", err)
+	}
+}
+
+func TestQMPPowerdownUnreachable(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "missing.sock")
+	if qmpPowerdown(socket) == nil {
+		t.Fatal("expected error connecting to missing qmp socket")
+	}
+}
+
+func contains(args []string, name, value string) bool {
+	for i, arg := range args {
+		if arg == name && i+1 < len(args) && args[i+1] == value {
+			return true
+		}
+	}
+	return false
+}

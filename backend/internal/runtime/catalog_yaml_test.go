@@ -7,6 +7,62 @@ import (
 	"testing"
 )
 
+func TestLoadRegistryManifestsDecodesVirtualMachineRunner(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "registry", "services")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("create registry directory: %v", err)
+	}
+	payload := []byte(`
+id: vm-service
+name: VM Service
+version: 0.1.0
+summary: Native virtual machine manifest
+category: test
+capabilities:
+  - virtual-machine
+runners:
+  local:
+    driver: virtual-machine
+    hypervisor: vz
+    image: xallet-vm/ubuntu:24.04
+    disk: 40G
+    graphics: vnc
+    guestHealth:
+      kind: ssh
+      port: 22
+    snapshot:
+      enabled: true
+      retention: 3
+`)
+	path := filepath.Join(directory, "vm-service.xallet.yaml")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		t.Fatalf("write VM manifest: %v", err)
+	}
+
+	manifests, err := LoadRegistryManifests(root)
+	if err != nil {
+		t.Fatalf("load VM registry: %v", err)
+	}
+	if len(manifests) != 1 {
+		t.Fatalf("expected one manifest, got %d", len(manifests))
+	}
+	driver := manifests[0].Hosts[HostDesktop].Driver
+	if driver == nil || driver.Kind != DriverVirtualMachine {
+		t.Fatalf("unexpected VM driver: %+v", driver)
+	}
+	if driver.Hypervisor != HypervisorVirtualization || driver.Image != "xallet-vm/ubuntu:24.04" ||
+		driver.Disk != "40G" || driver.Graphics != "vnc" {
+		t.Fatalf("VM YAML fields were not decoded: %+v", driver)
+	}
+	if driver.GuestHealth == nil || driver.GuestHealth.Kind != "ssh" || driver.GuestHealth.Port != 22 {
+		t.Fatalf("VM guest health was not decoded: %+v", driver.GuestHealth)
+	}
+	if driver.Snapshot == nil || !driver.Snapshot.Enabled || driver.Snapshot.Retention != 3 {
+		t.Fatalf("VM snapshot was not decoded: %+v", driver.Snapshot)
+	}
+}
+
 func TestLoadRegistryManifestsUsesCanonicalYAML(t *testing.T) {
 	root := t.TempDir()
 	directory := filepath.Join(root, "registry", "services")
@@ -54,6 +110,83 @@ runners:
 	}
 	if driver.Resources.CPUs != "1.5" || driver.Secrets["API_TOKEN"].Environment != "YAML_SERVICE_TOKEN" {
 		t.Fatalf("advanced YAML fields were not decoded: %+v", driver)
+	}
+}
+
+func TestVirtualMachineRegistryRunnerValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		runner registryRunner
+		want   string
+	}{
+		{
+			name:   "hypervisor",
+			runner: registryRunner{Driver: "virtual-machine", Image: "xallet-vm/ubuntu:24.04"},
+			want:   "hypervisor",
+		},
+		{
+			name: "unsupported-hypervisor",
+			runner: registryRunner{
+				Driver:     "virtual-machine",
+				Image:      "xallet-vm/ubuntu:24.04",
+				Hypervisor: "virtualbox",
+			},
+			want: "hypervisor",
+		},
+		{
+			name: "base-image",
+			runner: registryRunner{
+				Driver:     "virtual-machine",
+				Hypervisor: HypervisorQEMU,
+			},
+			want: "base image",
+		},
+		{
+			name: "negative-retention",
+			runner: registryRunner{
+				Driver:     "virtual-machine",
+				Hypervisor: HypervisorQEMU,
+				Image:      "xallet-vm/ubuntu:24.04",
+				Snapshot:   &VMSnapshotSpec{Enabled: true, Retention: -1},
+			},
+			want: "retention",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateRegistryRunner("local", test.runner)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %s validation error, got %v", test.want, err)
+			}
+		})
+	}
+}
+
+func TestValidVirtualMachineRunner(t *testing.T) {
+	runner := registryRunner{
+		Driver:      "virtual-machine",
+		Image:       "xallet-vm/ubuntu:24.04",
+		Hypervisor:  HypervisorVirtualization,
+		Disk:        "40G",
+		Graphics:    "headless",
+		GuestHealth: &GuestHealthSpec{Kind: "ssh", Port: 22},
+		Snapshot:    &VMSnapshotSpec{Enabled: true, Retention: 3},
+	}
+	if err := validateRegistryRunner("local", runner); err != nil {
+		t.Fatalf("valid virtual-machine runner rejected: %v", err)
+	}
+	driver := driverForRunner(runner)
+	if driver == nil || driver.Kind != DriverVirtualMachine {
+		t.Fatalf("unexpected VM driver: %+v", driver)
+	}
+	if driver.Hypervisor != HypervisorVirtualization || driver.Disk != "40G" || driver.Graphics != "headless" {
+		t.Fatalf("VM runner fields not mapped: %+v", driver)
+	}
+	if driver.GuestHealth == nil || driver.GuestHealth.Kind != "ssh" || driver.Snapshot == nil || !driver.Snapshot.Enabled {
+		t.Fatalf("VM guest health or snapshot not mapped: %+v", driver)
+	}
+	if host, ok := hostForRunner("local", runner); !ok || host != HostDesktop {
+		t.Fatalf("VM runner should target desktop, got %q, %t", host, ok)
 	}
 }
 

@@ -41,6 +41,7 @@ type Store struct {
 	nodeSeq       int64
 	syncSeq       int64
 	statePath     string
+	snapshot      stateSnapshotStore
 	controlPlane  *ControlPlane
 }
 
@@ -325,6 +326,59 @@ func (s *Store) AppendLog(workloadID string, format string, args ...any) State {
 	}
 	state.UpdatedAt = time.Now().UTC()
 	s.states[workloadID] = state
+	return cloneState(state)
+}
+
+func (s *Store) SetVirtualMachineStarted(
+	workloadID string,
+	pid int,
+	identity string,
+	command []string,
+	hypervisor VMHypervisor,
+	image, disk string,
+) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Status = StatusRunning
+	state.Message = "virtual machine running"
+	state.VirtualMachine = &VirtualMachineState{
+		Process: &ProcessState{
+			PID:       pid,
+			Identity:  identity,
+			Command:   append([]string(nil), command...),
+			StartedAt: now,
+		},
+		Hypervisor: hypervisor,
+		Image:      image,
+		Disk:       disk,
+	}
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) SetVirtualMachineExited(workloadID string, status WorkloadStatus, message string, exitCode *int) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	state := s.ensure(workloadID)
+	state.Status = status
+	state.Message = message
+	if state.VirtualMachine != nil && state.VirtualMachine.Process != nil {
+		state.VirtualMachine.Process.ExitedAt = &now
+		if exitCode != nil {
+			value := *exitCode
+			state.VirtualMachine.Process.ExitCode = &value
+		}
+	}
+	state.UpdatedAt = now
+	s.states[workloadID] = state
+	_ = s.persistLocked()
 	return cloneState(state)
 }
 
@@ -858,6 +912,23 @@ func cloneState(state State) State {
 			process.ExitCode = &value
 		}
 		state.Process = &process
+	}
+	if state.VirtualMachine != nil {
+		virtualMachine := *state.VirtualMachine
+		if virtualMachine.Process != nil {
+			process := *virtualMachine.Process
+			process.Command = append([]string(nil), virtualMachine.Process.Command...)
+			if virtualMachine.Process.ExitedAt != nil {
+				value := *virtualMachine.Process.ExitedAt
+				process.ExitedAt = &value
+			}
+			if virtualMachine.Process.ExitCode != nil {
+				value := *virtualMachine.Process.ExitCode
+				process.ExitCode = &value
+			}
+			virtualMachine.Process = &process
+		}
+		state.VirtualMachine = &virtualMachine
 	}
 	if state.Health.CheckedAt != nil {
 		value := *state.Health.CheckedAt

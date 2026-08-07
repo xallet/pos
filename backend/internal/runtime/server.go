@@ -589,6 +589,14 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 		s.handleWorkloadReplicas(w, r, workload)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "vm-snapshots" {
+		s.handleVMSnapshots(w, r, workload)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "vm-snapshots" {
+		s.handleVMSnapshotRestore(w, r, workload, parts[2])
+		return
+	}
 	if len(parts) != 2 {
 		http.NotFound(w, r)
 		return
@@ -612,6 +620,45 @@ func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, workload Manifest) {
+	switch r.Method {
+	case http.MethodGet:
+		names, err := s.supervisor.VMSnapshotList(r.Context(), workload)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]any{"workloadId": workload.ID, "snapshots": names}, http.StatusOK)
+	case http.MethodPost:
+		var input struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			http.Error(w, "invalid snapshot payload", http.StatusBadRequest)
+			return
+		}
+		if err := s.supervisor.VMCreateSnapshot(r.Context(), workload, input.Name); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]any{"snapshot": input.Name}, http.StatusCreated)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleVMSnapshotRestore(w http.ResponseWriter, r *http.Request, workload Manifest, name string) {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.supervisor.VMRestoreSnapshot(r.Context(), workload, name); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]any{"restored": name}, http.StatusOK)
 }
 
 func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {

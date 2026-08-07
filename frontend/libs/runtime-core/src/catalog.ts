@@ -5,6 +5,7 @@ import type {
   DesktopDriver,
   XalletHostKind,
   XalletHostTarget,
+  XalletHypervisor,
   XalletRegistryRunner,
   XalletRegistryServiceManifest,
   XalletServiceManifest,
@@ -163,6 +164,22 @@ function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserD
         command: runner.binary ?? runner.command ?? '',
         args: runner.args,
         cwd: runner.cwd,
+      };
+    case 'virtual-machine':
+      return {
+        kind: 'virtual-machine',
+        image: runner.image ?? '',
+        hypervisor: (runner.hypervisor ?? 'qemu') as XalletHypervisor,
+        disk: runner.disk,
+        graphics: runner.graphics,
+        environment: runner.env,
+        resources: runner.resources,
+        endpoints: runner.endpoints,
+        volumes: runner.volumes,
+        secrets: runner.secrets,
+        guestHealth: runner.guestHealth,
+        snapshot: runner.snapshot,
+        replicas: runner.replicas,
       };
     case 'browser-hub':
       return {

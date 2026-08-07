@@ -1673,3 +1673,49 @@ func signedPairingClaim(t *testing.T, token string, key testNodeKey, node NodeRe
 		Signature: base64.RawStdEncoding.EncodeToString(signature),
 	}
 }
+
+func TestServerVMSnapshotEndpoints(t *testing.T) {
+	workload := Manifest{
+		ID:        "44444444-4444-4444-8444-444444444444",
+		ServiceID: "vm-snap-test",
+		Name:      "VM Snap Test",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {
+				Enabled: true,
+				Driver: &Driver{
+					Kind:       DriverVirtualMachine,
+					Hypervisor: HypervisorQEMU,
+					Image:      "xallet-vm/ubuntu:24.04",
+					Disk:       "40G",
+				},
+			},
+		},
+	}
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	runner := &fakeRunner{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	server := NewServer(HostDesktop, catalog, store, supervisor)
+	base := "/api/workloads/" + workload.ID + "/vm-snapshots"
+
+	req := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"baseline"}`))
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected snapshot create 201, got %d: %s", res.Code, res.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, base, nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected snapshot list 200, got %d", res.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, base+"/baseline", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected snapshot restore 200, got %d: %s", res.Code, res.Body.String())
+	}
+}

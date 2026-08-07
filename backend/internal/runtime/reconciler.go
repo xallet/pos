@@ -120,7 +120,42 @@ func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, d
 		s.reconcileManagedProcess(ctx, workload, driver, state)
 	case DriverOCI:
 		s.reconcileOCI(ctx, workload, driver, state)
+	case DriverVirtualMachine:
+		s.reconcileVirtualMachine(ctx, workload, driver)
 	}
+}
+
+func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, workload Manifest, driver *Driver) {
+	machine := s.lookupVirtualMachine(workload.ID)
+	alive := machine != nil && machine.Alive()
+	state, _ := s.store.Get(workload.ID)
+	if state.DesiredStatus == StatusStopped {
+		if alive {
+			_, _ = s.stopVirtualMachine(ctx, workload.ID, driver)
+		}
+		return
+	}
+	if manager, ok := s.vmManagerFor(driver.Hypervisor); !ok {
+		s.store.SetStatus(workload.ID, StatusUnsupported,
+			fmt.Sprintf("hypervisor %s has no adapter on this host", driver.Hypervisor))
+		return
+	} else if !manager.Available() {
+		s.store.SetStatus(workload.ID, StatusUnsupported,
+			fmt.Sprintf("hypervisor %s is not available on this host", driver.Hypervisor))
+		return
+	}
+	if alive {
+		s.observeVMGuestHealth(ctx, workload.ID, driver)
+		return
+	}
+	if !s.restartAllowed(workload, state) || !s.restartDue(state) {
+		return
+	}
+	if _, startErr := s.startVirtualMachine(ctx, workload, driver); startErr != nil {
+		s.scheduleRestart(workload, "restart virtual machine: "+startErr.Error())
+		return
+	}
+	s.store.SetStatus(workload.ID, StatusStarting, "virtual machine restarted")
 }
 
 func (s *Supervisor) reconcileManagedProcess(

@@ -50,6 +50,17 @@ const (
 	DriverNodePod        DriverKind = "nodepod"
 	DriverDeployCommand  DriverKind = "deploy-command"
 	DriverRemoteControl  DriverKind = "remote-control"
+	DriverVirtualMachine DriverKind = "virtual-machine"
+)
+
+type VMHypervisor string
+
+const (
+	HypervisorVirtualization VMHypervisor = "vz"
+	HypervisorQEMU           VMHypervisor = "qemu"
+	HypervisorLima           VMHypervisor = "lima"
+	HypervisorUTM            VMHypervisor = "utm"
+	HypervisorDeployCommand  VMHypervisor = "deploy-command"
 )
 
 type WorkloadStatus string
@@ -128,6 +139,25 @@ type Driver struct {
 	WorkingDir      string                     `json:"workingDir,omitempty"`
 	ReadOnly        bool                       `json:"readOnly,omitempty"`
 	Replicas        int                        `json:"replicas,omitempty"`
+	Hypervisor      VMHypervisor               `json:"hypervisor,omitempty"`
+	Disk            string                     `json:"disk,omitempty"`
+	Graphics        string                     `json:"graphics,omitempty"`
+	GuestHealth     *GuestHealthSpec           `json:"guestHealth,omitempty"`
+	Snapshot        *VMSnapshotSpec            `json:"snapshot,omitempty"`
+}
+
+type GuestHealthSpec struct {
+	Kind            string `json:"kind,omitempty"`
+	Port            int    `json:"port,omitempty"`
+	IntervalSeconds int    `json:"intervalSeconds,omitempty"`
+	TimeoutSeconds  int    `json:"timeoutSeconds,omitempty"`
+	Retries         int    `json:"retries,omitempty"`
+	StartupSeconds  int    `json:"startupSeconds,omitempty"`
+}
+
+type VMSnapshotSpec struct {
+	Enabled   bool `json:"enabled,omitempty"`
+	Retention int  `json:"retention,omitempty"`
 }
 
 type HostTarget struct {
@@ -153,17 +183,18 @@ type Manifest struct {
 }
 
 type State struct {
-	WorkloadID    string         `json:"workloadId"`
-	ServiceID     string         `json:"serviceId"`
-	Host          HostKind       `json:"host"`
-	DesiredStatus WorkloadStatus `json:"desiredStatus"`
-	Status        WorkloadStatus `json:"status"`
-	Message       string         `json:"message,omitempty"`
-	Logs          []string       `json:"logs"`
-	Process       *ProcessState  `json:"process,omitempty"`
-	Health        HealthState    `json:"health"`
-	Reconcile     ReconcileState `json:"reconcile"`
-	UpdatedAt     time.Time      `json:"updatedAt"`
+	WorkloadID     string               `json:"workloadId"`
+	ServiceID      string               `json:"serviceId"`
+	Host           HostKind             `json:"host"`
+	DesiredStatus  WorkloadStatus       `json:"desiredStatus"`
+	Status         WorkloadStatus       `json:"status"`
+	Message        string               `json:"message,omitempty"`
+	Logs           []string             `json:"logs"`
+	Process        *ProcessState        `json:"process,omitempty"`
+	VirtualMachine *VirtualMachineState `json:"virtualMachine,omitempty"`
+	Health         HealthState          `json:"health"`
+	Reconcile      ReconcileState       `json:"reconcile"`
+	UpdatedAt      time.Time            `json:"updatedAt"`
 }
 
 type HealthState struct {
@@ -187,6 +218,13 @@ type ProcessState struct {
 	StartedAt time.Time  `json:"startedAt"`
 	ExitedAt  *time.Time `json:"exitedAt,omitempty"`
 	ExitCode  *int       `json:"exitCode,omitempty"`
+}
+
+type VirtualMachineState struct {
+	Process    *ProcessState `json:"process,omitempty"`
+	Hypervisor VMHypervisor  `json:"hypervisor"`
+	Image      string        `json:"image,omitempty"`
+	Disk       string        `json:"disk,omitempty"`
 }
 
 type WorkloadView struct {

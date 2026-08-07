@@ -166,6 +166,11 @@ type registryRunner struct {
 	WorkingDir      string                     `json:"workingDir"`
 	ReadOnly        bool                       `json:"readOnly"`
 	Replicas        int                        `json:"replicas"`
+	Hypervisor      VMHypervisor               `json:"hypervisor"`
+	Disk            string                     `json:"disk"`
+	Graphics        string                     `json:"graphics"`
+	GuestHealth     *GuestHealthSpec           `json:"guestHealth"`
+	Snapshot        *VMSnapshotSpec            `json:"snapshot"`
 	Model           json.RawMessage            `json:"model"`
 	Endpoint        json.RawMessage            `json:"endpoint"`
 }
@@ -253,30 +258,52 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 }
 
 func validateRegistryRunner(id string, runner registryRunner) error {
-	if DriverKind(runner.Driver) != DriverOCI {
-		return nil
-	}
-	if runner.PullPolicy != "" && runner.PullPolicy != "always" && runner.PullPolicy != "never" {
-		return fmt.Errorf("OCI runner %s pullPolicy must be always or never", id)
-	}
-	if strings.TrimSpace(runner.Image) == "" {
-		return fmt.Errorf("OCI runner %s requires image", id)
-	}
-	if strings.TrimSpace(string(runner.Engine.Pin)) == "" {
-		return fmt.Errorf("OCI runner %s must explicitly set engine.pin", id)
-	}
-	if len(runner.Engine.Prefer) > 0 {
-		return fmt.Errorf("OCI runner %s cannot combine explicit engine.pin with engine.prefer", id)
-	}
-	if runner.Build != nil {
-		if strings.TrimSpace(runner.Build.Context) == "" {
-			return fmt.Errorf("OCI runner %s build requires context", id)
+	switch DriverKind(runner.Driver) {
+	case DriverOCI:
+		if runner.PullPolicy != "" && runner.PullPolicy != "always" && runner.PullPolicy != "never" {
+			return fmt.Errorf("OCI runner %s pullPolicy must be always or never", id)
 		}
-		if strings.TrimSpace(runner.Build.File) == "" {
-			return fmt.Errorf("OCI runner %s build must explicitly name its Containerfile with build.file", id)
+		if strings.TrimSpace(runner.Image) == "" {
+			return fmt.Errorf("OCI runner %s requires image", id)
+		}
+		if strings.TrimSpace(string(runner.Engine.Pin)) == "" {
+			return fmt.Errorf("OCI runner %s must explicitly set engine.pin", id)
+		}
+		if len(runner.Engine.Prefer) > 0 {
+			return fmt.Errorf("OCI runner %s cannot combine explicit engine.pin with engine.prefer", id)
+		}
+		if runner.Build != nil {
+			if strings.TrimSpace(runner.Build.Context) == "" {
+				return fmt.Errorf("OCI runner %s build requires context", id)
+			}
+			if strings.TrimSpace(runner.Build.File) == "" {
+				return fmt.Errorf("OCI runner %s build must explicitly name its Containerfile with build.file", id)
+			}
+		}
+	case DriverVirtualMachine:
+		if !validVMHypervisor(runner.Hypervisor) {
+			return fmt.Errorf("virtual-machine runner %s hypervisor must be one of vz, qemu, lima, utm, deploy-command", id)
+		}
+		if strings.TrimSpace(runner.Image) == "" {
+			return fmt.Errorf("virtual-machine runner %s requires a base image", id)
+		}
+		if runner.Hypervisor == HypervisorDeployCommand && strings.TrimSpace(runner.Command) == "" {
+			return fmt.Errorf("virtual-machine runner %s deploy-command hypervisor requires a command", id)
+		}
+		if runner.Snapshot != nil && runner.Snapshot.Retention < 0 {
+			return fmt.Errorf("virtual-machine runner %s snapshot retention cannot be negative", id)
 		}
 	}
 	return nil
+}
+
+func validVMHypervisor(hypervisor VMHypervisor) bool {
+	switch hypervisor {
+	case HypervisorVirtualization, HypervisorQEMU, HypervisorLima, HypervisorUTM, HypervisorDeployCommand:
+		return true
+	default:
+		return false
+	}
 }
 
 func registryRunnersToHosts(runners map[string]registryRunner) map[HostKind]HostTarget {
@@ -340,7 +367,7 @@ func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
 		return HostMobile, true
 	case isDeployRunner(runner) || runner.Driver == string(DriverRemoteControl):
 		return HostKind(id), true
-	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess):
+	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine):
 		return HostDesktop, true
 	default:
 		return "", false
@@ -427,6 +454,23 @@ func driverForRunner(runner registryRunner) *Driver {
 			reason = "Use " + runner.Target + " for this runner."
 		}
 		return &Driver{Kind: DriverRemoteControl, Reason: reason}
+	case DriverVirtualMachine:
+		return &Driver{
+			Kind:        DriverVirtualMachine,
+			Image:       runner.Image,
+			Hypervisor:  runner.Hypervisor,
+			Disk:        runner.Disk,
+			Graphics:    runner.Graphics,
+			Command:     runner.Command,
+			Environment: cloneStringMap(runner.Env),
+			Endpoints:   cloneEndpointSpecs(runner.Endpoints),
+			Volumes:     append([]VolumeSpec(nil), runner.Volumes...),
+			Secrets:     cloneSecretReferences(runner.Secrets),
+			Resources:   runner.Resources,
+			GuestHealth: runner.GuestHealth,
+			Snapshot:    runner.Snapshot,
+			Replicas:    runner.Replicas,
+		}
 	default:
 		if isDeployRunner(runner) {
 			return &Driver{

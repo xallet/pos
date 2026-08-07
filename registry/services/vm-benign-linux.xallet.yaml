@@ -1,0 +1,59 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: vm-benign-linux
+name: Benign Linux Virtual Machine
+version: 0.1.0
+publisher: xallet
+category: model-runtime
+summary: Boots a disposable QEMU Linux guest for isolated scripting, model
+  inference, or browser contexts. The guest runs on a portable scratch disk that
+  is snapshotted before teardown; snapshots surface through the workload API.
+capabilities:
+- virtual-machine
+- qemu
+- guest-health-tcp
+ports:
+- name: Guest SSH
+  port: 55222
+  protocol: tcp
+- name: Guest HTTP
+  port: 8080
+  protocol: http
+health:
+  url: http://localhost:8080/health
+runners:
+  local:
+    name: Start Linux VM
+    driver: virtual-machine
+    action: start
+    image: xallet-vm/ubuntu:24.04
+    hypervisor: qemu
+    disk: 40G
+    graphics: vnc
+    timeoutSeconds: 60
+    resources:
+      cpus: "2"
+      memory: 4G
+    endpoints:
+      ssh:
+        target: 22
+        published: 22222
+        protocol: tcp
+        capability: vm-ssh
+      http:
+        target: 8080
+        published: 8080
+        protocol: http
+        capability: vm-http
+    guestHealth:
+      kind: tcp
+      port: 22222
+      intervalSeconds: 10
+      timeoutSeconds: 5
+      retries: 3
+      startupSeconds: 45
+    snapshot:
+      enabled: true
+      retention: 3
+    message: Requires qemu-system-<arch> and qemu-img on PATH and a compatibly
+      architected xallet-vm/ubuntu guest image. The guest boots headless; use
+      the published SSH/HTTP endpoints to reach it.

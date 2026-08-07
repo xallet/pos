@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,10 @@ type Supervisor struct {
 	processMu             sync.Mutex
 	reconcileMu           sync.Mutex
 	reconcileWake         chan struct{}
+	vmMu                  sync.Mutex
 	processes             map[string]ManagedProcess
+	virtualMachines       map[string]VirtualMachine
+	vmManagers            map[VMHypervisor]VirtualMachineManager
 	now                   func() time.Time
 	lastOrphanSweep       time.Time
 }
@@ -59,11 +63,15 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		healthProber:          NewDefaultHealthProber(runner),
 		reconcileWake:         make(chan struct{}, 1),
 		processes:             map[string]ManagedProcess{},
+		virtualMachines:       map[string]VirtualMachine{},
 		now:                   func() time.Time { return time.Now().UTC() },
 		endpointAdvertiseHost: "127.0.0.1",
 	}
 	supervisor.engines = NewEngineRegistry()
 	supervisor.containerEngines = NewContainerEngineRegistry()
+	supervisor.vmManagers = map[VMHypervisor]VirtualMachineManager{
+		HypervisorQEMU: NewQEMUManager(nil),
+	}
 	supervisor.applicationController = NewApplicationController(store, supervisor.containerEngines)
 	supervisor.applicationController.SetRoot(root)
 	return supervisor
@@ -137,6 +145,8 @@ func (s *Supervisor) SetOCIRuntime(engines *EngineRegistry, containers *Containe
 }
 
 func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error) {
+	s.store.ResetRestart(workload.ID)
+
 	driver, err := s.driverFor(workload)
 	if err != nil {
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
@@ -147,6 +157,12 @@ func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error
 	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.startManagedProcess(workload, driver)
+	}
+	if driver.Kind == DriverVirtualMachine {
+		if driver.Hypervisor == HypervisorDeployCommand {
+			return s.runVMDeployCommand(ctx, workload, driver)
+		}
+		return s.startVirtualMachine(ctx, workload, driver)
 	}
 
 	s.store.SetStatus(workload.ID, StatusStarting, "starting workload")
@@ -173,6 +189,8 @@ func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error
 }
 
 func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error) {
+	s.store.ResetRestart(workload.ID)
+
 	driver, err := s.driverFor(workload)
 	if err != nil {
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
@@ -183,6 +201,9 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 	}
 	if driver.Kind == DriverOCI {
 		return s.stopOCIWorkload(ctx, workload)
+	}
+	if driver.Kind == DriverVirtualMachine {
+		return s.stopVirtualMachine(ctx, workload.ID, driver)
 	}
 	if driver.Kind == DriverProcess {
 		return s.store.SetStatus(workload.ID, StatusStopped, "one-shot process is not running"), nil
@@ -201,6 +222,8 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 }
 
 func (s *Supervisor) Restart(ctx context.Context, workload Manifest) (State, error) {
+	s.store.ResetRestart(workload.ID)
+
 	if _, err := s.Stop(ctx, workload); err != nil {
 		state, _ := s.store.Get(workload.ID)
 		return state, err
@@ -231,6 +254,32 @@ func (s *Supervisor) ReconcileProcesses() {
 		s.processes[state.WorkloadID] = process
 		s.processMu.Unlock()
 		s.store.SetStatus(state.WorkloadID, StatusRunning, "managed process recovered after xalletd restart")
+	}
+}
+
+func (s *Supervisor) ReconcileVirtualMachines() {
+	for _, state := range s.store.List() {
+		if state.VirtualMachine == nil || state.VirtualMachine.Process == nil {
+			continue
+		}
+		switch state.Status {
+		case StatusStarting, StatusRunning, StatusStopping:
+		default:
+			continue
+		}
+		process, err := s.processManager.Find(state.VirtualMachine.Process.PID, state.VirtualMachine.Process.Identity)
+		if err != nil || !process.Alive() {
+			message := "virtual machine was not running when xalletd started"
+			if err != nil {
+				message += ": " + err.Error()
+			}
+			s.store.SetVirtualMachineExited(state.WorkloadID, StatusFailed, message, nil)
+			continue
+		}
+		s.vmMu.Lock()
+		s.virtualMachines[state.WorkloadID] = &qemuVirtualMachine{inner: process}
+		s.vmMu.Unlock()
+		s.store.SetStatus(state.WorkloadID, StatusRunning, "virtual machine recovered after xalletd restart")
 	}
 }
 
@@ -390,6 +439,295 @@ func (s *Supervisor) monitorManagedProcess(
 	} else {
 		s.store.SetDesiredStatus(workloadID, StatusStopped)
 	}
+}
+
+// SetVirtualMachineManagers replaces the registered hypervisor adapters. It is
+// primarily used in tests to inject fake adapters.
+func (s *Supervisor) SetVirtualMachineManagers(managers map[VMHypervisor]VirtualMachineManager) {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	s.vmManagers = make(map[VMHypervisor]VirtualMachineManager, len(managers))
+	for hypervisor, manager := range managers {
+		s.vmManagers[hypervisor] = manager
+	}
+}
+
+func (s *Supervisor) vmManagerFor(hypervisor VMHypervisor) (VirtualMachineManager, bool) {
+	s.reconcileMu.Lock()
+	manager, ok := s.vmManagers[hypervisor]
+	s.reconcileMu.Unlock()
+	return manager, ok
+}
+
+// runVMDeployCommand executes a remote or local virtualiser through the generic
+// deploy-command fallback. It is a one-shot operation: the command owns the VM
+// lifecycle and Xallet records only the result.
+func (s *Supervisor) runVMDeployCommand(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
+	workloadID := workload.ID
+	fields := strings.Fields(strings.TrimSpace(driver.Command))
+	if len(fields) == 0 {
+		err := errors.New("deploy-command hypervisor requires a command")
+		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+	}
+	s.store.SetStatus(workloadID, StatusStarting, "deploying virtual machine")
+	out, err := s.runner.Run(ctx, s.root, driver.Environment, fields[0], fields[1:]...)
+	if len(out) > 0 {
+		s.store.AppendLog(workloadID, "%s", out)
+	}
+	if err != nil {
+		s.store.AppendLog(workloadID, "deploy failed: %v", err)
+		s.store.SetDesiredStatus(workloadID, StatusStopped)
+		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+	}
+	s.store.SetDesiredStatus(workloadID, StatusStopped)
+	return s.store.SetStatus(workloadID, StatusStopped, "virtual machine deployed"), nil
+}
+
+func (s *Supervisor) startVirtualMachine(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
+	workloadID := workload.ID
+	manager, ok := s.vmManagerFor(driver.Hypervisor)
+	if !ok {
+		err := fmt.Errorf("%w: %s hypervisor has no adapter on this host", ErrUnsupportedDriver, driver.Hypervisor)
+		return s.store.SetStatus(workloadID, StatusUnsupported, err.Error()), err
+	}
+
+	if machine := s.lookupVirtualMachine(workloadID); machine != nil && machine.Alive() {
+		return s.store.SetStatus(workloadID, StatusRunning, "virtual machine already running"), nil
+	}
+
+	s.store.SetStatus(workloadID, StatusStarting, "starting virtual machine")
+	stdout := newProcessLogWriter(s.store, workloadID, "stdout")
+	stderr := newProcessLogWriter(s.store, workloadID, "stderr")
+
+	diskPath := ""
+	if driver.Disk != "" {
+		path, _, diskErr := prepareVirtualMachineDisk(ctx, s.root, workloadID, driver.Disk, s.runner)
+		if diskErr != nil {
+			s.store.AppendLog(workloadID, "provision disk failed: %v", diskErr)
+			return s.store.SetStatus(workloadID, StatusFailed, diskErr.Error()), diskErr
+		}
+		diskPath = path
+	}
+
+	spec := VMSpec{
+		WorkloadID:  workloadID,
+		Hypervisor:  driver.Hypervisor,
+		Image:       driver.Image,
+		Disk:        diskPath,
+		Graphics:    vmGraphics(driver.Graphics),
+		Cpus:        driver.Resources.CPUs,
+		Memory:      driver.Resources.Memory,
+		Environment: cloneStringMap(driver.Environment),
+		Directory:   s.root,
+		Endpoints:   cloneEndpointSpecs(driver.Endpoints),
+	}
+
+	machine, err := manager.Start(ctx, spec, stdout, stderr)
+	if err != nil {
+		s.store.AppendLog(workloadID, "start failed: %v", err)
+		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+	}
+
+	s.vmMu.Lock()
+	s.virtualMachines[workloadID] = machine
+	s.vmMu.Unlock()
+	command := qemuSystemBinary(runtime.GOARCH)
+	commandArgs, argErr := qemuRuntimeArgs(spec, runtime.GOARCH)
+	if argErr != nil {
+		commandArgs = nil
+	}
+	argv := append([]string{command}, commandArgs...)
+	state := s.store.SetVirtualMachineStarted(
+		workloadID,
+		machine.PID(),
+		machine.Identity(),
+		argv,
+		driver.Hypervisor,
+		driver.Image,
+		diskPath,
+	)
+	if hasHealthProbe(workload) {
+		s.store.RecordHealth(workloadID, HealthStarting, "waiting for health probe")
+		state = s.store.SetStatus(workloadID, StatusStarting, "virtual machine started; waiting for health probe")
+	}
+	s.store.AppendLog(workloadID, "virtual machine started with pid %d", machine.PID())
+	go s.monitorVirtualMachine(workload, machine, stdout, stderr)
+	return state, nil
+}
+
+func (s *Supervisor) stopVirtualMachine(ctx context.Context, workloadID string, driver *Driver) (State, error) {
+	machine := s.lookupVirtualMachine(workloadID)
+	if machine == nil || !machine.Alive() {
+		return s.store.SetVirtualMachineExited(workloadID, StatusStopped, "virtual machine is not running", nil), nil
+	}
+
+	s.store.SetStatus(workloadID, StatusStopping, "stopping virtual machine")
+	timeout := 10 * time.Second
+	if driver.TimeoutSeconds > 0 {
+		timeout = time.Duration(driver.TimeoutSeconds) * time.Second
+	}
+	if err := machine.Stop(ctx, timeout); err != nil {
+		s.store.AppendLog(workloadID, "stop failed: %v", err)
+		return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+	}
+	s.removeVirtualMachine(workloadID, machine)
+	s.store.AppendLog(workloadID, "virtual machine stopped")
+	return s.store.SetVirtualMachineExited(workloadID, StatusStopped, "virtual machine stopped", nil), nil
+}
+
+func (s *Supervisor) lookupVirtualMachine(workloadID string) VirtualMachine {
+	s.vmMu.Lock()
+	machine := s.virtualMachines[workloadID]
+	s.vmMu.Unlock()
+	if machine != nil {
+		return machine
+	}
+	state, ok := s.store.Get(workloadID)
+	if !ok || state.VirtualMachine == nil || state.VirtualMachine.Process == nil || state.VirtualMachine.Process.PID <= 0 {
+		return nil
+	}
+	process, err := s.processManager.Find(state.VirtualMachine.Process.PID, state.VirtualMachine.Process.Identity)
+	if err != nil {
+		return nil
+	}
+	machine = &qemuVirtualMachine{inner: process}
+	s.vmMu.Lock()
+	s.virtualMachines[workloadID] = machine
+	s.vmMu.Unlock()
+	return machine
+}
+
+func (s *Supervisor) removeVirtualMachine(workloadID string, machine VirtualMachine) {
+	s.vmMu.Lock()
+	if current := s.virtualMachines[workloadID]; current == machine {
+		delete(s.virtualMachines, workloadID)
+	}
+	s.vmMu.Unlock()
+}
+
+func (s *Supervisor) monitorVirtualMachine(
+	workload Manifest,
+	machine VirtualMachine,
+	stdout, stderr *processLogWriter,
+) {
+	workloadID := workload.ID
+	err := machine.Wait()
+	stdout.Flush()
+	stderr.Flush()
+	s.removeVirtualMachine(workloadID, machine)
+	exitCode := managedProcessExitCode(err)
+	state, _ := s.store.Get(workloadID)
+	if state.Status == StatusStopping || state.Status == StatusStopped {
+		s.store.SetVirtualMachineExited(workloadID, StatusStopped, "virtual machine stopped", exitCode)
+		return
+	}
+	if err != nil {
+		s.store.AppendLog(workloadID, "virtual machine exited: %v", err)
+		s.store.SetVirtualMachineExited(workloadID, StatusFailed, "virtual machine exited unexpectedly", exitCode)
+		current, _ := s.store.Get(workloadID)
+		if state.DesiredStatus == StatusRunning && s.restartAllowed(workload, current) {
+			s.scheduleRestart(workload, "virtual machine exited unexpectedly")
+		}
+		return
+	}
+	s.store.AppendLog(workloadID, "virtual machine exited")
+	s.store.SetVirtualMachineExited(workloadID, StatusStopped, "virtual machine exited", exitCode)
+	policy := effectiveRestartPolicy(workload)
+	current, _ := s.store.Get(workloadID)
+	if state.DesiredStatus == StatusRunning && policy.Mode == "always" && s.restartAllowed(workload, current) {
+		s.scheduleRestart(workload, "virtual machine exited")
+	} else {
+		s.store.SetDesiredStatus(workloadID, StatusStopped)
+	}
+}
+
+func vmGraphics(value string) string {
+	if value == "" {
+		return "headless"
+	}
+	return value
+}
+
+func (s *Supervisor) observeVMGuestHealth(ctx context.Context, workloadID string, driver *Driver) {
+	address, ok := guestHealthAddress(driver)
+	if !ok {
+		s.store.RecordHealth(workloadID, HealthNotConfigured, "no guest health probe configured")
+		return
+	}
+	if err := probeVMGuest(ctx, address); err != nil {
+		s.store.RecordHealth(workloadID, HealthUnhealthy, "guest health probe failed: "+err.Error())
+		return
+	}
+	s.store.RecordHealth(workloadID, HealthHealthy, "guest health probe passed")
+}
+
+// VMSnapshotList returns the snapshots recorded on the workload's disk.
+func (s *Supervisor) VMSnapshotList(ctx context.Context, workload Manifest) ([]string, error) {
+	disk, err := s.vmDiskFor(workload)
+	if err != nil {
+		return nil, err
+	}
+	return listVMSnapshots(ctx, disk, s.runner)
+}
+
+// VMCreateSnapshot snapshots the workload's disk and prunes beyond the
+// configured retention.
+func (s *Supervisor) VMCreateSnapshot(ctx context.Context, workload Manifest, name string) error {
+	driver, disk, err := s.vmDriverAndDisk(workload)
+	if err != nil {
+		return err
+	}
+	retention := 0
+	if driver.Snapshot != nil {
+		retention = driver.Snapshot.Retention
+	}
+	return createVMSnapshot(ctx, disk, name, retention, s.runner)
+}
+
+// VMRestoreSnapshot applies a snapshot to the workload's disk. It refuses while
+// the virtual machine is running because the backing file is live.
+func (s *Supervisor) VMRestoreSnapshot(ctx context.Context, workload Manifest, name string) error {
+	if machine := s.lookupVirtualMachine(workload.ID); machine != nil && machine.Alive() {
+		return fmt.Errorf("stop the virtual machine before restoring a snapshot")
+	}
+	_, disk, err := s.vmDriverAndDisk(workload)
+	if err != nil {
+		return err
+	}
+	return restoreVMSnapshot(ctx, disk, name, s.runner)
+}
+
+func (s *Supervisor) vmDriverAndDisk(workload Manifest) (*Driver, string, error) {
+	driver, err := s.driverFor(workload)
+	if err != nil {
+		return nil, "", err
+	}
+	if driver.Kind != DriverVirtualMachine {
+		return nil, "", fmt.Errorf("workload %s is not a virtual machine", workload.ID)
+	}
+	disk, err := s.vmDiskFor(workload)
+	if err != nil {
+		return nil, "", err
+	}
+	return driver, disk, nil
+}
+
+func (s *Supervisor) vmDiskFor(workload Manifest) (string, error) {
+	state, ok := s.store.Get(workload.ID)
+	if ok && state.VirtualMachine != nil && state.VirtualMachine.Disk != "" {
+		return state.VirtualMachine.Disk, nil
+	}
+	driver, err := s.driverFor(workload)
+	if err != nil {
+		return "", err
+	}
+	if driver.Kind != DriverVirtualMachine {
+		return "", fmt.Errorf("workload %s is not a virtual machine", workload.ID)
+	}
+	if driver.Disk == "" {
+		return "", fmt.Errorf("workload %s has no virtual machine disk", workload.ID)
+	}
+	return vmDiskPath(s.root, workload.ID), nil
 }
 
 func hasHealthProbe(workload Manifest) bool {

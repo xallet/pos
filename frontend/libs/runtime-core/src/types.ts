@@ -25,6 +25,22 @@ export type XalletPort = {
   protocol: 'http' | 'ws' | 'tcp' | 'udp';
 };
 
+export type XalletHypervisor = 'vz' | 'qemu' | 'lima' | 'utm' | 'deploy-command';
+
+export type XalletGuestHealth = {
+  kind?: 'none' | 'ssh' | 'qemu-agent' | 'tcp';
+  port?: number;
+  intervalSeconds?: number;
+  timeoutSeconds?: number;
+  retries?: number;
+  startupSeconds?: number;
+};
+
+export type XalletVMSnapshot = {
+  enabled?: boolean;
+  retention?: number;
+};
+
 export type DesktopDriver =
   | {
       kind: 'oci';
@@ -55,6 +71,21 @@ export type DesktopDriver =
       environment?: Record<string, string>;
       detached?: boolean;
       timeoutSeconds?: number;
+    }
+  | {
+      kind: 'virtual-machine';
+      image: string;
+      hypervisor: XalletHypervisor;
+      disk?: string;
+      graphics?: 'headless' | 'vnc' | 'virtio';
+      environment?: Record<string, string>;
+      resources?: XalletResources;
+      endpoints?: Record<string, XalletEndpoint>;
+      volumes?: XalletVolume[];
+      secrets?: Record<string, XalletSecretReference>;
+      guestHealth?: XalletGuestHealth;
+      snapshot?: XalletVMSnapshot;
+      replicas?: number;
     };
 
 export type BrowserDriver =
@@ -547,6 +578,11 @@ export type XalletRegistryRunner = {
   platform?: string;
   build?: XalletImageBuild;
   engine?: XalletEnginePlacement;
+  hypervisor?: XalletHypervisor;
+  disk?: string;
+  graphics?: 'headless' | 'vnc' | 'virtio';
+  guestHealth?: XalletGuestHealth;
+  snapshot?: XalletVMSnapshot;
   endpoints?: Record<string, XalletEndpoint>;
   volumes?: XalletVolume[];
   secrets?: Record<string, XalletSecretReference>;

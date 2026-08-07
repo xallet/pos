@@ -129,6 +129,20 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": { "driver": { "const": "virtual-machine" } },
+            "required": ["driver"]
+          },
+          "then": {
+            "required": ["image", "hypervisor"],
+            "properties": {
+              "hypervisor": {
+                "enum": ["vz", "qemu", "lima", "utm", "deploy-command"]
+              }
+            }
+          }
         }
       ],
       "not": {
@@ -146,10 +160,21 @@
         "name": { "type": "string" },
         "supported": { "type": "boolean" },
         "message": { "type": "string" },
-        "action": {
-          "type": "string",
-          "enum": ["run", "start", "stop", "pull", "install", "deploy", "check"]
-        },
+"action": {
+              "type": "string",
+              "enum": ["run", "start", "stop", "pull", "install", "deploy", "check", "snapshot", "restore", "console"]
+            },
+            "hypervisor": {
+              "type": "string",
+              "enum": ["vz", "qemu", "lima", "utm", "deploy-command"]
+            },
+            "disk": { "type": "string", "minLength": 1 },
+            "graphics": {
+              "type": "string",
+              "enum": ["headless", "vnc", "virtio"]
+            },
+            "guestHealth": { "$ref": "#/$defs/guestHealth" },
+            "snapshot": { "$ref": "#/$defs/vmSnapshot" },
         "command": { "type": "string" },
         "cwd": { "type": "string" },
         "binary": { "type": "string" },
@@ -364,6 +389,29 @@
         "timeoutSeconds": { "type": "integer", "minimum": 1 },
         "retries": { "type": "integer", "minimum": 1 },
         "startPeriodSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "guestHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["none", "ssh", "qemu-agent", "tcp"]
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "intervalSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "retries": { "type": "integer", "minimum": 1 },
+        "startupSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "vmSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "retention": { "type": "integer", "minimum": 0 }
       }
     }
   }
