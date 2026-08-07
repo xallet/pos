@@ -49,8 +49,8 @@ runners:
   local:
     name: Browserless Chromium
     driver: oci
-    image: browserless/chromium:latest
-    pullPolicy: never
+    image: ghcr.io/browserless/chromium:latest
+    pullPolicy: always
     engine:
       pin: docker
     endpoints:
@@ -73,9 +73,9 @@ runners:
         required: false
     containerHealth:
       command:
-        - curl
-        - --fail
-        - --silent
+        - wget
+        - --spider
+        - --quiet
         - http://127.0.0.1:3000/healthz
       intervalSeconds: 5
       timeoutSeconds: 3

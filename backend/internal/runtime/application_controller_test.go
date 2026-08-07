@@ -60,10 +60,15 @@ type fakeContainerListerEngine struct {
 	containers []string
 	networks   []string
 	volumes    []string
+	appTags    map[string][]string
 }
 
 func (e *fakeContainerListerEngine) ListContainers(_ context.Context) ([]string, error) {
 	return append([]string(nil), e.containers...), nil
+}
+
+func (e *fakeContainerListerEngine) ListApplicationContainers(_ context.Context, applicationID string) ([]string, error) {
+	return append([]string(nil), e.appTags[applicationID]...), nil
 }
 
 func (e *fakeContainerListerEngine) ListNetworks(_ context.Context) ([]string, error) {
@@ -175,6 +180,53 @@ func (e *fakeContainerEngine) failure(operation string) error {
 		return nil
 	}
 	return e.fail[operation]
+}
+
+func TestApplicationControllerCleansResidualContainers(t *testing.T) {
+	t.Parallel()
+
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	engine := &fakeContainerListerEngine{
+		fakeVolumeContainerEngine: &fakeVolumeContainerEngine{
+			fakeContainerEngine: &fakeContainerEngine{
+				id: EngineDocker, mu: mu, ops: operations,
+			},
+		},
+		appTags: map[string][]string{
+			"app-1": {"c-residual", "c-known"},
+		},
+	}
+	controller := NewApplicationController(
+		NewStore(HostDesktop, NewCatalog(nil)),
+		NewContainerEngineRegistry(engine),
+	)
+
+	record := ApplicationRecord{
+		ID: "app-1",
+		Instances: []ApplicationInstance{{
+			ID:             "i-known",
+			ServiceID:      "main",
+			EngineID:       EngineDocker,
+			EngineNativeID: "c-known",
+		}},
+	}
+
+	// Residual container "c-residual" is not in the record and must be swept;
+	// "c-known" is referenced and must be kept.
+	if failures := controller.cleanupResidualContainers(context.Background(), record); len(failures) > 0 {
+		t.Fatalf("unexpected cleanup failures: %v", failures)
+	}
+
+	removed := []string{}
+	for _, op := range *operations {
+		if strings.Contains(op, " remove ") {
+			removed = append(removed, strings.TrimSpace(strings.SplitN(op, " remove ", 2)[1]))
+		}
+	}
+	if len(removed) != 1 || removed[0] != "c-residual" {
+		t.Fatalf("expected only residual c-residual removed, got %v", removed)
+	}
 }
 
 func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {

@@ -44,10 +44,17 @@ type ControlPlane struct {
 
 func OpenControlPlane(statePath string, store *Store) (*ControlPlane, error) {
 	path := filepath.Join(filepath.Dir(statePath), "control.db")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dsn := path
+	if statePath == "" {
+		// No durable path: use an ephemeral in-memory database so the control
+		// plane (routing, grants, etc.) still functions without touching disk.
+		dsn = "file:xallet-control?mode=memory&cache=shared"
+		path = dsn
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil && statePath != "" {
 		return nil, fmt.Errorf("create control plane directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open control plane: %w", err)
 	}
@@ -70,6 +77,7 @@ func (c *ControlPlane) migrate() error {
 	statements := []string{
 		`PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`,
 		`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY)`,
+		`CREATE TABLE IF NOT EXISTS runtime_state(k TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS graph_nodes(node_id TEXT PRIMARY KEY, body TEXT NOT NULL, entity_id TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS graph_control_events(id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, display_name TEXT NOT NULL, coordinator_node_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,

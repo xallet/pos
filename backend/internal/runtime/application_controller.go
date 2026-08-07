@@ -110,6 +110,18 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 		}
 	}
 
+	// Sweep any residual containers left by a crash or interrupted previous
+	// run that are not in the persisted record. These can hold published ports
+	// (e.g. 3000/9222) and prevent this start from programming networking.
+	if residualErrors := c.cleanupResidualContainers(ctx, record); len(residualErrors) > 0 {
+		message := "clean residual application containers: " + strings.Join(residualErrors, "; ")
+		failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, message)
+		if persistErr != nil {
+			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+		}
+		return failed, errors.New(message)
+	}
+
 	if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, []ApplicationInstance{}, ""); err != nil {
 		return ApplicationRecord{}, err
 	}
@@ -713,7 +725,16 @@ func (c *ApplicationController) cleanupInstances(
 			continue
 		}
 		engineInstance := EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID}
-		if instance.Status == InstanceRunning {
+		exists := true
+		if state, inspectErr := engine.Inspect(ctx, engineInstance); inspectErr == nil && !state.Exists {
+			// The container was removed outside Xallet (e.g. `docker rm`,
+			// OrbStack reset). Nothing left to stop or remove; treat as
+			// cleaned so a fresh start is not blocked by a ghost record.
+			exists = false
+			instance.Status = InstanceStopped
+			instance.LastError = ""
+			instance.UpdatedAt = time.Now().UTC()
+		} else if instance.Status == InstanceRunning {
 			if err := engine.Stop(ctx, engineInstance, 10); err != nil {
 				instance.LastError = err.Error()
 				instance.UpdatedAt = time.Now().UTC()
@@ -725,17 +746,51 @@ func (c *ApplicationController) cleanupInstances(
 			instance.LastError = ""
 			instance.UpdatedAt = time.Now().UTC()
 		}
-		if err := engine.Remove(ctx, engineInstance); err != nil {
-			instance.LastError = err.Error()
-			instance.UpdatedAt = time.Now().UTC()
-			remaining = append(remaining, instance)
-			failures = append(failures, fmt.Sprintf("remove %s: %v", instance.ServiceID, err))
+		if exists {
+			if err := engine.Remove(ctx, engineInstance); err != nil {
+				instance.LastError = err.Error()
+				instance.UpdatedAt = time.Now().UTC()
+				remaining = append(remaining, instance)
+				failures = append(failures, fmt.Sprintf("remove %s: %v", instance.ServiceID, err))
+			}
 		}
 	}
 	sort.Slice(remaining, func(i, j int) bool {
 		return remaining[i].ServiceID < remaining[j].ServiceID
 	})
 	return remaining, failures
+}
+
+// cleanupResidualContainers removes any engine containers still labelled for
+// this application that are not present in the persisted record. These arise
+// from crashes or interrupted starts and can hold published ports, so they
+// must be swept before a fresh start can program external connectivity.
+func (c *ApplicationController) cleanupResidualContainers(ctx context.Context, record ApplicationRecord) []string {
+	known := make(map[string]bool, len(record.Instances))
+	for _, instance := range record.Instances {
+		known[instance.EngineNativeID] = true
+	}
+	failures := []string{}
+	for _, engine := range c.engines.List() {
+		lister, ok := engine.(ApplicationContainerLister)
+		if !ok {
+			continue
+		}
+		ids, err := lister.ListApplicationContainers(ctx, record.ID)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", engine.ID(), err))
+			continue
+		}
+		for _, id := range ids {
+			if known[id] {
+				continue
+			}
+			if err := removeOrphanContainer(ctx, engine, id); err != nil {
+				failures = append(failures, err.Error())
+			}
+		}
+	}
+	return failures
 }
 
 func (c *ApplicationController) waitForDependencies(

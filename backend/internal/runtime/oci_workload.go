@@ -10,6 +10,7 @@ import (
 const ociWorkloadServiceID = "main"
 
 func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
+	s.store.ResetRestart(workload.ID)
 	spec := ociApplicationSpec(workload, driver)
 	inventories := s.engines.List()
 	if len(inventories) == 0 {

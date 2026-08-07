@@ -90,6 +90,14 @@ type ContainerResourceLister interface {
 	ListVolumes(context.Context) ([]string, error)
 }
 
+// ApplicationContainerLister lists containers belonging to a specific Xallet
+// application (labelled co.xallet.application=<id>). Engines that implement
+// this let the controller sweep residual containers that hold ports or leave
+// the engine in a bad state before starting a workload.
+type ApplicationContainerLister interface {
+	ListApplicationContainers(context.Context, string) ([]string, error)
+}
+
 type CLIContainerEngine struct {
 	id     EngineID
 	runner ProbeCommandRunner
@@ -486,6 +494,21 @@ func (e *CLIContainerEngine) ListContainers(ctx context.Context) ([]string, erro
 	)
 	if err != nil {
 		return nil, engineCommandError(e.id, "list containers", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListApplicationContainers(ctx context.Context, applicationID string) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, nil
+	}
+	output, err := e.runner.Run(
+		ctx, e.binary(), "ps", "-a", "-q",
+		"--filter", "label=co.xallet.managed=true",
+		"--filter", "label=co.xallet.application="+applicationID,
+	)
+	if err != nil {
+		return nil, engineCommandError(e.id, "list application containers", output, err)
 	}
 	return splitListOutput(output), nil
 }

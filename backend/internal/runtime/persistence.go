@@ -31,70 +31,25 @@ func DefaultStatePath(root string) string {
 }
 
 func NewPersistentStore(host HostKind, catalog Catalog, statePath string) (*Store, error) {
-	store := NewStore(host, catalog)
-	store.statePath = statePath
-	if statePath == "" {
-		return store, nil
-	}
-	if err := store.loadPersistedState(); err != nil {
-		return nil, err
-	}
-	store.mu.Lock()
-	if _, err := store.ensureLocalIdentityLocked(); err != nil {
-		store.mu.Unlock()
-		return nil, err
-	}
-	store.mu.Unlock()
-	controlPlane, err := OpenControlPlane(statePath, store)
-	if err != nil {
-		return nil, err
-	}
-	if err := controlPlane.ImportLegacyGraph(store.nodes, store.control); err != nil {
-		controlPlane.Close()
-		return nil, err
-	}
-	nodes, events, err := controlPlane.LoadGraph()
-	if err != nil {
-		controlPlane.Close()
-		return nil, err
-	}
-	store.nodes = nodes
-	store.control = events
-	for _, event := range events {
-		if seq := controlEventSequence(event.ID); seq > store.syncSeq {
-			store.syncSeq = seq
-		}
-	}
-	store.controlPlane = controlPlane
-	store.mu.Lock()
-	if err := store.persistLocked(); err != nil {
-		store.mu.Unlock()
-		controlPlane.Close()
-		return nil, err
-	}
-	store.mu.Unlock()
-	return store, nil
+	return NewStoreWithBackend(host, catalog, statePath, StateBackendFS)
 }
 
 func (s *Store) loadPersistedState() error {
-	if s.statePath == "" {
+	// The snapshot store abstracts where the persistedRuntimeState blob lives
+	// (fs -> state.json, sqlite -> runtime_state table). NewStore (memory) has
+	// no snapshot store and returns early.
+	if s.snapshot == nil {
 		return nil
 	}
-
-	payload, err := os.ReadFile(s.statePath)
+	persisted, err := s.snapshot.load()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read xallet runtime state %s: %w", s.statePath, err)
+		return err
 	}
-
-	var persisted persistedRuntimeState
-	if err := json.Unmarshal(payload, &persisted); err != nil {
-		return fmt.Errorf("decode xallet runtime state %s: %w", s.statePath, err)
+	if persisted == nil {
+		return nil
 	}
 	if persisted.Version < 0 || persisted.Version > persistedStateVersion {
-		return fmt.Errorf("unsupported xallet runtime state version %d in %s", persisted.Version, s.statePath)
+		return fmt.Errorf("unsupported xallet runtime state version %d", persisted.Version)
 	}
 
 	s.mu.Lock()
@@ -234,7 +189,7 @@ func (s *Store) loadPersistedState() error {
 }
 
 func (s *Store) persistLocked() error {
-	if s.statePath == "" {
+	if s.snapshot == nil {
 		return nil
 	}
 
@@ -278,7 +233,7 @@ func (s *Store) persistLocked() error {
 	sort.Slice(state.PairingTokens, func(i, j int) bool {
 		return state.PairingTokens[i].Token < state.PairingTokens[j].Token
 	})
-	if err := writeJSONAtomically(s.statePath, state); err != nil {
+	if err := s.snapshot.save(&state); err != nil {
 		return err
 	}
 	if s.controlPlane != nil {
