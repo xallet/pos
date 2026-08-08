@@ -123,6 +123,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/applications/", s.handleApplication)
 	mux.HandleFunc("/api/volumes", s.handleVolumes)
 	mux.HandleFunc("/api/volumes/", s.handleVolume)
+	mux.HandleFunc("/api/disks", s.handleDisks)
+	mux.HandleFunc("/api/disks/", s.handleDisk)
 	mux.HandleFunc("/api/display/surfaces", s.handleDisplaySurfaces)
 	mux.HandleFunc("/api/display/surfaces/", s.handleDisplaySurface)
 	mux.HandleFunc("/api/display/sessions", s.handleOCIDisplaySessions)
@@ -144,7 +146,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}

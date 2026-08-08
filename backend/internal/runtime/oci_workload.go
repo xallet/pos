@@ -11,52 +11,67 @@ const ociWorkloadServiceID = "main"
 
 func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
 	s.store.ResetRestart(workload.ID)
-	spec := ociApplicationSpec(workload, driver)
+	spec, err := resolveManagedApplicationSpec(workload, driver)
+	if err != nil {
+		return s.failOCIWorkload(workload.ID, "resolve managed application spec", err)
+	}
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)
 	}
 	plan, err := s.planner.Plan(spec, inventories)
 	if err != nil {
-		return s.failOCIWorkload(workload.ID, "plan managed OCI workload", err)
+		return s.failOCIWorkload(workload.ID, "plan managed application", err)
 	}
 	if _, err := s.store.SaveApplication(spec, plan); err != nil {
-		return s.failOCIWorkload(workload.ID, "save managed OCI workload", err)
+		return s.failOCIWorkload(workload.ID, "save managed application", err)
 	}
 	if _, err := s.store.SetApplicationDesired(workload.ID, ApplicationRunning); err != nil {
-		return s.failOCIWorkload(workload.ID, "set managed OCI desired state", err)
+		return s.failOCIWorkload(workload.ID, "set managed application desired state", err)
 	}
 
-	s.store.SetStatus(workload.ID, StatusStarting, "creating managed OCI container")
+	s.store.SetStatus(workload.ID, StatusStarting, "creating managed application")
 	record, err := s.applicationController.Up(ctx, workload.ID)
 	if err != nil {
-		return s.failOCIWorkload(workload.ID, "start managed OCI workload", err)
+		return s.failOCIWorkload(workload.ID, "start managed application", err)
 	}
 	if _, err := s.store.PublishWorkloadEndpoints(workload, driver.Endpoints, s.endpointAdvertiseHost, true); err != nil &&
 		!errors.Is(err, ErrControlPlaneNotConfigured) {
 		s.store.AppendLog(workload.ID, "publish workload endpoints: %v", err)
 	}
-	s.store.AppendLog(workload.ID, "managed OCI service %s is running on %s", ociWorkloadServiceID, applicationEngineSummary(record))
+	s.store.AppendLog(workload.ID, "managed application %s is running on %s", ociWorkloadServiceID, applicationEngineSummary(record))
 	if hasHealthProbe(workload) {
 		s.store.RecordHealth(workload.ID, HealthStarting, "waiting for health probe")
-		return s.store.SetStatus(workload.ID, StatusStarting, "managed OCI container started; waiting for health probe"), nil
+		return s.store.SetStatus(workload.ID, StatusStarting, "managed application started; waiting for health probe"), nil
 	}
-	return s.store.SetStatus(workload.ID, StatusRunning, "managed OCI container running"), nil
+	return s.store.SetStatus(workload.ID, StatusRunning, "managed application running"), nil
 }
 
 func (s *Supervisor) stopOCIWorkload(ctx context.Context, workload Manifest) (State, error) {
+	return s.stopManagedApplication(ctx, workload)
+}
+
+func (s *Supervisor) startDevContainerWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
+	return s.startOCIWorkload(ctx, workload, driver)
+}
+
+func (s *Supervisor) stopDevContainerWorkload(ctx context.Context, workload Manifest) (State, error) {
+	return s.stopManagedApplication(ctx, workload)
+}
+
+func (s *Supervisor) stopManagedApplication(ctx context.Context, workload Manifest) (State, error) {
 	if _, err := s.store.GetApplication(workload.ID); err != nil {
 		if errors.Is(err, ErrApplicationNotFound) {
-			return s.store.SetStatus(workload.ID, StatusStopped, "managed OCI container is not running"), nil
+			return s.store.SetStatus(workload.ID, StatusStopped, "managed application is not running"), nil
 		}
-		return s.failOCIWorkload(workload.ID, "load managed OCI workload", err)
+		return s.failOCIWorkload(workload.ID, "load managed application", err)
 	}
-	s.store.SetStatus(workload.ID, StatusStopping, "stopping managed OCI container")
+	s.store.SetStatus(workload.ID, StatusStopping, "stopping managed application")
 	if _, err := s.store.SetApplicationDesired(workload.ID, ApplicationStopped); err != nil {
-		return s.failOCIWorkload(workload.ID, "set managed OCI desired state", err)
+		return s.failOCIWorkload(workload.ID, "set managed application desired state", err)
 	}
 	if _, err := s.applicationController.Down(ctx, workload.ID); err != nil {
-		return s.failOCIWorkload(workload.ID, "stop managed OCI workload", err)
+		return s.failOCIWorkload(workload.ID, "stop managed application", err)
 	}
 	if driver, driverErr := s.driverFor(workload); driverErr == nil {
 		if _, err := s.store.PublishWorkloadEndpoints(workload, driver.Endpoints, s.endpointAdvertiseHost, false); err != nil &&
@@ -64,7 +79,14 @@ func (s *Supervisor) stopOCIWorkload(ctx context.Context, workload Manifest) (St
 			s.store.AppendLog(workload.ID, "disable workload endpoints: %v", err)
 		}
 	}
-	return s.store.SetStatus(workload.ID, StatusStopped, "managed OCI container stopped"), nil
+	return s.store.SetStatus(workload.ID, StatusStopped, "managed application stopped"), nil
+}
+
+func resolveManagedApplicationSpec(workload Manifest, driver *Driver) (ApplicationSpec, error) {
+	if driver.Kind == DriverDevContainer && driver.DevContainer != nil {
+		return ResolveDevContainerApplicationSpec(workload, driver)
+	}
+	return ociApplicationSpec(workload, driver), nil
 }
 
 func (s *Supervisor) ociLogs(ctx context.Context, workloadID string, tail int) (string, error) {

@@ -173,6 +173,7 @@ type registryRunner struct {
 	Snapshot        *VMSnapshotSpec            `json:"snapshot"`
 	Model           json.RawMessage            `json:"model"`
 	Endpoint        json.RawMessage            `json:"endpoint"`
+	DevContainer    json.RawMessage            `json:"devcontainer"`
 }
 
 func LoadRegistryManifests(root string) ([]Manifest, error) {
@@ -293,6 +294,25 @@ func validateRegistryRunner(id string, runner registryRunner) error {
 		if runner.Snapshot != nil && runner.Snapshot.Retention < 0 {
 			return fmt.Errorf("virtual-machine runner %s snapshot retention cannot be negative", id)
 		}
+	case DriverDevContainer:
+		if len(runner.DevContainer) == 0 {
+			return fmt.Errorf("devcontainer runner %s requires a devcontainer block", id)
+		}
+		var dc DevContainerSpec
+		if err := json.Unmarshal(runner.DevContainer, &dc); err != nil {
+			return fmt.Errorf("devcontainer runner %s has an invalid devcontainer block: %w", id, err)
+		}
+		if strings.TrimSpace(dc.Image) == "" && dc.Build == nil {
+			return fmt.Errorf("devcontainer runner %s requires devcontainer.image or devcontainer.build", id)
+		}
+		if dc.Build != nil {
+			if strings.TrimSpace(dc.Build.Context) == "" {
+				return fmt.Errorf("devcontainer runner %s build requires context", id)
+			}
+			if strings.TrimSpace(dc.Build.Dockerfile) == "" {
+				return fmt.Errorf("devcontainer runner %s build must explicitly name its Dockerfile", id)
+			}
+		}
 	}
 	return nil
 }
@@ -367,7 +387,7 @@ func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
 		return HostMobile, true
 	case isDeployRunner(runner) || runner.Driver == string(DriverRemoteControl):
 		return HostKind(id), true
-	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine):
+	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine) || runner.Driver == string(DriverDevContainer):
 		return HostDesktop, true
 	default:
 		return "", false
@@ -470,6 +490,18 @@ func driverForRunner(runner registryRunner) *Driver {
 			GuestHealth: runner.GuestHealth,
 			Snapshot:    runner.Snapshot,
 			Replicas:    runner.Replicas,
+		}
+	case DriverDevContainer:
+		dc := &DevContainerSpec{}
+		if len(runner.DevContainer) > 0 {
+			_ = json.Unmarshal(runner.DevContainer, dc)
+		}
+		return &Driver{
+			Kind:         DriverDevContainer,
+			Platform:     runner.Platform,
+			Engine:       cloneEnginePlacement(runner.Engine),
+			Endpoints:    cloneEndpointSpecs(runner.Endpoints),
+			DevContainer: dc,
 		}
 	default:
 		if isDeployRunner(runner) {

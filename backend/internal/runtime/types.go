@@ -1,6 +1,10 @@
 package runtime
 
-import "time"
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
 
 type HostKind string
 
@@ -51,6 +55,7 @@ const (
 	DriverDeployCommand  DriverKind = "deploy-command"
 	DriverRemoteControl  DriverKind = "remote-control"
 	DriverVirtualMachine DriverKind = "virtual-machine"
+	DriverDevContainer   DriverKind = "devcontainer"
 )
 
 type VMHypervisor string
@@ -144,6 +149,7 @@ type Driver struct {
 	Graphics        string                     `json:"graphics,omitempty"`
 	GuestHealth     *GuestHealthSpec           `json:"guestHealth,omitempty"`
 	Snapshot        *VMSnapshotSpec            `json:"snapshot,omitempty"`
+	DevContainer    *DevContainerSpec          `json:"devcontainer,omitempty"`
 }
 
 type GuestHealthSpec struct {
@@ -158,6 +164,83 @@ type GuestHealthSpec struct {
 type VMSnapshotSpec struct {
 	Enabled   bool `json:"enabled,omitempty"`
 	Retention int  `json:"retention,omitempty"`
+}
+
+type DevContainerFeatureRef struct {
+	ID      string `json:"id,omitempty"`
+	Version string `json:"version,omitempty"`
+	Source  string `json:"source,omitempty"`
+}
+
+type DevContainerBuild struct {
+	Dockerfile string            `json:"dockerfile,omitempty"`
+	Context    string            `json:"context,omitempty"`
+	Target     string            `json:"target,omitempty"`
+	Args       map[string]string `json:"args,omitempty"`
+	Options    []string          `json:"options,omitempty"`
+}
+
+type DevContainerMount struct {
+	Type     string `json:"type,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+}
+
+type DevContainerPortAttributes struct {
+	AutoForwardPort bool `json:"autoForwardPort,omitempty"`
+}
+
+// DevContainerCommand accepts either a single string or an array of strings,
+// mirroring the devcontainer.json lifecycle command fields.
+type DevContainerCommand []string
+
+func (c *DevContainerCommand) UnmarshalJSON(data []byte) error {
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		*c = []string{single}
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(data, &list); err == nil {
+		*c = list
+		return nil
+	}
+	return fmt.Errorf("devcontainer command must be a string or an array of strings")
+}
+
+type DevContainerSpec struct {
+	Name                 string                                `json:"name,omitempty"`
+	Image                string                                `json:"image,omitempty"`
+	Build                *DevContainerBuild                    `json:"build,omitempty"`
+	OverrideImage        string                                `json:"overrideImage,omitempty"`
+	ContainerEnv         map[string]string                     `json:"containerEnv,omitempty"`
+	RemoteEnv            map[string]string                     `json:"remoteEnv,omitempty"`
+	RemoteUser           string                                `json:"remoteUser,omitempty"`
+	ContainerUser        string                                `json:"containerUser,omitempty"`
+	WorkspaceFolder      string                                `json:"workspaceFolder,omitempty"`
+	WorkspaceMount       string                                `json:"workspaceMount,omitempty"`
+	Mounts               []DevContainerMount                   `json:"mounts,omitempty"`
+	RunArgs              []string                              `json:"runArgs,omitempty"`
+	ForwardPorts         []any                                 `json:"forwardPorts,omitempty"`
+	PortsAttributes      map[string]DevContainerPortAttributes `json:"portsAttributes,omitempty"`
+	Init                 bool                                  `json:"init,omitempty"`
+	Privileged           bool                                  `json:"privileged,omitempty"`
+	CapAdd               []string                              `json:"capAdd,omitempty"`
+	SecurityOpt          []string                              `json:"securityOpt,omitempty"`
+	OverrideCommand      bool                                  `json:"overrideCommand,omitempty"`
+	Entrypoint           string                                `json:"entrypoint,omitempty"`
+	AppPort              int                                   `json:"appPort,omitempty"`
+	UserEnvProbe         string                                `json:"userEnvProbe,omitempty"`
+	Features             map[string]DevContainerFeatureRef     `json:"features,omitempty"`
+	PostCreateCommand    DevContainerCommand                   `json:"postCreateCommand,omitempty"`
+	PostStartCommand     DevContainerCommand                   `json:"postStartCommand,omitempty"`
+	PostAttachCommand    DevContainerCommand                   `json:"postAttachCommand,omitempty"`
+	InitializeCommand    DevContainerCommand                   `json:"initializeCommand,omitempty"`
+	OnCreateCommand      DevContainerCommand                   `json:"onCreateCommand,omitempty"`
+	UpdateContentCommand DevContainerCommand                   `json:"updateContentCommand,omitempty"`
+	ShutdownCommand      DevContainerCommand                   `json:"shutdownCommand,omitempty"`
+	Customizations       map[string]map[string]any             `json:"customizations,omitempty"`
 }
 
 type HostTarget struct {

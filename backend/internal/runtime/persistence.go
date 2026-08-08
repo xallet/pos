@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 4
+const persistedStateVersion = 5
 
 type persistedRuntimeState struct {
 	Version          int                 `json:"version"`
@@ -22,6 +22,7 @@ type persistedRuntimeState struct {
 	Workloads        []State             `json:"workloads,omitempty"`
 	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
 	Applications     []ApplicationRecord `json:"applications,omitempty"`
+	Disks            []DiskRecord        `json:"disks,omitempty"`
 	PairingTokens    []PairingToken      `json:"pairingTokens,omitempty"`
 	SyncSeq          int64               `json:"syncSeq"`
 }
@@ -182,8 +183,20 @@ func (s *Store) loadPersistedState() error {
 			}
 			s.applications[application.ID] = cloneApplicationRecord(application)
 		}
+		if persisted.Version >= 5 {
+			s.disks = make(map[string]DiskRecord, len(persisted.Disks))
+			for _, disk := range persisted.Disks {
+				if disk.ID == "" {
+					continue
+				}
+				s.disks[disk.ID] = cloneDisk(disk)
+			}
+		} else {
+			s.disks = map[string]DiskRecord{}
+		}
 	} else {
 		s.applications = map[string]ApplicationRecord{}
+		s.disks = map[string]DiskRecord{}
 	}
 	return nil
 }
@@ -201,6 +214,7 @@ func (s *Store) persistLocked() error {
 		Workloads:        []State{},
 		RuntimeManifests: []Manifest{},
 		Applications:     []ApplicationRecord{},
+		Disks:            []DiskRecord{},
 		PairingTokens:    []PairingToken{},
 		SyncSeq:          s.syncSeq,
 	}
@@ -215,6 +229,10 @@ func (s *Store) persistLocked() error {
 	for _, application := range s.applications {
 		state.Applications = append(state.Applications, cloneApplicationRecord(application))
 	}
+	for _, disk := range s.disks {
+		state.Disks = append(state.Disks, cloneDisk(disk))
+	}
+	sort.Slice(state.Disks, func(i, j int) bool { return state.Disks[i].ID < state.Disks[j].ID })
 	for _, manifest := range s.manifests {
 		state.RuntimeManifests = append(state.RuntimeManifests, manifest)
 	}

@@ -38,26 +38,33 @@ type ApplicationExtension struct {
 }
 
 type ApplicationService struct {
-	Image       string                      `json:"image"`
-	Build       *ImageBuildSpec             `json:"build,omitempty"`
-	PullPolicy  string                      `json:"pullPolicy,omitempty"`
-	Platform    string                      `json:"platform,omitempty"`
-	Replicas    int                         `json:"replicas,omitempty"`
-	Command     []string                    `json:"command,omitempty"`
-	Environment map[string]string           `json:"environment,omitempty"`
-	Secrets     map[string]SecretReference  `json:"secrets,omitempty"`
-	Volumes     []VolumeSpec                `json:"volumes,omitempty"`
-	Mounts      []ApplicationVolumeMount    `json:"mounts,omitempty"`
-	Networks    []string                    `json:"networks,omitempty"`
-	Resources   ResourceSpec                `json:"resources,omitempty"`
-	Devices     []DeviceSpec                `json:"devices,omitempty"`
-	Health      *ContainerHealthSpec        `json:"health,omitempty"`
-	Startup     *StartupPolicy              `json:"startup,omitempty"`
-	User        string                      `json:"user,omitempty"`
-	WorkingDir  string                      `json:"workingDir,omitempty"`
-	ReadOnly    bool                        `json:"readOnly,omitempty"`
-	DependsOn   map[string]Dependency       `json:"depends_on,omitempty"`
-	Extension   ApplicationServiceExtension `json:"x-xallet"`
+	Image             string                      `json:"image"`
+	Build             *ImageBuildSpec             `json:"build,omitempty"`
+	PullPolicy        string                      `json:"pullPolicy,omitempty"`
+	Platform          string                      `json:"platform,omitempty"`
+	Replicas          int                         `json:"replicas,omitempty"`
+	Command           []string                    `json:"command,omitempty"`
+	Environment       map[string]string           `json:"environment,omitempty"`
+	Secrets           map[string]SecretReference  `json:"secrets,omitempty"`
+	Volumes           []VolumeSpec                `json:"volumes,omitempty"`
+	Mounts            []ApplicationVolumeMount    `json:"mounts,omitempty"`
+	Networks          []string                    `json:"networks,omitempty"`
+	Resources         ResourceSpec                `json:"resources,omitempty"`
+	Devices           []DeviceSpec                `json:"devices,omitempty"`
+	Health            *ContainerHealthSpec        `json:"health,omitempty"`
+	Startup           *StartupPolicy              `json:"startup,omitempty"`
+	User              string                      `json:"user,omitempty"`
+	WorkingDir        string                      `json:"workingDir,omitempty"`
+	ReadOnly          bool                        `json:"readOnly,omitempty"`
+	DependsOn         map[string]Dependency       `json:"depends_on,omitempty"`
+	Init              bool                        `json:"init,omitempty"`
+	Privileged        bool                        `json:"privileged,omitempty"`
+	CapAdd            []string                    `json:"capAdd,omitempty"`
+	SecurityOpt       []string                    `json:"securityOpt,omitempty"`
+	RunArgs           []string                    `json:"runArgs,omitempty"`
+	PreStartCommands  []string                    `json:"preStartCommands,omitempty"`
+	PostStartCommands []string                    `json:"postStartCommands,omitempty"`
+	Extension         ApplicationServiceExtension `json:"x-xallet"`
 }
 
 type Dependency struct {
@@ -94,8 +101,11 @@ type EndpointSpec struct {
 }
 
 type ImageBuildSpec struct {
-	Context string `json:"context"`
-	File    string `json:"file,omitempty"`
+	Context  string            `json:"context"`
+	File     string            `json:"file,omitempty"`
+	Target   string            `json:"target,omitempty"`
+	Args     map[string]string `json:"args,omitempty"`
+	Platform string            `json:"platform,omitempty"`
 }
 
 type SecretReference struct {

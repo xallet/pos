@@ -1,0 +1,1 @@
+echo "local-feature installed"

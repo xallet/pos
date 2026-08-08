@@ -118,7 +118,7 @@ func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, d
 			return
 		}
 		s.reconcileManagedProcess(ctx, workload, driver, state)
-	case DriverOCI:
+	case DriverOCI, DriverDevContainer:
 		s.reconcileOCI(ctx, workload, driver, state)
 	case DriverVirtualMachine:
 		s.reconcileVirtualMachine(ctx, workload, driver)

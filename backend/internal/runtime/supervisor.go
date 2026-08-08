@@ -153,7 +153,7 @@ func (s *Supervisor) Start(ctx context.Context, workload Manifest) (State, error
 		return s.store.SetStatus(workload.ID, StatusUnsupported, err.Error()), err
 	}
 	s.store.SetDesiredStatus(workload.ID, StatusRunning)
-	if driver.Kind == DriverOCI {
+	if driver.Kind == DriverOCI || driver.Kind == DriverDevContainer {
 		return s.startOCIWorkload(ctx, workload, driver)
 	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
@@ -200,7 +200,7 @@ func (s *Supervisor) Stop(ctx context.Context, workload Manifest) (State, error)
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.stopManagedProcess(ctx, workload.ID, driver)
 	}
-	if driver.Kind == DriverOCI {
+	if driver.Kind == DriverOCI || driver.Kind == DriverDevContainer {
 		return s.stopOCIWorkload(ctx, workload)
 	}
 	if driver.Kind == DriverVirtualMachine {

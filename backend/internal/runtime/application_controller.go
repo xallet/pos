@@ -204,10 +204,30 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				User:                 service.User,
 				WorkingDir:           service.WorkingDir,
 				ReadOnly:             service.ReadOnly,
+				Init:                 service.Init,
+				Privileged:           service.Privileged,
+				CapAdd:               append([]string(nil), service.CapAdd...),
+				SecurityOpt:          append([]string(nil), service.SecurityOpt...),
+				RunArgs:              append([]string(nil), service.RunArgs...),
+				PreStartCommands:     append([]string(nil), service.PreStartCommands...),
+				PostStartCommands:    append([]string(nil), service.PostStartCommands...),
 			}
 			engineInstance, err := engine.Create(ctx, instanceSpec)
 			if err != nil {
 				return c.failStart(id, instances, fmt.Errorf("create service %s replica %d: %w", serviceID, replica, err))
+			}
+			if len(instanceSpec.PreStartCommands) > 0 {
+				if operator, ok := engine.(ContainerOperator); ok {
+					for _, command := range instanceSpec.PreStartCommands {
+						fields := strings.Fields(command)
+						if len(fields) == 0 {
+							continue
+						}
+						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+							c.store.AppendLog(record.ID, "pre-start command failed for %s: %v", serviceID, execErr)
+						}
+					}
+				}
 			}
 			instance := ApplicationInstance{
 				ID:             fmt.Sprintf("%s.%s.%d", record.ID, serviceID, replica),
@@ -239,6 +259,19 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 			}
 			instances[len(instances)-1].Status = InstanceRunning
 			instances[len(instances)-1].UpdatedAt = time.Now().UTC()
+			if len(instanceSpec.PostStartCommands) > 0 {
+				if operator, ok := engine.(ContainerOperator); ok {
+					for _, command := range instanceSpec.PostStartCommands {
+						fields := strings.Fields(command)
+						if len(fields) == 0 {
+							continue
+						}
+						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+							c.store.AppendLog(record.ID, "post-start command failed for %s: %v", serviceID, execErr)
+						}
+					}
+				}
+			}
 			if err := c.attachApplicationVolumes(id, serviceID, instances[len(instances)-1], service.Mounts); err != nil {
 				return c.failStart(id, instances, fmt.Errorf("persist volume attachments for service %s: %w", serviceID, err))
 			}
@@ -347,10 +380,30 @@ func (c *ApplicationController) Update(
 				User:                 service.User,
 				WorkingDir:           service.WorkingDir,
 				ReadOnly:             service.ReadOnly,
+				Init:                 service.Init,
+				Privileged:           service.Privileged,
+				CapAdd:               append([]string(nil), service.CapAdd...),
+				SecurityOpt:          append([]string(nil), service.SecurityOpt...),
+				RunArgs:              append([]string(nil), service.RunArgs...),
+				PreStartCommands:     append([]string(nil), service.PreStartCommands...),
+				PostStartCommands:    append([]string(nil), service.PostStartCommands...),
 			}
 			engineInstance, err := engine.Create(ctx, instanceSpec)
 			if err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("create update service %s replica %d: %w", serviceID, replica, err))
+			}
+			if len(instanceSpec.PreStartCommands) > 0 {
+				if operator, ok := engine.(ContainerOperator); ok {
+					for _, command := range instanceSpec.PreStartCommands {
+						fields := strings.Fields(command)
+						if len(fields) == 0 {
+							continue
+						}
+						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+							c.store.AppendLog(record.ID, "pre-start command failed for %s: %v", serviceID, execErr)
+						}
+					}
+				}
 			}
 			instance := ApplicationInstance{
 				ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
@@ -376,6 +429,19 @@ func (c *ApplicationController) Update(
 			}
 			replacements[len(replacements)-1].Status = InstanceRunning
 			replacements[len(replacements)-1].UpdatedAt = time.Now().UTC()
+			if len(instanceSpec.PostStartCommands) > 0 {
+				if operator, ok := engine.(ContainerOperator); ok {
+					for _, command := range instanceSpec.PostStartCommands {
+						fields := strings.Fields(command)
+						if len(fields) == 0 {
+							continue
+						}
+						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+							c.store.AppendLog(record.ID, "post-start command failed for %s: %v", serviceID, execErr)
+						}
+					}
+				}
+			}
 			if err := c.attachApplicationVolumes(record.ID, serviceID, replacements[len(replacements)-1], service.Mounts); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, err)
 			}

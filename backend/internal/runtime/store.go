@@ -35,6 +35,7 @@ type Store struct {
 	nodes         map[string]NodeRecord
 	control       []ControlEvent
 	applications  map[string]ApplicationRecord
+	disks         map[string]DiskRecord
 	pairingTokens map[string]PairingToken
 	localIdentity *LocalNodeIdentity
 	eventSeq      int64
@@ -62,6 +63,7 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		nodes:         map[string]NodeRecord{},
 		control:       []ControlEvent{},
 		applications:  map[string]ApplicationRecord{},
+		disks:         map[string]DiskRecord{},
 		pairingTokens: map[string]PairingToken{},
 	}
 }

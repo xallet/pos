@@ -1,0 +1,49 @@
+"$schema": "../schemas/xallet-service.schema.json"
+id: devcontainer-example
+name: Dev Container Example
+version: 0.1.0
+publisher: xallet
+category: development
+summary: Example devcontainer workload that launches a standard dev container.
+capabilities:
+  - devcontainer.runtime
+commands:
+  - devcontainer.open
+ports:
+  - name: app
+    port: 3000
+    protocol: http
+runners:
+  local:
+    name: Dev Container Local
+    driver: devcontainer
+    devcontainer:
+      name: Node.js Example
+      image: mcr.microsoft.com/devcontainers/javascript-node:20
+      containerEnv:
+        NODE_ENV: development
+      forwardPorts:
+        - 3000
+        - 9229
+      mounts:
+        - source: ..
+          target: /workspaces/example
+          type: bind
+      features:
+        ./local-feature:
+          version: "0.1.0"
+      postCreateCommand: npm install
+      postStartCommand: npm run dev
+      init: true
+      containerUser: node
+      workspaceFolder: /workspaces/example
+    engine:
+      pin: docker
+    message: >-
+      Launches a dev container from devcontainer.json semantics.
+      Local features are resolved from .devcontainer/.
+  cloud:
+    name: Cloud Runtime
+    driver: remote-control
+    supported: false
+    message: Dev containers require a local container engine.

@@ -31,6 +31,13 @@ type InstanceSpec struct {
 	User                 string
 	WorkingDir           string
 	ReadOnly             bool
+	Init                 bool
+	Privileged           bool
+	CapAdd               []string
+	SecurityOpt          []string
+	RunArgs              []string
+	PreStartCommands     []string
+	PostStartCommands    []string
 }
 
 type EngineInstance struct {
@@ -686,6 +693,19 @@ func (e *CLIContainerEngine) createCommand(spec InstanceSpec) (string, []string,
 	if spec.ReadOnly {
 		args = append(args, "--read-only")
 	}
+	if spec.Init {
+		args = append(args, "--init")
+	}
+	if spec.Privileged {
+		args = append(args, "--privileged")
+	}
+	for _, cap := range spec.CapAdd {
+		args = append(args, "--cap-add", cap)
+	}
+	for _, opt := range spec.SecurityOpt {
+		args = append(args, "--security-opt", opt)
+	}
+	args = append(args, spec.RunArgs...)
 	args = append(args, spec.Image)
 	args = append(args, spec.Command...)
 	return name, args, nil
