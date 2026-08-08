@@ -13,6 +13,7 @@
 - `backend/internal/runtime/`: registry loading, host/workload catalog, state, supervision, and HTTP API.
 - `frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
 - `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
+- `frontend/exts/ios-share-extension/` and `frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.

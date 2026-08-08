@@ -1,6 +1,6 @@
 import type { XalletCapabilityEvent } from '@xallet/runtime-core';
-import { XALLET_KEYBOARD_STARTER_PACK } from '@/extensions/starter-pack';
-import type { XalletInstalledMobileExtension } from '@/extensions/types';
+import { XALLET_KEYBOARD_STARTER_PACK } from '@/extension-contracts/starter-pack';
+import type { XalletInstalledMobileExtension } from '@/extension-contracts/types';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {

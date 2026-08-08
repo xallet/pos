@@ -9,7 +9,7 @@ const path = require('path');
 const EXTENSIONS = [
   {
     name: 'XalletShareExtension',
-    source: 'ios-extension',
+    source: 'ios-share-extension',
     files: [
       'ShareViewController.swift',
       'XalletCapabilityInbox.swift',
@@ -31,6 +31,18 @@ const EXTENSIONS = [
   },
 ];
 
+// The native iOS app-extension sources live in frontend/exts/ so they can be
+// built and tested independently of the mobile app. This plugin imports them
+// into the generated Xcode project at prebuild time.
+function extensionSourceRoot(mod) {
+  return path.join(
+    mod.modRequest.projectRoot,
+    '..',
+    '..',
+    'exts',
+  );
+}
+
 module.exports = function withXalletShareExtension(config, options = {}) {
   const bundleIdentifier = config.ios?.bundleIdentifier;
   if (!bundleIdentifier) throw new Error('Xallet share extension requires expo.ios.bundleIdentifier');
@@ -46,10 +58,7 @@ module.exports = function withXalletShareExtension(config, options = {}) {
     async (mod) => {
       for (const extension of EXTENSIONS) {
         const destination = path.join(mod.modRequest.platformProjectRoot, extension.name);
-        const source = path.join(
-          mod.modRequest.projectRoot,
-          `modules/xallet-link-engine/${extension.source}`,
-        );
+        const source = path.join(extensionSourceRoot(mod), extension.source);
         fs.mkdirSync(destination, { recursive: true });
         for (const filename of extension.files) {
           let contents = fs.readFileSync(path.join(source, filename), 'utf8');

@@ -8,7 +8,7 @@ import type {
   XalletKeyboardProjection,
   XalletMobileExtension,
   XalletMobileExtensionRegistry,
-} from '@/extensions/types';
+} from '@/extension-contracts/types';
 
 const EMPTY_REGISTRY: XalletMobileExtensionRegistry = {
   version: 1,

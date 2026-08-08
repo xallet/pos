@@ -169,27 +169,39 @@ Platform extensions remain platform appropriate:
 
 ```text
 frontend/apps/native-mobile-application/
-  extensions/
-    types.ts                  mobile extension and keyboard action contracts
-    starter-pack.ts           bundled example extension
+  extension-contracts/          declarative mobile extension + keyboard contracts
+    types.ts                    action/extension type contracts
+    starter-pack.ts             bundled example extension
     mobile-extension.schema.json
   modules/
-    xallet-link-engine/       stable Swift/Kotlin lifecycle boundary
-    xallet-nearby-server/     Kotlin/Swift nearby-host capability
+    xallet-link-engine/         stable Swift/Kotlin lifecycle boundary
+    xallet-nearby-server/       Kotlin/Swift nearby-host capability
   services/
-    link-engine.ts            React Native facade
-    mobile-extensions.ts      installed registry and keyboard projection
-    host-transport.ts         typed xalletd discovery, pairing, and sync client
-    mobile-link-runtime.ts    application lifecycle coordinator
-    mobile-pairing.ts         signed link-node pairing workflow
-    nearby-host.ts            nearby capability adapter
+    link-engine.ts              React Native facade
+    mobile-extensions.ts        installed registry and keyboard projection
+    host-transport.ts           typed xalletd discovery, pairing, and sync client
+    mobile-link-runtime.ts      application lifecycle coordinator
+    mobile-pairing.ts           signed link-node pairing workflow
+    nearby-host.ts              nearby capability adapter
+
+frontend/exts/
+  ios-share-extension/          native share-sheet app-extension Swift sources
+  ios-keyboard-extension/       native keyboard app-extension Swift sources
+  browser-extension/            the Xallet browser link node (web)
 
 frontend/libs/runtime-core/
-  src/types.ts                shared TypeScript protocol models
+  src/types.ts                  shared TypeScript protocol models
 
 protocol/link/v1/
-  envelope.schema.json        language-neutral wire envelope
+  envelope.schema.json          language-neutral wire envelope
 ```
+
+Native iOS app-extension sources live in `frontend/exts/` so they can be built
+and tested independently of the mobile app; the Expo config plugin
+(`plugins/with-xallet-share-extension.js`) imports them into the generated
+Xcode project at prebuild time. The declarative extension/keyboard contracts
+remain in `extension-contracts/` under the mobile app.
+
 
 Capability-specific native modules may remain separate internally. Application
 code must access them through service facades so they can later be composed
