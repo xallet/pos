@@ -7,7 +7,7 @@ import { loadDesktopFeatures, featuresSummary } from './desktop-features.mjs';
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(appRoot, '../../..');
 const backendRoot = join(workspaceRoot, 'backend');
-const tauriDir = join(appRoot, 'app', 'tauri');
+const tauriDir = join(appRoot);
 const binDir = join(appRoot, 'bin');
 const output = join(binDir, process.platform === 'win32' ? 'xalletd.exe' : 'xalletd');
 const goCache = join(workspaceRoot, '.gocache', 'desktop-daemon');
@@ -23,7 +23,7 @@ const EMPTY_ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict/></plist>
 `;
 
-// tauri.conf.json signs macOS bundles with app/tauri/vz.entitlements. Its
+// tauri.conf.json signs macOS bundles with tauri/vz.entitlements. Its
 // content must reflect the enabled features so a non-VM build does not claim
 // the virtualization entitlement. Write the full vz capability only when the
 // macosVirtualization feature is on.

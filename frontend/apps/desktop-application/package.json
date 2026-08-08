@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "tauri dev --config app/tauri/tauri.conf.json",
-    "build": "tauri build --config app/tauri/tauri.conf.json",
+    "dev": "tauri dev --config tauri.conf.json",
+    "build": "tauri build --config tauri.conf.json",
     "daemon:build": "node scripts/build-desktop-daemon.mjs",
     "web:dev": "vite --host 0.0.0.0",
     "web:build": "tsc --noEmit && vite build",
