@@ -1,4 +1,7 @@
+mod features;
 mod nearby;
+
+use features::DesktopFeatures;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
@@ -133,6 +136,7 @@ struct ServiceConfig {
 
 struct DesktopState {
     root: PathBuf,
+    features: DesktopFeatures,
     catalog: Mutex<Vec<ServiceConfig>>,
     services: Mutex<HashMap<String, DesktopService>>,
     daemon: Mutex<Option<Child>>,
@@ -144,6 +148,7 @@ struct DesktopState {
 impl DesktopState {
     fn new() -> Self {
         let root = find_workspace_root().unwrap_or_else(|| PathBuf::from("."));
+        let features = DesktopFeatures::load(&root);
         let catalog = load_registry(&root).unwrap_or_default();
         let services = catalog
             .iter()
@@ -154,10 +159,11 @@ impl DesktopState {
                 )
             })
             .collect();
-        let (daemon, daemon_status) = start_daemon_if_needed(&root);
+        let (daemon, daemon_status) = start_daemon_if_needed(&root, &features);
         let nearby = NearbyService::new(client_config_root());
         Self {
             root,
+            features,
             catalog: Mutex::new(catalog),
             services: Mutex::new(services),
             daemon: Mutex::new(daemon),
@@ -430,9 +436,21 @@ fn daemon_log_tail(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn start_daemon_if_needed(root: &Path) -> (Option<Child>, String) {
+fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Child>, String) {
+    if !features.host {
+        return (
+            None,
+            "host feature off: running as a link node without a local xalletd gateway".into(),
+        );
+    }
+
     if gateway_available() {
         return (None, format!("gateway already listening on {GATEWAY_URL}"));
+    }
+
+    if features.macos_virtualization && cfg!(target_os = "macos") {
+        // The vz VM adapter needs the com.apple.security.virtualization
+        // entitlement; this desktop build opts into it at build time.
     }
 
     let executable_name = if cfg!(windows) {
@@ -441,7 +459,7 @@ fn start_daemon_if_needed(root: &Path) -> (Option<Child>, String) {
         "xalletd"
     };
     let development_binary = root
-        .join("frontend/apps/desktop-application/src-tauri/bin")
+        .join("frontend/apps/desktop-application/bin")
         .join(executable_name);
     let (mut command, description) = if let Ok(binary) = env::var("XALLET_DAEMON") {
         let description = binary.clone();
@@ -780,6 +798,33 @@ fn get_gateway_status(state: State<'_, DesktopState>) -> String {
 }
 
 #[tauri::command]
+fn get_desktop_profile(state: State<'_, DesktopState>) -> Value {
+    let node_role = if state.features.host { "host" } else { "link" };
+    let mut capabilities = vec![
+        "desktop.runtime".to_string(),
+        "desktop.ui".to_string(),
+        "nearby.share".to_string(),
+    ];
+    if state.features.host {
+        capabilities.push("runtime.host".to_string());
+        capabilities.push("gateway.control".to_string());
+    } else {
+        capabilities.push("link.node".to_string());
+    }
+    if state.features.macos_virtualization && cfg!(target_os = "macos") {
+        capabilities.push("vm.virtualization".to_string());
+    }
+    json!({
+        "nodeRole": node_role,
+        "features": state.features.summary(),
+        "host": state.features.host,
+        "macosVirtualization": state.features.macos_virtualization,
+        "capabilities": capabilities,
+        "gatewayUrl": GATEWAY_URL,
+    })
+}
+
+#[tauri::command]
 fn get_node_identity() -> Result<Value, String> {
     gateway_request(reqwest::Method::GET, "/api/identity", None)
 }
@@ -1039,6 +1084,287 @@ fn open_nearby_inbox(app: AppHandle, state: State<'_, DesktopState>) -> Result<(
         .map_err(|error| error.to_string())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserExtensionDir {
+    package: String,
+    path: String,
+    browser: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserInfo {
+    id: String,
+    name: String,
+    kind: String,
+    detected: bool,
+    path: Option<String>,
+    extension_url: String,
+    load_steps: Vec<String>,
+    output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserLinksState {
+    browsers: Vec<BrowserInfo>,
+    extensions: Vec<BrowserExtensionDir>,
+    any_built: bool,
+    build_command: String,
+}
+
+fn built_extension_dirs(root: &Path) -> Vec<BrowserExtensionDir> {
+    let ext_root = root
+        .join("frontend/exts/browser-extension")
+        .join(".output");
+    let mut dirs = Vec::new();
+    let Ok(entries) = fs::read_dir(&ext_root) else {
+        return dirs;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let browser = if name.starts_with("chrome") {
+            "chrome"
+        } else if name.starts_with("firefox") {
+            "firefox"
+        } else if name.starts_with("safari") {
+            "safari"
+        } else {
+            continue;
+        };
+        if !entry.path().join("manifest.json").is_file() {
+            continue;
+        }
+        dirs.push(BrowserExtensionDir {
+            package: "browser-extension".into(),
+            path: entry.path().display().to_string(),
+            browser: browser.into(),
+        });
+    }
+    dirs.sort_by(|left, right| left.browser.cmp(&right.browser));
+    dirs
+}
+
+fn browser_load_steps(browser: &str) -> Vec<String> {
+    match browser {
+        "chrome" => vec![
+            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Open chrome://extensions in Chrome.".into(),
+            "Turn on Developer mode (top-right toggle).".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+        ],
+        "edge" => vec![
+            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Open edge://extensions in Microsoft Edge.".into(),
+            "Turn on Developer mode (left sidebar).".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+        ],
+        "brave" => vec![
+            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Open brave://extensions in Brave.".into(),
+            "Turn on Developer mode (top-right toggle).".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+        ],
+        "arc" => vec![
+            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Open chrome://extensions in Arc.".into(),
+            "Turn on Developer mode (top-right toggle).".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+        ],
+        "firefox" => vec![
+            "Make sure a Firefox build exists (npm run build:extensions:firefox).".into(),
+            "Open about:debugging#/runtime/this-firefox in Firefox.".into(),
+            "Click \u{201c}Load Temporary Add-on\u{201d}.".into(),
+            "Select the manifest.json inside the extension folder below.".into(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn detected_browsers(root: &Path) -> Vec<BrowserInfo> {
+    let output_dirs = built_extension_dirs(root);
+    let chrome_dir = output_dirs
+        .iter()
+        .find(|dir| dir.browser == "chrome")
+        .map(|dir| dir.path.clone());
+    let firefox_dir = output_dirs
+        .iter()
+        .find(|dir| dir.browser == "firefox")
+        .map(|dir| dir.path.clone());
+    let safari_dir = output_dirs
+        .iter()
+        .find(|dir| dir.browser == "safari")
+        .map(|dir| dir.path.clone());
+
+    let mut browsers = Vec::new();
+
+    let chromium_apps: &[(&str, &str, &str, &str)] = &[
+        ("chrome", "Google Chrome", "chrome://extensions", "chromium"),
+        ("edge", "Microsoft Edge", "edge://extensions", "chromium"),
+        ("brave", "Brave Browser", "brave://extensions", "chromium"),
+        ("arc", "Arc", "chrome://extensions", "chromium"),
+    ];
+    for (id, name, url, kind) in chromium_apps {
+        let (detected, path) = find_browser_app(id, name);
+        browsers.push(BrowserInfo {
+            id: (*id).into(),
+            name: (*name).into(),
+            kind: (*kind).into(),
+            detected,
+            path,
+            extension_url: (*url).into(),
+            load_steps: browser_load_steps(id),
+            output_dir: chrome_dir.clone(),
+        });
+    }
+
+    let (firefox_detected, firefox_path) = find_browser_app("firefox", "Firefox");
+    browsers.push(BrowserInfo {
+        id: "firefox".into(),
+        name: "Firefox".into(),
+        kind: "firefox".into(),
+        detected: firefox_detected,
+        path: firefox_path,
+        extension_url: "about:debugging#/runtime/this-firefox".into(),
+        load_steps: browser_load_steps("firefox"),
+        output_dir: firefox_dir,
+    });
+
+    browsers.push(BrowserInfo {
+        id: "safari".into(),
+        name: "Safari".into(),
+        kind: "safari".into(),
+        detected: Path::new("/Applications/Safari.app").exists(),
+        path: Some("/Applications/Safari.app".into()),
+        extension_url: "system settings > privacy & security > extensions".into(),
+        load_steps: vec![
+            "Safari runs a WebExtension too (same JS/TS as Chrome/Firefox), not Swift logic.".into(),
+            "Build the WebExtension: npm run build:extensions:safari.".into(),
+            "Wrap it with a native Safari container: xcrun safari-web-extension-converter <safari build dir>.".into(),
+            "The converter generates an Xcode project with a thin Swift SafariWebExtensionHandler bridge.".into(),
+            "Distribute the resulting app via the App Store or a Developer ID signed build.".into(),
+            "Users enable it in System Settings \u{2192} Privacy & Security \u{2192} Extensions.".into(),
+        ],
+        output_dir: safari_dir,
+    });
+
+    browsers
+}
+
+fn find_browser_app(id: &str, name: &str) -> (bool, Option<String>) {
+    if cfg!(target_os = "macos") {
+        let paths = [
+            PathBuf::from("/Applications").join(format!("{name}.app")),
+            PathBuf::from("/Applications/Utilities").join(format!("{name}.app")),
+            Path::new(&format!(
+                "{}/Applications/{name}.app",
+                std::env::var("HOME").unwrap_or_default()
+            ))
+            .to_path_buf(),
+        ];
+        for path in paths {
+            if path.is_dir() {
+                return (true, Some(path.display().to_string()));
+            }
+        }
+        return (false, None);
+    }
+    if cfg!(target_os = "windows") {
+        let programs = [
+            std::env::var("ProgramFiles").unwrap_or_default(),
+            std::env::var("ProgramFiles(x86)").unwrap_or_default(),
+            std::env::var("LOCALAPPDATA").unwrap_or_default(),
+        ];
+        let entries = match id {
+            "chrome" => vec![
+                ("Google/Chrome/Application/chrome.exe", 0),
+                ("Google/Chrome/Application/chrome.exe", 1),
+            ],
+            "edge" => vec![("Microsoft/Edge/Application/msedge.exe", 1)],
+            "brave" => vec![
+                ("BraveSoftware/Brave-Browser/Application/brave.exe", 0),
+                ("BraveSoftware/Brave-Browser/Application/brave.exe", 1),
+            ],
+            "firefox" => vec![("Mozilla Firefox/firefox.exe", 0)],
+            _ => Vec::new(),
+        };
+        for (relative, index) in entries {
+            let base = programs.get(index).map(String::as_str).unwrap_or("");
+            let path = PathBuf::from(base).join(relative.trim_start_matches('/'));
+            if path.is_file() {
+                return (true, Some(path.display().to_string()));
+            }
+        }
+        // Also search LOCALAPPDATA\...\Application
+        let local = programs.get(2).map(String::as_str).unwrap_or("");
+        let local_entries = match id {
+            "chrome" => vec!["Google/Chrome/Application/chrome.exe"],
+            "edge" => vec!["Microsoft/Edge/Application/msedge.exe"],
+            "brave" => vec!["BraveSoftware/Brave-Browser/Application/brave.exe"],
+            _ => Vec::new(),
+        };
+        for relative in local_entries {
+            let path = PathBuf::from(local).join(relative);
+            if path.is_file() {
+                return (true, Some(path.display().to_string()));
+            }
+        }
+        return (false, None);
+    }
+    // Linux: check common paths and PATH
+    let candidates = match id {
+        "chrome" => vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
+        "edge" => vec!["microsoft-edge", "microsoft-edge-stable"],
+        "brave" => vec!["brave-browser", "brave"],
+        "firefox" => vec!["firefox", "firefox-esr"],
+        _ => Vec::new(),
+    };
+    for candidate in candidates {
+        if let Ok(value) = std::env::var("PATH") {
+            for dir in value.split(':') {
+                if dir.is_empty() {
+                    continue;
+                }
+                let path = PathBuf::from(dir).join(candidate);
+                if path.is_file() {
+                    return (true, Some(path.display().to_string()));
+                }
+            }
+        }
+    }
+    (false, None)
+}
+
+fn browser_link_state(root: &Path) -> BrowserLinksState {
+    let browsers = detected_browsers(root);
+    let extensions = built_extension_dirs(root);
+    BrowserLinksState {
+        any_built: !extensions.is_empty(),
+        build_command: "npm run build:extensions".into(),
+        browsers,
+        extensions,
+    }
+}
+
+#[tauri::command]
+fn get_browser_links(state: State<'_, DesktopState>) -> BrowserLinksState {
+    browser_link_state(&state.root)
+}
+
+#[tauri::command]
+fn open_browser_path(app: AppHandle, path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err(format!("path does not exist: {path}"));
+    }
+    app.opener()
+        .open_path(path, None::<String>)
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1048,6 +1374,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_services,
             get_gateway_status,
+            get_desktop_profile,
             get_node_identity,
             get_nodes,
             create_pairing_token,
@@ -1062,7 +1389,9 @@ pub fn run() {
             get_nearby_snapshot,
             approve_nearby_peer,
             select_nearby_files,
-            open_nearby_inbox
+            open_nearby_inbox,
+            get_browser_links,
+            open_browser_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running Xallet desktop");

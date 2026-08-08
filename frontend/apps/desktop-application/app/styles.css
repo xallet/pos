@@ -795,3 +795,20 @@ nav button:hover {
 .service-health-degraded, .service-health-starting { color: #e5b53d; font-style: normal; }
 .service-health-failed { color: #e56b4a; font-style: normal; }
 .service-health-unknown { color: #8fa2b3; font-style: normal; }
+
+.browser-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.browser-card { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: #0b1620; border: 1px solid #1d2c3b; }
+.browser-card.detected { border-color: #25523d; }
+.browser-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.browser-card-head strong { font-size: 15px; }
+.browser-path, .browser-outdir { margin: 0; color: #7d92a5; font-size: 11px; overflow-wrap: anywhere; }
+.browser-steps { margin: 0; padding-left: 18px; display: grid; gap: 5px; color: #c8d6e2; font-size: 13px; }
+.browser-steps li::marker { color: #4ecb8d; }
+.browser-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.browser-url { color: #2f81f7; font-size: 12px; overflow-wrap: anywhere; }
+.browser-card-actions button { white-space: nowrap; }
+.ext-path { overflow-wrap: anywhere; font-size: 11px; }
+
+.node-role-host { color: #4ecb8d; }
+.node-role-link { color: #2f81f7; }
+.profile-features { color: #8fa2b3; font-size: 11px; margin-left: 6px; }

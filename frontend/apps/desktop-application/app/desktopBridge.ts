@@ -27,6 +27,39 @@ export type DesktopTarget = {
   message: string;
 };
 
+export type BrowserExtensionDir = {
+  package: string;
+  path: string;
+  browser: string;
+};
+
+export type DesktopBrowser = {
+  id: string;
+  name: string;
+  kind: string;
+  detected: boolean;
+  path?: string;
+  extensionUrl: string;
+  loadSteps: string[];
+  outputDir?: string;
+};
+
+export type BrowserLinksState = {
+  browsers: DesktopBrowser[];
+  extensions: BrowserExtensionDir[];
+  anyBuilt: boolean;
+  buildCommand: string;
+};
+
+export type DesktopProfile = {
+  nodeRole: 'host' | 'link';
+  features: string;
+  host: boolean;
+  macosVirtualization: boolean;
+  capabilities: string[];
+  gatewayUrl: string;
+};
+
 export type DesktopService = {
   id: string;
   name: string;
@@ -59,6 +92,9 @@ export type NativeApp = {
   StopLocal: (serviceId: string) => Promise<DesktopService>;
   RefreshService: (serviceId: string) => Promise<DesktopService>;
   RefreshLogs: (serviceId: string) => Promise<DesktopService>;
+  GetBrowserLinks: () => Promise<BrowserLinksState>;
+  OpenBrowserPath: (path: string) => Promise<void>;
+  GetDesktopProfile: () => Promise<DesktopProfile>;
 };
 
 declare global {
@@ -87,6 +123,9 @@ const tauriApp: NativeApp = {
   StopLocal: (serviceId) => invoke('stop_local', { serviceId }),
   RefreshService: (serviceId) => invoke('refresh_service', { serviceId }),
   RefreshLogs: (serviceId) => invoke('refresh_logs', { serviceId }),
+  GetBrowserLinks: () => invoke('get_browser_links'),
+  OpenBrowserPath: (path) => invoke('open_browser_path', { path }),
+  GetDesktopProfile: () => invoke('get_desktop_profile'),
 };
 
 export function nativeApp(): NativeApp | undefined {

@@ -1,0 +1,10 @@
+{
+  "host": {
+    "enabled": true,
+    "description": "Bundle and spawn the xalletd daemon, making this desktop a host node with its own local gateway. Disable to run this desktop build as a link node."
+  },
+  "macosVirtualization": {
+    "enabled": false,
+    "description": "Sign the daemon and enable the Apple Virtualization.framework (vz) VM runner. Only applies to macOS host builds that need to boot virtual machines; not all builds need this entitlement."
+  }
+}

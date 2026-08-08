@@ -16,11 +16,13 @@ import { RoutingConsole } from './RoutingConsole';
 import {
   callNative,
   nativeApp,
+  type BrowserLinksState,
+  type DesktopProfile,
   type DesktopService,
   type DesktopTarget,
 } from './desktopBridge';
 
-type ActiveView = 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs';
+type ActiveView = 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
 
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
@@ -41,6 +43,9 @@ function App() {
   const [nearby, setNearby] = useState<XalletNearbySnapshot | null>(null);
   const [nearbyNotice, setNearbyNotice] = useState('');
   const [nearbyQR, setNearbyQR] = useState('');
+  const [browserLinks, setBrowserLinks] = useState<BrowserLinksState | null>(null);
+  const [browserNotice, setBrowserNotice] = useState('');
+  const [profile, setProfile] = useState<DesktopProfile | null>(null);
 
   const selected = useMemo(
     () => services.find((service) => service.id === selectedId) ?? services[0],
@@ -52,6 +57,7 @@ function App() {
     loadGatewayStatus();
     loadEvents();
     loadNodes();
+    loadProfile();
   }, []);
 
   useEffect(() => {
@@ -101,6 +107,30 @@ function App() {
     finally { setBusyKey(null); }
   }
 
+  async function loadBrowserLinks() {
+    const app = nativeApp();
+    if (!app?.GetBrowserLinks) {
+      setBrowserNotice('Preview mode: Tauri bridge is unavailable.');
+      return;
+    }
+    setBrowserNotice('');
+    try {
+      setBrowserLinks(await app.GetBrowserLinks());
+    } catch (error) {
+      setBrowserNotice(error instanceof Error ? error.message : 'Failed to load browser links.');
+    }
+  }
+
+  async function revealBrowserPath(path: string) {
+    const app = nativeApp();
+    if (!app?.OpenBrowserPath) return;
+    try {
+      await app.OpenBrowserPath(path);
+    } catch (error) {
+      setBrowserNotice(error instanceof Error ? error.message : 'Could not open that path.');
+    }
+  }
+
   async function loadServices() {
     const app = nativeApp();
     if (!app?.GetServices) {
@@ -131,6 +161,16 @@ function App() {
       setGatewayStatus(await app.GetGatewayStatus());
     } catch {
       setGatewayStatus('');
+    }
+  }
+
+  async function loadProfile() {
+    const app = nativeApp();
+    if (!app?.GetDesktopProfile) return;
+    try {
+      setProfile(await app.GetDesktopProfile());
+    } catch {
+      setProfile(null);
     }
   }
 
@@ -300,6 +340,9 @@ function App() {
           <button className={activeView === 'logs' ? 'active' : ''} type="button" onClick={() => setActiveView('logs')}>
             Logs
           </button>
+          <button className={activeView === 'browser' ? 'active' : ''} type="button" onClick={() => { setActiveView('browser'); loadBrowserLinks(); }}>
+            Browser
+          </button>
         </nav>
       </aside>
 
@@ -309,6 +352,12 @@ function App() {
             <p className="eyebrow">Gateway console</p>
             <h2>Manage account adapters, local runtimes, and cloud routes from one control surface.</h2>
             {gatewayStatus && <p className="gateway-status">{gatewayStatus}</p>}
+            {profile && (
+              <p className="gateway-status">
+                <span className={`node-pill node-role-${profile.nodeRole}`}>{profile.nodeRole} node</span>{' '}
+                <span className="profile-features">{profile.features}</span>
+              </p>
+            )}
           </div>
           <div className="topbar-actions">
             <button type="button" onClick={loadServices} disabled={busyKey !== null}>
@@ -681,6 +730,100 @@ function App() {
               <span className={`status ${selected.status}`}>{selected.status}</span>
             </div>
             <pre>{selected.logs.length > 0 ? selected.logs.join('\n') : 'No logs yet.'}</pre>
+          </section>
+        )}
+
+        {activeView === 'browser' && (
+          <section className="nodes-panel browser-panel" aria-label="Browser extensions">
+            <div className="panel-header">
+              <div>
+                <p className="eyebrow">Browser links</p>
+                <h3>Ship the desktop Xallet extension to your browsers</h3>
+              </div>
+              <div className="panel-actions">
+                <button type="button" onClick={loadBrowserLinks} disabled={busyKey !== null}>
+                  Refresh
+                </button>
+              </div>
+            </div>
+            {browserNotice && <div className="panel-notice">{browserNotice}</div>}
+
+            {!browserLinks ? (
+              <p className="empty-state">Load browser links to see detected browsers and load instructions.</p>
+            ) : (
+              <>
+                {!browserLinks.anyBuilt && (
+                  <div className="panel-notice">
+                    No unpacked extension builds found. Run <code>{browserLinks.buildCommand}</code> at the workspace root to
+                    build the Xallet browser extension, then reload this view. Installing from the Chrome Web Store / Add-ons /
+                    App Store works too — these steps are for loading an unpacked build during development.
+                  </div>
+                )}
+
+                <section className="node-section">
+                  <div className="section-heading">
+                    <p className="eyebrow">Installed browsers</p>
+                    <h4>{browserLinks.browsers.filter((browser) => browser.detected).length} detected</h4>
+                  </div>
+                  <div className="browser-grid">
+                    {browserLinks.browsers.map((browser) => (
+                      <article className={`browser-card ${browser.detected ? 'detected' : ''}`} key={browser.id}>
+                        <div className="browser-card-head">
+                          <strong>{browser.name}</strong>
+                          <span className={`node-pill ${browser.detected ? 'trust-trusted' : 'trust-untrusted'}`}>
+                            {browser.detected ? 'installed' : 'not detected'}
+                          </span>
+                        </div>
+                        {browser.detected && browser.path && (
+                          <p className="browser-path"><code>{browser.path}</code></p>
+                        )}
+                        <ol className="browser-steps">
+                          {browser.loadSteps.map((step, index) => (
+                            <li key={index}>{step}</li>
+                          ))}
+                        </ol>
+                        <div className="browser-card-actions">
+                          <span className="browser-url">{browser.extensionUrl}</span>
+                          {browser.outputDir && (
+                            <button
+                              type="button"
+                              onClick={() => revealBrowserPath(browser.outputDir!)}
+                              disabled={busyKey !== null}
+                            >
+                              Open build folder
+                            </button>
+                          )}
+                        </div>
+                        {browser.outputDir && <p className="browser-outdir"><code>{browser.outputDir}</code></p>}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+
+                {browserLinks.extensions.length > 0 && (
+                  <section className="node-section">
+                    <div className="section-heading">
+                      <p className="eyebrow">Built extension folders</p>
+                      <h4>{browserLinks.extensions.length} build(s)</h4>
+                    </div>
+                    <div className="node-table">
+                      {browserLinks.extensions.map((extension) => (
+                        <article className="node-row" key={`${extension.browser}:${extension.path}`}>
+                          <div>
+                            <strong>{extension.package}</strong>
+                            <span>{extension.browser}</span>
+                          </div>
+                          <code className="ext-path">{extension.path}</code>
+                          <button type="button" onClick={() => revealBrowserPath(extension.path)} disabled={busyKey !== null}>
+                            Open
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
           </section>
         )}
       </section>
