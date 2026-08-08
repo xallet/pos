@@ -19,15 +19,28 @@ type VMDisk struct {
 	Size string
 }
 
-// vmDiskPath returns the per-workload qcow2 disk path.
+// vmDiskPath returns the per-workload disk image path. The name is neutral
+// (.img) because the on-disk format depends on the hypervisor (qcow2 for QEMU,
+// raw for Virtualization.framework); qemu-img writes either format to it.
 func vmDiskPath(root, workloadID string) string {
-	return filepath.Join(qemuRuntimeDir(root, workloadID), "disk.qcow2")
+	return filepath.Join(qemuRuntimeDir(root, workloadID), "vm-disk.img")
 }
 
-// prepareVirtualMachineDisk provisions a qcow2 disk of the requested size when
-// the manifest declares one. It is idempotent: an existing disk is reused.
-// Returns the resolved disk path.
-func prepareVirtualMachineDisk(ctx context.Context, root, workloadID, size string, runner Runner) (string, bool, error) {
+// vmDiskFormat maps a hypervisor to the disk image format it can attach.
+// QEMU uses qcow2 (snapshot-aware); Virtualization.framework only reads raw.
+func vmDiskFormat(hypervisor VMHypervisor) string {
+	switch hypervisor {
+	case HypervisorVirtualization:
+		return "raw"
+	default:
+		return "qcow2"
+	}
+}
+
+// prepareVirtualMachineDisk provisions a fresh disk image of the requested size
+// when one does not already exist, using the format the selected hypervisor can
+// read. Existing disks are reused regardless of format.
+func prepareVirtualMachineDisk(ctx context.Context, root, workloadID, size, format string, runner Runner) (string, bool, error) {
 	if strings.TrimSpace(size) == "" {
 		return "", false, nil
 	}
@@ -39,7 +52,7 @@ func prepareVirtualMachineDisk(ctx context.Context, root, workloadID, size strin
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return "", false, err
 	}
-	if _, err := runner.Run(ctx, directory, nil, "qemu-img", "create", "-f", "qcow2", path, size); err != nil {
+	if _, err := runner.Run(ctx, directory, nil, "qemu-img", "create", "-f", format, path, size); err != nil {
 		return "", false, fmt.Errorf("create virtual machine disk: %w", err)
 	}
 	return path, true, nil

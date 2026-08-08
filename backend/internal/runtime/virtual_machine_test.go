@@ -134,7 +134,7 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 	}
 	if state.VirtualMachine.Hypervisor != HypervisorQEMU ||
 		state.VirtualMachine.Image != "xallet-vm/ubuntu:24.04" ||
-		!strings.HasSuffix(state.VirtualMachine.Disk, "disk.qcow2") {
+		!strings.HasSuffix(state.VirtualMachine.Disk, "vm-disk.img") {
 		t.Fatalf("VM metadata not persisted: %+v", state.VirtualMachine)
 	}
 	if len(manager.starts) != 1 {
@@ -273,29 +273,41 @@ func TestPrepareVirtualMachineDisk(t *testing.T) {
 	runner := &fakeRunner{}
 	ctx := context.Background()
 
-	path, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "", runner)
+	path, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "", "qcow2", runner)
 	if err != nil || created || path != "" {
 		t.Fatalf("expected no disk for empty size, got path=%q created=%t err=%v", path, created, err)
 	}
 
-	path, created, err = prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", runner)
+	path, created, err = prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", "qcow2", runner)
 	if err != nil || !created || path == "" {
 		t.Fatalf("expected disk creation, got path=%q created=%t err=%v", path, created, err)
 	}
-	if len(runner.calls) != 1 || !strings.HasPrefix(runner.calls[0], "qemu-img create") {
-		t.Fatalf("expected qemu-img create call, got %v", runner.calls)
+	if len(runner.calls) != 1 || !strings.HasPrefix(runner.calls[0], "qemu-img create") ||
+		!strings.Contains(runner.calls[0], "-f qcow2") {
+		t.Fatalf("expected qemu-img create -f qcow2 call, got %v", runner.calls)
 	}
 
 	// Idempotence: the backing file now exists, so no second create.
 	if err := os.WriteFile(path, []byte("disk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", runner)
+	again, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", "raw", runner)
 	if err != nil || created || again != path {
 		t.Fatalf("expected reused disk, got path=%q created=%t err=%v", again, created, err)
 	}
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected no second qemu-img create, got %v", runner.calls)
+	}
+}
+
+func TestVMDiskFormat(t *testing.T) {
+	if format := vmDiskFormat(HypervisorVirtualization); format != "raw" {
+		t.Fatalf("vz should use raw, got %q", format)
+	}
+	for _, hypervisor := range []VMHypervisor{HypervisorQEMU, HypervisorLima, HypervisorUTM, HypervisorDeployCommand} {
+		if format := vmDiskFormat(hypervisor); format != "qcow2" {
+			t.Fatalf("%s should use qcow2, got %q", hypervisor, format)
+		}
 	}
 }
 

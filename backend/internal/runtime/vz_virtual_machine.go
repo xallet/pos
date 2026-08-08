@@ -49,26 +49,22 @@ func (m *VZManager) Start(ctx context.Context, spec VMSpec, stdout, stderr io.Wr
 		return nil, fmt.Errorf("vz configuration did not validate")
 	}
 	machine := vz.NewVirtualMachine(config)
-	startErr := make(chan error, 1)
-	var started bool
+	started := make(chan error, 1)
 	go func() {
-		machine.Start(func(err error) {
-			if err == nil {
-				started = true
-			}
-			startErr <- err
-		})
+		machine.Start(func(err error) { started <- err })
 	}()
 	select {
-	case err := <-startErr:
+	case err := <-started:
 		if err != nil {
 			return nil, fmt.Errorf("vz start: %w", err)
 		}
+		return &vzVirtualMachine{machine: machine}, nil
 	case <-ctx.Done():
+		// The framework boot is synchronous and cannot be aborted mid-way, so
+		// best-effort stop to avoid leaving an untracked guest, then bail.
+		_, _ = machine.RequestStop()
 		return nil, ctx.Err()
 	}
-	_ = started
-	return &vzVirtualMachine{machine: machine}, nil
 }
 
 // vzConfigurationFor builds a virtualization configuration from a VMSpec. The
@@ -137,10 +133,11 @@ func vzConfigurationFor(spec VMSpec, stdout, stderr io.Writer) (*vz.VirtualMachi
 		config.SetStorageDevicesVirtualMachineConfiguration(devices)
 	}
 
-	serial := vz.NewFileHandleSerialPortAttachment(os.Stdin, os.Stdout)
-	if _pipe, _err := vzConsolePipes(stdout, stderr); _err == nil {
-		serial = vz.NewFileHandleSerialPortAttachment(_pipe.read, _pipe.write)
+	serialPipe, err := vzConsolePipes(stdout)
+	if err != nil {
+		return nil, fmt.Errorf("vz console pipe: %w", err)
 	}
+	serial := vz.NewFileHandleSerialPortAttachment(serialPipe.read, serialPipe.write)
 	config.SetSerialPortsVirtualMachineConfiguration([]*vz.VirtioConsoleDeviceSerialPortConfiguration{
 		vz.NewVirtioConsoleDeviceSerialPortConfiguration(serial),
 	})
@@ -153,29 +150,30 @@ type consolePipe struct {
 	write *os.File
 }
 
-// vzConsolePipes builds an os.Pipe pair whose write end forwards guest serial
-// output to the provided writers, so vz console output reaches the same log
-// store as QEMU output. read is handed to the guest; a copy tail streams to the
-// writers.
-func vzConsolePipes(stdout, stderr io.Writer) (consolePipe, error) {
+// vzConsolePipes builds an os.Pipe pair whose guest side is `write` and whose
+// host side streams to stdout (or discards when there is no writer, so guest
+// serial output never blocks). read is handed to the guest.
+func vzConsolePipes(stdout io.Writer) (consolePipe, error) {
 	read, write, err := os.Pipe()
 	if err != nil {
 		return consolePipe{}, err
 	}
-	if stdout != nil {
-		go func() {
-			buf := make([]byte, 4096)
-			for {
-				n, err := read.Read(buf)
-				if n > 0 {
-					_, _ = stdout.Write(buf[:n])
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
+	target := stdout
+	if target == nil {
+		target = io.Discard
 	}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := read.Read(buf)
+			if n > 0 {
+				_, _ = target.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	return consolePipe{read: read, write: write}, nil
 }
 

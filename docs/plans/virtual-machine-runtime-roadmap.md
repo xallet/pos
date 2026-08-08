@@ -202,11 +202,20 @@ Implemented in the current slice:
 
 Remaining in this milestone:
 
+Known limitations, tracked here so they are not lost:
+
 - live snapshot of a running guest is not implemented (QEMU snapshot restore is
-  gated on a stopped VM);
+  gated on a stopped VM); raw disks (vz) have no snapshot support at all;
 - the `vz` adapter cannot be verified end-to-end here: it requires the
   `com.apple.security.virtualization` entitlement and a signed binary, and only
-  boots a kernel+initrd with a raw disk (no whole-appliance image, no qcow2).
+  boots a kernel+initrd with a raw disk (no whole-appliance image); the
+  provisioned disk is created raw so it attaches, and vz guests have no
+  reattachable PID — after a daemon restart they boot fresh;
+- `VZManager.Available()` reports true on any darwin+cgo build even without the
+  entitlement; the entitlement is only surfaced at VM creation, so the
+  reconciler may report `available` and then fail to boot;
+- the framework boot is synchronous and can't be aborted mid-way; a cancelled
+  `Start` best-effort stops the VM rather than letting an untracked guest boot.
 
 ### Milestone 4: Cross-host VM placement and guest identity
 

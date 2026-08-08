@@ -518,7 +518,7 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, workload Manifest,
 
 	diskPath := ""
 	if driver.Disk != "" {
-		path, _, diskErr := prepareVirtualMachineDisk(ctx, s.root, workloadID, driver.Disk, s.runner)
+		path, _, diskErr := prepareVirtualMachineDisk(ctx, s.root, workloadID, driver.Disk, vmDiskFormat(driver.Hypervisor), s.runner)
 		if diskErr != nil {
 			s.store.AppendLog(workloadID, "provision disk failed: %v", diskErr)
 			return s.store.SetStatus(workloadID, StatusFailed, diskErr.Error()), diskErr
