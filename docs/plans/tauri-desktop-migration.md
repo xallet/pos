@@ -22,7 +22,7 @@ npm --workspace @xallet/desktop-application run dev
 
 Tauri requires a stable Rust toolchain. Before development or production
 frontend builds, `npm run daemon:build` compiles `backend/xalletd` into the
-ignored `src-tauri/bin/` directory. The Rust shell starts that deterministic
+ignored `app/bin/` directory. The Rust shell starts that deterministic
 binary when port 8090 is not already serving a runtime, and writes startup
 output to `.xallet/xalletd-desktop.log`. Set `XALLET_DAEMON` to use a specific
 `xalletd` binary or `XALLET_ROOT` to point the shell at a workspace explicitly.

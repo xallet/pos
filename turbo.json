@@ -3,7 +3,19 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "out/**", ".wxt/**"]
+      "outputs": [
+        "../../../dist/**",
+        "app/tauri/target/**",
+        ".next/**",
+        "out/**"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", "wxt.config.ts"]
+    },
+    "@xallet/runtime-core#build": {
+      "outputs": []
+    },
+    "compile": {
+      "outputs": []
     },
     "lint": {},
     "dev": {
