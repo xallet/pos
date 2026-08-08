@@ -42,7 +42,8 @@ serve the digital-wallet model.
   semantic controllers, observation, input, capture, and authenticated VNC
   gateway contracts.
 - `frontend/apps/desktop-application/`: Tauri/Rust desktop gateway console with a React/Vite frontend.
-- `frontend/exts/web-browser-extensions/`: Xallet Hub and browser/runtime spokes.
+- `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
+- `frontend/mods/`: independent, stand-alone browser spokes and runtimes shipped separately from the browser extension.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
 - `registry/services/`: local service manifests loaded by the desktop/runtime hosts.

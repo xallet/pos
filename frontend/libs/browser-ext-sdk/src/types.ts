@@ -26,4 +26,4 @@ export type XalletMessage =
   | { type: 'SPOKES_UPDATED' }
   | { type: 'SPOKE_STATE_CHANGED'; payload: { spokeId: string; state: any } };
 
-export const HUB_NAME = 'Xallet Hub';
+export const HUB_NAME = 'Xallet';

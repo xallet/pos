@@ -71,7 +71,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     runners: {
       'web-extension': {
         driver: 'browser-hub',
-        package: 'xallet-hub',
+        package: 'browser-extension',
         permissions: ['tabs', 'activeTab', 'scripting'],
         commands: ['open_url', 'get_active_tab', 'observe_page', 'click', 'type', 'extract_text', 'run_script', 'screenshot'],
         message: 'Built into the browser hub because tabs, page context, scripting, and screenshots are default browser link-node capabilities.',
@@ -525,7 +525,7 @@ function commandForRunner(runner: XalletRegistryRunner) {
     return runner.package ?? 'extension spoke';
   }
   if (runner.driver === 'browser-hub') {
-    return runner.package ?? 'xallet-hub';
+    return runner.package ?? 'browser-extension';
   }
   return runner.driver;
 }

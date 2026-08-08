@@ -21,7 +21,7 @@ commands:
 runners:
   web-extension:
     driver: browser-hub
-    package: xallet-hub
+    package: browser-extension
     permissions:
     - tabs
     - activeTab

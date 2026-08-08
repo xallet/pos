@@ -23,7 +23,7 @@ export class XalletHubSDK {
           uiPath: message.payload.uiPath,
         };
         this.spokeRegistry.set(spokeId, spoke);
-        console.log(`[Xallet Hub SDK] Registered spoke: ${spoke.name}`);
+        console.log(`[Xallet Browser Extension SDK] Registered spoke: ${spoke.name}`);
         this.notifyUpdate('SPOKES_UPDATED');
         sendResponse({ status: 'success', identity: this.identity });
       }

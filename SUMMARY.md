@@ -67,9 +67,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Browser Extensions
 
-- `frontend/exts/web-browser-extensions/xallet-hub`: browser peer sidebar and spoke registry.
-- `frontend/exts/web-browser-extensions/xallet-web-container-runtime`: WebContainer workload peer.
-- `frontend/exts/web-browser-extensions/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
+- `frontend/exts/browser-extension`: browser link node, peer sidebar, and spoke registry.
+- `frontend/mods/xallet-web-container-runtime`: WebContainer workload peer.
+- `frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
 - `frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
 
 ### Backend Workloads

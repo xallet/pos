@@ -12,7 +12,8 @@
 - `backend/xalletd/`: Go runtime daemon entrypoint.
 - `backend/internal/runtime/`: registry loading, host/workload catalog, state, supervision, and HTTP API.
 - `frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
-- `frontend/exts/web-browser-extensions/`: Xallet Hub and spoke extensions for browser capabilities and runtimes.
+- `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
+- `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
 - `registry/services/`: service manifests loaded by the desktop/runtime hosts.

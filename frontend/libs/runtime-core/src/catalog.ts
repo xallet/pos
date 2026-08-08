@@ -184,7 +184,7 @@ function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserD
     case 'browser-hub':
       return {
         kind: 'browser-hub',
-        package: runner.package ?? 'xallet-hub',
+        package: runner.package ?? 'browser-extension',
         permissions: runner.permissions ?? [],
         commands: runner.commands ?? [],
       };
