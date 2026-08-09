@@ -131,6 +131,19 @@ function App() {
     }
   }
 
+  async function launchBrowserExtension(browser: BrowserLinksState['browsers'][number]) {
+    const app = nativeApp();
+    if (!app?.LaunchBrowserExtension) return;
+    setBusyKey(`launch:${browser.id}`);
+    try {
+      await app.LaunchBrowserExtension(browser.id);
+    } catch (error) {
+      setBrowserNotice(error instanceof Error ? error.message : 'Could not launch the extension.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function loadServices() {
     const app = nativeApp();
     if (!app?.GetServices) {
@@ -784,6 +797,16 @@ function App() {
                         </ol>
                         <div className="browser-card-actions">
                           <span className="browser-url">{browser.extensionUrl}</span>
+                          {browser.outputDir && (
+                            <button
+                              type="button"
+                              onClick={() => launchBrowserExtension(browser)}
+                              disabled={busyKey !== null}
+                              title={`Launch ${browser.name} with the unpacked Xallet extension loaded`}
+                            >
+                              Launch with extension
+                            </button>
+                          )}
                           {browser.outputDir && (
                             <button
                               type="button"

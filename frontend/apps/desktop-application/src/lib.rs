@@ -1365,6 +1365,79 @@ fn open_browser_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn launch_browser_extension(state: State<'_, DesktopState>, browser_id: String) -> Result<(), String> {
+    let browsers = detected_browsers(&state.root);
+    let Some(browser) = browsers.iter().find(|item| item.id == browser_id) else {
+        return Err(format!("unknown browser: {browser_id}"));
+    };
+    if !browser.detected {
+        return Err(format!("{} is not installed on this device.", browser.name));
+    }
+    let Some(path) = browser.path.as_deref() else {
+        return Err(format!("{} has no launch path.", browser.name));
+    };
+    let Some(output_dir) = browser.output_dir.as_deref() else {
+        return Err(format!(
+            "No unpacked build for {}. Run {} first, then reload this view.",
+            browser.name, "npm run build:extensions"
+        ));
+    };
+
+    let extension_flag = if browser.kind == "firefox" {
+        return Err(format!(
+            "Firefox does not support `--load-extension`. Open {} and load manifest.json manually.",
+            browser.extension_url
+        ));
+    } else {
+        "--load-extension"
+    };
+
+    launch_extension_in_browser(path, output_dir, extension_flag)
+}
+
+#[cfg(target_os = "macos")]
+fn launch_extension_in_browser(app_path: &str, output_dir: &str, flag: &str) -> Result<(), String> {
+    use std::process::Command;
+
+    let app_name = Path::new(app_path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| format!("invalid app path: {app_path}"))?;
+    let display = Command::new("open")
+        .arg("-a")
+        .arg(app_name)
+        .arg("--args")
+        .arg(format!("{flag}={output_dir}"))
+        .spawn();
+    match display {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!("failed to launch {app_name}: {error}")),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_extension_in_browser(app_path: &str, output_dir: &str, flag: &str) -> Result<(), String> {
+    use std::process::Command;
+
+    Command::new(app_path)
+        .arg(format!("{flag}={output_dir}"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("failed to launch browser: {error}"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn launch_extension_in_browser(app_path: &str, output_dir: &str, flag: &str) -> Result<(), String> {
+    use std::process::Command;
+
+    Command::new(app_path)
+        .arg(format!("{flag}={output_dir}"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("failed to launch browser: {error}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1391,7 +1464,8 @@ pub fn run() {
             select_nearby_files,
             open_nearby_inbox,
             get_browser_links,
-            open_browser_path
+            open_browser_path,
+            launch_browser_extension
         ])
         .run(tauri::generate_context!())
         .expect("error while running Xallet desktop");

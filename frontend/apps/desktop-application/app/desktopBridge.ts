@@ -94,6 +94,7 @@ export type NativeApp = {
   RefreshLogs: (serviceId: string) => Promise<DesktopService>;
   GetBrowserLinks: () => Promise<BrowserLinksState>;
   OpenBrowserPath: (path: string) => Promise<void>;
+  LaunchBrowserExtension: (browserId: string) => Promise<void>;
   GetDesktopProfile: () => Promise<DesktopProfile>;
 };
 
@@ -125,6 +126,7 @@ const tauriApp: NativeApp = {
   RefreshLogs: (serviceId) => invoke('refresh_logs', { serviceId }),
   GetBrowserLinks: () => invoke('get_browser_links'),
   OpenBrowserPath: (path) => invoke('open_browser_path', { path }),
+  LaunchBrowserExtension: (browserId) => invoke('launch_browser_extension', { browserId }),
   GetDesktopProfile: () => invoke('get_desktop_profile'),
 };
 
