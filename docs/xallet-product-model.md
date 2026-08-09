@@ -1,0 +1,372 @@
+# Xallet Product Model
+
+> **Xallet is a wallet for your digital life.**
+>
+> Just like a crypto wallet holds your keys and lets you interact with blockchains,
+> Xallet holds your digital identities and lets you interact with all your online
+> services — from a single control center, on any device.
+
+---
+
+## The Big Idea
+
+Today your digital life is scattered:
+
+- Your **Telegram** lives in your phone
+- Your **WhatsApp** lives in another app
+- Your **browser profiles** live in Chrome/Arc/Brave
+- Your **storage** lives in Google Drive / Dropbox
+- Your **automation** lives in scripts and browser extensions
+- Your **AI tools** live in Ollama / OpenAI / Anthropic
+- Your **dev environments** live in Docker containers
+
+None of these know about each other. You manage them separately. You have different
+profiles, different sessions, different permissions for each.
+
+**Xallet unifies them.** It gives you one identity, one place to manage access,
+one control plane for all your digital services — and it runs them close to you
+(local) or in the cloud (remote) depending on what makes sense.
+
+---
+
+## Who You Are: Entity
+
+An **Entity** is *you* in the Xallet system.
+
+It is your stable identity. It does not change when you switch devices, switch
+browsers, or switch operating systems. It is the root that everything else attaches to.
+
+Think of it like your **passport** or your **legal identity** — it is the thing that
+proves "this is the same person" across all your devices and services.
+
+### What you can do with it
+
+- Create / update your entity profile (name, display name)
+- See which node is the **coordinator** (the authoritative device for this entity)
+- Use it as the root for linking accounts and granting permissions
+
+---
+
+## Your Accounts: Account Links
+
+An **Account Link** is a connection from your Xallet entity to a real-world account
+on some service.
+
+| You have... | Xallet calls it... | Example |
+|-------------|-------------------|---------|
+| Your Telegram account | Account Link (telegram) | `provider=telegram`, `providerAccountId=+123456` |
+| Your WhatsApp account | Account Link (whatsapp) | `provider=whatsapp`, session-backed |
+| Your Google account | Account Link (google) | OAuth-linked identity |
+| Your GitHub account | Account Link (github) | Used for code + automation |
+| Your AWS account | Account Link (aws) | Cloud provider access |
+
+Each Account Link has:
+
+- **Status** — `pending` (not yet authorized), `active` (linked and working), `disabled`
+- **Metadata** — provider-specific extras (phone numbers, emails, scopes)
+- **Label** — your human-readable name (e.g. "Personal Telegram", "Work WhatsApp")
+
+### What you can do with it
+
+- Link a new account (OAuth, QR login, phone number, etc. — depends on the adapter)
+- Rename, enable, or disable a linked account
+- See all linked accounts in one place
+- Unlink an account (revoke access)
+
+---
+
+## Where Accounts Live: Account Bindings
+
+An **Account Binding** says *"this account is available on this device"*.
+
+You might link your Telegram account once, but use it from three places:
+
+| Device | Binding Status | Priority |
+|--------|---------------|----------|
+| Your Mac (desktop app) | online | 1 (highest) |
+| Your browser extension | online | 2 |
+| Your iPhone (iOS app) | offline | 3 (fallback) |
+
+Xallet routes events to the **best available binding** — highest priority, online,
+and capable of the requested action.
+
+Each binding also records:
+
+- **Capabilities** — what this binding can do (e.g. `telegram.send`, `browser.cdp`)
+- **SessionRef** — the active session identifier (e.g. a WhatsApp session string)
+- **LastSeen** — when this binding was last active
+
+### What you can do with it
+
+- See which devices have access to which accounts
+- Prioritize devices ("prefer desktop over browser")
+- Disable a binding without unlinking the account
+
+---
+
+## What Accounts Can Do: Grants
+
+A **Grant** is a permission. It answers: *"what is this account allowed to do?"*
+
+Grants are attached to an Account Link and specify:
+
+| Field | Meaning | Example |
+|-------|---------|---------|
+| `eventTypes` | Which kinds of events are allowed | `["message", "reaction"]` |
+| `allowedFields` | Which fields in the event payload are visible | `["text", "senderId"]` |
+| `approval` | Whether the user must approve each use | `automatic` or `every-time` |
+
+Grants let you say things like:
+
+- *"My Telegram bot can read messages, but only the text — not my contacts list."*
+- *"My WhatsApp account can send messages, but only after I approve each one."*
+
+### What you can do with it
+
+- Create grants when linking an account (the adapter tells you what it needs)
+- Review and update grants later
+- Revoke a grant (immediately removes that capability)
+
+---
+
+## Where Events Go: Routes
+
+A **Route** is a rule that says *"events from this account, of this type, go to this
+capability on this node."*
+
+Example routes:
+
+| Source | Event | Grant | Target |
+|--------|-------|-------|--------|
+| Telegram (personal) | `message` | G1 | `telegram.send` → desktop |
+| WhatsApp (work) | `message` | G2 | `browser.cdp` → browser extension |
+| GitHub | `push` | G3 | `webhook.deliver` → cloud runtime |
+
+Routes are the **wiring diagram** of your digital life. They are how Xallet knows
+that when a Telegram message arrives, it should be delivered to your desktop app’s
+Telegram adapter — not your phone.
+
+### What you can do with it
+
+- View active routes (usually managed by the system or adapter configuration)
+- Enable/disable routes
+- Set preferred nodes for specific capabilities
+
+---
+
+## The Delivery Pipeline
+
+When an event arrives (e.g. a new Telegram message), here is what happens:
+
+```
+Provider sends event
+  │
+  ▼
+Adapter (Telegram client running in xallet)
+  │
+  ▼
+POST /api/events
+  │
+  ▼
+Control Plane
+  │
+  ├─► Look up AccountLink (which xallet account is this?)
+  ├─► Check Grant (is this event type allowed?)
+  ├─► Look up Route (where should it go?)
+  │
+  ▼
+Delivery created (status: pending_approval / queued)
+  │
+  ▼
+Delivery worker (background)
+  │
+  ├─► Select best endpoint (by capability, placement, trust)
+  ├─► Send HTTP request to target node/capability
+  ├─► Record result
+  │
+  ▼
+Status: delivered | retry_wait | failed | rejected
+```n
+Key behaviors:
+
+- **Idempotent** — each delivery has a unique key; duplicates are ignored
+- **Retry with backoff** — failed deliveries retry automatically
+- **Approval gated** — some deliveries require explicit user approval before sending
+- **Audited** — every delivery attempt is logged
+
+### What you can do with it
+
+- View delivery history (what was sent, where, when)
+- Approve or reject pending deliveries
+- Retry failed deliveries manually
+
+---
+
+## Your Devices: Nodes
+
+Xallet runs on multiple devices. Each running instance is a **Node**.
+
+| Node | Role | Placement | What it does |
+|------|------|-----------|---------------|
+| MacBook (desktop app) | `host` | `device` | Runs containers, processes, VMs; primary control |
+| Chrome extension | `link` | `device` | Browser automation, spoke adapters |
+| iPhone (iOS app) | `link` | `device` | WhatsApp/Telegram via app extensions |
+| Cloud server | `host` | `remote` | Always-on workloads, webhooks |
+| Sync node | `sync` | `remote` | Replicates entity state across devices |
+
+### Node pairing
+
+New nodes must be **paired** with your entity. Pairing uses one-time claim tokens
+and ed25519 signatures, so only devices you authorize can join your entity.
+
+### What you can do with it
+
+- See all paired nodes
+- View node status, capabilities, last seen
+- Revoke a node (unpair a lost or compromised device)
+
+---
+
+## What Runs: Workloads
+
+A **Workload** is anything xallet manages and runs on your behalf. Workloads are
+declared as **manifests** (YAML files in `registry/services/*.xallet.yaml`) and
+reconciled toward their desired state by the Supervisor.
+
+### Workload types
+
+| Category | Driver | What it runs | Where it runs |
+|----------|--------|-------------|---------------|
+| **Containers** | `oci` | Browserless, Ollama, databases, any Docker image | Desktop (Docker/Podman) or cloud |
+| **Dev environments** | `devcontainer` | Standard `devcontainer.json` projects | Desktop (Docker/Podman) |
+| **Processes** | `process` | Native binaries, scripts, Node.js servers | Local OS |
+| **VMs** | `virtual-machine` | Full virtual machines (macOS, Linux, Windows) | Local (VZ/QEMU) or cloud |
+| **Browser automation** | `extension-spoke` | Browser extension spokes | Chrome/Firefox/Arc |
+| **Cloud targets** | `remote-control` / `deploy-command` | Cloud Run, ECS, Lambda, Workers | Cloud providers |
+| **In-browser** | `webcontainer` / `nodepod` | StackBlitz-style runtimes | Browser |
+
+### Workload lifecycle
+
+Each workload has a desired state (`stopped` / `running`) and an observed state
+managed by the Supervisor:
+
+```
+User clicks Start
+  │
+  ▼
+Supervisor
+  │
+  ├─► Run pre-start lifecycle hooks (initializeCommand)
+  ├─► Resolve the workload spec (image, env, volumes, ports, features)
+  ├─► Pull/build the container image (if OCI/devcontainer)
+  ├─► Create + start the container / process / VM
+  ├─► Health probe until healthy
+  └─► Publish endpoints to the control plane
+```
+
+When the user clicks Stop (or the workload crashes and exceeds restart limits):
+
+```
+Supervisor
+  │
+  ├─► Run post-stop lifecycle hooks (shutdownCommand)
+  ├─► Stop the container / process / VM
+  ├─► Remove residual containers
+  └─► Unpublish endpoints
+```
+
+### What you can do with workloads
+
+- Start / stop / restart workloads from the desktop console or API
+- View logs and health status
+- Configure secrets, ports, volumes, and environment per workload
+- Scale replicas (for multi-service applications)
+- Attach disks (persistent storage for stateful workloads)
+
+---
+
+## Putting It Together: A Day With Xallet
+
+Here is how the pieces connect in practice.
+
+### Scenario: You are a developer working on a project
+
+1. **Entity** — your Xallet identity is created on first launch. Stable across devices.
+
+2. **Nodes** — you pair your MacBook and your browser extension to your entity.
+
+3. **Account Links** — you link your GitHub account and your Telegram account.
+
+4. **Grants** — your GitHub link gets a grant that allows `push` events only.
+
+5. **Routes** — GitHub push events are routed to a `webhook.deliver` capability on
+   your MacBook. Telegram messages are routed to the Telegram adapter on your desktop.
+
+6. **Bindings** — your GitHub link is bound to your MacBook with high priority. Your
+   Telegram link is bound to both MacBook and browser extension.
+
+7. **Workloads** — you start the following workloads from the Xallet console:
+   - **Browserless** (`oci`) — a managed Chrome container for scraping/automation
+   - **Ollama** (`oci`) — local LLM runtime
+   - **My dev environment** (`devcontainer`) — your project’s `devcontainer.json`
+     with git, node, and python features resolved and installed
+   - **Telegram webhook bot** (`process`) — a Node.js script that forwards messages
+
+8. **Event flow** — a GitHub push arrives:
+   - GitHub adapter → Control Plane → Grant check → Route match → Delivery to
+     MacBook webhook endpoint → your bot receives it → sends you a Telegram message
+
+9. **Multi-device** — you close your laptop, open your browser, and continue via the
+   extension. The Telegram binding on the extension becomes active. Browserless
+   continues running on your Mac because it is a `host` node workload.
+
+---
+
+## What Xallet Gives You That Nothing Else Does
+
+| Benefit | How |
+|---------|-----|
+| **One identity everywhere** | Entity graph + node pairing |
+| **One place for all accounts** | Account links + bindings |
+| **Fine-grained permissions** | Grants with field-level access control |
+| **Smart event routing** | Routes + delivery worker with retry and approval |
+| **Portable workloads** | Same manifest runs on Docker, Podman, Apple Container, VZ, QEMU, cloud |
+| **Standard dev environments** | devcontainer.json support with OCI feature marketplace |
+| **Multi-device without re-auth** | Session refs + binding priority + sync |
+| **Audit everything** | Full control plane audit trail |
+| **Quarantine, not block** | Suspicious events are isolated for review, not silently dropped |
+| **No cloud lock-in** | Local-first, optional cloud, no mandatory backend |
+
+---
+
+## Glossary (Product Terms → Code Terms)
+
+| You say... | Code says... |
+|------------|-------------|
+| "Me" / "My identity" | `Entity` |
+| "Linked account" | `AccountLink` |
+| "This account on this device" | `AccountBinding` |
+| "Permission" | `Grant` |
+| "Rule" / "Pipeline" | `Route` |
+| "Message / event sent" | `Delivery` |
+| "Normalized event" | `CanonicalEvent` |
+| "Device" | `Node` |
+| "Pair / trust a device" | `PairingToken` + `NodeRecord` |
+| "App / tool / service" | `Workload` |
+| "Container / Docker image" | OCI `Driver` |
+| "Dev environment" | `devcontainer` `Driver` |
+| "Script / binary" | `process` `Driver` |
+| "Virtual machine" | `virtual-machine` `Driver` |
+| "Cloud function / Worker" | `deploy-command` / `remote-control` `Driver` |
+| "Desired config" | `Manifest` |
+| "Actual status" | `State` |
+| "Control center" | `xalletd` (backend) + desktop console (frontend) |
+| "Event log" | `AuditEntry` |
+| "Suspicious event" | `QuarantinedEvent` |
+| "Local-first state" | `Store` (in-memory + fs/sqlite) |
+| "Identity/routing database" | `ControlPlane` (SQLite `control.db`) |
+
+---
+
+*This document describes the product model as implemented in the xallet backend.
+For the internal architecture, see [xallet-backend-architecture.md].*
