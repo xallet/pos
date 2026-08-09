@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,6 +25,7 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 		Platform:      runtime.GOOS,
 		Containerized: isContainerizedRuntime(),
 	}
+	probe.Recording = probeDisplayRecordingCapability(context.Background(), time.Now().UTC())
 	probe.X11 = probeHostX11Display()
 	probe.Wayland = probeHostWaylandDisplay()
 	if probe.Platform == "linux" {
@@ -42,6 +45,9 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 	}
 	if probe.Containerized {
 		probe.Capabilities = append(probe.Capabilities, hostDisplayCapabilityContainer)
+	}
+	if probe.Recording.Status == DisplayRecordingReady {
+		probe.Capabilities = append(probe.Capabilities, "display.recording")
 	}
 	if !probe.Native && probe.Reason == "" {
 		if probe.X11.Reason != "" {

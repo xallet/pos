@@ -287,13 +287,14 @@ type HostRuntimeInventory struct {
 }
 
 type HostRuntimeDisplay struct {
-	Platform      string                    `json:"platform"`
-	Containerized bool                      `json:"containerized"`
-	Native        bool                      `json:"native"`
-	Capabilities  []string                  `json:"capabilities"`
-	X11           HostRuntimeDisplayX11     `json:"x11"`
-	Wayland       HostRuntimeDisplayWayland `json:"wayland"`
-	Reason        string                    `json:"reason,omitempty"`
+	Platform      string                     `json:"platform"`
+	Containerized bool                       `json:"containerized"`
+	Native        bool                       `json:"native"`
+	Capabilities  []string                   `json:"capabilities"`
+	X11           HostRuntimeDisplayX11      `json:"x11"`
+	Wayland       HostRuntimeDisplayWayland  `json:"wayland"`
+	Recording     DisplayRecordingCapability `json:"recording"`
+	Reason        string                     `json:"reason,omitempty"`
 }
 
 type HostRuntimeDisplayX11 struct {

@@ -154,6 +154,11 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, authorizationError.Error(), http.StatusForbidden)
 				return
 			}
+			var capabilityError *displayRecordingCapabilityError
+			if errors.As(err, &capabilityError) {
+				writeJSON(w, capabilityError.Capability, http.StatusFailedDependency)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

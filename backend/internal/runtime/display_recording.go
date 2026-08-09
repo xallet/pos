@@ -34,6 +34,10 @@ func (s *Server) startDisplayRecording(ctx context.Context, surfaceID string, sp
 	if err := s.authorizeDisplaySurfaceAccess(surfaceID, spec.RecordingGrant, display.DisplayGrantRecording); err != nil {
 		return display.Recording{}, err
 	}
+	capability := probeDisplayRecordingCapability(ctx, time.Now().UTC())
+	if capability.Status != DisplayRecordingReady {
+		return display.Recording{}, &displayRecordingCapabilityError{Capability: capability}
+	}
 	if err := os.MkdirAll(s.displayArtifactDir, 0o750); err != nil {
 		return display.Recording{}, err
 	}
