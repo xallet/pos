@@ -15,6 +15,32 @@ var allowedWorkloadGrantActions = map[string]bool{
 	"exec":  true,
 }
 
+func (c *ControlPlane) UpsertPocketGrant(input PocketGrantInput) (PocketGrant, error) {
+	return c.UpsertWorkloadGrant(input)
+}
+
+func (c *ControlPlane) ListPocketGrants() ([]PocketGrant, error) {
+	return c.ListWorkloadGrants()
+}
+
+func (c *ControlPlane) AuthorizePocketAction(
+	workload Manifest,
+	placement WorkloadPlacement,
+	action string,
+	grantID string,
+	approvalID string,
+) (PocketApproval, bool, error) {
+	return c.AuthorizeWorkloadAction(workload, placement, action, grantID, approvalID)
+}
+
+func (c *ControlPlane) ListPocketApprovals() ([]PocketApproval, error) {
+	return c.ListWorkloadApprovals()
+}
+
+func (c *ControlPlane) DecidePocketApproval(id string, approve bool) (PocketApproval, error) {
+	return c.DecideWorkloadApproval(id, approve)
+}
+
 func (c *ControlPlane) UpsertWorkloadGrant(input WorkloadGrantInput) (WorkloadGrant, error) {
 	entity, err := c.GetEntity()
 	if err != nil {
@@ -22,9 +48,11 @@ func (c *ControlPlane) UpsertWorkloadGrant(input WorkloadGrantInput) (WorkloadGr
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.ServiceID = strings.TrimSpace(input.ServiceID)
+	input.LoadID = strings.TrimSpace(input.LoadID)
+	input.PocketID = strings.TrimSpace(input.PocketID)
 	input.TargetNodeID = strings.TrimSpace(input.TargetNodeID)
-	if input.Name == "" || input.ServiceID == "" {
-		return WorkloadGrant{}, errors.New("name and serviceId are required")
+	if input.Name == "" || (input.ServiceID == "" && input.LoadID == "" && input.PocketID == "") {
+		return WorkloadGrant{}, errors.New("name and serviceId, loadId, or pocketId are required")
 	}
 	if input.Approval == "" {
 		input.Approval = ApprovalEveryTime
@@ -65,6 +93,8 @@ func (c *ControlPlane) UpsertWorkloadGrant(input WorkloadGrantInput) (WorkloadGr
 		EntityID:     entity.ID,
 		Name:         input.Name,
 		ServiceID:    input.ServiceID,
+		LoadID:       input.LoadID,
+		PocketID:     input.PocketID,
 		TargetNodeID: input.TargetNodeID,
 		Actions:      actions,
 		Approval:     input.Approval,
@@ -78,6 +108,8 @@ func (c *ControlPlane) UpsertWorkloadGrant(input WorkloadGrantInput) (WorkloadGr
 	}
 	c.audit(entity.ID, "WORKLOAD_GRANT_UPDATED", value.ID, map[string]any{
 		"serviceId": value.ServiceID,
+		"loadId":    value.LoadID,
+		"pocketId":  value.PocketID,
 		"actions":   value.Actions,
 	})
 	c.recordReplicationValue("WORKLOAD_GRANT_UPDATED", value.ID, entity.ID, value)
@@ -86,8 +118,8 @@ func (c *ControlPlane) UpsertWorkloadGrant(input WorkloadGrantInput) (WorkloadGr
 
 func (c *ControlPlane) applyWorkloadGrant(value WorkloadGrant) error {
 	_, err := c.db.Exec(
-		`INSERT INTO workload_grants(id,entity_id,name,service_id,target_node_id,actions,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,service_id=excluded.service_id,target_node_id=excluded.target_node_id,actions=excluded.actions,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.Name, value.ServiceID, value.TargetNodeID,
+		`INSERT INTO workload_grants(id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,service_id=excluded.service_id,load_id=excluded.load_id,pocket_id=excluded.pocket_id,target_node_id=excluded.target_node_id,actions=excluded.actions,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`,
+		value.ID, value.EntityID, value.Name, value.ServiceID, value.LoadID, value.PocketID, value.TargetNodeID,
 		jsonText(value.Actions), value.Approval, boolInt(value.Enabled),
 		timeText(value.CreatedAt), timeText(value.UpdatedAt),
 	)
@@ -99,11 +131,11 @@ func (c *ControlPlane) GetWorkloadGrant(id string) (WorkloadGrant, error) {
 	var actions, created, updated string
 	var enabled int
 	err := c.db.QueryRow(
-		`SELECT id,entity_id,name,service_id,target_node_id,actions,approval,enabled,created_at,updated_at FROM workload_grants WHERE id=?`,
+		`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at FROM workload_grants WHERE id=?`,
 		id,
 	).Scan(
 		&value.ID, &value.EntityID, &value.Name, &value.ServiceID,
-		&value.TargetNodeID, &actions, &value.Approval, &enabled, &created, &updated,
+		&value.LoadID, &value.PocketID, &value.TargetNodeID, &actions, &value.Approval, &enabled, &created, &updated,
 	)
 	if err != nil {
 		return value, err
@@ -180,7 +212,9 @@ func (c *ControlPlane) AuthorizeWorkloadAction(
 		return WorkloadApproval{}, false, err
 	}
 	if !grant.Enabled || grant.EntityID != placement.EntityID ||
-		grant.ServiceID != workload.ServiceID ||
+		(grant.ServiceID != "" && grant.ServiceID != workload.ServiceID) ||
+		(grant.LoadID != "" && grant.LoadID != placement.LoadID) ||
+		(grant.PocketID != "" && grant.PocketID != placement.PocketID) ||
 		(grant.TargetNodeID != "" && grant.TargetNodeID != placement.TargetNodeID) ||
 		!workloadGrantContainsAction(grant.Actions, action) {
 		return WorkloadApproval{}, false, errors.New("workload grant does not authorize this action and placement")
@@ -202,6 +236,8 @@ func (c *ControlPlane) AuthorizeWorkloadAction(
 		EntityID:          placement.EntityID,
 		GrantID:           grant.ID,
 		WorkloadID:        workload.ID,
+		LoadID:            placement.LoadID,
+		PocketID:          placement.PocketID,
 		ServiceID:         workload.ServiceID,
 		TargetNodeID:      placement.TargetNodeID,
 		PlacementRevision: placement.Revision,
@@ -217,6 +253,8 @@ func (c *ControlPlane) AuthorizeWorkloadAction(
 	}
 	c.audit(value.EntityID, "WORKLOAD_APPROVAL_REQUESTED", value.ID, map[string]any{
 		"workloadId": value.WorkloadID,
+		"loadId":     value.LoadID,
+		"pocketId":   value.PocketID,
 		"action":     value.Action,
 		"status":     value.Status,
 	})
@@ -241,6 +279,8 @@ func validateWorkloadApproval(
 ) error {
 	if value.EntityID != placement.EntityID || value.WorkloadID != workload.ID ||
 		value.ServiceID != workload.ServiceID || value.TargetNodeID != placement.TargetNodeID ||
+		(value.LoadID != "" && value.LoadID != placement.LoadID) ||
+		(value.PocketID != "" && value.PocketID != placement.PocketID) ||
 		value.PlacementRevision != placement.Revision || value.Action != action {
 		return errors.New("workload approval does not match the current action and placement")
 	}
@@ -271,11 +311,11 @@ func (c *ControlPlane) GetWorkloadApproval(id string) (WorkloadApproval, error) 
 	var value WorkloadApproval
 	var created, updated string
 	err := c.db.QueryRow(
-		`SELECT id,entity_id,grant_id,workload_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at FROM workload_approvals WHERE id=?`,
+		`SELECT id,entity_id,grant_id,workload_id,load_id,pocket_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at FROM workload_approvals WHERE id=?`,
 		id,
 	).Scan(
 		&value.ID, &value.EntityID, &value.GrantID, &value.WorkloadID,
-		&value.ServiceID, &value.TargetNodeID, &value.PlacementRevision,
+		&value.LoadID, &value.PocketID, &value.ServiceID, &value.TargetNodeID, &value.PlacementRevision,
 		&value.Action, &value.Status, &value.RequestedByNodeID,
 		&value.ApprovedByNodeID, &created, &updated,
 	)
@@ -347,7 +387,9 @@ func (c *ControlPlane) DecideWorkloadApproval(id string, approve bool) (Workload
 		return value, err
 	}
 	c.audit(value.EntityID, "WORKLOAD_APPROVAL_DECIDED", value.ID, map[string]any{
-		"status": value.Status,
+		"status":   value.Status,
+		"loadId":   value.LoadID,
+		"pocketId": value.PocketID,
 	})
 	c.recordReplicationValue("WORKLOAD_APPROVAL_UPDATED", value.ID, value.EntityID, value)
 	return value, nil
@@ -355,8 +397,8 @@ func (c *ControlPlane) DecideWorkloadApproval(id string, approve bool) (Workload
 
 func (c *ControlPlane) applyWorkloadApproval(value WorkloadApproval) error {
 	_, err := c.db.Exec(
-		`INSERT INTO workload_approvals(id,entity_id,grant_id,workload_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,approved_by_node_id=excluded.approved_by_node_id,updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.GrantID, value.WorkloadID, value.ServiceID,
+		`INSERT INTO workload_approvals(id,entity_id,grant_id,workload_id,load_id,pocket_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,approved_by_node_id=excluded.approved_by_node_id,updated_at=excluded.updated_at`,
+		value.ID, value.EntityID, value.GrantID, value.WorkloadID, value.LoadID, value.PocketID, value.ServiceID,
 		value.TargetNodeID, value.PlacementRevision, value.Action, value.Status,
 		value.RequestedByNodeID, value.ApprovedByNodeID,
 		timeText(value.CreatedAt), timeText(value.UpdatedAt),
@@ -394,32 +436,109 @@ func (s *Server) handleWorkloadGrants(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleWorkloadApprovals(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleScopedAuthorization(w http.ResponseWriter, r *http.Request, scope, scopeID string, parts []string) {
 	control, ok := s.routing()
 	if !ok {
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/workload-approvals"), "/"), "/")
-	if len(parts) == 1 && parts[0] == "" {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if scope != "load" && scope != "pocket" {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch parts[0] {
+	case "grants":
+		if len(parts) != 1 {
+			http.NotFound(w, r)
 			return
 		}
-		values, err := control.ListWorkloadApprovals()
+		s.handleScopedGrants(w, r, control, scope, scopeID)
+	case "approvals":
+		s.handleScopedApprovals(w, r, control, scope, scopeID, parts[1:])
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleScopedGrants(w http.ResponseWriter, r *http.Request, control *ControlPlane, scope, scopeID string) {
+	switch r.Method {
+	case http.MethodGet:
+		values, err := control.ListPocketGrants()
 		if err != nil {
 			routingError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"approvals": values}, http.StatusOK)
+		filtered := make([]PocketGrant, 0, len(values))
+		for _, value := range values {
+			if (scope == "load" && value.LoadID == scopeID) || (scope == "pocket" && value.PocketID == scopeID) {
+				filtered = append(filtered, value)
+			}
+		}
+		writeJSON(w, map[string]any{"grants": filtered}, http.StatusOK)
+	case http.MethodPost:
+		var input PocketGrantInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		if scope == "load" {
+			if input.LoadID != "" && input.LoadID != scopeID {
+				http.Error(w, "loadId does not match route", http.StatusBadRequest)
+				return
+			}
+			input.LoadID = scopeID
+		} else {
+			if input.PocketID != "" && input.PocketID != scopeID {
+				http.Error(w, "pocketId does not match route", http.StatusBadRequest)
+				return
+			}
+			input.PocketID = scopeID
+		}
+		value, err := control.UpsertPocketGrant(input)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, value, http.StatusCreated)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleScopedApprovals(w http.ResponseWriter, r *http.Request, control *ControlPlane, scope, scopeID string, parts []string) {
+	if len(parts) == 0 {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		values, err := control.ListPocketApprovals()
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		filtered := make([]PocketApproval, 0, len(values))
+		for _, value := range values {
+			if (scope == "load" && value.LoadID == scopeID) || (scope == "pocket" && value.PocketID == scopeID) {
+				filtered = append(filtered, value)
+			}
+		}
+		writeJSON(w, map[string]any{"approvals": filtered}, http.StatusOK)
 		return
 	}
-	if len(parts) != 2 || r.Method != http.MethodPost ||
-		(parts[1] != "approve" && parts[1] != "reject") {
+	if len(parts) != 2 || r.Method != http.MethodPost || (parts[1] != "approve" && parts[1] != "reject") {
 		http.NotFound(w, r)
 		return
 	}
-	value, err := control.DecideWorkloadApproval(parts[0], parts[1] == "approve")
+	value, err := control.GetWorkloadApproval(parts[0])
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	if (scope == "load" && value.LoadID != scopeID) || (scope == "pocket" && value.PocketID != scopeID) {
+		http.NotFound(w, r)
+		return
+	}
+	value, err = control.DecidePocketApproval(parts[0], parts[1] == "approve")
 	if err != nil {
 		routingError(w, err)
 		return

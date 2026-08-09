@@ -122,20 +122,14 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
 	mux.HandleFunc("/api/runtime-inventories", s.handleRuntimeInventories)
 	mux.HandleFunc("/api/runtime-inventory/local", s.handleLocalRuntimeInventory)
-	mux.HandleFunc("/api/remote-workloads", s.handleRemoteWorkloadCommand)
-	mux.HandleFunc("/api/remote-workloads/", s.handleRemoteWorkloadCommand)
-	mux.HandleFunc("/api/workload-grants", s.handleWorkloadGrants)
-	mux.HandleFunc("/api/workload-approvals", s.handleWorkloadApprovals)
-	mux.HandleFunc("/api/workload-approvals/", s.handleWorkloadApprovals)
 	mux.HandleFunc("/api/ingress", s.handleEntityIngresses)
 	mux.HandleFunc("/ingress/", s.handleEntityIngressProxy)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
 	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
-	mux.HandleFunc("/api/workloads", s.handleWorkloads)
-	mux.HandleFunc("/api/workloads/", s.handleWorkload)
 	mux.HandleFunc("/api/loads", s.handleLoads)
+	mux.HandleFunc("/api/loads/", s.handleLoad)
 	mux.HandleFunc("/api/pockets", s.handlePockets)
 	mux.HandleFunc("/api/pockets/", s.handlePocket)
 	mux.HandleFunc("/api/engines", s.handleEngines)
@@ -174,7 +168,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/workloads", "/api/workload-grants", "/api/workload-approvals", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks", "/api/drives"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks", "/api/drives"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -199,6 +193,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/discovery" && r.URL.Path != "/.well-known/xallet-node" {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.handleRemoteWorkloadCommand(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -259,11 +257,14 @@ func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, views, http.StatusOK)
 }
 
-// handleLoads is the canonical collection endpoint. /api/workloads remains
-// available as a compatibility alias for older clients.
+// handleLoads is the canonical load collection and remote-command endpoint.
 func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/loads" {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.handleRemoteWorkloadCommand(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -276,6 +277,55 @@ func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
 		loads = append(loads, pocket.Loads...)
 	}
 	writeJSON(w, loads, http.StatusOK)
+}
+
+func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/loads/"), "/"), "/")
+	if len(parts) < 2 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if parts[0] == "by-service-id" && len(parts) == 2 && r.Method == http.MethodGet {
+		workload, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
+		if !ok {
+			http.Error(w, "load not found", http.StatusNotFound)
+			return
+		}
+		state, _ := s.store.Get(workload.ID)
+		writeJSON(w, newLoadView(workload, state), http.StatusOK)
+		return
+	}
+	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
+		s.handleScopedAuthorization(w, r, "load", parts[0], parts[1:])
+		return
+	}
+	workload, ok := s.store.GetRuntimeManifest(parts[0])
+	if !ok {
+		http.Error(w, "load not found", http.StatusNotFound)
+		return
+	}
+	switch parts[1] {
+	case "status":
+		s.handleStatus(w, r, workload)
+	case "logs":
+		if r.Method == http.MethodPost && r.URL.Query().Get("source") == "remote" {
+			s.handleRemoteWorkloadLogs(w, r)
+		} else if r.Method == http.MethodPost {
+			s.handleWorkloadPlacementLogs(w, r, workload)
+		} else {
+			s.handleLogs(w, r, workload)
+		}
+	case "desired":
+		if r.Method == http.MethodPut {
+			s.handleDesired(w, r, workload)
+		} else {
+			s.handleWorkloadPlacementDispatch(w, r, workload)
+		}
+	case "start", "stop", "restart":
+		s.handleAction(w, r, workload, parts[1])
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
@@ -712,6 +762,10 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pocket id must be a UUID", http.StatusBadRequest)
 		return
 	}
+	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
+		s.handleScopedAuthorization(w, r, "pocket", parts[0], parts[1:])
+		return
+	}
 	workload, hasWorkload := s.store.GetRuntimeManifest(parts[0])
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		if !hasWorkload {
@@ -1053,18 +1107,16 @@ func (s *Server) discovery() NodeDiscovery {
 			"sync.deliveryRetry",
 		},
 		Endpoints: map[string]string{
-			"discovery":         "/api/discovery",
-			"identity":          "/api/identity",
-			"pockets":           "/api/pockets",
-			"pairingToken":      "/api/pairing/tokens",
-			"pairingClaim":      "/api/pairing/claim",
-			"nodes":             "/api/nodes",
-			"syncEvents":        "/api/sync/events",
-			"replication":       "/api/replication/events",
-			"remoteWorkloads":   "/api/remote-workloads",
-			"workloadGrants":    "/api/workload-grants",
-			"workloadApprovals": "/api/workload-approvals",
-			"ingress":           "/api/ingress",
+			"discovery":    "/api/discovery",
+			"identity":     "/api/identity",
+			"pockets":      "/api/pockets",
+			"pairingToken": "/api/pairing/tokens",
+			"pairingClaim": "/api/pairing/claim",
+			"nodes":        "/api/nodes",
+			"syncEvents":   "/api/sync/events",
+			"replication":  "/api/replication/events",
+			"loads":        "/api/loads",
+			"ingress":      "/api/ingress",
 		},
 	}
 }
