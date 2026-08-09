@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/akive/xallet/backend/internal/display"
 )
 
 func TestDisplayEngineProviderClientConnect(t *testing.T) {
@@ -156,6 +158,44 @@ func TestDisplayEngineProviderClientLifecycle(t *testing.T) {
 	}
 	if err := client.Disconnect(context.Background(), "browser-one"); err != nil {
 		t.Fatalf("disconnect: %v", err)
+	}
+}
+
+func TestDisplayEngineProviderClientSignalWebRTC(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/instances/browser-one/call" {
+			http.NotFound(w, r)
+			return
+		}
+		var request DisplayEngineCallRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Method != "webrtc.signal" {
+			t.Fatalf("method = %q", request.Method)
+		}
+		var params DisplayEngineWebRTCSignalParams
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if params.Message.Type != display.WebRTCOffer || params.Message.SessionID != "viewer-one" {
+			t.Fatalf("message = %#v", params.Message)
+		}
+		_ = json.NewEncoder(w).Encode(DisplayEngineCallResponse{
+			APIVersion: DisplayEngineProviderAPIVersion, InstanceID: "browser-one",
+			Result: json.RawMessage(`{"messages":[{"type":"answer","sessionId":"viewer-one","from":"provider"}]}`),
+		})
+	}))
+	defer server.Close()
+	client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{BaseURL: server.URL, Token: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := client.SignalWebRTC(context.Background(), "browser-one", display.WebRTCSignalingMessage{
+		Type: display.WebRTCOffer, SessionID: "viewer-one", From: "viewer",
+	})
+	if err != nil || len(messages) != 1 || messages[0].Type != display.WebRTCAnswer {
+		t.Fatalf("messages = %#v, err = %v", messages, err)
 	}
 }
 

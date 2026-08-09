@@ -42,6 +42,14 @@ func (s *Server) handleDisplayViewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "signaling" {
+		if err := s.authorizeDisplayViewer(id, viewerTokenFromRequest(r), nowUTC()); err != nil {
+			status := http.StatusUnauthorized
+			if strings.Contains(err.Error(), "expired") {
+				status = http.StatusGone
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
 		if r.Method == http.MethodPost {
 			var message display.WebRTCSignalingMessage
 			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512*1024))
@@ -53,7 +61,17 @@ func (s *Server) handleDisplayViewer(w http.ResponseWriter, r *http.Request) {
 			if message.SessionID == "" {
 				message.SessionID = id
 			}
-			if err := s.enqueueWebRTCMessage(message); err != nil {
+			if message.SessionID != id {
+				http.Error(w, "signaling message sessionId does not match the viewer", http.StatusBadRequest)
+				return
+			}
+			if message.Type == display.WebRTCHeartbeat {
+				if err := s.refreshDisplayViewer(id, viewerTokenFromRequest(r), nowUTC()); err != nil {
+					http.Error(w, err.Error(), http.StatusUnauthorized)
+					return
+				}
+			}
+			if err := s.enqueueWebRTCMessage(r.Context(), message); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -81,6 +99,7 @@ func (s *Server) handleDisplayViewer(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		session.AccessToken = ""
 		writeJSON(w, session, http.StatusOK)
 	case http.MethodDelete:
 		if err := s.closeDisplayViewer(id); err != nil {

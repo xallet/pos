@@ -43,7 +43,27 @@ func (s *Server) openDisplayViewer(ctx context.Context, spec display.ViewerSessi
 	}
 	session := display.ViewerSession{
 		ID: spec.ID, SurfaceID: spec.SurfaceID, Transport: spec.Transport,
-		Endpoint: endpoint, StartedAt: time.Now().UTC(), Capabilities: capabilities,
+		ProviderInstanceID: spec.ProviderInstanceID,
+		Endpoint:           endpoint, StartedAt: time.Now().UTC(), Capabilities: capabilities,
+	}
+	if spec.Transport == display.TransportWebRTC {
+		token, credential, err := newDisplayViewerCredential(spec.TTLSeconds, session.StartedAt)
+		if err != nil {
+			return display.ViewerSession{}, err
+		}
+		session.ExpiresAt = credential.ExpiresAt
+		session.AccessToken = token
+		if spec.ProviderInstanceID != "" {
+			session.Capabilities = append(session.Capabilities, "display.webrtc.provider")
+		}
+		s.viewerMu.Lock()
+		defer s.viewerMu.Unlock()
+		if _, exists := s.displayViewers[session.ID]; exists {
+			return display.ViewerSession{}, fmt.Errorf("display viewer session %s already exists", session.ID)
+		}
+		s.displayViewers[session.ID] = session
+		s.displayViewerCredentials[session.ID] = credential
+		return session, nil
 	}
 	s.viewerMu.Lock()
 	if s.displayViewers == nil {
@@ -103,5 +123,6 @@ func (s *Server) closeDisplayViewer(id string) error {
 		return fmt.Errorf("display viewer session %s was not found", id)
 	}
 	delete(s.displayViewers, id)
+	delete(s.displayViewerCredentials, id)
 	return nil
 }

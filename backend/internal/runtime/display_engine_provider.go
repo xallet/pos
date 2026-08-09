@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/akive/xallet/backend/internal/display"
 )
 
 const DisplayEngineProviderAPIVersion = "interaction.engine/v1alpha1"
@@ -87,6 +89,50 @@ type DisplayEngineCallResponse struct {
 	APIVersion string          `json:"apiVersion"`
 	InstanceID string          `json:"instanceId"`
 	Result     json.RawMessage `json:"result"`
+}
+
+// DisplayEngineWebRTCSignalParams is the provider-neutral call payload for
+// forwarding SDP and ICE messages to an interaction engine instance.
+type DisplayEngineWebRTCSignalParams struct {
+	Message display.WebRTCSignalingMessage `json:"message"`
+}
+
+// DisplayEngineWebRTCSignalResult is accepted in singular or batched form by
+// provider adapters; providers should return messages for the remote peer.
+type DisplayEngineWebRTCSignalResult struct {
+	Messages []display.WebRTCSignalingMessage `json:"messages,omitempty"`
+	Message  *display.WebRTCSignalingMessage  `json:"message,omitempty"`
+}
+
+func (c *DisplayEngineProviderClient) SignalWebRTC(
+	ctx context.Context,
+	id string,
+	message display.WebRTCSignalingMessage,
+) ([]display.WebRTCSignalingMessage, error) {
+	params, err := json.Marshal(DisplayEngineWebRTCSignalParams{Message: message})
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.Call(ctx, id, DisplayEngineCallRequest{
+		Method: "webrtc.signal",
+		Params: params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result DisplayEngineWebRTCSignalResult
+	if err := json.Unmarshal(response.Result, &result); err != nil {
+		return nil, fmt.Errorf("decode WebRTC provider result: %w", err)
+	}
+	if result.Message != nil {
+		result.Messages = append(result.Messages, *result.Message)
+	}
+	for _, item := range result.Messages {
+		if err := item.Validate(); err != nil {
+			return nil, fmt.Errorf("provider returned invalid WebRTC message: %w", err)
+		}
+	}
+	return result.Messages, nil
 }
 
 type DisplayEngineEvent struct {

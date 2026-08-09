@@ -39,6 +39,8 @@ type Server struct {
 	displayArtifacts          map[string]displayArtifactRecord
 	viewerMu                  sync.Mutex
 	displayViewers            map[string]display.ViewerSession
+	displayViewerCredentials  map[string]displayViewerCredential
+	displayWebRTCProvider     WebRTCSignalingProvider
 	signalingMu               sync.Mutex
 	signalingQueues           map[string][]display.WebRTCSignalingMessage
 	displayRateMu             sync.Mutex
@@ -59,25 +61,34 @@ func (s *Server) RequireAdminToken(token string) error {
 
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
 	server := &Server{
-		host:                  host,
-		catalog:               catalog,
-		store:                 store,
-		supervisor:            supervisor,
-		engines:               supervisor.engines,
-		containerEngines:      supervisor.containerEngines,
-		applicationController: supervisor.applicationController,
-		ingressTransport:      http.DefaultTransport,
-		surfaceRuntime:        NewDisplaySurfaceRuntime(store, supervisor),
-		surfaces:              map[string]*DisplaySurfaceHandle{},
-		surfaceAccess:         map[string]display.AccessGrantReferences{},
-		displayArtifactDir:    filepath.Join(os.TempDir(), "xallet-artifacts"),
-		displayArtifacts:      map[string]displayArtifactRecord{},
-		displayViewers:        map[string]display.ViewerSession{},
-		signalingQueues:       map[string][]display.WebRTCSignalingMessage{},
-		displayRate:           map[string]displayRateWindow{},
-		displayRecordings:     map[string]displayRecordingRecord{},
+		host:                     host,
+		catalog:                  catalog,
+		store:                    store,
+		supervisor:               supervisor,
+		engines:                  supervisor.engines,
+		containerEngines:         supervisor.containerEngines,
+		applicationController:    supervisor.applicationController,
+		ingressTransport:         http.DefaultTransport,
+		surfaceRuntime:           NewDisplaySurfaceRuntime(store, supervisor),
+		surfaces:                 map[string]*DisplaySurfaceHandle{},
+		surfaceAccess:            map[string]display.AccessGrantReferences{},
+		displayArtifactDir:       filepath.Join(os.TempDir(), "xallet-artifacts"),
+		displayArtifacts:         map[string]displayArtifactRecord{},
+		displayViewers:           map[string]display.ViewerSession{},
+		displayViewerCredentials: map[string]displayViewerCredential{},
+		signalingQueues:          map[string][]display.WebRTCSignalingMessage{},
+		displayRate:              map[string]displayRateWindow{},
+		displayRecordings:        map[string]displayRecordingRecord{},
 	}
 	return server
+}
+
+// SetWebRTCSignalingProvider registers the provider used for WebRTC media
+// negotiation. A nil provider restores the local signaling queue fallback.
+func (s *Server) SetWebRTCSignalingProvider(provider WebRTCSignalingProvider) {
+	s.viewerMu.Lock()
+	s.displayWebRTCProvider = provider
+	s.viewerMu.Unlock()
 }
 
 func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {

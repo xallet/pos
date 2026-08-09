@@ -26,22 +26,26 @@ type TransportEndpoint struct {
 }
 
 type ViewerSessionSpec struct {
-	ID           string        `json:"id"`
-	SurfaceID    string        `json:"surfaceId"`
-	Transport    TransportKind `json:"transport"`
-	ViewGrant    string        `json:"viewGrant"`
-	InputGrant   string        `json:"inputGrant,omitempty"`
-	CaptureGrant string        `json:"captureGrant,omitempty"`
+	ID                 string        `json:"id"`
+	SurfaceID          string        `json:"surfaceId"`
+	Transport          TransportKind `json:"transport"`
+	ViewGrant          string        `json:"viewGrant"`
+	InputGrant         string        `json:"inputGrant,omitempty"`
+	CaptureGrant       string        `json:"captureGrant,omitempty"`
+	ProviderInstanceID string        `json:"providerInstanceId,omitempty"`
+	TTLSeconds         int           `json:"ttlSeconds,omitempty"`
 }
 
 type ViewerSession struct {
-	ID           string            `json:"id"`
-	SurfaceID    string            `json:"surfaceId"`
-	Transport    TransportKind     `json:"transport"`
-	Endpoint     TransportEndpoint `json:"endpoint"`
-	StartedAt    time.Time         `json:"startedAt"`
-	ExpiresAt    time.Time         `json:"expiresAt,omitempty"`
-	Capabilities []string          `json:"capabilities,omitempty"`
+	ID                 string            `json:"id"`
+	SurfaceID          string            `json:"surfaceId"`
+	Transport          TransportKind     `json:"transport"`
+	ProviderInstanceID string            `json:"providerInstanceId,omitempty"`
+	Endpoint           TransportEndpoint `json:"endpoint"`
+	StartedAt          time.Time         `json:"startedAt"`
+	ExpiresAt          time.Time         `json:"expiresAt,omitempty"`
+	AccessToken        string            `json:"accessToken,omitempty"`
+	Capabilities       []string          `json:"capabilities,omitempty"`
 }
 
 var viewerSessionIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)

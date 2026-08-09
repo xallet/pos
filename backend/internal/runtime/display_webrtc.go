@@ -1,29 +1,55 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
 )
 
-func (s *Server) enqueueWebRTCMessage(message display.WebRTCSignalingMessage) error {
+type WebRTCSignalingProvider interface {
+	SignalWebRTC(context.Context, string, display.WebRTCSignalingMessage) ([]display.WebRTCSignalingMessage, error)
+}
+
+func (s *Server) enqueueWebRTCMessage(ctx context.Context, message display.WebRTCSignalingMessage) error {
 	if err := message.Validate(); err != nil {
 		return err
 	}
 	s.viewerMu.Lock()
-	_, exists := s.displayViewers[message.SessionID]
+	session, exists := s.displayViewers[message.SessionID]
+	provider := s.displayWebRTCProvider
 	s.viewerMu.Unlock()
 	if !exists {
 		return fmt.Errorf("display viewer session %s was not found", message.SessionID)
 	}
+	if message.SentAt.IsZero() {
+		message.SentAt = nowUTC()
+	}
+	if message.Type == display.WebRTCHeartbeat {
+		return nil
+	}
+	if provider != nil && session.Transport == display.TransportWebRTC {
+		if instanceID := strings.TrimSpace(session.ProviderInstanceID); instanceID != "" {
+			messages, err := provider.SignalWebRTC(ctx, instanceID, message)
+			if err != nil {
+				return fmt.Errorf("forward WebRTC signaling to provider: %w", err)
+			}
+			if len(messages) > 0 {
+				s.signalingMu.Lock()
+				if s.signalingQueues == nil {
+					s.signalingQueues = map[string][]display.WebRTCSignalingMessage{}
+				}
+				s.signalingQueues[message.SessionID] = append(s.signalingQueues[message.SessionID], messages...)
+				s.signalingMu.Unlock()
+			}
+			return nil
+		}
+	}
 	s.signalingMu.Lock()
 	if s.signalingQueues == nil {
 		s.signalingQueues = map[string][]display.WebRTCSignalingMessage{}
-	}
-	if message.SentAt.IsZero() {
-		message.SentAt = nowUTC()
 	}
 	s.signalingQueues[message.SessionID] = append(s.signalingQueues[message.SessionID], message)
 	s.signalingMu.Unlock()
