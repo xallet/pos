@@ -196,8 +196,10 @@ workload.
 
 ## D3: usage, quota, encryption
 
-- [ ] Reports of used vs available bytes per disk where the adapter can observe
-      them (`qemu-img info`, filesystem `statfs`); otherwise `usageAvailable`.
+- [x] Reports of used vs available bytes per disk where the adapter can observe
+      them (`qemu-img info` for `vm`, filesystem `statfs` for `host`/`oci`),
+      surfaced through `Disk.usageBytes`/`usageAvailable` and tested across
+      host and volume lifecycle.
 - [ ] Hard quota enforcement at provision time and `projected-usage` warnings.
 - [ ] Encryption for `vm` disks (LUKS/DM-crypt) with keys referenced through
       registry `secrets` metadata; never log or persist plaintext keys.
@@ -226,12 +228,20 @@ as disks for packages, containers, and virtualisers.
       supervises the mount as a managed process (`POST /api/disks/{id}/mount`,
       `POST /api/disks/{id}/unmount`), persisted `DriveMountRecord` restores
       after restart, and mount/unmount are audit events.
-- [~] A drive disk is selectable for `host` (process) and `oci` (container
-      volume) placements once mounted; the `vm` guest share adapter is not yet
-      implemented and is refused explicitly.
-- [~] Mounting requires an explicit grant (`grantId`) and never happens
-      automatically; mount/unmount are audited. Attachment requires an active
-      mount, so a bare drive reference is never attached.
+- [x] A drive disk is selectable for `host` (process) and `oci` (container
+      volume) placements once mounted: process workloads get
+      `XALLET_DISK_<NAME>` env injection and OCI workloads get a bind volume at
+      the attachment target, both driven from the mounted host path.
+- [~] `vm` guest-share attachment of a drive-backed disk: currently refused
+      explicitly (`ErrDiskUnsupported`); a 9p/virtiofs/WebDAV share adapter is
+      a later milestone.
+- [x] Mounting never happens automatically and requires an active mount before
+      the disk can be attached, so a bare drive reference is never attached;
+      mount/unmount are recorded through `auditDriveMount` and the grant that
+      authorized the mount is captured on the `DriveMountRecord`.
+- [ ] Mounting enforces a required grant id at mount time (today the `grantId`
+      is recorded and audited but not validated against the entity grant
+      registry).
 - [ ] Snapshot/backup of a drive-backed disk uses the provider's native snapshot
       or an archive copy, reported `unsupported` when unavailable.
 

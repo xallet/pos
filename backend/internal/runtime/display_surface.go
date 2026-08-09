@@ -32,6 +32,7 @@ type DisplaySurfaceHandle struct {
 	close   func(context.Context) error
 	capture func(context.Context) ([]byte, error)
 	input   func(context.Context, NativeDisplayInput) error
+	record  func(context.Context, string, display.RecordingFormat) (func(context.Context) error, error)
 	once    sync.Once
 	err     error
 }
@@ -48,6 +49,13 @@ func (h *DisplaySurfaceHandle) Input(ctx context.Context, input NativeDisplayInp
 		return fmt.Errorf("display surface does not support input")
 	}
 	return h.input(ctx, input)
+}
+
+func (h *DisplaySurfaceHandle) Record(ctx context.Context, path string, format display.RecordingFormat) (func(context.Context) error, error) {
+	if h == nil || h.record == nil {
+		return nil, fmt.Errorf("display surface does not support recording")
+	}
+	return h.record(ctx, path, format)
 }
 
 func (h *DisplaySurfaceHandle) Close(ctx context.Context) error {
@@ -80,7 +88,7 @@ func (r *DisplaySurfaceRuntime) Open(
 		}
 		return &DisplaySurfaceHandle{
 			Surface: session.Surface,
-			close:   session.Close, capture: session.Capture, input: session.Input,
+			close:   session.Close, capture: session.Capture, input: session.Input, record: session.Record,
 		}, nil
 	}
 	if r == nil || r.store == nil || r.workloads == nil {

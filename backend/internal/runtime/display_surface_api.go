@@ -135,6 +135,44 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "recordings" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var spec display.RecordingSpec
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&spec); err != nil {
+			http.Error(w, "invalid display recording request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		recording, err := s.startDisplayRecording(r.Context(), id, spec)
+		if err != nil {
+			var authorizationError *DisplaySurfaceAuthorizationError
+			if errors.As(err, &authorizationError) {
+				http.Error(w, authorizationError.Error(), http.StatusForbidden)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, recording, http.StatusCreated)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "recordings" && parts[2] != "" {
+		if r.Method != http.MethodDelete {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		recording, err := s.stopDisplayRecording(r.Context(), parts[2])
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, recording, http.StatusOK)
+		return
+	}
 	if len(parts) != 1 {
 		http.NotFound(w, r)
 		return

@@ -147,7 +147,9 @@ or other interactive 2D/3D surfaces without receiving raw compositor access.
   available; selected-monitor capture and recording remain.
 - [~] Implement full-surface and selected-monitor screenshots.
 - [x] Implement managed native full-surface PNG screenshots.
-- [ ] Implement video recording and optional synchronized audio recording.
+- [~] Implement video recording and optional synchronized audio recording.
+  Native MP4/WebM recording now has a start/stop lifecycle and finalizes into
+  the managed artifact store; synchronized audio and OCI/VM recording remain.
 - [~] Store outputs as durable Xallet artifacts rather than unmanaged paths.
   Native PNGs are stored in the managed artifact directory; persisted artifact
   metadata and retention policy remain.
@@ -168,9 +170,13 @@ durable metadata and no untracked output files.
 - [x] Implement macOS host-native handles, permissions, capture, and input.
 - [x] Implement Windows host-native handles, permissions, capture, and input.
 - [x] Implement Linux host-native X11/Wayland discovery, capture, and input.
-- [ ] Add VM-provider adapters for complete guest desktop lifecycle.
-- [ ] Normalize RDP, SPICE, VNC, WebRTC, and native transports behind typed
+- [~] Add VM-provider adapters for complete guest desktop lifecycle. VM VNC
+  and SPICE graphics now map into the shared transport contract; guest display
+  lifecycle and reconnection remain provider-specific.
+- [~] Normalize RDP, SPICE, VNC, WebRTC, and native transports behind typed
   surface endpoints.
+  Typed transport endpoints and VM VNC/SPICE mapping are implemented; RDP and
+  live WebRTC media adapters remain.
 - [ ] Report guest OS, monitor topology, transport, acceleration, audio, and
   lifecycle capabilities.
 - [ ] Test permission denial, host logout, guest restart, suspend/resume, and

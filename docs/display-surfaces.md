@@ -169,6 +169,10 @@ WebRTC media negotiation remains provider-owned. Native capture is limited to
 60 requests per minute per surface and native input to 120 requests per minute
 per surface.
 
+VM graphics use the same transport vocabulary: QEMU `vnc` graphics map to a
+private VNC endpoint, while `virtio`/SPICE graphics map to a private SPICE
+endpoint. The VM supervisor still owns guest lifecycle and health.
+
 Capture and input are only available while the native surface is attached and
 remain behind the display control-plane authorization boundary. macOS uses
 Screen Recording/Accessibility permissions, Windows uses the interactive

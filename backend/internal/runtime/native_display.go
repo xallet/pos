@@ -30,6 +30,7 @@ type NativeDisplaySession struct {
 	Surface display.Surface
 	Capture func(context.Context) ([]byte, error)
 	Input   func(context.Context, NativeDisplayInput) error
+	Record  func(context.Context, string, display.RecordingFormat) (func(context.Context) error, error)
 	Close   func(context.Context) error
 }
 
@@ -71,6 +72,50 @@ func (a commandNativeDisplayAdapter) Open(ctx context.Context, spec display.Surf
 		Surface: surface,
 		Capture: func(ctx context.Context) ([]byte, error) { return a.capture(ctx) },
 		Input:   func(ctx context.Context, input NativeDisplayInput) error { return a.input(ctx, input) },
+		Record:  a.record,
+	}, nil
+}
+
+func (a commandNativeDisplayAdapter) record(ctx context.Context, path string, format display.RecordingFormat) (func(context.Context) error, error) {
+	if format != display.RecordingMP4 && format != display.RecordingWebM {
+		return nil, fmt.Errorf("native recording format %q is unsupported", format)
+	}
+	codec := "libx264"
+	if format == display.RecordingWebM {
+		codec = "libvpx-vp9"
+	}
+	args := []string{"-y", "-loglevel", "error"}
+	switch a.goos {
+	case "darwin":
+		args = append(args, "-f", "avfoundation", "-framerate", "30", "-i", "1:none")
+	case "windows":
+		args = append(args, "-f", "gdigrab", "-framerate", "30", "-i", "desktop")
+	default:
+		displayName := os.Getenv("DISPLAY")
+		if strings.TrimSpace(displayName) == "" {
+			return nil, errors.New("Linux native recording requires DISPLAY")
+		}
+		args = append(args, "-f", "x11grab", "-framerate", "30", "-i", displayName)
+	}
+	args = append(args, "-c:v", codec, path)
+	command := exec.CommandContext(ctx, "ffmpeg", args...)
+	if err := command.Start(); err != nil {
+		return nil, fmt.Errorf("start native recording: %w", err)
+	}
+	return func(stopCtx context.Context) error {
+		if command.Process == nil {
+			return nil
+		}
+		_ = command.Process.Signal(os.Interrupt)
+		done := make(chan error, 1)
+		go func() { done <- command.Wait() }()
+		select {
+		case err := <-done:
+			return err
+		case <-stopCtx.Done():
+			_ = command.Process.Kill()
+			return stopCtx.Err()
+		}
 	}, nil
 }
 

@@ -245,14 +245,14 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteWorkloadCommandSigningPayload(input))),
 	)
 	body, _ := json.Marshal(input)
-	request := httptest.NewRequest(http.MethodPost, "/api/remote-workloads", bytes.NewReader(body))
+	request := httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("expected signed remote command status 202, got %d: %s", response.Code, response.Body.String())
 	}
 
-	request = httptest.NewRequest(http.MethodPost, "/api/remote-workloads", bytes.NewReader(body))
+	request = httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
 	response = httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -261,7 +261,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 
 	input.Signature = "invalid"
 	body, _ = json.Marshal(input)
-	request = httptest.NewRequest(http.MethodPost, "/api/remote-workloads", bytes.NewReader(body))
+	request = httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
 	response = httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
@@ -270,7 +270,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 
 	input.IdempotencyKey = "remote-command-invalid"
 	body, _ = json.Marshal(input)
-	request = httptest.NewRequest(http.MethodPost, "/api/remote-workloads", bytes.NewReader(body))
+	request = httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
 	response = httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
@@ -280,7 +280,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	dispatchBody := bytes.NewReader([]byte(`{"desiredStatus":"running"}`))
 	request = httptest.NewRequest(
 		http.MethodPost,
-		"/api/workloads/"+workload.ID+"/placement/dispatch",
+		"/api/loads/"+workload.ID+"/desired",
 		dispatchBody,
 	)
 	request.Header.Set("Authorization", "Bearer admin-secret")
@@ -295,6 +295,9 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	}
 	if dispatched.TargetNodeID != placement.TargetNodeID || dispatched.Status != "desired-recorded" {
 		t.Fatalf("unexpected dispatched command: %+v", dispatched)
+	}
+	if dispatched.LoadID != placement.LoadID || dispatched.PocketID != placement.PocketID {
+		t.Fatalf("expected canonical remote command identity: %+v", dispatched)
 	}
 	state, ok := store.Get(workload.ID)
 	if !ok || state.DesiredStatus != StatusRunning {
