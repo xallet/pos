@@ -15,6 +15,12 @@ func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, dr
 	if err != nil {
 		return s.failOCIWorkload(workload.ID, "resolve managed application spec", err)
 	}
+	// Inject attached disks: oci disks as bind volumes, and environment hints
+	// from every attached disk for the workload.
+	service := spec.Services[ociWorkloadServiceID]
+	service.Environment = mergedEnvironmentOverrides(service.Environment, s.diskEnvironmentForWorkload(workload.ID))
+	service.Volumes = append(service.Volumes, s.diskVolumesForWorkload(workload.ID)...)
+	spec.Services[ociWorkloadServiceID] = service
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)

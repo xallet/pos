@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -169,5 +171,174 @@ func TestDiskViewsProjectWorkloadsAndVolumes(t *testing.T) {
 	}
 	if _, err := su.GetDiskView("missing"); err != ErrDiskNotFound {
 		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+func TestDiskAttachDetachAndVMStartUsesAttachedDisk(t *testing.T) {
+	workload := virtualMachineTestWorkload(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{workload})
+	store := NewStore(HostDesktop, catalog)
+	manager := newFakeVirtualMachineManager(HypervisorQEMU)
+	root := t.TempDir()
+	supervisor := NewSupervisor(root, HostDesktop, store, &fakeRunner{})
+	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{HypervisorQEMU: manager})
+
+	disk, err := supervisor.CreateDisk(context.Background(), "attached", "10G", DiskVM)
+	if err != nil {
+		t.Fatalf("create disk: %v", err)
+	}
+	// Create the backing image so the attached path exists for VM start.
+	if err := os.MkdirAll(filepath.Dir(disk.HostPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disk.HostPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := supervisor.AttachDisk(context.Background(), disk.ID, workload.ID, ""); err != nil {
+		t.Fatalf("attach disk: %v", err)
+	}
+	stored, _ := store.GetDisk(disk.ID)
+	if stored.Status != DiskAttached || len(stored.Attachments) != 1 {
+		t.Fatalf("unexpected attach state: %+v", stored)
+	}
+
+	if err := supervisor.AttachDisk(context.Background(), disk.ID, workload.ID, ""); err != nil {
+		t.Fatalf("re-attach should be idempotent: %v", err)
+	}
+	if attached, ok := supervisor.attachedDiskForWorkload(workload.ID); !ok || attached.ID != disk.ID {
+		t.Fatalf("expected attached disk for workload, got %+v %v", attached, ok)
+	}
+
+	// Starting the VM should boot the attached disk path, not provision a new one.
+	if _, err := supervisor.Start(context.Background(), workload); err != nil {
+		t.Fatalf("start vm with attached disk: %v", err)
+	}
+	if len(manager.starts) != 1 {
+		t.Fatalf("expected one start, got %d", len(manager.starts))
+	}
+	if manager.starts[0].Disk != disk.HostPath {
+		t.Fatalf("VM did not boot the attached disk: %q, want %q", manager.starts[0].Disk, disk.HostPath)
+	}
+
+	// Cannot detach while the workload is running.
+	if err := supervisor.DetachDisk(context.Background(), disk.ID, workload.ID); err != ErrDiskInUse {
+		t.Fatalf("expected ErrDiskInUse detaching while running, got %v", err)
+	}
+}
+
+func TestDiskResizeRefusesWhileAttached(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	disk, err := supervisor.CreateDisk(context.Background(), "grow", "10G", DiskVM)
+	if err != nil {
+		t.Fatalf("create disk: %v", err)
+	}
+	stored, _ := store.GetDisk(disk.ID)
+	stored.Attachments = []DiskAttachment{{WorkloadID: "vm-1", Placement: "vm"}}
+	_ = store.SetDisk(stored)
+
+	if err := supervisor.ResizeDisk(context.Background(), disk.ID, "20G"); err != ErrDiskInUse {
+		t.Fatalf("expected ErrDiskInUse while attached, got %v", err)
+	}
+
+	stored.Attachments = nil
+	_ = store.SetDisk(stored)
+	if err := supervisor.ResizeDisk(context.Background(), disk.ID, "20G"); err != nil {
+		t.Fatalf("resize detached disk: %v", err)
+	}
+	resized, _ := store.GetDisk(disk.ID)
+	if resized.Size != "20G" {
+		t.Fatalf("expected resized size 20G, got %q", resized.Size)
+	}
+}
+
+func TestCreateHostAndOCIDisks(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+
+	hostDisk, err := su.CreateDisk(context.Background(), "webdir", "", DiskHost)
+	if err != nil {
+		t.Fatalf("create host disk: %v", err)
+	}
+	if hostDisk.Format != "directory" || hostDisk.Placement != DiskHost {
+		t.Fatalf("unexpected host disk: %+v", hostDisk)
+	}
+	info, err := os.Stat(hostDisk.HostPath)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("host disk should be a directory: %v %v", info, err)
+	}
+	if !hostDisk.UsageAvailable {
+		t.Fatal("host directory usage should be observable via statfs")
+	}
+
+	ociDisk, err := su.CreateDisk(context.Background(), "oci-data", "", DiskOCI)
+	if err != nil {
+		t.Fatalf("create oci disk: %v", err)
+	}
+	if ociDisk.Placement != DiskOCI || ociDisk.Format != "directory" {
+		t.Fatalf("unexpected oci disk: %+v", ociDisk)
+	}
+	if ociDisk.HostPath == hostDisk.HostPath {
+		t.Fatal("oci and host disks must not share a backing path")
+	}
+}
+
+func TestAttachHostAndOCIDisksInjectIntoWorkloads(t *testing.T) {
+	proc := Manifest{
+		ID: "process-workload", ServiceID: "proc",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverProcess, Command: "echo hi"}}},
+	}
+	oci := Manifest{
+		ID: "oci-workload", ServiceID: "app",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverOCI, Image: "example"}}},
+	}
+	catalog := NewCatalog([]Manifest{proc, oci})
+	store := NewStore(HostDesktop, catalog)
+	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+
+	hostDisk, err := su.CreateDisk(context.Background(), "webroot", "", DiskHost)
+	if err != nil {
+		t.Fatalf("create host disk: %v", err)
+	}
+	if err := su.AttachDisk(context.Background(), hostDisk.ID, proc.ID, ""); err != nil {
+		t.Fatalf("attach host disk to process: %v", err)
+	}
+	env := su.diskEnvironmentForWorkload(proc.ID)
+	if env["XALLET_DISK_WEBROOT"] != hostDisk.HostPath {
+		t.Fatalf("expected injected env, got %v", env)
+	}
+	// Attaching a host disk to an OCI workload must fail.
+	if err := su.AttachDisk(context.Background(), hostDisk.ID, oci.ID, ""); err == nil {
+		t.Fatal("expected host disk attach to oci workload to fail")
+	}
+
+	ociDisk, err := su.CreateDisk(context.Background(), "appdata", "", DiskOCI)
+	if err != nil {
+		t.Fatalf("create oci disk: %v", err)
+	}
+	if err := su.AttachDisk(context.Background(), ociDisk.ID, oci.ID, "/var/lib/app"); err != nil {
+		t.Fatalf("attach oci disk: %v", err)
+	}
+	volumes := su.diskVolumesForWorkload(oci.ID)
+	if len(volumes) != 1 || volumes[0].Source != ociDisk.HostPath || volumes[0].Target != "/var/lib/app" {
+		t.Fatalf("expected oci bind volume, got %v", volumes)
+	}
+	if env := su.diskEnvironmentForWorkload(oci.ID); env["XALLET_DISK_APPDATA"] != ociDisk.HostPath {
+		t.Fatalf("expected oci disk env injection, got %v", env)
+	}
+
+	// Detach removes the injection.
+	if err := su.DetachDisk(context.Background(), ociDisk.ID, oci.ID); err != nil {
+		t.Fatalf("detach oci disk: %v", err)
+	}
+	if len(su.diskVolumesForWorkload(oci.ID)) != 0 {
+		t.Fatal("expected no volumes after detach")
+	}
+}
+
+func TestDiskEnvironmentKey(t *testing.T) {
+	if key := diskEnvironmentKey("my disk-data"); key != "XALLET_DISK_MY_DISK_DATA" {
+		t.Fatalf("unexpected env key %q", key)
 	}
 }

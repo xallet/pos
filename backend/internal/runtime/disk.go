@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -69,13 +71,18 @@ type DiskAttachment struct {
 	AttachedAt time.Time `json:"attachedAt"`
 }
 
-// diskPath is the backing image path for a managed disk.
-func diskPath(root, diskID string) string {
+// diskBaseDir is the per-disk backing directory under the workloads tree.
+func diskBaseDir(root, diskID string) string {
 	cleaned := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "..", "_").Replace(diskID)
 	if cleaned == "" {
 		cleaned = "disk"
 	}
-	return filepath.Join(root, "workloads", "disks", cleaned, "disk.img")
+	return filepath.Join(root, "workloads", "disks", cleaned)
+}
+
+// diskPath is the backing image path for a managed vm disk.
+func diskPath(root, diskID string) string {
+	return filepath.Join(diskBaseDir(root, diskID), "disk.img")
 }
 
 // provisionDiskImage creates the backing image when it does not already exist.
@@ -174,11 +181,29 @@ func (s *Supervisor) CreateDisk(ctx context.Context, name, size string, placemen
 	}
 	switch record.Placement {
 	case DiskVM:
+		record.Format = "qcow2"
+	case DiskHost, DiskOCI:
+		record.Format = "directory"
 	default:
 		return DiskRecord{}, fmt.Errorf("%w: unsupported placement %s", ErrDiskUnsupported, record.Placement)
 	}
-	record.HostPath = diskPath(s.root, record.ID)
+
+	// Provision the real backing: qcow2 image for vm, a directory for
+	// host/oci. host/oci have no fixed size (unbounded directory storage).
+	switch record.Placement {
+	case DiskVM:
+		record.HostPath = diskPath(s.root, record.ID)
+		if _, err := provisionDiskImage(ctx, record.HostPath, record.Size, "qcow2", s.runner); err != nil {
+			return DiskRecord{}, err
+		}
+	case DiskHost, DiskOCI:
+		record.HostPath = diskBaseDir(s.root, record.ID)
+		if err := os.MkdirAll(record.HostPath, 0o700); err != nil {
+			return DiskRecord{}, fmt.Errorf("create disk directory: %w", err)
+		}
+	}
 	record.Status = DiskReady
+	record.UsageBytes, record.UsageAvailable = diskUsageBytes(ctx, s.root, record, s.runner)
 	if err := s.store.SetDisk(record); err != nil {
 		return DiskRecord{}, err
 	}
@@ -190,8 +215,43 @@ func diskFormatForPlacement(placement DiskPlacement) string {
 	case DiskVM:
 		return "qcow2"
 	default:
-		return "raw"
+		return "directory"
 	}
+}
+
+// diskUsageBytes reports used bytes when the adapter can observe them:
+// qemu-img info for a vm disk, filesystem statfs for a host/oci directory.
+func diskUsageBytes(ctx context.Context, _ string, disk DiskRecord, runner Runner) (int64, bool) {
+	switch disk.Placement {
+	case DiskVM:
+		if disk.HostPath == "" {
+			return 0, false
+		}
+		out, err := runner.Run(ctx, filepath.Dir(disk.HostPath), nil, "qemu-img", "info", "--output=json", disk.HostPath)
+		if err != nil {
+			return 0, false
+		}
+		var info struct {
+			ActualSize int64 `json:"actual-size"`
+		}
+		if err := json.Unmarshal(out, &info); err != nil {
+			return 0, false
+		}
+		return info.ActualSize, true
+	case DiskHost, DiskOCI:
+		return directoryUsageBytes(disk.HostPath)
+	default:
+		return 0, false
+	}
+}
+
+func directoryUsageBytes(dir string) (int64, bool) {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		return 0, false
+	}
+	used := int64(stat.Blocks-stat.Bavail) * int64(stat.Bsize)
+	return used, true
 }
 
 func (s *Supervisor) GetDisk(id string) (DiskRecord, error) {
@@ -214,6 +274,139 @@ func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	// Best-effort removal of the backing image.
 	_ = os.RemoveAll(filepath.Dir(record.HostPath))
 	return s.store.RemoveDisk(id)
+}
+
+// attachedDiskForWorkload returns the managed disk attached to a workload, if
+// any. A workload may attach at most one disk for now.
+func (s *Supervisor) attachedDiskForWorkload(workloadID string) (DiskRecord, bool) {
+	for _, disk := range s.store.ListDisks() {
+		for _, attachment := range disk.Attachments {
+			if attachment.WorkloadID == workloadID {
+				return disk, true
+			}
+		}
+	}
+	return DiskRecord{}, false
+}
+
+// AttachDisk records that a disk backs a workload and describes how it is
+// surfaced: a vm disk boots the guest image, a host disk is injected into a
+// process workload's environment, and an oci disk is bind-mounted into a
+// container at target (defaulting to /data). The workload must not be running
+// at attach time.
+func (s *Supervisor) AttachDisk(ctx context.Context, id, workloadID, target string) error {
+	disk, err := s.store.GetDisk(id)
+	if err != nil {
+		return err
+	}
+	if err := s.validateDiskAttachment(disk, workloadID); err != nil {
+		return err
+	}
+	target = strings.TrimSpace(target)
+	if disk.Placement == DiskOCI && target == "" {
+		target = "/data"
+	}
+	for _, attachment := range disk.Attachments {
+		if attachment.WorkloadID == workloadID {
+			return nil // already attached
+		}
+	}
+	disk.Attachments = append(disk.Attachments, DiskAttachment{
+		WorkloadID: workloadID,
+		Placement:  string(disk.Placement),
+		Target:     target,
+		AttachedAt: time.Now().UTC(),
+	})
+	disk.Status = DiskAttached
+	disk.UpdatedAt = time.Now().UTC()
+	return s.store.SetDisk(disk)
+}
+
+// validateDiskAttachment enforces that the disk's placement matches the
+// workload kind and that neither side is running.
+func (s *Supervisor) validateDiskAttachment(disk DiskRecord, workloadID string) error {
+	driverKind := DriverKind("")
+	if workload, ok := s.store.catalog.Get(workloadID); ok {
+		if target, hasHost := workload.Hosts[s.host]; hasHost && target.Driver != nil {
+			driverKind = target.Driver.Kind
+		}
+	}
+	switch disk.Placement {
+	case DiskVM:
+		if driverKind != "" && driverKind != DriverVirtualMachine {
+			return fmt.Errorf("%w: vm disk requires a virtual-machine workload", ErrDiskUnsupported)
+		}
+	case DiskHost:
+		if driverKind != "" && driverKind != DriverProcess {
+			return fmt.Errorf("%w: host disk requires a process workload", ErrDiskUnsupported)
+		}
+	case DiskOCI:
+		if driverKind != "" && driverKind != DriverOCI {
+			return fmt.Errorf("%w: oci disk requires a container workload", ErrDiskUnsupported)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported placement %s", ErrDiskUnsupported, disk.Placement)
+	}
+	for _, attachment := range disk.Attachments {
+		if state, ok := s.store.Get(attachment.WorkloadID); ok && state.Status == StatusRunning {
+			return ErrDiskInUse
+		}
+	}
+	if state, ok := s.store.Get(workloadID); ok && state.Status == StatusRunning {
+		return ErrDiskInUse
+	}
+	return nil
+}
+
+// DetachDisk removes a vm disk from a workload, refusing while it runs.
+func (s *Supervisor) DetachDisk(ctx context.Context, id, workloadID string) error {
+	disk, err := s.store.GetDisk(id)
+	if err != nil {
+		return err
+	}
+	if state, ok := s.store.Get(workloadID); ok && state.Status == StatusRunning {
+		return ErrDiskInUse
+	}
+	kept := disk.Attachments[:0]
+	found := false
+	for _, attachment := range disk.Attachments {
+		if attachment.WorkloadID == workloadID {
+			found = true
+			continue
+		}
+		kept = append(kept, attachment)
+	}
+	if !found {
+		return nil
+	}
+	disk.Attachments = kept
+	disk.Status = DiskReady
+	disk.UpdatedAt = time.Now().UTC()
+	return s.store.SetDisk(disk)
+}
+
+// ResizeDisk grows a vm disk when it is not attached. Shrinking is refused by
+// qemu-img semantics.
+func (s *Supervisor) ResizeDisk(ctx context.Context, id, newSize string) error {
+	if strings.TrimSpace(newSize) == "" {
+		return fmt.Errorf("resize size is required")
+	}
+	disk, err := s.store.GetDisk(id)
+	if err != nil {
+		return err
+	}
+	if len(disk.Attachments) > 0 {
+		return ErrDiskInUse
+	}
+	if disk.Placement != DiskVM {
+		return fmt.Errorf("%w: only vm disks can be resized", ErrDiskUnsupported)
+	}
+	if _, err := s.runner.Run(ctx, filepath.Dir(disk.HostPath), nil, "qemu-img", "resize", disk.HostPath, newSize); err != nil {
+		return fmt.Errorf("resize disk: %w", err)
+	}
+	disk.Size = newSize
+	disk.UpdatedAt = time.Now().UTC()
+	return s.store.SetDisk(disk)
 }
 
 // CreateDiskSnapshot snapshots a vm disk (qcow2) with retention pruning.

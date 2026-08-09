@@ -19,6 +19,15 @@ type diskSnapshotRequest struct {
 	Retention int    `json:"retention"`
 }
 
+type diskAttachRequest struct {
+	WorkloadID string `json:"workloadId"`
+	Target     string `json:"target,omitempty"`
+}
+
+type diskResizeRequest struct {
+	Size string `json:"size"`
+}
+
 func (s *Server) handleDisks(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/disks" {
 		http.NotFound(w, r)
@@ -60,6 +69,18 @@ func (s *Server) handleDisk(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) > 1 && parts[1] == "snapshots" {
 		s.handleDiskSnapshots(w, r, id, parts[2:])
+		return
+	}
+	if len(parts) > 1 && parts[1] == "attach" {
+		s.handleDiskAttach(w, r, id)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "detach" {
+		s.handleDiskDetach(w, r, id)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "resize" {
+		s.handleDiskResize(w, r, id)
 		return
 	}
 	switch r.Method {
@@ -122,6 +143,71 @@ func (s *Server) handleDiskSnapshots(w http.ResponseWriter, r *http.Request, id 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handleDiskAttach(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body diskAttachRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid attach request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(body.WorkloadID) == "" {
+		http.Error(w, "workloadId is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.supervisor.AttachDisk(r.Context(), id, body.WorkloadID, body.Target); err != nil {
+		s.diskError(w, err)
+		return
+	}
+	disk, err := s.supervisor.GetDisk(id)
+	if err != nil {
+		s.diskError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"disk": disk}, http.StatusOK)
+}
+
+func (s *Server) handleDiskDetach(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body diskAttachRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid detach request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.supervisor.DetachDisk(r.Context(), id, body.WorkloadID); err != nil {
+		s.diskError(w, err)
+		return
+	}
+	disk, err := s.supervisor.GetDisk(id)
+	if err != nil {
+		s.diskError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"disk": disk}, http.StatusOK)
+}
+
+func (s *Server) handleDiskResize(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body diskResizeRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid resize request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.supervisor.ResizeDisk(r.Context(), id, body.Size); err != nil {
+		s.diskError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"resized": body.Size}, http.StatusOK)
 }
 
 func (s *Server) diskError(w http.ResponseWriter, err error) {

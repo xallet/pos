@@ -161,14 +161,20 @@ and both continue to attach to their workloads after a daemon restart.
 
 ## D1: lifecycle and placement
 
-- [ ] Provision/attach/detach/teardown adapters for `host` (directory bind),
-      `oci` (named volume), and `vm` (raw/qcow2 block) placements.
-- [ ] Resize a disk when the backing adapter supports it (`qemu-img resize`,
-      filesystem grow); fail clearly when it does not.
-- [ ] Idempotent create/attach/remove with clear `unsupported` messaging per
-      placement (mirror hypervisor adapter behavior).
-- [ ] Attachment matching: process an entity's route/endpoint grants to decide
-      which workloads may attach a disk and with what read-only policy.
+- [x] Provision, attach, detach, and resize/remove for the `vm` placement
+      (qcow2 via qemu-img; `qemu-img resize` grows a detached disk).
+- [x] Attach/detach a managed disk to a VM workload so the guest boots the
+      attached image instead of a fresh per-workload disk (refused while the
+      workload runs).
+- [x] Provision `host` (directory) and `oci` (directory) placement disks with
+      real backing at create time; usage reported via statfs (host/oci) and
+      qemu-img info (vm).
+- [x] Attach adapters wire disks into running workloads: vm → guest boots the
+      attached image; host → injected as `XALLET_DISK_<NAME>` process env; oci →
+      bind volume at the attachment target plus the same env hint. Placement↔
+      workload-kind matching refuses cross-kind attaches.
+- [ ] Grant-based attachment matching (entity route/endpoint grants to decide
+      which workloads may attach a disk and with what read-only policy).
 
 Acceptance: a disk can be provisioned on each placement, attached to a running
 workload, detached, and removed; requesting an unsupported layer fails with an

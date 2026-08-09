@@ -1,5 +1,68 @@
 package runtime
 
+import "strings"
+
+// mergedEnvironmentOverrides returns a new map of base overlaid by overrides,
+// leaving both inputs untouched.
+func mergedEnvironmentOverrides(base, overrides map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(overrides))
+	for key, value := range base {
+		out[key] = value
+	}
+	for key, value := range overrides {
+		out[key] = value
+	}
+	return out
+}
+
+// diskEnvironmentForWorkload returns environment overrides injected into a
+// workload from its attached disks: XALLET_DISK_<NAME> -> host path. Disk env
+// wins over the driver's own environment.
+func (s *Supervisor) diskEnvironmentForWorkload(workloadID string) map[string]string {
+	overrides := map[string]string{}
+	for _, disk := range s.store.ListDisks() {
+		for _, attachment := range disk.Attachments {
+			if attachment.WorkloadID != workloadID {
+				continue
+			}
+			key := diskEnvironmentKey(disk.Name)
+			overrides[key] = disk.HostPath
+		}
+	}
+	return overrides
+}
+
+// diskVolumesForWorkload returns bind-mount volumes for attached oci disks so a
+// container mounts the disk's backing directory at its attachment target.
+func (s *Supervisor) diskVolumesForWorkload(workloadID string) []VolumeSpec {
+	volumes := []VolumeSpec{}
+	for _, disk := range s.store.ListDisks() {
+		for _, attachment := range disk.Attachments {
+			if attachment.WorkloadID != workloadID || disk.Placement != DiskOCI {
+				continue
+			}
+			volumes = append(volumes, VolumeSpec{
+				Source: disk.HostPath,
+				Target: attachment.Target,
+			})
+		}
+	}
+	return volumes
+}
+
+// diskEnvironmentKey sanitizes a disk name into an upper-snake env var name.
+func diskEnvironmentKey(name string) string {
+	sanitized := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			return r
+		default:
+			return '_'
+		}
+	}, name)
+	return "XALLET_DISK_" + strings.ToUpper(strings.Trim(sanitized, "_"))
+}
+
 // ListDiskViews returns all managed disks plus read-only projections of the
 // workloads and application volumes that already own storage, so the whole
 // host's disks are observable through the unified Disk control plane without

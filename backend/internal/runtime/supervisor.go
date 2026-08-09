@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -347,7 +348,7 @@ func (s *Supervisor) startManagedProcess(workload Manifest, driver *Driver) (Sta
 		Directory:   directory,
 		Command:     driver.Command,
 		Args:        append([]string(nil), driver.Args...),
-		Environment: cloneStringMap(driver.Environment),
+		Environment: mergedEnvironmentOverrides(cloneStringMap(driver.Environment), s.diskEnvironmentForWorkload(workloadID)),
 		Stdout:      stdout,
 		Stderr:      stderr,
 	})
@@ -517,7 +518,15 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, workload Manifest,
 	stderr := newProcessLogWriter(s.store, workloadID, "stderr")
 
 	diskPath := ""
-	if driver.Disk != "" {
+	if attached, ok := s.attachedDiskForWorkload(workloadID); ok {
+		// A managed disk backs this workload; use its image directly instead of
+		// provisioning a fresh per-workload disk.
+		diskPath = attached.HostPath
+		if _, err := os.Stat(diskPath); err != nil {
+			s.store.AppendLog(workloadID, "attached disk image missing: %v", err)
+			return s.store.SetStatus(workloadID, StatusFailed, err.Error()), err
+		}
+	} else if driver.Disk != "" {
 		path, _, diskErr := prepareVirtualMachineDisk(ctx, s.root, workloadID, driver.Disk, vmDiskFormat(driver.Hypervisor), s.runner)
 		if diskErr != nil {
 			s.store.AppendLog(workloadID, "provision disk failed: %v", diskErr)
