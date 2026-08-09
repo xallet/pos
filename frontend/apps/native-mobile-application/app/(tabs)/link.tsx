@@ -17,6 +17,12 @@ import {
   getMobileLinkRuntimeSnapshot,
   subscribeToMobileLinkRuntime,
 } from '@/services/mobile-link-runtime';
+import {
+  getMobileSyncState,
+  resetMobileSync,
+  runMobileSync,
+  subscribeToMobileSync,
+} from '@/services/mobile-sync';
 
 export default function LinkScreen() {
   const router = useRouter();
@@ -31,7 +37,9 @@ export default function LinkScreen() {
   const [entityId, setEntityId] = useState(runtime.pairing?.entityId ?? '');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
+  const sync = useSyncExternalStore(subscribeToMobileSync, getMobileSyncState, getMobileSyncState);
 
   async function pair() {
     setBusy(true);
@@ -39,10 +47,28 @@ export default function LinkScreen() {
     try {
       await pairMobileLinkHost({ hostUrl, entityId, token });
       setToken('');
+      setSyncing(true);
+      await runMobileSync().catch((cause) => {
+        setError(cause instanceof Error ? cause.message : 'Initial sync failed.');
+      });
+      setSyncing(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Pairing failed.');
     } finally {
       setBusy(false);
+      setSyncing(false);
+    }
+  }
+
+  async function syncNow() {
+    setSyncing(true);
+    setError('');
+    try {
+      await runMobileSync();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Sync failed.');
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -51,6 +77,7 @@ export default function LinkScreen() {
     setError('');
     try {
       await forgetMobileLinkPairing();
+      resetMobileSync();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to clear pairing.');
     } finally {
@@ -89,6 +116,43 @@ export default function LinkScreen() {
             </>
           )}
         </View>
+
+        {runtime.pairing && (
+          <View style={styles.syncCard}>
+            <Text style={styles.passportEyebrow}>SYNC</Text>
+            <Text style={styles.cardTitle}>Link sync</Text>
+            <Text style={styles.muted}>
+              Push device capability events to the host and pull control events owned by this
+              entity.
+            </Text>
+            <View style={styles.syncMeta}>
+              {sync.lastSyncAt ? (
+                <>
+                  <LabelValue label="Last sync" value={new Date(sync.lastSyncAt).toLocaleString()} />
+                  <LabelValue label="Pushed" value={String(sync.pushedCount)} />
+                  <LabelValue label="Pulled" value={String(sync.pulledCount)} />
+                  {sync.inbound.length > 0 ? (
+                    <LabelValue label="Inbound" value={String(sync.inbound.length)} />
+                  ) : null}
+                </>
+              ) : (
+                <Text style={styles.muted}>No sync has run for this pairing yet.</Text>
+              )}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={syncing || sync.status === 'syncing'}
+              onPress={syncNow}
+              style={styles.primaryButton}>
+              {syncing || sync.status === 'syncing' ? (
+                <ActivityIndicator color="#07120e" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Sync now</Text>
+              )}
+            </Pressable>
+            {sync.lastError ? <Text style={styles.error}>Sync: {sync.lastError}</Text> : null}
+          </View>
+        )}
 
         <View style={styles.passportCard}>
           <Text style={styles.passportEyebrow}>MOBILE CAPABILITY · {Platform.OS.toUpperCase()}</Text>
@@ -206,6 +270,15 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   passportEyebrow: { color: '#70e1b2', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  syncCard: {
+    backgroundColor: '#0f1d14',
+    borderColor: '#2a6a58',
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 20,
+    gap: 12,
+  },
+  syncMeta: { gap: 8, marginBottom: 4 },
   passportButton: {
     alignItems: 'center',
     backgroundColor: '#70e1b2',

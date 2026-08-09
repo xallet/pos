@@ -54,20 +54,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="tray.fill" color={color} />,
         }}
       />
-      <Tabs.Screen
-        name="compass"
-        options={{
-          title: 'Compass',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="location.fill" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="radar"
-        options={{
-          title: 'Radar',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="radar.fill" color={color} />,
-        }}
-      />
     </Tabs>
   );
 }

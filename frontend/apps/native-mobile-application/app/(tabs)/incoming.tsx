@@ -20,6 +20,7 @@ import {
   openNativeKeyboardSettings,
   subscribeToNativeCapabilityEvents,
 } from '@/services/link-engine';
+import { pushPendingCapabilities } from '@/services/mobile-sync';
 import {
   getMobileExtensionRegistry,
   installMobileExtension,
@@ -60,12 +61,14 @@ export default function IncomingScreen() {
 
   useFocusEffect(useCallback(() => {
     void refresh();
+    void pushPendingCapabilities().catch(() => {});
     void refreshExtensions().catch((error) => {
       setLastError(error instanceof Error ? error.message : String(error));
     });
   }, [refresh, refreshExtensions]));
 
   useEffect(() => subscribeToNativeCapabilityEvents(() => {
+    void pushPendingCapabilities().catch(() => {});
     void refresh();
   }), [refresh]);
 
