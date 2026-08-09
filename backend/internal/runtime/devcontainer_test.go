@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -174,5 +176,103 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 				t.Fatalf("Endpoints count = %d, want %d", len(gotSvc.Extension.Endpoints), len(wantSvc.Extension.Endpoints))
 			}
 		})
+	}
+}
+
+func TestParseFeatureJSON(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         string
+		wantID        string
+		wantVersion   string
+		wantDependsOn []string
+		wantDepVer    map[string]string
+	}{
+		{
+			name:        "simple feature",
+			input:       `{"id":"git","version":"1.0.0","name":"Git"}`,
+			wantID:      "git",
+			wantVersion: "1.0.0",
+		},
+		{
+			name:          "array dependsOn",
+			input:         `{"id":"node","dependsOn":["ghcr.io/devcontainers/features/python:1"]}`,
+			wantID:        "node",
+			wantDependsOn: []string{"ghcr.io/devcontainers/features/python:1"},
+		},
+		{
+			name: "object dependsOn",
+			input: `{"id":"java","dependsOn":{"ghcr.io/devcontainers/features/git:1":{"version":"1"}}}`,
+			wantID:          "java",
+			wantDependsOn:   []string{"ghcr.io/devcontainers/features/git:1"},
+			wantDepVer:      map[string]string{"ghcr.io/devcontainers/features/git:1": "1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta, err := parseFeatureJSON([]byte(tt.input))
+			if err != nil {
+				t.Fatalf("parseFeatureJSON() error = %v", err)
+			}
+			if meta.ID != tt.wantID {
+				t.Errorf("ID = %v, want %v", meta.ID, tt.wantID)
+			}
+			if meta.Version != tt.wantVersion {
+				t.Errorf("Version = %v, want %v", meta.Version, tt.wantVersion)
+			}
+			if len(meta.DependsOn) != len(tt.wantDependsOn) {
+				t.Errorf("DependsOn count = %d, want %d", len(meta.DependsOn), len(tt.wantDependsOn))
+			}
+			for i := range meta.DependsOn {
+				if meta.DependsOn[i] != tt.wantDependsOn[i] {
+					t.Errorf("DependsOn[%d] = %v, want %v", i, meta.DependsOn[i], tt.wantDependsOn[i])
+				}
+			}
+			for k, v := range tt.wantDepVer {
+				if got, ok := meta.DependsOnVersion[k]; !ok || got != v {
+					t.Errorf("DependsOnVersion[%s] = %v, want %v", k, got, v)
+				}
+			}
+		})
+	}
+}
+
+func TestResolveDevContainerApplicationSpecWithRunnerFallback(t *testing.T) {
+	workload := Manifest{ID: "test", ServiceID: "svc"}
+	driver := &Driver{
+		Kind: DriverDevContainer,
+		DevContainer: &DevContainerSpec{
+			Image:      "mcr.microsoft.com/devcontainers/javascript-node:20",
+			Features:   map[string]DevContainerFeatureRef{"nonexistent-feature-does-not-exist": {}},
+		},
+	}
+	// Without engines/runner, OCI features fall back to local resolution and
+		// fail because no .devcontainer/git/install.sh exists.
+	_, err := ResolveDevContainerApplicationSpecWithRunner(workload, driver, nil, nil)
+	if err == nil {
+		t.Fatal("expected error for missing local feature, got nil")
+	}
+	if !strings.Contains(err.Error(), "local feature nonexistent-feature-does-not-exist not found") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadCachedFeature(t *testing.T) {
+	cacheDir := t.TempDir()
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf(" MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "install.sh"), []byte("echo cached"), 0o755); err != nil {
+		t.Fatalf("write cache: %v", err)
+	}
+	scripts, err := loadCachedFeature(cacheDir)
+	if err != nil {
+		t.Fatalf("loadCachedFeature() error = %v", err)
+	}
+	if len(scripts) != 1 {
+		t.Fatalf("script count = %d, want 1", len(scripts))
+	}
+	if scripts[0].Content != "echo cached" {
+		t.Errorf("Content = %q, want %q", scripts[0].Content, "echo cached")
 	}
 }

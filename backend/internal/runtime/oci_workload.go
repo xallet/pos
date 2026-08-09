@@ -14,7 +14,7 @@ func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, dr
 	if err := s.runInitializeCommands(ctx, workload, driver); err != nil {
 		return s.failOCIWorkload(workload.ID, "devcontainer initialize", err)
 	}
-	spec, err := resolveManagedApplicationSpec(workload, driver)
+	spec, err := resolveManagedApplicationSpec(workload, driver, s.containerEngines, s.runner)
 	if err != nil {
 		return s.failOCIWorkload(workload.ID, "resolve managed application spec", err)
 	}
@@ -136,9 +136,9 @@ func (s *Supervisor) runHostDevContainerCommand(ctx context.Context, workload Ma
 	return nil
 }
 
-func resolveManagedApplicationSpec(workload Manifest, driver *Driver) (ApplicationSpec, error) {
+func resolveManagedApplicationSpec(workload Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (ApplicationSpec, error) {
 	if driver.Kind == DriverDevContainer && driver.DevContainer != nil {
-		return ResolveDevContainerApplicationSpec(workload, driver)
+		return ResolveDevContainerApplicationSpecWithRunner(workload, driver, engines, runner)
 	}
 	return ociApplicationSpec(workload, driver), nil
 }
