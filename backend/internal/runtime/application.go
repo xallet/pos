@@ -1003,6 +1003,9 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 	}
 	record.Spec = spec
 	record.Plan = plan
+	if err := s.ensureApplicationPocketsLocked(record.ID, spec.Name, plan.Pockets); err != nil {
+		return ApplicationRecord{}, err
+	}
 	record.Volumes = reconcileApplicationVolumeRecords(record.ID, record.Volumes, plan.Volumes, now)
 	// Recovery metadata is controller-owned. A generic application save must
 	// not preserve or create display-session reconciliation behavior.
@@ -1013,6 +1016,15 @@ func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (App
 		return ApplicationRecord{}, err
 	}
 	return cloneApplicationRecord(record), nil
+}
+
+func (s *Store) ensureApplicationPocketsLocked(applicationID, name string, pockets []PlannedPocket) error {
+	for _, planned := range pockets {
+		if planned.PocketID != "" {
+			s.ensurePocketLocked(planned.PocketID, applicationID, name)
+		}
+	}
+	return nil
 }
 
 func (s *Store) SetApplicationRuntime(

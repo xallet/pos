@@ -273,12 +273,53 @@ func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
 	if view.PocketID != telegram.ID || view.Manifest.ID != telegram.ID {
 		t.Fatalf("expected pocket and workload id %q, got %q", telegram.ID, view.PocketID)
 	}
+	if len(view.Loads) != 1 || view.Loads[0].LoadID != telegram.ID || view.Loads[0].ServiceID != telegram.ServiceID {
+		t.Fatalf("expected singleton pocket load, got %#v", view.Loads)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+telegram.ID+"/loads", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected pocket loads status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var loads []Load
+	if err := json.NewDecoder(res.Body).Decode(&loads); err != nil {
+		t.Fatalf("decode pocket loads: %v", err)
+	}
+	if len(loads) != 1 || loads[0].LoadID != telegram.ID {
+		t.Fatalf("expected telegram load in pocket, got %#v", loads)
+	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/pockets/telegram-headless", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("expected non-UUID pocket path to be rejected, got %d", res.Code)
+	}
+}
+
+func TestServerLoadsExposeCanonicalLoadViews(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/loads", nil)
+	res := httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected loads status 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var loads []Load
+	if err := json.NewDecoder(res.Body).Decode(&loads); err != nil {
+		t.Fatalf("decode loads: %v", err)
+	}
+	if len(loads) == 0 || loads[0].LoadID == "" || loads[0].ServiceID == "" {
+		t.Fatalf("expected canonical load identities, got %#v", loads)
 	}
 }
 

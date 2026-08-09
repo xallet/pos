@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 6
+const persistedStateVersion = 8
 
 type persistedRuntimeState struct {
 	Version          int                 `json:"version"`
@@ -22,8 +22,10 @@ type persistedRuntimeState struct {
 	Workloads        []State             `json:"workloads,omitempty"`
 	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
 	Applications     []ApplicationRecord `json:"applications,omitempty"`
+	Pockets          []PocketRecord      `json:"pockets,omitempty"`
 	Disks            []DiskRecord        `json:"disks,omitempty"`
 	Drives           []DriveRecord       `json:"drives,omitempty"`
+	DriveMounts      []DriveMountRecord  `json:"driveMounts,omitempty"`
 	PairingTokens    []PairingToken      `json:"pairingTokens,omitempty"`
 	SyncSeq          int64               `json:"syncSeq"`
 }
@@ -107,6 +109,7 @@ func (s *Store) loadPersistedState() error {
 				continue
 			}
 			s.manifests[manifest.ID] = manifest
+			s.ensurePocketLocked(manifest.ID, "", manifest.ServiceID)
 			s.states[manifest.ID] = newWorkloadState(s.host, manifest, time.Now().UTC())
 			if !catalogBound[manifest.ServiceID] {
 				s.catalog.SetWorkloadID(manifest.ServiceID, manifest.ID)
@@ -206,10 +209,31 @@ func (s *Store) loadPersistedState() error {
 		} else {
 			s.drives = map[string]DriveRecord{}
 		}
+		if persisted.Version >= 8 {
+			s.driveMounts = make(map[string]DriveMountRecord, len(persisted.DriveMounts))
+			for _, mount := range persisted.DriveMounts {
+				if mount.DiskID == "" {
+					continue
+				}
+				s.driveMounts[mount.DiskID] = cloneDriveMount(mount)
+			}
+		} else {
+			s.driveMounts = map[string]DriveMountRecord{}
+		}
+		s.pockets = make(map[string]PocketRecord, len(persisted.Pockets))
+		for _, pocket := range persisted.Pockets {
+			if pocket.PocketID == "" {
+				continue
+			}
+			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+			s.pockets[pocket.PocketID] = pocket
+		}
 	} else {
 		s.applications = map[string]ApplicationRecord{}
 		s.disks = map[string]DiskRecord{}
 		s.drives = map[string]DriveRecord{}
+		s.driveMounts = map[string]DriveMountRecord{}
+		s.pockets = map[string]PocketRecord{}
 	}
 	return nil
 }
@@ -227,8 +251,10 @@ func (s *Store) persistLocked() error {
 		Workloads:        []State{},
 		RuntimeManifests: []Manifest{},
 		Applications:     []ApplicationRecord{},
+		Pockets:          []PocketRecord{},
 		Disks:            []DiskRecord{},
 		Drives:           []DriveRecord{},
+		DriveMounts:      []DriveMountRecord{},
 		PairingTokens:    []PairingToken{},
 		SyncSeq:          s.syncSeq,
 	}
@@ -243,6 +269,10 @@ func (s *Store) persistLocked() error {
 	for _, application := range s.applications {
 		state.Applications = append(state.Applications, cloneApplicationRecord(application))
 	}
+	for _, pocket := range s.pockets {
+		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		state.Pockets = append(state.Pockets, pocket)
+	}
 	for _, disk := range s.disks {
 		state.Disks = append(state.Disks, cloneDisk(disk))
 	}
@@ -251,6 +281,10 @@ func (s *Store) persistLocked() error {
 		state.Drives = append(state.Drives, cloneDrive(drive))
 	}
 	sort.Slice(state.Drives, func(i, j int) bool { return state.Drives[i].ID < state.Drives[j].ID })
+	for _, mount := range s.driveMounts {
+		state.DriveMounts = append(state.DriveMounts, cloneDriveMount(mount))
+	}
+	sort.Slice(state.DriveMounts, func(i, j int) bool { return state.DriveMounts[i].DiskID < state.DriveMounts[j].DiskID })
 	for _, manifest := range s.manifests {
 		state.RuntimeManifests = append(state.RuntimeManifests, manifest)
 	}
@@ -262,6 +296,9 @@ func (s *Store) persistLocked() error {
 	})
 	sort.Slice(state.Applications, func(i, j int) bool {
 		return state.Applications[i].ID < state.Applications[j].ID
+	})
+	sort.Slice(state.Pockets, func(i, j int) bool {
+		return state.Pockets[i].PocketID < state.Pockets[j].PocketID
 	})
 	sort.Slice(state.RuntimeManifests, func(i, j int) bool {
 		return state.RuntimeManifests[i].ID < state.RuntimeManifests[j].ID

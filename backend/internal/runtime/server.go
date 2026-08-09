@@ -113,6 +113,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/workloads", s.handleWorkloads)
 	mux.HandleFunc("/api/workloads/", s.handleWorkload)
+	mux.HandleFunc("/api/loads", s.handleLoads)
 	mux.HandleFunc("/api/pockets", s.handlePockets)
 	mux.HandleFunc("/api/pockets/", s.handlePocket)
 	mux.HandleFunc("/api/engines", s.handleEngines)
@@ -233,6 +234,25 @@ func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, views, http.StatusOK)
 }
 
+// handleLoads is the canonical collection endpoint. /api/workloads remains
+// available as a compatibility alias for older clients.
+func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/loads" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	loads := make([]Load, 0)
+	for _, pocket := range s.store.ListPocketViews("") {
+		loads = append(loads, pocket.Loads...)
+	}
+	writeJSON(w, loads, http.StatusOK)
+}
+
 func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/pockets" {
 		http.NotFound(w, r)
@@ -242,16 +262,8 @@ func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	views := make([]PocketView, 0)
 	serviceID := strings.TrimSpace(r.URL.Query().Get("serviceId"))
-	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
-		if serviceID != "" && workload.ServiceID != serviceID {
-			continue
-		}
-		state, _ := s.store.Get(workload.ID)
-		views = append(views, newPocketView(workload, state))
-	}
-	writeJSON(w, views, http.StatusOK)
+	writeJSON(w, s.store.ListPocketViews(serviceID), http.StatusOK)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -675,15 +687,38 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pocket id must be a UUID", http.StatusBadRequest)
 		return
 	}
-	workload, ok := s.store.GetRuntimeManifest(parts[0])
-	if !ok {
-		http.Error(w, "pocket not found", http.StatusNotFound)
-		return
-	}
+	workload, hasWorkload := s.store.GetRuntimeManifest(parts[0])
 	if len(parts) == 1 && r.Method == http.MethodGet {
+		if !hasWorkload {
+			view, ok := s.store.GetPocketView(parts[0])
+			if !ok {
+				http.Error(w, "pocket not found", http.StatusNotFound)
+				return
+			}
+			writeJSON(w, view, http.StatusOK)
+			return
+		}
 		state, _ := s.store.Get(workload.ID)
 		w.Header().Set("Content-Location", "/api/pockets/"+workload.ID)
 		writeJSON(w, newPocketView(workload, state), http.StatusOK)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "loads" && r.Method == http.MethodGet {
+		if !hasWorkload {
+			view, ok := s.store.GetPocketView(parts[0])
+			if !ok {
+				http.Error(w, "pocket not found", http.StatusNotFound)
+				return
+			}
+			writeJSON(w, view.Loads, http.StatusOK)
+			return
+		}
+		state, _ := s.store.Get(workload.ID)
+		writeJSON(w, []Load{newLoadView(workload, state)}, http.StatusOK)
+		return
+	}
+	if !hasWorkload {
+		http.Error(w, "pocket load actions require a legacy singleton load", http.StatusConflict)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "status" {

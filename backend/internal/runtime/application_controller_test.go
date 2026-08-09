@@ -333,6 +333,10 @@ func TestApplicationControllerAssignsPocketIDFromPlan(t *testing.T) {
 	if pocketIDs["api"] == pocketIDs["cron"] {
 		t.Fatalf("expected non-overlapping pockets for cron and backend-stack: %#v", pocketIDs)
 	}
+	pocket, ok := store.GetPocketView(pocketIDs["api"])
+	if !ok || len(pocket.Loads) != 2 {
+		t.Fatalf("expected shared pocket to own api and worker loads: %#v", pocket)
+	}
 }
 
 func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {

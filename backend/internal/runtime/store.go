@@ -35,8 +35,10 @@ type Store struct {
 	nodes         map[string]NodeRecord
 	control       []ControlEvent
 	applications  map[string]ApplicationRecord
+	pockets       map[string]PocketRecord
 	disks         map[string]DiskRecord
 	drives        map[string]DriveRecord
+	driveMounts   map[string]DriveMountRecord
 	pairingTokens map[string]PairingToken
 	localIdentity *LocalNodeIdentity
 	eventSeq      int64
@@ -55,7 +57,7 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		states[workload.ID] = newWorkloadState(host, workload, now)
 		manifests[workload.ID] = workload
 	}
-	return &Store{
+	store := &Store{
 		host:          host,
 		catalog:       catalog,
 		states:        states,
@@ -64,10 +66,16 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		nodes:         map[string]NodeRecord{},
 		control:       []ControlEvent{},
 		applications:  map[string]ApplicationRecord{},
+		pockets:       map[string]PocketRecord{},
 		disks:         map[string]DiskRecord{},
 		drives:        map[string]DriveRecord{},
+		driveMounts:   map[string]DriveMountRecord{},
 		pairingTokens: map[string]PairingToken{},
 	}
+	for _, workload := range catalog.List() {
+		store.ensurePocketLocked(workload.ID, "", workload.ServiceID)
+	}
+	return store
 }
 
 func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
@@ -78,6 +86,7 @@ func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
 	defer s.mu.Unlock()
 	previous, hadPrevious := s.manifests[workload.ID]
 	s.manifests[workload.ID] = workload
+	s.ensurePocketLocked(workload.ID, "", workload.ServiceID)
 	if existing, ok := s.states[workload.ID]; ok {
 		if err := s.persistLocked(); err != nil {
 			if hadPrevious {
@@ -101,6 +110,76 @@ func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
 		return State{}, err
 	}
 	return cloneState(state), nil
+}
+
+func (s *Store) ensurePocketLocked(pocketID, applicationID, name string) PocketRecord {
+	pocket := s.pockets[pocketID]
+	if pocket.PocketID == "" {
+		pocket = PocketRecord{PocketID: pocketID, LoadIDs: []string{}}
+	}
+	if applicationID != "" {
+		pocket.ApplicationID = applicationID
+	}
+	if name != "" {
+		pocket.Name = name
+	}
+	s.pockets[pocketID] = pocket
+	return pocket
+}
+
+func (s *Store) EnsureApplicationPockets(applicationID, name string, pockets []PlannedPocket) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, planned := range pockets {
+		if planned.PocketID == "" {
+			continue
+		}
+		s.ensurePocketLocked(planned.PocketID, applicationID, name)
+	}
+	return s.persistLocked()
+}
+
+func (s *Store) AttachLoadToPocket(pocketID, loadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket := s.ensurePocketLocked(pocketID, "", "")
+	for _, existing := range pocket.LoadIDs {
+		if existing == loadID {
+			return nil
+		}
+	}
+	pocket.LoadIDs = append(pocket.LoadIDs, loadID)
+	s.pockets[pocketID] = pocket
+	return s.persistLocked()
+}
+
+func (s *Store) ReplaceApplicationPocketLoads(applicationID string, instances []ApplicationInstance) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	loadsByPocket := map[string][]string{}
+	for _, instance := range instances {
+		loadsByPocket[instance.PocketID] = append(loadsByPocket[instance.PocketID], instance.ID)
+	}
+	for pocketID, pocket := range s.pockets {
+		if pocket.ApplicationID != applicationID {
+			continue
+		}
+		pocket.LoadIDs = append([]string(nil), loadsByPocket[pocketID]...)
+		s.pockets[pocketID] = pocket
+	}
+	return s.persistLocked()
+}
+
+func (s *Store) ListPocketRecords() []PocketRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	values := make([]PocketRecord, 0, len(s.pockets))
+	for _, pocket := range s.pockets {
+		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		values = append(values, pocket)
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].PocketID < values[j].PocketID })
+	return values
 }
 
 func newWorkloadState(host HostKind, workload Manifest, now time.Time) State {

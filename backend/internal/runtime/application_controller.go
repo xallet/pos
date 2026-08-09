@@ -281,6 +281,9 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 		}
 	}
 
+	if err := c.store.ReplaceApplicationPocketLoads(id, instances); err != nil {
+		return c.failStart(id, instances, fmt.Errorf("persist application pocket loads: %w", err))
+	}
 	return c.store.SetApplicationRuntime(id, ApplicationRunning, instances, "")
 }
 
@@ -523,6 +526,9 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 		return record, err
 	}
 	if len(record.Instances) == 0 {
+		if err := c.store.ReplaceApplicationPocketLoads(id, nil); err != nil {
+			return ApplicationRecord{}, err
+		}
 		return c.store.SetApplicationRuntime(record.ID, ApplicationStopped, []ApplicationInstance{}, "")
 	}
 	observed := make([]ApplicationInstance, 0, len(record.Instances))
@@ -654,6 +660,9 @@ func (c *ApplicationController) Down(ctx context.Context, id string) (Applicatio
 		return failed, errors.New(message)
 	}
 	if _, err := c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
+		return ApplicationRecord{}, err
+	}
+	if err := c.store.ReplaceApplicationPocketLoads(id, nil); err != nil {
 		return ApplicationRecord{}, err
 	}
 	return c.store.SetApplicationRuntime(id, ApplicationStopped, []ApplicationInstance{}, "")
