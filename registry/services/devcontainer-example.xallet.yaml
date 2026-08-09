@@ -34,6 +34,8 @@ runners:
           version: "0.1.0"
       postCreateCommand: npm install
       postStartCommand: npm run dev
+      initializeCommand: echo "fetching secrets for dev container"
+      shutdownCommand: echo "cleaning up dev container resources"
       init: true
       containerUser: node
       workspaceFolder: /workspaces/example

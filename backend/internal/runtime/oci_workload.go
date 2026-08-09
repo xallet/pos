@@ -11,6 +11,9 @@ const ociWorkloadServiceID = "main"
 
 func (s *Supervisor) startOCIWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
 	s.store.ResetRestart(workload.ID)
+	if err := s.runInitializeCommands(ctx, workload, driver); err != nil {
+		return s.failOCIWorkload(workload.ID, "devcontainer initialize", err)
+	}
 	spec, err := resolveManagedApplicationSpec(workload, driver)
 	if err != nil {
 		return s.failOCIWorkload(workload.ID, "resolve managed application spec", err)
@@ -57,14 +60,6 @@ func (s *Supervisor) stopOCIWorkload(ctx context.Context, workload Manifest) (St
 	return s.stopManagedApplication(ctx, workload)
 }
 
-func (s *Supervisor) startDevContainerWorkload(ctx context.Context, workload Manifest, driver *Driver) (State, error) {
-	return s.startOCIWorkload(ctx, workload, driver)
-}
-
-func (s *Supervisor) stopDevContainerWorkload(ctx context.Context, workload Manifest) (State, error) {
-	return s.stopManagedApplication(ctx, workload)
-}
-
 func (s *Supervisor) stopManagedApplication(ctx context.Context, workload Manifest) (State, error) {
 	if _, err := s.store.GetApplication(workload.ID); err != nil {
 		if errors.Is(err, ErrApplicationNotFound) {
@@ -80,12 +75,65 @@ func (s *Supervisor) stopManagedApplication(ctx context.Context, workload Manife
 		return s.failOCIWorkload(workload.ID, "stop managed application", err)
 	}
 	if driver, driverErr := s.driverFor(workload); driverErr == nil {
+		s.runShutdownCommands(ctx, workload, driver)
 		if _, err := s.store.PublishWorkloadEndpoints(workload, driver.Endpoints, s.endpointAdvertiseHost, false); err != nil &&
 			!errors.Is(err, ErrControlPlaneNotConfigured) {
 			s.store.AppendLog(workload.ID, "disable workload endpoints: %v", err)
 		}
 	}
 	return s.store.SetStatus(workload.ID, StatusStopped, "managed application stopped"), nil
+}
+
+// devContainerSpecOf returns the devcontainer definition owned by the driver,
+// or nil when the workload is not a devcontainer workload.
+func (s *Supervisor) devContainerSpecOf(driver *Driver) *DevContainerSpec {
+	if driver == nil || driver.Kind != DriverDevContainer || driver.DevContainer == nil {
+		return nil
+	}
+	return driver.DevContainer
+}
+
+// runInitializeCommands runs devcontainer initializeCommand entries on the host
+// before the container is built or started. A failing command aborts startup so
+// the workload is never launched from a half-initialized host environment.
+func (s *Supervisor) runInitializeCommands(ctx context.Context, workload Manifest, driver *Driver) error {
+	dc := s.devContainerSpecOf(driver)
+	if dc == nil {
+		return nil
+	}
+	for _, command := range dc.InitializeCommand {
+		if err := s.runHostDevContainerCommand(ctx, workload, "initialize", command); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runShutdownCommands runs devcontainer shutdownCommand entries on the host after
+// the container has stopped. Failures are logged but never flip the workload back
+// into a failed state; the application is already down.
+func (s *Supervisor) runShutdownCommands(ctx context.Context, workload Manifest, driver *Driver) {
+	dc := s.devContainerSpecOf(driver)
+	if dc == nil {
+		return
+	}
+	for _, command := range dc.ShutdownCommand {
+		if err := s.runHostDevContainerCommand(ctx, workload, "shutdown", command); err != nil {
+			s.store.AppendLog(workload.ID, "devcontainer shutdown command failed: %v", err)
+		}
+	}
+}
+
+func (s *Supervisor) runHostDevContainerCommand(ctx context.Context, workload Manifest, stage, command string) error {
+	s.store.AppendLog(workload.ID, "devcontainer %s command: %s", stage, command)
+	output, err := s.runner.Run(ctx, s.root, nil, "sh", "-c", command)
+	if len(output) > 0 {
+		s.store.AppendLog(workload.ID, "%s", strings.TrimSpace(string(output)))
+	}
+	if err != nil {
+		return fmt.Errorf("devcontainer %s command %q: %w", stage, command, err)
+	}
+	return nil
 }
 
 func resolveManagedApplicationSpec(workload Manifest, driver *Driver) (ApplicationSpec, error) {
