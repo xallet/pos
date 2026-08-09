@@ -212,14 +212,19 @@ logged or committed.
 A `drive` placement so an entity's provider storage accounts can be live-mounted
 as disks for packages, containers, and virtualisers.
 
-- [ ] `Drive` account-layer resource: list/link a storage provider account
-      (Google Drive, Dropbox, Box, S3, OneDrive, ...), store auth via registry
-      `secrets`, and report provider capacity/usage.
+- [x] `Drive` account-layer resource: list/link a storage provider account
+      (Google Drive, Dropbox, Box, S3, OneDrive, ...) with provider +
+      providerAccountId (aligned with the routing model), secretRef, rootFolder,
+      capability flags, and persisted status; `/api/drives` CRUD.
+- [x] A drive is pickable as a disk: `CreateDiskFromDrive` produces a
+      `placement: drive` Disk backed by the drive (uses the drive's provider +
+      root folder), with a synthesized rclone-style mount command surfaced
+      through `DriveDiskMountCommand`; deleting an in-use drive is refused.
 - [ ] Mount adapter (`deploy-command`-backed `rclone`/WebDAV/FUSE or a
-      provider-specific registry workload) turns a drive reference into a live
-      mount point.
-- [ ] A drive is selectable as a `source: drive:<id>` disk for `host` (process),
-      `oci` (container volume), and `vm` (guest share) placements.
+      provider-specific registry workload) actually mounts the drive to the
+      disk's host path.
+- [ ] A drive disk is selectable for `host` (process), `oci` (container volume),
+      and `vm` (guest share) placements.
 - [ ] Explicit grant before a drive is attached to any workload; never
       auto-attach; audit every mount/unmount.
 - [ ] Snapshot/backup of a drive-backed disk uses the provider's native snapshot

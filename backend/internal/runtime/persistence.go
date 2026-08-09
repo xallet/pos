@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 5
+const persistedStateVersion = 6
 
 type persistedRuntimeState struct {
 	Version          int                 `json:"version"`
@@ -23,6 +23,7 @@ type persistedRuntimeState struct {
 	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
 	Applications     []ApplicationRecord `json:"applications,omitempty"`
 	Disks            []DiskRecord        `json:"disks,omitempty"`
+	Drives           []DriveRecord       `json:"drives,omitempty"`
 	PairingTokens    []PairingToken      `json:"pairingTokens,omitempty"`
 	SyncSeq          int64               `json:"syncSeq"`
 }
@@ -194,9 +195,21 @@ func (s *Store) loadPersistedState() error {
 		} else {
 			s.disks = map[string]DiskRecord{}
 		}
+		if persisted.Version >= 6 {
+			s.drives = make(map[string]DriveRecord, len(persisted.Drives))
+			for _, drive := range persisted.Drives {
+				if drive.ID == "" {
+					continue
+				}
+				s.drives[drive.ID] = cloneDrive(drive)
+			}
+		} else {
+			s.drives = map[string]DriveRecord{}
+		}
 	} else {
 		s.applications = map[string]ApplicationRecord{}
 		s.disks = map[string]DiskRecord{}
+		s.drives = map[string]DriveRecord{}
 	}
 	return nil
 }
@@ -215,6 +228,7 @@ func (s *Store) persistLocked() error {
 		RuntimeManifests: []Manifest{},
 		Applications:     []ApplicationRecord{},
 		Disks:            []DiskRecord{},
+		Drives:           []DriveRecord{},
 		PairingTokens:    []PairingToken{},
 		SyncSeq:          s.syncSeq,
 	}
@@ -233,6 +247,10 @@ func (s *Store) persistLocked() error {
 		state.Disks = append(state.Disks, cloneDisk(disk))
 	}
 	sort.Slice(state.Disks, func(i, j int) bool { return state.Disks[i].ID < state.Disks[j].ID })
+	for _, drive := range s.drives {
+		state.Drives = append(state.Drives, cloneDrive(drive))
+	}
+	sort.Slice(state.Drives, func(i, j int) bool { return state.Drives[i].ID < state.Drives[j].ID })
 	for _, manifest := range s.manifests {
 		state.RuntimeManifests = append(state.RuntimeManifests, manifest)
 	}
