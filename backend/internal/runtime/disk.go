@@ -262,7 +262,8 @@ func (s *Supervisor) ListDisks() []DiskRecord {
 	return s.store.ListDisks()
 }
 
-// DeleteDisk removes a managed disk, refusing when it is attached to a workload.
+// DeleteDisk removes a managed disk, refusing when it is attached to a workload
+// or still mounted for a drive-backed disk.
 func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	if s.store.diskAttached(id) {
 		return ErrDiskInUse
@@ -271,8 +272,14 @@ func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if mount, mountErr := s.store.GetDriveMount(id); mountErr == nil && mount.Status == DriveMountMounted {
+		return ErrDriveMountActive
+	}
 	// Best-effort removal of the backing image.
 	_ = os.RemoveAll(filepath.Dir(record.HostPath))
+	if _, getErr := s.store.GetDriveMount(id); getErr == nil {
+		_ = s.store.RemoveDriveMount(id)
+	}
 	return s.store.RemoveDisk(id)
 }
 
@@ -343,6 +350,18 @@ func (s *Supervisor) validateDiskAttachment(disk DiskRecord, workloadID string) 
 	case DiskOCI:
 		if driverKind != "" && driverKind != DriverOCI {
 			return fmt.Errorf("%w: oci disk requires a container workload", ErrDiskUnsupported)
+		}
+	case DiskDrive:
+		// A drive-backed disk is a local mount point once mounted, so it can
+		// back process, container, or virtual-machine workloads. The disk must
+		// be mounted first; a bare drive reference is never attached silently.
+		if !s.store.driveMountActive(disk.ID) {
+			return fmt.Errorf("%w: mount the drive disk before attaching it to a workload", ErrDriveNotMounted)
+		}
+		switch driverKind {
+		case DriverProcess, DriverOCI, DriverVirtualMachine, "":
+		default:
+			return fmt.Errorf("%w: drive disk cannot attach to a %s workload", ErrDiskUnsupported, driverKind)
 		}
 	default:
 		return fmt.Errorf("%w: unsupported placement %s", ErrDiskUnsupported, disk.Placement)

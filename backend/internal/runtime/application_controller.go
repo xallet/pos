@@ -526,7 +526,7 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 		return record, err
 	}
 	if len(record.Instances) == 0 {
-		if err := c.store.ReplaceApplicationPocketLoads(id, nil); err != nil {
+		if err := c.store.ReplaceApplicationPocketLoads(record.ID, nil); err != nil {
 			return ApplicationRecord{}, err
 		}
 		return c.store.SetApplicationRuntime(record.ID, ApplicationStopped, []ApplicationInstance{}, "")

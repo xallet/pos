@@ -152,9 +152,10 @@ existing backends without behavior regressions.
       `/api/disks/{id}/snapshots`) with a `vm` placement adapter that reuses
       the qemu-img provisioning and snapshot primitives; persisted in the store
       with restart recovery.
-- [ ] Map `ApplicationVolume` and VM workloads' disks into `Disk` records as
+- [x] Map `ApplicationVolume` and VM workloads' disks into `Disk` records as
       read-only views (existing `/api/volumes` and `/api/vm-snapshots` remain
-      the operative endpoints for now).
+      the operative endpoints for now); verified they reload after a daemon
+      restart.
 
 Acceptance: an OCI volume and a VM disk are both observable as `Disk` records
 and both continue to attach to their workloads after a daemon restart.
@@ -220,13 +221,17 @@ as disks for packages, containers, and virtualisers.
       `placement: drive` Disk backed by the drive (uses the drive's provider +
       root folder), with a synthesized rclone-style mount command surfaced
       through `DriveDiskMountCommand`; deleting an in-use drive is refused.
-- [ ] Mount adapter (`deploy-command`-backed `rclone`/WebDAV/FUSE or a
-      provider-specific registry workload) actually mounts the drive to the
-      disk's host path.
-- [ ] A drive disk is selectable for `host` (process), `oci` (container volume),
-      and `vm` (guest share) placements.
-- [ ] Explicit grant before a drive is attached to any workload; never
-      auto-attach; audit every mount/unmount.
+- [x] Mount adapter actually mounts the drive at the disk's host path: a
+      binary + arg-vector `rclone`/WebDAV-style driver (`defaultDriveMountAdapter`)
+      supervises the mount as a managed process (`POST /api/disks/{id}/mount`,
+      `POST /api/disks/{id}/unmount`), persisted `DriveMountRecord` restores
+      after restart, and mount/unmount are audit events.
+- [~] A drive disk is selectable for `host` (process) and `oci` (container
+      volume) placements once mounted; the `vm` guest share adapter is not yet
+      implemented and is refused explicitly.
+- [~] Mounting requires an explicit grant (`grantId`) and never happens
+      automatically; mount/unmount are audited. Attachment requires an active
+      mount, so a bare drive reference is never attached.
 - [ ] Snapshot/backup of a drive-backed disk uses the provider's native snapshot
       or an archive copy, reported `unsupported` when unavailable.
 

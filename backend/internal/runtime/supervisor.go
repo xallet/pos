@@ -45,8 +45,10 @@ type Supervisor struct {
 	reconcileMu           sync.Mutex
 	reconcileWake         chan struct{}
 	vmMu                  sync.Mutex
+	driveMountMu          sync.Mutex
 	processes             map[string]ManagedProcess
 	virtualMachines       map[string]VirtualMachine
+	driveMounts           map[string]ManagedProcess
 	vmManagers            map[VMHypervisor]VirtualMachineManager
 	now                   func() time.Time
 	lastOrphanSweep       time.Time
@@ -66,6 +68,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		reconcileWake:         make(chan struct{}, 1),
 		processes:             map[string]ManagedProcess{},
 		virtualMachines:       map[string]VirtualMachine{},
+		driveMounts:           map[string]ManagedProcess{},
 		now:                   func() time.Time { return time.Now().UTC() },
 		endpointAdvertiseHost: "127.0.0.1",
 	}
@@ -519,6 +522,13 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, workload Manifest,
 
 	diskPath := ""
 	if attached, ok := s.attachedDiskForWorkload(workloadID); ok {
+		if attached.Placement == DiskDrive {
+			// Drive-backed disks mount at a host path; a guest share adapter
+			// (9p/virtiofs/WebDAV) is a later milestone. The guest boots the
+			// driver-declared image and the mount point is injected as env.
+			return s.store.SetStatus(workloadID, StatusUnsupported,
+				"drive-backed disk attach to a virtual-machine guest share is not yet supported"), ErrDiskUnsupported
+		}
 		// A managed disk backs this workload; use its image directly instead of
 		// provisioning a fresh per-workload disk.
 		diskPath = attached.HostPath

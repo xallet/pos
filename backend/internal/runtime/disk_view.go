@@ -34,17 +34,22 @@ func (s *Supervisor) diskEnvironmentForWorkload(workloadID string) map[string]st
 
 // diskVolumesForWorkload returns bind-mount volumes for attached oci disks so a
 // container mounts the disk's backing directory at its attachment target.
+// Drive-backed disks surface their mounted host path the same way for container
+// workloads.
 func (s *Supervisor) diskVolumesForWorkload(workloadID string) []VolumeSpec {
 	volumes := []VolumeSpec{}
 	for _, disk := range s.store.ListDisks() {
 		for _, attachment := range disk.Attachments {
-			if attachment.WorkloadID != workloadID || disk.Placement != DiskOCI {
+			if attachment.WorkloadID != workloadID {
 				continue
 			}
-			volumes = append(volumes, VolumeSpec{
-				Source: disk.HostPath,
-				Target: attachment.Target,
-			})
+			switch disk.Placement {
+			case DiskOCI, DiskDrive:
+				volumes = append(volumes, VolumeSpec{
+					Source: disk.HostPath,
+					Target: attachment.Target,
+				})
+			}
 		}
 	}
 	return volumes

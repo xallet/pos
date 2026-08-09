@@ -28,6 +28,10 @@ type diskResizeRequest struct {
 	Size string `json:"size"`
 }
 
+type driveMountRequest struct {
+	GrantID string `json:"grantId,omitempty"`
+}
+
 func (s *Server) handleDisks(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/disks" {
 		http.NotFound(w, r)
@@ -81,6 +85,14 @@ func (s *Server) handleDisk(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) > 1 && parts[1] == "resize" {
 		s.handleDiskResize(w, r, id)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "mount" {
+		s.handleDriveMount(w, r, id)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "unmount" {
+		s.handleDriveUnmount(w, r, id)
 		return
 	}
 	switch r.Method {
@@ -208,6 +220,50 @@ func (s *Server) handleDiskResize(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	writeJSON(w, map[string]any{"resized": body.Size}, http.StatusOK)
+}
+
+func (s *Server) handleDriveMount(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body driveMountRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid mount request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	mount, err := s.supervisor.MountDriveDisk(r.Context(), id, body.GrantID)
+	if err != nil {
+		s.driveMountError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"driveMount": mount}, http.StatusOK)
+}
+
+func (s *Server) handleDriveUnmount(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	mount, err := s.supervisor.UnmountDriveDisk(r.Context(), id)
+	if err != nil {
+		s.driveMountError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"driveMount": mount}, http.StatusOK)
+}
+
+func (s *Server) driveMountError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrDriveMountNotFound), errors.Is(err, ErrDriveNotMounted):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, ErrDriveMountActive):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, ErrDriveMountUnsupported), errors.Is(err, ErrDiskUnsupported):
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+	default:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func (s *Server) diskError(w http.ResponseWriter, err error) {
