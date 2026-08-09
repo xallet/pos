@@ -370,3 +370,47 @@ Here is how the pieces connect in practice.
 
 *This document describes the product model as implemented in the xallet backend.
 For the internal architecture, see [xallet-backend-architecture.md].*
+
+---
+
+## Xallet Is a Personal Kubernetes
+
+Xallet follows the same declarative, control-loop pattern as Kubernetes, but scoped
+to a single person's digital life instead of a cluster of machines.
+
+| Kubernetes | Xallet |
+|------------|--------|
+| **Cluster** | **Entity** — your identity graph |
+| **Node** | **Node** — a paired device or host (desktop, browser, cloud) |
+| **Pod** | **Workload** — a running process, container, or VM |
+| **Service** | **Capability** — a named endpoint a workload exposes (`telegram.send`, `browser.cdp`) |
+| **Deployment / Manifest** | **Manifest** (`*.xallet.yaml`) — desired state declared in YAML |
+| **Controller / Reconcile loop** | **Supervisor** — continuously drives observed → desired state |
+| **Ingress** | **Route** — rules that direct events to capabilities on nodes |
+| **ConfigMap / Secret** | **Secrets + environment** — injected at runtime |
+| **PersistentVolume** | **Disk / Volume** — named storage attached to workloads |
+| **ServiceAccount / RBAC** | **Grant** — permissions with field-level ACL and approval policy |
+| **Endpoint** | **NodeEndpoint** — a URL + capability binding on a specific node |
+| **Namespace** | **Entity scope** — all control plane data is scoped to one entity |
+| **Label selector** | **Capability + placement** — route workloads and events by capability and node placement |
+
+### What this means in practice
+
+Just as Kubernetes lets you say *"I want 3 replicas of nginx"* and the system
+makes it happen, Xallet lets you say *"I want Telegram running on my desktop"* and
+the supervisor starts it, health-checks it, restarts it if it crashes, and routes
+messages to it.
+
+The key difference: Kubernetes schedules containers on a cluster. Xallet schedules
+**services for an identity across nodes**. The unit of scheduling is not *"a container"* —
+it is *"a capability for an account binding"*. A Telegram workload is scheduled
+on your desktop because that is where your Telegram account binding is online and
+highest-priority.
+
+### What you get from this model
+
+- **Declarative** — describe what you want; xallet makes it so
+- **Self-healing** — crashed workloads restart, failed deliveries retry, orphaned resources are cleaned up
+- **Multi-node** — the same identity and workloads span your laptop, browser, phone, and cloud
+- **Portable** — a manifest runs on Docker, Podman, Apple Container, VZ, QEMU, or cloud without changes
+- **Secure by default** — grants, approvals, audit log, quarantine, and ed25519 node pairing

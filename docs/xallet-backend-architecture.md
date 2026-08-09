@@ -719,3 +719,54 @@ Node B (browser extension, link)
 ---
 
 *This document reflects the state of the codebase as of the latest commit on `main`.*
+
+---
+
+## Xallet Is a Personal Kubernetes
+
+Xallet borrows the declarative control-loop pattern from Kubernetes but applies it
+to a single user's digital identity and services rather than a cluster of machines.
+
+| Kubernetes concept | Xallet equivalent | Implementation |
+|--------------------|-------------------|----------------|
+| Cluster | Entity | `Entity` + `ControlPlane` (SQLite `control.db`) |
+| Node | Node | `NodeRecord` in Store + control plane `graph_nodes` |
+| Pod | Workload | `Manifest` (desired) + `State` (observed) |
+| Service | Capability | `Capabilities []string` on Manifest + `NodeEndpoint` |
+| Deployment / Manifest | Manifest | `registry/services/*.xallet.yaml` loaded into `Catalog` |
+| Controller / Reconcile | Supervisor + Reconciler | `supervisor.go`, `reconciler.go` |
+| Ingress | Route | `Route` + `Delivery` + delivery worker in `controlplane.go` |
+| ConfigMap | Environment + Secrets | `Environment`, `SensitiveEnvironment`, `Secrets` on `Driver` / `ApplicationService` |
+| PersistentVolume | Disk / Volume | `DiskRecord`, `DriveRecord`, `VolumeSpec` |
+| ServiceAccount / RBAC | Grant | `Grant` with `AllowedFields`, `Approval` policy |
+| Endpoint | NodeEndpoint | `NodeEndpoint` table in control plane |
+| Namespace | Entity scope | All control plane tables scoped by `entity_id` |
+| Label selector | Capability + placement | `TargetCapability`, `TargetPlacement`, `PreferredNodeID` on `Route` |
+| Scheduler | Supervisor placement | `HostTarget` per `HostKind`, `NodePlacement` on routes |
+| kubelet | ApplicationController | `application_controller.go` — manages container/process/VM lifecycle |
+| CRI (container runtime) | ContainerEngine | `engine_runtime.go` — Docker / Podman / Apple Container abstraction |
+| API server | REST API | `server.go` — `/api/workloads`, `/api/entity`, `/api/account-links`, etc. |
+| etcd | Store + ControlPlane | `Store` (in-memory + snapshot) + `ControlPlane` (SQLite) |
+| Operator | Adapter | Provider-specific adapters (Telegram, WhatsApp, browser, etc.) |
+| CRD | Manifest extension | `Extension` fields, `Customizations`, `DevContainerSpec` |
+
+### Where the analogy breaks
+
+Kubernetes assumes a **cluster of homogeneous machines** running containers. Xallet
+assumes a **heterogeneous set of personal devices** running whatever runtime makes
+sense — containers on a desktop, browser spokes in a browser extension, app extensions
+on iOS, cloud functions for always-on workloads.
+
+Kubernetes has no native concept of **account identity**, **provider adapters**, **event
+routing with approvals**, or **multi-device session affinity**. Those are Xallet-specific
+concerns because the domain is *digital life* rather than *compute infrastructure*.
+
+### Why the analogy matters
+
+It gives you a mental model for how xallet works:
+
+- **Declarative first** — manifests describe desired state; the system reconciles
+- **Separation of concerns** — identity/routing (control plane) is separate from runtime (supervisor)
+- **Extensible** — new drivers, adapters, and capabilities are pluggable
+- **Observable** — state, health, logs, audit, and delivery status are all queryable
+- **Multi-tenant by identity** — each entity is an isolated namespace with its own graph
