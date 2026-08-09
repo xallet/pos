@@ -76,6 +76,8 @@ func (c *ControlPlane) PlanWorkloadPlacement(
 	now := time.Now().UTC()
 	placement := WorkloadPlacement{
 		WorkloadID:   workload.ID,
+		LoadID:       workload.ID,
+		PocketID:     workload.ID,
 		ServiceID:    workload.ServiceID,
 		EntityID:     entity.ID,
 		TargetNodeID: selected.node.NodeID,
@@ -115,6 +117,12 @@ func workloadPlacementNodeExcluded(nodeID string, input WorkloadPlacementInput) 
 }
 
 func (c *ControlPlane) applyWorkloadPlacement(value WorkloadPlacement) error {
+	if value.LoadID == "" {
+		value.LoadID = value.WorkloadID
+	}
+	if value.PocketID == "" {
+		value.PocketID = value.WorkloadID
+	}
 	node, ok := c.store.GetNode(value.TargetNodeID)
 	if !ok {
 		return ErrNodeNotFound
@@ -160,6 +168,8 @@ func (c *ControlPlane) GetWorkloadPlacement(workloadID string) (WorkloadPlacemen
 		return value, err
 	}
 	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
+	value.LoadID = value.WorkloadID
+	value.PocketID = value.WorkloadID
 	return value, nil
 }
 
@@ -177,6 +187,8 @@ func (c *ControlPlane) ListWorkloadPlacements() ([]WorkloadPlacement, error) {
 			return nil, err
 		}
 		value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
+		value.LoadID = value.WorkloadID
+		value.PocketID = value.WorkloadID
 		values = append(values, value)
 	}
 	return values, rows.Err()

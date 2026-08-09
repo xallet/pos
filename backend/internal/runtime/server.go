@@ -43,6 +43,8 @@ type Server struct {
 	signalingQueues           map[string][]display.WebRTCSignalingMessage
 	displayRateMu             sync.Mutex
 	displayRate               map[string]displayRateWindow
+	recordingMu               sync.Mutex
+	displayRecordings         map[string]displayRecordingRecord
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
 }
@@ -73,6 +75,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		displayViewers:        map[string]display.ViewerSession{},
 		signalingQueues:       map[string][]display.WebRTCSignalingMessage{},
 		displayRate:           map[string]displayRateWindow{},
+		displayRecordings:     map[string]displayRecordingRecord{},
 	}
 	return server
 }
@@ -740,7 +743,16 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !hasWorkload {
-		http.Error(w, "pocket load actions require a legacy singleton load", http.StatusConflict)
+		view, ok := s.store.GetPocketView(parts[0])
+		if !ok {
+			http.Error(w, "pocket not found", http.StatusNotFound)
+			return
+		}
+		if view.ApplicationID == "" {
+			http.Error(w, "pocket load actions require a legacy singleton load", http.StatusConflict)
+			return
+		}
+		s.handleApplicationPocket(w, r, view, parts[1:])
 		return
 	}
 	if len(parts) == 2 && parts[1] == "status" {
@@ -760,6 +772,82 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.NotFound(w, r)
+}
+
+func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request, view PocketView, action []string) {
+	if len(action) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+
+	switch action[0] {
+	case "status":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, view, http.StatusOK)
+	case "desired":
+		if r.Method != http.MethodPut {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			Status ApplicationStatus `json:"status"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
+			return
+		}
+		_, err := s.store.SetApplicationDesired(view.ApplicationID, input.Status)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.supervisor.WakeReconciler()
+		updated, _ := s.store.GetPocketView(view.PocketID)
+		writeJSON(w, updated, http.StatusAccepted)
+	case "start", "stop", "restart":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var record ApplicationRecord
+		var err error
+		switch action[0] {
+		case "start":
+			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationRunning)
+			if err == nil {
+				record, err = s.applicationController.Up(ctx, view.ApplicationID)
+			}
+		case "stop":
+			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationStopped)
+			if err == nil {
+				record, err = s.applicationController.Down(ctx, view.ApplicationID)
+			}
+		case "restart":
+			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationStopped)
+			if err == nil {
+				_, err = s.applicationController.Down(ctx, view.ApplicationID)
+			}
+			if err == nil {
+				_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationRunning)
+			}
+			if err == nil {
+				record, err = s.applicationController.Up(ctx, view.ApplicationID)
+			}
+		}
+		if err != nil {
+			writeJSON(w, map[string]any{"application": record, "error": err.Error()}, http.StatusBadGateway)
+			return
+		}
+		updated, _ := s.store.GetPocketView(view.PocketID)
+		writeJSON(w, updated, http.StatusOK)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, workload Manifest) {

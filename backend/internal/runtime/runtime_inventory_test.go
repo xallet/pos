@@ -124,6 +124,9 @@ func TestPlanWorkloadPlacementUsesTrustedCompatibleHost(t *testing.T) {
 	if placement.Status != WorkloadPlacementPlanned || placement.Revision != 1 {
 		t.Fatalf("unexpected placement state: %+v", placement)
 	}
+	if placement.LoadID != workload.ID || placement.PocketID != workload.ID {
+		t.Fatalf("expected canonical load/pocket identity: %+v", placement)
+	}
 	saved, err := store.ControlPlane().GetWorkloadPlacement(workload.ID)
 	if err != nil || saved.TargetNodeID != inventory.NodeID {
 		t.Fatalf("load saved workload placement: value=%+v err=%v", saved, err)

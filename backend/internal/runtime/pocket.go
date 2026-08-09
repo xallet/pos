@@ -30,19 +30,26 @@ type Pocket struct {
 }
 
 type PocketView struct {
-	PocketID string   `json:"pocketId"`
-	Loads    []Load   `json:"loads"`
-	Manifest Manifest `json:"manifest"`
-	State    State    `json:"state"`
+	PocketID      string   `json:"pocketId"`
+	ApplicationID string   `json:"applicationId,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	DesiredStatus string   `json:"desiredStatus,omitempty"`
+	Message       string   `json:"message,omitempty"`
+	Loads         []Load   `json:"loads"`
+	Manifest      Manifest `json:"manifest"`
+	State         State    `json:"state"`
 }
 
 func newPocketView(workload Manifest, state State) PocketView {
 	load := newLoadView(workload, state)
 	return PocketView{
-		PocketID: workload.ID,
-		Loads:    []Load{load},
-		Manifest: workload,
-		State:    state,
+		PocketID:      workload.ID,
+		Status:        string(state.Status),
+		DesiredStatus: string(state.DesiredStatus),
+		Message:       state.Message,
+		Loads:         []Load{load},
+		Manifest:      workload,
+		State:         state,
 	}
 }
 
@@ -69,7 +76,14 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 	defer s.mu.RUnlock()
 	views := make([]PocketView, 0, len(s.pockets))
 	for _, record := range s.pockets {
-		view := PocketView{PocketID: record.PocketID, Loads: []Load{}}
+		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Loads: []Load{}}
+		if record.ApplicationID != "" {
+			if application, ok := s.applications[record.ApplicationID]; ok {
+				view.Status = string(application.Status)
+				view.DesiredStatus = string(application.Desired)
+				view.Message = application.LastError
+			}
+		}
 		for _, loadID := range record.LoadIDs {
 			if manifest, ok := s.manifests[loadID]; ok {
 				if serviceID != "" && manifest.ServiceID != serviceID {
@@ -93,6 +107,11 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 		if len(view.Loads) > 0 {
 			view.Manifest = view.Loads[0].Manifest
 			view.State = view.Loads[0].State
+			if view.Status == "" {
+				view.Status = string(view.State.Status)
+				view.DesiredStatus = string(view.State.DesiredStatus)
+				view.Message = view.State.Message
+			}
 		}
 		views = append(views, view)
 	}

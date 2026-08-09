@@ -323,6 +323,8 @@ const (
 
 type WorkloadPlacement struct {
 	WorkloadID   string                  `json:"workloadId"`
+	LoadID       string                  `json:"loadId,omitempty"`
+	PocketID     string                  `json:"pocketId,omitempty"`
 	ServiceID    string                  `json:"serviceId"`
 	EntityID     string                  `json:"entityId"`
 	TargetNodeID string                  `json:"targetNodeId"`
@@ -343,6 +345,7 @@ type WorkloadPlacementInput struct {
 type WorkloadReplicaMember struct {
 	Ordinal    int               `json:"ordinal"`
 	WorkloadID string            `json:"workloadId"`
+	LoadID     string            `json:"loadId,omitempty"`
 	Placement  WorkloadPlacement `json:"placement"`
 }
 
@@ -420,6 +423,8 @@ type WorkloadApproval struct {
 	EntityID          string                 `json:"entityId"`
 	GrantID           string                 `json:"grantId"`
 	WorkloadID        string                 `json:"workloadId"`
+	LoadID            string                 `json:"loadId,omitempty"`
+	PocketID          string                 `json:"pocketId,omitempty"`
 	ServiceID         string                 `json:"serviceId"`
 	TargetNodeID      string                 `json:"targetNodeId"`
 	PlacementRevision int                    `json:"placementRevision"`
@@ -433,6 +438,8 @@ type WorkloadApproval struct {
 
 type WorkloadObservation struct {
 	WorkloadID        string         `json:"workloadId"`
+	LoadID            string         `json:"loadId,omitempty"`
+	PocketID          string         `json:"pocketId,omitempty"`
 	ServiceID         string         `json:"serviceId"`
 	EntityID          string         `json:"entityId"`
 	NodeID            string         `json:"nodeId"`
@@ -446,6 +453,8 @@ type WorkloadObservation struct {
 
 type WorkloadLease struct {
 	WorkloadID   string    `json:"workloadId"`
+	LoadID       string    `json:"loadId,omitempty"`
+	PocketID     string    `json:"pocketId,omitempty"`
 	EntityID     string    `json:"entityId"`
 	HolderNodeID string    `json:"holderNodeId"`
 	Token        string    `json:"token"`

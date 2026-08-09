@@ -537,6 +537,17 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"running"`) {
 		t.Fatalf("expected running instances response, got %d: %s", res.Code, res.Body.String())
 	}
+	record, err := store.GetApplication("mixed-runtime-demo")
+	if err != nil || len(record.Plan.Pockets) == 0 {
+		t.Fatalf("expected application pockets after start: %v, %+v", err, record.Plan.Pockets)
+	}
+	pocketID := record.Plan.Pockets[0].PocketID
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/status", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"applicationId":"mixed-runtime-demo"`) || !strings.Contains(res.Body.String(), `"status":"running"`) {
+		t.Fatalf("expected running application pocket status, got %d: %s", res.Code, res.Body.String())
+	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/logs/api?tail=25", nil)
 	res = httptest.NewRecorder()
@@ -545,7 +556,7 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 		t.Fatalf("expected logs response, got %d: %s", res.Code, res.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/applications/mixed-runtime-demo/down", nil)
+	req = httptest.NewRequest(http.MethodPost, "/api/pockets/"+pocketID+"/stop", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"stopped"`) {

@@ -26,6 +26,8 @@ func (c *ControlPlane) AcquireWorkloadLease(workloadID string) (WorkloadLease, b
 	now := c.now()
 	value := WorkloadLease{
 		WorkloadID:   workloadID,
+		LoadID:       workloadID,
+		PocketID:     workloadID,
 		EntityID:     placement.EntityID,
 		HolderNodeID: identity.NodeID,
 		Token:        routingID("wlease"),
@@ -59,6 +61,8 @@ func (c *ControlPlane) GetWorkloadLease(workloadID string) (WorkloadLease, error
 	var value WorkloadLease
 	var expires, updated string
 	value.WorkloadID = workloadID
+	value.LoadID = workloadID
+	value.PocketID = workloadID
 	err := c.db.QueryRow(
 		`SELECT holder_node_id,token,expires_at,updated_at FROM execution_leases WHERE action_key=?`,
 		workloadLeaseActionKey(workloadID),

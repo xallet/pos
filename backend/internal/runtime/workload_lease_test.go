@@ -51,6 +51,9 @@ func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *te
 	if err != nil || !acquired || lease.HolderNodeID != identity.NodeID {
 		t.Fatalf("acquire workload lease: lease=%+v acquired=%v err=%v", lease, acquired, err)
 	}
+	if lease.LoadID != workload.ID || lease.PocketID != workload.ID {
+		t.Fatalf("expected canonical lease identity: %+v", lease)
+	}
 	if err := control.ValidateWorkloadFailover(current); err == nil ||
 		!strings.Contains(err.Error(), "lease") {
 		t.Fatalf("expected active lease to block failover, got %v", err)
