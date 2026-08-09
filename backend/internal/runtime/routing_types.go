@@ -392,6 +392,8 @@ type WorkloadGrant struct {
 	EntityID     string         `json:"entityId"`
 	Name         string         `json:"name"`
 	ServiceID    string         `json:"serviceId"`
+	LoadID       string         `json:"loadId,omitempty"`
+	PocketID     string         `json:"pocketId,omitempty"`
 	TargetNodeID string         `json:"targetNodeId,omitempty"`
 	Actions      []string       `json:"actions"`
 	Approval     ApprovalPolicy `json:"approval"`
@@ -404,11 +406,19 @@ type WorkloadGrantInput struct {
 	ID           string         `json:"id,omitempty"`
 	Name         string         `json:"name"`
 	ServiceID    string         `json:"serviceId"`
+	LoadID       string         `json:"loadId,omitempty"`
+	PocketID     string         `json:"pocketId,omitempty"`
 	TargetNodeID string         `json:"targetNodeId,omitempty"`
 	Actions      []string       `json:"actions"`
 	Approval     ApprovalPolicy `json:"approval"`
 	Enabled      *bool          `json:"enabled,omitempty"`
 }
+
+// Pocket grants are the canonical names. Workload grant names remain as
+// compatibility aliases for existing clients and persisted control-plane
+// records.
+type PocketGrant = WorkloadGrant
+type PocketGrantInput = WorkloadGrantInput
 
 type WorkloadApprovalStatus string
 
@@ -435,6 +445,8 @@ type WorkloadApproval struct {
 	CreatedAt         time.Time              `json:"createdAt"`
 	UpdatedAt         time.Time              `json:"updatedAt"`
 }
+
+type PocketApproval = WorkloadApproval
 
 type WorkloadObservation struct {
 	WorkloadID        string         `json:"workloadId"`
@@ -465,6 +477,8 @@ type WorkloadLease struct {
 type RemoteWorkloadCommandInput struct {
 	SourceNodeID      string         `json:"sourceNodeId"`
 	WorkloadID        string         `json:"workloadId"`
+	LoadID            string         `json:"loadId,omitempty"`
+	PocketID          string         `json:"pocketId,omitempty"`
 	PlacementRevision int            `json:"placementRevision"`
 	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
 	ApprovalID        string         `json:"approvalId,omitempty"`
@@ -477,6 +491,8 @@ type RemoteWorkloadCommandRecord struct {
 	SourceNodeID      string         `json:"sourceNodeId"`
 	TargetNodeID      string         `json:"targetNodeId"`
 	WorkloadID        string         `json:"workloadId"`
+	LoadID            string         `json:"loadId,omitempty"`
+	PocketID          string         `json:"pocketId,omitempty"`
 	ServiceID         string         `json:"serviceId"`
 	EngineID          EngineID       `json:"engineId"`
 	PlacementRevision int            `json:"placementRevision"`
@@ -490,6 +506,8 @@ type RemoteWorkloadCommandRecord struct {
 type RemoteWorkloadLogInput struct {
 	SourceNodeID      string `json:"sourceNodeId"`
 	WorkloadID        string `json:"workloadId"`
+	LoadID            string `json:"loadId,omitempty"`
+	PocketID          string `json:"pocketId,omitempty"`
 	PlacementRevision int    `json:"placementRevision"`
 	ApprovalID        string `json:"approvalId"`
 	Tail              int    `json:"tail"`
@@ -499,6 +517,8 @@ type RemoteWorkloadLogInput struct {
 
 type RemoteWorkloadLogResult struct {
 	WorkloadID string    `json:"workloadId"`
+	LoadID     string    `json:"loadId,omitempty"`
+	PocketID   string    `json:"pocketId,omitempty"`
 	NodeID     string    `json:"nodeId"`
 	Logs       []string  `json:"logs"`
 	ObservedAt time.Time `json:"observedAt"`

@@ -220,7 +220,7 @@ func (s *Server) publishRemoteWorkloadEndpoint(control *ControlPlane, nodeID str
 	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
 		ID:         "ep-runtime-control-" + nodeID,
 		Capability: "runtime.workload.control",
-		URL:        s.controlAdvertiseURL + "/api/remote-workloads",
+		URL:        s.controlAdvertiseURL + "/api/loads",
 		Enabled:    &enabled,
 	}); err != nil {
 		return err

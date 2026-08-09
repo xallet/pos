@@ -45,7 +45,7 @@ func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.
 		return
 	}
 	action := remoteWorkloadAction(input.DesiredStatus)
-	approval, authorized, err := control.AuthorizeWorkloadAction(
+	approval, authorized, err := control.AuthorizePocketAction(
 		workload, placement, action, input.GrantID, input.ApprovalID,
 	)
 	if err != nil {
@@ -102,6 +102,8 @@ func (s *Server) dispatchRemoteWorkloadCommand(
 	command := RemoteWorkloadCommandInput{
 		SourceNodeID:      identity.NodeID,
 		WorkloadID:        workloadID,
+		LoadID:            placement.LoadID,
+		PocketID:          placement.PocketID,
 		PlacementRevision: placement.Revision,
 		DesiredStatus:     desired,
 		ApprovalID:        approvalID,
@@ -136,11 +138,7 @@ func (s *Server) dispatchRemoteWorkloadCommand(
 }
 
 func (s *Server) handleRemoteWorkloadCommand(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/api/remote-workloads/logs" {
-		s.handleRemoteWorkloadLogs(w, r)
-		return
-	}
-	if r.URL.Path != "/api/remote-workloads" {
+	if r.URL.Path != "/api/loads" {
 		http.NotFound(w, r)
 		return
 	}
@@ -207,13 +205,15 @@ func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Requ
 		}
 		writeJSON(w, RemoteWorkloadLogResult{
 			WorkloadID: workload.ID,
+			LoadID:     placement.LoadID,
+			PocketID:   placement.PocketID,
 			NodeID:     identity.NodeID,
 			Logs:       s.collectWorkloadLogs(r.Context(), workload, tail),
 			ObservedAt: control.now(),
 		}, http.StatusOK)
 		return
 	}
-	approval, authorized, err := control.AuthorizeWorkloadAction(
+	approval, authorized, err := control.AuthorizePocketAction(
 		workload, placement, "logs", input.GrantID, input.ApprovalID,
 	)
 	if err != nil {
@@ -343,7 +343,9 @@ func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
-		placement.Revision != input.PlacementRevision {
+		placement.Revision != input.PlacementRevision ||
+		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
+		(input.PocketID != "" && input.PocketID != placement.PocketID) {
 		http.Error(w, "remote workload log request does not match the current local placement", http.StatusBadRequest)
 		return
 	}
@@ -381,6 +383,8 @@ func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request
 	})
 	writeJSON(w, RemoteWorkloadLogResult{
 		WorkloadID: workload.ID,
+		LoadID:     placement.LoadID,
+		PocketID:   placement.PocketID,
 		NodeID:     identity.NodeID,
 		Logs:       logs,
 		ObservedAt: control.now(),
@@ -431,15 +435,21 @@ func verifyRemoteWorkloadLogSignature(source NodeRecord, input RemoteWorkloadLog
 }
 
 func remoteWorkloadLogSigningPayload(input RemoteWorkloadLogInput) string {
-	return strings.Join([]string{
+	parts := []string{
 		"xallet-remote-workload-logs-v1",
 		input.SourceNodeID,
 		input.WorkloadID,
+	}
+	if input.LoadID != "" || input.PocketID != "" {
+		parts = append(parts, input.LoadID, input.PocketID)
+	}
+	parts = append(parts,
 		strconv.Itoa(input.PlacementRevision),
 		input.ApprovalID,
 		strconv.Itoa(input.Tail),
 		input.Nonce,
-	}, "\n")
+	)
+	return strings.Join(parts, "\n")
 }
 
 func (s *Server) collectWorkloadLogs(ctx context.Context, workload Manifest, tail int) []string {
@@ -520,7 +530,9 @@ func (s *Server) acceptRemoteWorkloadCommand(
 		return RemoteWorkloadCommandRecord{}, false, err
 	}
 	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
-		placement.Revision != input.PlacementRevision {
+		placement.Revision != input.PlacementRevision ||
+		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
+		(input.PocketID != "" && input.PocketID != placement.PocketID) {
 		return RemoteWorkloadCommandRecord{}, false, errors.New("remote workload command does not match the current local placement")
 	}
 	manifest, ok := s.catalog.GetByServiceID(placement.ServiceID)
@@ -563,6 +575,8 @@ func (s *Server) acceptRemoteWorkloadCommand(
 		SourceNodeID:      source.NodeID,
 		TargetNodeID:      identity.NodeID,
 		WorkloadID:        placement.WorkloadID,
+		LoadID:            placement.LoadID,
+		PocketID:          placement.PocketID,
 		ServiceID:         placement.ServiceID,
 		EngineID:          placement.EngineID,
 		PlacementRevision: placement.Revision,
@@ -577,6 +591,8 @@ func (s *Server) acceptRemoteWorkloadCommand(
 	}
 	control.audit(entity.ID, "REMOTE_WORKLOAD_COMMAND_ACCEPTED", record.ID, map[string]any{
 		"workloadId":        record.WorkloadID,
+		"loadId":            record.LoadID,
+		"pocketId":          record.PocketID,
 		"sourceNodeId":      record.SourceNodeID,
 		"targetNodeId":      record.TargetNodeID,
 		"placementRevision": record.PlacementRevision,
@@ -681,15 +697,21 @@ func verifyRemoteWorkloadCommandSignature(source NodeRecord, input RemoteWorkloa
 }
 
 func remoteWorkloadCommandSigningPayload(input RemoteWorkloadCommandInput) string {
-	return strings.Join([]string{
+	parts := []string{
 		"xallet-remote-workload-v1",
 		input.SourceNodeID,
 		input.WorkloadID,
+	}
+	if input.LoadID != "" || input.PocketID != "" {
+		parts = append(parts, input.LoadID, input.PocketID)
+	}
+	parts = append(parts,
 		strconv.Itoa(input.PlacementRevision),
 		string(input.DesiredStatus),
 		input.ApprovalID,
 		input.IdempotencyKey,
-	}, "\n")
+	)
+	return strings.Join(parts, "\n")
 }
 
 func remoteWorkloadIdempotencyKey(workloadID string, revision int, desired WorkloadStatus, approvalID string) string {
@@ -710,11 +732,13 @@ func manifestWithID(value Manifest, workloadID string) Manifest {
 
 func (c *ControlPlane) SaveRemoteWorkloadCommand(value RemoteWorkloadCommandRecord) error {
 	_, err := c.db.Exec(
-		`INSERT INTO remote_workload_commands(id,source_node_id,target_node_id,workload_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO remote_workload_commands(id,source_node_id,target_node_id,workload_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		value.ID,
 		value.SourceNodeID,
 		value.TargetNodeID,
 		value.WorkloadID,
+		value.LoadID,
+		value.PocketID,
 		value.ServiceID,
 		value.EngineID,
 		value.PlacementRevision,
@@ -731,13 +755,15 @@ func (c *ControlPlane) GetRemoteWorkloadCommand(idempotencyKey string) (RemoteWo
 	var value RemoteWorkloadCommandRecord
 	var accepted string
 	err := c.db.QueryRow(
-		`SELECT id,source_node_id,target_node_id,workload_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_workload_commands WHERE idempotency_key=?`,
+		`SELECT id,source_node_id,target_node_id,workload_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_workload_commands WHERE idempotency_key=?`,
 		idempotencyKey,
 	).Scan(
 		&value.ID,
 		&value.SourceNodeID,
 		&value.TargetNodeID,
 		&value.WorkloadID,
+		&value.LoadID,
+		&value.PocketID,
 		&value.ServiceID,
 		&value.EngineID,
 		&value.PlacementRevision,

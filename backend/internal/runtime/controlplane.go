@@ -151,6 +151,24 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("remote_workload_commands", "approval_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	for _, column := range []struct{ name, definition string }{
+		{"load_id", "TEXT NOT NULL DEFAULT ''"},
+		{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := c.ensureColumn("remote_workload_commands", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{"workload_grants", "workload_approvals"} {
+		for _, column := range []struct{ name, definition string }{
+			{"load_id", "TEXT NOT NULL DEFAULT ''"},
+			{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
+		} {
+			if err := c.ensureColumn(table, column.name, column.definition); err != nil {
+				return err
+			}
+		}
+	}
 	_, _ = c.db.Exec(`UPDATE channel_events SET logical_key=id WHERE logical_key=''`)
 	_, _ = c.db.Exec(`UPDATE event_observations SET content_id=event_id WHERE content_id=''`)
 	_, _ = c.db.Exec(`UPDATE deliveries SET content_id=event_id WHERE content_id=''`)

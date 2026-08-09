@@ -53,6 +53,7 @@ func TestOffDeviceWorkloadActionRequiresGrantAndApproval(t *testing.T) {
 	}
 	placement := WorkloadPlacement{
 		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+		LoadID: "load-remote", PocketID: "pocket-remote",
 		EntityID: "entity-main", TargetNodeID: "remote-host",
 		EngineID: EngineDocker, Revision: 3,
 		Status:    WorkloadPlacementPlanned,
@@ -63,6 +64,7 @@ func TestOffDeviceWorkloadActionRequiresGrantAndApproval(t *testing.T) {
 	}
 	grant, err := control.UpsertWorkloadGrant(WorkloadGrantInput{
 		Name: "Start remote service", ServiceID: workload.ServiceID,
+		PocketID:     placement.PocketID,
 		TargetNodeID: placement.TargetNodeID, Actions: []string{"start", "stop"},
 		Approval: ApprovalEveryTime,
 	})
@@ -74,6 +76,9 @@ func TestOffDeviceWorkloadActionRequiresGrantAndApproval(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("request workload approval: %v", err)
+	}
+	if approval.LoadID != placement.LoadID || approval.PocketID != placement.PocketID {
+		t.Fatalf("expected canonical approval identity, got %+v", approval)
 	}
 	if authorized || approval.Status != WorkloadApprovalPending {
 		t.Fatalf("expected pending approval, got authorized=%v approval=%+v", authorized, approval)
@@ -217,7 +222,7 @@ func TestRemoteWorkloadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 		ed25519.Sign(sourcePrivate, []byte(remoteWorkloadLogSigningPayload(input))),
 	)
 	payload, _ := json.Marshal(input)
-	request := httptest.NewRequest(http.MethodPost, "/api/remote-workloads/logs", bytes.NewReader(payload))
+	request := httptest.NewRequest(http.MethodPost, "/api/loads/"+workload.ID+"/logs?source=remote", bytes.NewReader(payload))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -230,7 +235,7 @@ func TestRemoteWorkloadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 	if len(result.Logs) == 0 || result.Logs[0] != "remote log line" {
 		t.Fatalf("unexpected remote logs: %+v", result)
 	}
-	request = httptest.NewRequest(http.MethodPost, "/api/remote-workloads/logs", bytes.NewReader(payload))
+	request = httptest.NewRequest(http.MethodPost, "/api/loads/"+workload.ID+"/logs?source=remote", bytes.NewReader(payload))
 	response = httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusConflict {

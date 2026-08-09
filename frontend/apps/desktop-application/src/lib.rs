@@ -732,7 +732,7 @@ fn refresh_one(state: &DesktopState, config: &ServiceConfig) -> Result<DesktopSe
         if local.driver == "oci" {
             return gateway_request(
                 reqwest::Method::GET,
-                &format!("/api/workloads/by-service-id/{}", config.id),
+                &format!("/api/loads/by-service-id/{}", config.id),
                 None,
             )
             .and_then(|payload| sync_gateway_workload(state, config, &payload));
@@ -883,7 +883,7 @@ fn run_target(
         let workload_id = workload_id_for_service_id(&service_id)?;
         return gateway_request(
             reqwest::Method::PUT,
-            &format!("/api/workloads/{workload_id}/desired"),
+            &format!("/api/loads/{workload_id}/desired"),
             Some(json!({ "status": "running" })),
         )
         .and_then(|payload| sync_gateway_workload(&state, &config, &payload));
@@ -922,7 +922,7 @@ fn stop_local(
     let workload_id = workload_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::PUT,
-        &format!("/api/workloads/{workload_id}/desired"),
+        &format!("/api/loads/{workload_id}/desired"),
         Some(json!({ "status": "stopped" })),
     ) {
         Ok(payload) => sync_gateway_workload(&state, &config, &payload),
@@ -957,7 +957,7 @@ fn refresh_logs(
     let workload_id = workload_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::GET,
-        &format!("/api/workloads/{workload_id}/logs"),
+        &format!("/api/loads/{workload_id}/logs"),
         None,
     ) {
         Ok(payload) => {
@@ -997,7 +997,7 @@ fn refresh_logs(
 fn workload_id_for_service_id(service_id: &str) -> Result<String, String> {
     let payload = gateway_request(
         reqwest::Method::GET,
-        &format!("/api/workloads/by-service-id/{service_id}"),
+        &format!("/api/loads/by-service-id/{service_id}"),
         None,
     )?;
     payload

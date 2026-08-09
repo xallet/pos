@@ -95,7 +95,7 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 		t.Fatalf("expected managed OCI registry driver, got %+v", driver)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/workloads/"+telegram.ID+"/start", bytes.NewReader(nil))
+	req = httptest.NewRequest(http.MethodPost, "/api/loads/"+telegram.ID+"/start", bytes.NewReader(nil))
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
@@ -143,7 +143,7 @@ func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
 
 	req := httptest.NewRequest(
 		http.MethodPut,
-		"/api/workloads/"+telegram.ID+"/desired",
+		"/api/loads/"+telegram.ID+"/desired",
 		strings.NewReader(`{"status":"running"}`),
 	)
 	res := httptest.NewRecorder()
@@ -179,7 +179,7 @@ func TestUnsupportedHostStartReturnsBadGateway(t *testing.T) {
 		t.Fatal("expected whatsapp registry workload")
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/workloads/"+whatsapp.ID+"/start", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/loads/"+whatsapp.ID+"/start", nil)
 	res := httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
@@ -197,7 +197,7 @@ func TestServerResolvesWorkloadByServiceID(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/workloads/by-service-id/telegram-headless", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/loads/by-service-id/telegram-headless", nil)
 	res := httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 
@@ -214,11 +214,11 @@ func TestServerResolvesWorkloadByServiceID(t *testing.T) {
 	if _, err := uuid.Parse(view.Manifest.ID); err != nil {
 		t.Fatalf("expected generated workload UUID, got %q: %v", view.Manifest.ID, err)
 	}
-	if got := res.Header().Get("Content-Location"); got != "/api/workloads/"+view.Manifest.ID {
+	if got := res.Header().Get("Content-Location"); got != "/api/loads/"+view.Manifest.ID {
 		t.Fatalf("expected canonical workload location, got %q", got)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/workloads/telegram-headless", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/loads/telegram-headless", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
@@ -320,6 +320,12 @@ func TestServerLoadsExposeCanonicalLoadViews(t *testing.T) {
 	}
 	if len(loads) == 0 || loads[0].LoadID == "" || loads[0].ServiceID == "" {
 		t.Fatalf("expected canonical load identities, got %#v", loads)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/loads/"+loads[0].LoadID+"/status", nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected canonical load status 200, got %d: %s", res.Code, res.Body.String())
 	}
 }
 
@@ -1737,7 +1743,7 @@ func TestServerVMSnapshotEndpoints(t *testing.T) {
 	runner := &fakeRunner{}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 	server := NewServer(HostDesktop, catalog, store, supervisor)
-	base := "/api/workloads/" + workload.ID + "/vm-snapshots"
+	base := "/api/loads/" + workload.ID + "/vm-snapshots"
 
 	req := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"baseline"}`))
 	res := httptest.NewRecorder()
