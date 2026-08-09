@@ -65,6 +65,10 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "display surface not found", http.StatusNotFound)
 			return
 		}
+		if !s.allowDisplayOperation(id, "capture", 60) {
+			http.Error(w, "display capture rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
 		if err := s.authorizeDisplaySurfaceAccess(id, displaySurfaceGrant(access, display.DisplayGrantView), display.DisplayGrantView); err != nil {
 			writeDisplaySurfaceAuthorizationError(w, err)
 			return
@@ -103,6 +107,10 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		s.surfaceMu.Unlock()
 		if handle == nil {
 			http.Error(w, "display surface not found", http.StatusNotFound)
+			return
+		}
+		if !s.allowDisplayOperation(id, "input", 120) {
+			http.Error(w, "display input rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
 		var input NativeDisplayInput

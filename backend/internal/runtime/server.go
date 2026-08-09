@@ -37,6 +37,12 @@ type Server struct {
 	displayArtifactDir        string
 	artifactMu                sync.Mutex
 	displayArtifacts          map[string]displayArtifactRecord
+	viewerMu                  sync.Mutex
+	displayViewers            map[string]display.ViewerSession
+	signalingMu               sync.Mutex
+	signalingQueues           map[string][]display.WebRTCSignalingMessage
+	displayRateMu             sync.Mutex
+	displayRate               map[string]displayRateWindow
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
 }
@@ -64,6 +70,9 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		surfaceAccess:         map[string]display.AccessGrantReferences{},
 		displayArtifactDir:    filepath.Join(os.TempDir(), "xallet-artifacts"),
 		displayArtifacts:      map[string]displayArtifactRecord{},
+		displayViewers:        map[string]display.ViewerSession{},
+		signalingQueues:       map[string][]display.WebRTCSignalingMessage{},
+		displayRate:           map[string]displayRateWindow{},
 	}
 	return server
 }
@@ -141,6 +150,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/display/surfaces", s.handleDisplaySurfaces)
 	mux.HandleFunc("/api/display/surfaces/", s.handleDisplaySurface)
 	mux.HandleFunc("/api/display/artifacts/", s.handleDisplayArtifact)
+	mux.HandleFunc("/api/display/viewers", s.handleDisplayViewers)
+	mux.HandleFunc("/api/display/viewers/", s.handleDisplayViewer)
 	mux.HandleFunc("/api/display/sessions", s.handleOCIDisplaySessions)
 	mux.HandleFunc("/api/display/sessions/", s.handleOCIDisplaySession)
 	return withCORS(s.withControlAuth(mux))

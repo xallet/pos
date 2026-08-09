@@ -152,6 +152,23 @@ The artifact form returns a managed artifact record, which can be retrieved or
 deleted through `/api/display/artifacts/{artifactId}`. Artifact reads require
 the surface view grant.
 
+Viewer sessions use one transport contract across native and compositor-backed
+surfaces:
+
+```http
+POST /api/display/viewers
+Content-Type: application/json
+
+{"id":"viewer-one","surfaceId":"main-window","transport":"native","viewGrant":"grant-display-view","captureGrant":"grant-display-capture"}
+```
+
+The same endpoint accepts `vnc`, `webrtc`, `rdp`, and `spice` transport names.
+Native, VNC, and WebRTC signaling are backed by adapters; RDP and SPICE return
+an explicit unavailable-adapter response until their providers are registered.
+WebRTC media negotiation remains provider-owned. Native capture is limited to
+60 requests per minute per surface and native input to 120 requests per minute
+per surface.
+
 Capture and input are only available while the native surface is attached and
 remain behind the display control-plane authorization boundary. macOS uses
 Screen Recording/Accessibility permissions, Windows uses the interactive

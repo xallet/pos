@@ -119,7 +119,9 @@ unauthorized workloads cannot reach the audio socket or media stream.
 
 ## D4: WebRTC viewing and normalized input
 
-- [ ] Define an authenticated WebRTC signaling and session contract.
+- [~] Define an authenticated WebRTC signaling and session contract. Shared
+  viewer-session and transport contracts now cover native, VNC, WebRTC, RDP,
+  and SPICE adapter registration.
 - [ ] Add short-lived viewer credentials and explicit ICE/network policy.
 - [ ] Stream low-latency surface video, with optional audio when D3 is
   available.
@@ -127,8 +129,11 @@ unauthorized workloads cannot reach the audio socket or media stream.
 - [ ] Implement compositor/native input adapters behind the normalized input
   interface.
 - [ ] Keep authenticated VNC-WebSocket as a compatibility transport.
-- [ ] Add independent view and control grants, revocation, rate limits, and
+- [~] Add independent view and control grants, revocation, rate limits, and
   audit events.
+  View/input/capture grant checks and access audits are implemented; revocation
+  is rechecked per operation. Basic per-surface capture/input rate limits are
+  implemented; full WebRTC viewer lifecycle remains.
 - [ ] Test reconnect, credential expiry, revocation, concurrent viewers, and
   input isolation.
 
