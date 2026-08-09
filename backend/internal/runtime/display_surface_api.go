@@ -45,8 +45,61 @@ func (s *Server) handleDisplaySurfaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.URL.Path, "/api/display/surfaces/")
-	if id == "" || strings.Contains(id, "/") {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/display/surfaces/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	id := parts[0]
+	if len(parts) == 2 && parts[1] == "capture" {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.surfaceMu.Lock()
+		handle := s.surfaces[id]
+		s.surfaceMu.Unlock()
+		if handle == nil {
+			http.Error(w, "display surface not found", http.StatusNotFound)
+			return
+		}
+		image, err := handle.Capture(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(image)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "input" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.surfaceMu.Lock()
+		handle := s.surfaces[id]
+		s.surfaceMu.Unlock()
+		if handle == nil {
+			http.Error(w, "display surface not found", http.StatusNotFound)
+			return
+		}
+		var input NativeDisplayInput
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "invalid native display input: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := handle.Input(r.Context(), input); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if len(parts) != 1 {
 		http.NotFound(w, r)
 		return
 	}

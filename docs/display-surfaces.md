@@ -12,8 +12,10 @@ The OCI session contract is
 
 ## Placements
 
-- `host-native` uses the current operating-system display. It starts no helper
-  process and returns native placement metadata for an authorized target.
+- `host-native` attaches to the current operating-system display through the
+  platform-native adapter. It starts no helper process. The adapter exposes
+  typed `native.capture` and `native.input` handles and enforces the desktop
+  session boundary before invoking macOS, Windows, or Linux host APIs.
 - `host-x11` starts Xvfb as a Xallet-managed host process and returns its
   `DISPLAY` environment.
 - `oci-x11` runs Xvfb through Xallet's managed OCI path and supplies private
@@ -124,6 +126,24 @@ Content-Type: application/json
   "placement": "host-native"
 }
 ```
+
+Native surfaces can be viewed and controlled through the managed surface
+transport:
+
+```http
+GET /api/display/surfaces/main-window/capture
+Content-Type: image/png
+
+POST /api/display/surfaces/main-window/input
+Content-Type: application/json
+
+{"kind":"key","key":"ENTER"}
+```
+
+Capture and input are only available while the native surface is attached and
+remain behind the display control-plane authorization boundary. macOS uses
+Screen Recording/Accessibility permissions, Windows uses the interactive
+desktop session, and Linux uses the active compositor/input session.
 
 Create a host-managed X11 display:
 

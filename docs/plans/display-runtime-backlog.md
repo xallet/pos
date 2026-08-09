@@ -154,10 +154,10 @@ durable metadata and no untracked output files.
 
 ## D6: native and VM surfaces
 
-- [ ] Define a common adapter interface for host-native and VM-owned surfaces.
-- [ ] Implement macOS host-native handles, permissions, capture, and input.
-- [ ] Implement Windows host-native handles, permissions, capture, and input.
-- [ ] Implement Linux host-native X11/Wayland discovery, capture, and input.
+- [x] Define a common adapter interface for host-native and VM-owned surfaces.
+- [x] Implement macOS host-native handles, permissions, capture, and input.
+- [x] Implement Windows host-native handles, permissions, capture, and input.
+- [x] Implement Linux host-native X11/Wayland discovery, capture, and input.
 - [ ] Add VM-provider adapters for complete guest desktop lifecycle.
 - [ ] Normalize RDP, SPICE, VNC, WebRTC, and native transports behind typed
   surface endpoints.
@@ -168,6 +168,8 @@ durable metadata and no untracked output files.
 
 Acceptance: callers request capabilities and placement constraints without
 embedding operating-system, hypervisor, or transport-specific lifecycle code.
+The managed native surface API now provides the common capture/input boundary;
+VM lifecycle and higher-level artifact retention remain separate roadmap work.
 Full Windows and macOS guest desktops remain VM surfaces, not Linux OCI
 surfaces.
 

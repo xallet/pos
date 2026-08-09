@@ -30,8 +30,24 @@ func NewDisplaySurfaceRuntime(store *Store, workloads displayWorkloadRuntime) *D
 type DisplaySurfaceHandle struct {
 	Surface display.Surface
 	close   func(context.Context) error
+	capture func(context.Context) ([]byte, error)
+	input   func(context.Context, NativeDisplayInput) error
 	once    sync.Once
 	err     error
+}
+
+func (h *DisplaySurfaceHandle) Capture(ctx context.Context) ([]byte, error) {
+	if h == nil || h.capture == nil {
+		return nil, fmt.Errorf("display surface does not support capture")
+	}
+	return h.capture(ctx)
+}
+
+func (h *DisplaySurfaceHandle) Input(ctx context.Context, input NativeDisplayInput) error {
+	if h == nil || h.input == nil {
+		return fmt.Errorf("display surface does not support input")
+	}
+	return h.input(ctx, input)
 }
 
 func (h *DisplaySurfaceHandle) Close(ctx context.Context) error {
@@ -58,14 +74,14 @@ func (r *DisplaySurfaceRuntime) Open(
 		return nil, fmt.Errorf("display audio requires OCI display-session composition")
 	}
 	if spec.Placement == display.SurfaceHostNative {
-		return &DisplaySurfaceHandle{Surface: display.Surface{
-			ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(),
-			Environment:           map[string]string{},
-			RequestedMonitors:     append([]display.Monitor(nil), spec.Monitors...),
-			Monitors:              append([]display.Monitor(nil), spec.Monitors...),
-			RequestedAcceleration: spec.Acceleration,
-			Capabilities:          []string{"display.surface", "display.surface.native", "display.acceleration.software"},
-		}}, nil
+		session, err := nativeDisplayAdapterFactory().Open(ctx, spec)
+		if err != nil {
+			return nil, fmt.Errorf("open native display surface: %w", err)
+		}
+		return &DisplaySurfaceHandle{
+			Surface: session.Surface,
+			close:   session.Close, capture: session.Capture, input: session.Input,
+		}, nil
 	}
 	if r == nil || r.store == nil || r.workloads == nil {
 		return nil, fmt.Errorf("display surface workload runtime is unavailable")
