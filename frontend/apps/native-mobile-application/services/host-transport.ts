@@ -2,6 +2,8 @@ import {
   XALLET_LINK_PROTOCOL_VERSION,
   type XalletHostHealth,
   type XalletNodeDiscovery,
+  type XalletNodeRecord,
+  type XalletNodeRecordInput,
   type XalletPairingClaimInput,
   type XalletPairingClaimResult,
   type XalletSyncEventBatchInput,
@@ -58,6 +60,13 @@ export class XalletHostTransport {
 
   async claimPairing(input: XalletPairingClaimInput): Promise<XalletPairingClaimResult> {
     return this.request(this.endpoint('pairingClaim', '/api/pairing/claim'), {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async reportNodeSeen(nodeId: string, input: XalletNodeRecordInput): Promise<XalletNodeRecord> {
+    return this.request(this.endpoint('nodeSeen', `/api/nodes/${encodeURIComponent(nodeId)}`), {
       method: 'POST',
       body: JSON.stringify(input),
     });

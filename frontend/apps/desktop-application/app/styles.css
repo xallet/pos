@@ -509,6 +509,15 @@ nav button:hover {
   grid-template-columns: minmax(180px, 1fr) minmax(120px, 0.8fr) minmax(120px, 0.8fr) minmax(130px, 0.8fr);
 }
 
+.sync-event-row .sync-event-preview {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  color: #5b6b7d;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .node-row strong,
 .sync-event-row strong {
   display: block;

@@ -14,15 +14,7 @@ import {
   applyMobileLinkPairing,
   ensureMobileLinkRuntimeStarted,
 } from '@/services/mobile-link-runtime';
-
-const MOBILE_LINK_CAPABILITIES = [
-  'link.lifecycle',
-  'link.identity',
-  'link.pairing',
-  'link.sync',
-  'mobile.shareSheet',
-  'approval.prompt',
-];
+import { MOBILE_LINK_CAPABILITIES } from '@/services/mobile-sync';
 
 export type PairMobileLinkHostInput = {
   hostUrl: string;

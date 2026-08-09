@@ -131,14 +131,24 @@ export default function LinkScreen() {
                   <LabelValue label="Last sync" value={new Date(sync.lastSyncAt).toLocaleString()} />
                   <LabelValue label="Pushed" value={String(sync.pushedCount)} />
                   <LabelValue label="Pulled" value={String(sync.pulledCount)} />
-                  {sync.inbound.length > 0 ? (
-                    <LabelValue label="Inbound" value={String(sync.inbound.length)} />
-                  ) : null}
                 </>
               ) : (
                 <Text style={styles.muted}>No sync has run for this pairing yet.</Text>
               )}
             </View>
+            {sync.inbound.length > 0 && (
+              <View style={styles.inbound}>
+                <Text style={styles.inboundTitle}>HOST EVENTS</Text>
+                {sync.inbound.slice(-4).map((event) => (
+                  <View key={event.id} style={styles.inboundRow}>
+                    <Text style={styles.inboundKind}>{event.kind}</Text>
+                    <Text style={styles.inboundTime}>
+                      {new Date(event.occurredAt).toLocaleString()}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
             <Pressable
               accessibilityRole="button"
               disabled={syncing || sync.status === 'syncing'}
@@ -279,6 +289,16 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   syncMeta: { gap: 8, marginBottom: 4 },
+  inbound: { borderTopColor: '#2a6a58', borderTopWidth: 1, gap: 8, paddingTop: 12 },
+  inboundTitle: { color: '#70e1b2', fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
+  inboundRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  inboundKind: { color: '#eef2ff', fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  inboundTime: { color: '#728092', fontSize: 11, flexShrink: 0 },
   passportButton: {
     alignItems: 'center',
     backgroundColor: '#70e1b2',

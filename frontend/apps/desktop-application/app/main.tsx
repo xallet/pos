@@ -622,6 +622,7 @@ function App() {
                     <code>{event.id}</code>
                     <span>{event.sourceEventId || 'local event'}</span>
                     <span>{formatDate(event.occurredAt)}</span>
+                    {syncEventPreview(event) && <p className="sync-event-preview">{syncEventPreview(event)}</p>}
                   </article>
                 ))}
               </div>
@@ -858,6 +859,17 @@ function eventTitle(event: XalletChannelEvent) {
   const sender = event.senderName || event.senderId || 'Unknown sender';
   const channel = event.channelName || event.channelId || event.provider || event.adapterId;
   return `${sender} in ${channel}`;
+}
+
+function syncEventPreview(event: XalletControlEvent): string | null {
+  const payload = event.payload;
+  if (!payload) return null;
+  const body = payload.body as Record<string, unknown> | undefined;
+  const text = typeof body?.text === 'string' ? body.text : typeof payload.text === 'string' ? payload.text : '';
+  const subject = typeof body?.subject === 'string' ? body.subject : typeof payload.subject === 'string' ? payload.subject : '';
+  const source = typeof payload.source === 'string' ? payload.source : '';
+  const preview = [subject, text].filter(Boolean).join(' — ').trim();
+  return preview ? `${source ? `${source}: ` : ''}${preview.slice(0, 180)}` : null;
 }
 
 function shortCID(value?: string) {

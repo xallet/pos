@@ -1,7 +1,8 @@
 import type {
-  XalletCapabilityEvent,
   XalletControlEvent,
+  XalletNodeRecordInput,
 } from '@xallet/runtime-core';
+import { Platform } from 'react-native';
 import { XalletHostTransport } from '@/services/host-transport';
 import { getNativeCapabilityInbox } from '@/services/link-engine';
 import { getMobileLinkRuntimeSnapshot } from '@/services/mobile-link-runtime';
@@ -16,6 +17,15 @@ export type MobileSyncState = {
 };
 
 type MobileSyncListener = (state: MobileSyncState) => void;
+
+export const MOBILE_LINK_CAPABILITIES = [
+  'link.lifecycle',
+  'link.identity',
+  'link.pairing',
+  'link.sync',
+  'mobile.shareSheet',
+  'approval.prompt',
+];
 
 const IDLE_STATE: MobileSyncState = {
   status: 'idle',
@@ -75,6 +85,35 @@ export async function pushPendingCapabilities(): Promise<number> {
   if (!runtime.pairing || !runtime.identity?.nodeId) return 0;
   const transport = new XalletHostTransport(runtime.pairing.hostUrl);
   return pushCapabilityEvents(transport, runtime);
+}
+
+export async function reportNodeSeen(): Promise<void> {
+  const runtime = getMobileLinkRuntimeSnapshot();
+  if (!runtime.pairing || !runtime.identity?.nodeId || !runtime.identity.publicKey) return;
+  const node: XalletNodeRecordInput = {
+    nodeId: runtime.identity.nodeId,
+    entityId: runtime.pairing.entityId,
+    role: 'link',
+    roles: ['link'],
+    placement: 'device',
+    platform: Platform.OS,
+    capabilities: MOBILE_LINK_CAPABILITIES,
+    publicKey: runtime.identity.publicKey,
+    trustLevel: 'paired',
+  };
+  const transport = new XalletHostTransport(runtime.pairing.hostUrl);
+  await transport.reportNodeSeen(runtime.identity.nodeId, node);
+}
+
+export async function syncWhenAvailable(): Promise<boolean> {
+  const runtime = getMobileLinkRuntimeSnapshot();
+  if (!runtime.pairing) return false;
+  try {
+    await runMobileSync();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function pushCapabilityEvents(
