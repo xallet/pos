@@ -137,10 +137,15 @@ or other interactive 2D/3D surfaces without receiving raw compositor access.
 
 ## D5: capture and artifacts
 
-- [ ] Define Xallet screenshot and recording request/response contracts.
-- [ ] Implement full-surface and selected-monitor screenshots.
+- [~] Define Xallet screenshot and recording request/response contracts.
+  Native full-surface PNG capture and artifact retrieval/deletion are now
+  available; selected-monitor capture and recording remain.
+- [~] Implement full-surface and selected-monitor screenshots.
+- [x] Implement managed native full-surface PNG screenshots.
 - [ ] Implement video recording and optional synchronized audio recording.
-- [ ] Store outputs as durable Xallet artifacts rather than unmanaged paths.
+- [~] Store outputs as durable Xallet artifacts rather than unmanaged paths.
+  Native PNGs are stored in the managed artifact directory; persisted artifact
+  metadata and retention policy remain.
 - [ ] Record caller, grant, surface, monitor, time range, format, and content
   identity.
 - [ ] Add capture lifecycle operations, retention policy, cancellation, and
@@ -178,7 +183,9 @@ surfaces.
 - [~] Add active surface, target, and provider health discovery with observed
   timestamps and failure reasons. OCI display-session GET observation is
   implemented; transport-specific active probes remain for later workstreams.
-- [ ] Add authorization checks for view, input, audio, capture, and recording.
+- [~] Add authorization checks for view, input, audio, capture, and recording.
+  Audio is complete; native input and screenshot capture now require separate
+  display grants. Recording and viewer-session grants remain.
 - [ ] Emit audit records for session lifecycle, access, input grants, media,
   and artifacts.
 - [ ] Add an architectural boundary test that prevents agent/model or

@@ -123,7 +123,12 @@ Content-Type: application/json
 
 {
   "id": "main-window",
-  "placement": "host-native"
+  "placement": "host-native",
+  "access": {
+    "view": "grant-display-view",
+    "input": "grant-display-input",
+    "capture": "grant-display-capture"
+  }
 }
 ```
 
@@ -134,16 +139,26 @@ transport:
 GET /api/display/surfaces/main-window/capture
 Content-Type: image/png
 
+GET /api/display/surfaces/main-window/capture?artifact=true
+Content-Type: application/json
+
 POST /api/display/surfaces/main-window/input
 Content-Type: application/json
 
 {"kind":"key","key":"ENTER"}
 ```
 
+The artifact form returns a managed artifact record, which can be retrieved or
+deleted through `/api/display/artifacts/{artifactId}`. Artifact reads require
+the surface view grant.
+
 Capture and input are only available while the native surface is attached and
 remain behind the display control-plane authorization boundary. macOS uses
 Screen Recording/Accessibility permissions, Windows uses the interactive
 desktop session, and Linux uses the active compositor/input session.
+When the runtime has a control plane, `access.view`, `access.input`, and
+`access.capture` must reference enabled automatic grants carrying
+`display.view`, `display.input`, and `display.capture` respectively.
 
 Create a host-managed X11 display:
 

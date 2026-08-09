@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/akive/xallet/backend/internal/display"
 	"github.com/google/uuid"
 )
 
@@ -30,6 +33,10 @@ type Server struct {
 	surfaceRuntime            *DisplaySurfaceRuntime
 	surfaceMu                 sync.Mutex
 	surfaces                  map[string]*DisplaySurfaceHandle
+	surfaceAccess             map[string]display.AccessGrantReferences
+	displayArtifactDir        string
+	artifactMu                sync.Mutex
+	displayArtifacts          map[string]displayArtifactRecord
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
 }
@@ -54,6 +61,9 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		ingressTransport:      http.DefaultTransport,
 		surfaceRuntime:        NewDisplaySurfaceRuntime(store, supervisor),
 		surfaces:              map[string]*DisplaySurfaceHandle{},
+		surfaceAccess:         map[string]display.AccessGrantReferences{},
+		displayArtifactDir:    filepath.Join(os.TempDir(), "xallet-artifacts"),
+		displayArtifacts:      map[string]displayArtifactRecord{},
 	}
 	return server
 }
@@ -130,6 +140,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/drives/", s.handleDrive)
 	mux.HandleFunc("/api/display/surfaces", s.handleDisplaySurfaces)
 	mux.HandleFunc("/api/display/surfaces/", s.handleDisplaySurface)
+	mux.HandleFunc("/api/display/artifacts/", s.handleDisplayArtifact)
 	mux.HandleFunc("/api/display/sessions", s.handleOCIDisplaySessions)
 	mux.HandleFunc("/api/display/sessions/", s.handleOCIDisplaySession)
 	return withCORS(s.withControlAuth(mux))

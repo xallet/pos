@@ -49,10 +49,21 @@ type AccelerationObservation struct {
 }
 
 const (
+	DisplayGrantView        = "display.view"
+	DisplayGrantInput       = "display.input"
+	DisplayGrantCapture     = "display.capture"
+	DisplayGrantRecording   = "display.recording"
 	AudioGrantPlayback      = "display.audio.playback"
 	AudioGrantMicrophone    = "display.audio.microphone"
 	AudioGrantSystemCapture = "display.audio.system-capture"
 )
+
+type AccessGrantReferences struct {
+	View      string `json:"view,omitempty"`
+	Input     string `json:"input,omitempty"`
+	Capture   string `json:"capture,omitempty"`
+	Recording string `json:"recording,omitempty"`
+}
 
 type AudioFormat struct {
 	SampleFormat string `json:"sampleFormat,omitempty"`
@@ -116,22 +127,23 @@ type Monitor struct {
 }
 
 type SurfaceSpec struct {
-	ID               string              `json:"id"`
-	Placement        SurfacePlacement    `json:"placement"`
-	DisplayNumber    int                 `json:"displayNumber,omitempty"`
-	Width            int                 `json:"width,omitempty"`
-	Height           int                 `json:"height,omitempty"`
-	Depth            int                 `json:"depth,omitempty"`
-	ConnectHost      string              `json:"connectHost,omitempty"`
-	X11Port          int                 `json:"x11Port,omitempty"`
-	VNCPort          int                 `json:"vncPort,omitempty"`
-	WaylandDisplay   string              `json:"waylandDisplay,omitempty"`
-	RuntimeDirectory string              `json:"runtimeDirectory,omitempty"`
-	Monitors         []Monitor           `json:"monitors,omitempty"`
-	Acceleration     AccelerationRequest `json:"acceleration,omitempty"`
-	Audio            AudioRequest        `json:"audio,omitempty"`
-	OCIImage         string              `json:"ociImage,omitempty"`
-	GPUEnabled       bool                `json:"-"`
+	ID               string                `json:"id"`
+	Placement        SurfacePlacement      `json:"placement"`
+	DisplayNumber    int                   `json:"displayNumber,omitempty"`
+	Width            int                   `json:"width,omitempty"`
+	Height           int                   `json:"height,omitempty"`
+	Depth            int                   `json:"depth,omitempty"`
+	ConnectHost      string                `json:"connectHost,omitempty"`
+	X11Port          int                   `json:"x11Port,omitempty"`
+	VNCPort          int                   `json:"vncPort,omitempty"`
+	WaylandDisplay   string                `json:"waylandDisplay,omitempty"`
+	RuntimeDirectory string                `json:"runtimeDirectory,omitempty"`
+	Monitors         []Monitor             `json:"monitors,omitempty"`
+	Acceleration     AccelerationRequest   `json:"acceleration,omitempty"`
+	Audio            AudioRequest          `json:"audio,omitempty"`
+	Access           AccessGrantReferences `json:"access,omitempty"`
+	OCIImage         string                `json:"ociImage,omitempty"`
+	GPUEnabled       bool                  `json:"-"`
 }
 
 type Surface struct {

@@ -40,6 +40,7 @@ func (s *Server) handleDisplaySurfaces(w http.ResponseWriter, r *http.Request) {
 	}
 	s.surfaceMu.Lock()
 	s.surfaces[handle.Surface.ID] = handle
+	s.surfaceAccess[handle.Surface.ID] = spec.Access
 	s.surfaceMu.Unlock()
 	writeJSON(w, handle.Surface, http.StatusCreated)
 }
@@ -58,14 +59,32 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		}
 		s.surfaceMu.Lock()
 		handle := s.surfaces[id]
+		access := s.surfaceAccess[id]
 		s.surfaceMu.Unlock()
 		if handle == nil {
 			http.Error(w, "display surface not found", http.StatusNotFound)
 			return
 		}
+		if err := s.authorizeDisplaySurfaceAccess(id, displaySurfaceGrant(access, display.DisplayGrantView), display.DisplayGrantView); err != nil {
+			writeDisplaySurfaceAuthorizationError(w, err)
+			return
+		}
+		if err := s.authorizeDisplaySurfaceAccess(id, displaySurfaceGrant(access, display.DisplayGrantCapture), display.DisplayGrantCapture); err != nil {
+			writeDisplaySurfaceAuthorizationError(w, err)
+			return
+		}
 		image, err := handle.Capture(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Query().Get("artifact") == "true" {
+			artifact, err := s.saveDisplayArtifact(id, image, "image/png")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, artifact, http.StatusCreated)
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
@@ -80,6 +99,7 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		}
 		s.surfaceMu.Lock()
 		handle := s.surfaces[id]
+		access := s.surfaceAccess[id]
 		s.surfaceMu.Unlock()
 		if handle == nil {
 			http.Error(w, "display surface not found", http.StatusNotFound)
@@ -90,6 +110,14 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil {
 			http.Error(w, "invalid native display input: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := s.authorizeDisplaySurfaceAccess(id, displaySurfaceGrant(access, display.DisplayGrantView), display.DisplayGrantView); err != nil {
+			writeDisplaySurfaceAuthorizationError(w, err)
+			return
+		}
+		if err := s.authorizeDisplaySurfaceAccess(id, displaySurfaceGrant(access, display.DisplayGrantInput), display.DisplayGrantInput); err != nil {
+			writeDisplaySurfaceAuthorizationError(w, err)
 			return
 		}
 		if err := handle.Input(r.Context(), input); err != nil {
@@ -111,6 +139,7 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 	s.surfaceMu.Lock()
 	handle := s.surfaces[id]
 	delete(s.surfaces, id)
+	delete(s.surfaceAccess, id)
 	s.surfaceMu.Unlock()
 	if handle != nil {
 		if err := handle.Close(r.Context()); err != nil {
@@ -131,4 +160,13 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeDisplaySurfaceAuthorizationError(w http.ResponseWriter, err error) {
+	var authorizationError *DisplaySurfaceAuthorizationError
+	if errors.As(err, &authorizationError) {
+		http.Error(w, authorizationError.Error(), http.StatusForbidden)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusInternalServerError)
 }

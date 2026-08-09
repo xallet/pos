@@ -47,10 +47,21 @@
     },
     "acceleration": { "$ref": "#/$defs/acceleration" },
     "audio": { "$ref": "#/$defs/audio" },
+    "access": { "$ref": "#/$defs/access" },
     "ociImage": { "type": "string" }
   },
   "additionalProperties": false,
   "$defs": {
+    "access": {
+      "type": "object",
+      "properties": {
+        "view": { "type": "string", "minLength": 1 },
+        "input": { "type": "string", "minLength": 1 },
+        "capture": { "type": "string", "minLength": 1 },
+        "recording": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "acceleration": {
       "type": "object",
       "properties": {
