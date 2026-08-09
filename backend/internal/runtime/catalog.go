@@ -128,52 +128,54 @@ type registryManifest struct {
 }
 
 type registryRunner struct {
-	Name            string                     `json:"name"`
-	Driver          string                     `json:"driver"`
-	Supported       *bool                      `json:"supported"`
-	Message         string                     `json:"message"`
-	Action          string                     `json:"action"`
-	Command         string                     `json:"command"`
-	CWD             string                     `json:"cwd"`
-	Binary          string                     `json:"binary"`
-	Args            []string                   `json:"args"`
-	Env             map[string]string          `json:"env"`
-	Detached        bool                       `json:"detached"`
-	TimeoutSeconds  int                        `json:"timeoutSeconds"`
-	Package         string                     `json:"package"`
-	Permissions     []string                   `json:"permissions"`
-	Commands        []string                   `json:"commands"`
-	UIPath          string                     `json:"uiPath"`
-	Target          string                     `json:"target"`
-	Files           map[string]string          `json:"files"`
-	InstallCommand  string                     `json:"installCommand"`
-	StartCommand    string                     `json:"startCommand"`
-	PreviewPort     int                        `json:"previewPort"`
-	Entry           string                     `json:"entry"`
-	Image           string                     `json:"image"`
-	PullPolicy      string                     `json:"pullPolicy"`
-	Platform        string                     `json:"platform"`
-	Build           *ImageBuildSpec            `json:"build"`
-	Engine          EnginePlacement            `json:"engine"`
-	Endpoints       map[string]EndpointSpec    `json:"endpoints"`
-	Volumes         []VolumeSpec               `json:"volumes"`
-	Secrets         map[string]SecretReference `json:"secrets"`
-	Networks        []string                   `json:"networks"`
-	Resources       ResourceSpec               `json:"resources"`
-	Devices         []DeviceSpec               `json:"devices"`
-	ContainerHealth *ContainerHealthSpec       `json:"containerHealth"`
-	User            string                     `json:"user"`
-	WorkingDir      string                     `json:"workingDir"`
-	ReadOnly        bool                       `json:"readOnly"`
-	Replicas        int                        `json:"replicas"`
-	Hypervisor      VMHypervisor               `json:"hypervisor"`
-	Disk            string                     `json:"disk"`
-	Graphics        string                     `json:"graphics"`
-	GuestHealth     *GuestHealthSpec           `json:"guestHealth"`
-	Snapshot        *VMSnapshotSpec            `json:"snapshot"`
-	Model           json.RawMessage            `json:"model"`
-	Endpoint        json.RawMessage            `json:"endpoint"`
-	DevContainer    json.RawMessage            `json:"devcontainer"`
+	Name            string                       `json:"name"`
+	Driver          string                       `json:"driver"`
+	Supported       *bool                        `json:"supported"`
+	Message         string                       `json:"message"`
+	Action          string                       `json:"action"`
+	Command         string                       `json:"command"`
+	CWD             string                       `json:"cwd"`
+	Binary          string                       `json:"binary"`
+	Args            []string                     `json:"args"`
+	Env             map[string]string            `json:"env"`
+	Detached        bool                         `json:"detached"`
+	TimeoutSeconds  int                          `json:"timeoutSeconds"`
+	Package         string                       `json:"package"`
+	Permissions     []string                     `json:"permissions"`
+	Run             map[string]LoadScriptVariant `json:"run"`
+	Tasks           []LoadTask                   `json:"tasks"`
+	Commands        []string                     `json:"commands"`
+	UIPath          string                       `json:"uiPath"`
+	Target          string                       `json:"target"`
+	Files           map[string]string            `json:"files"`
+	InstallCommand  string                       `json:"installCommand"`
+	StartCommand    string                       `json:"startCommand"`
+	PreviewPort     int                          `json:"previewPort"`
+	Entry           string                       `json:"entry"`
+	Image           string                       `json:"image"`
+	PullPolicy      string                       `json:"pullPolicy"`
+	Platform        string                       `json:"platform"`
+	Build           *ImageBuildSpec              `json:"build"`
+	Engine          EnginePlacement              `json:"engine"`
+	Endpoints       map[string]EndpointSpec      `json:"endpoints"`
+	Volumes         []VolumeSpec                 `json:"volumes"`
+	Secrets         map[string]SecretReference   `json:"secrets"`
+	Networks        []string                     `json:"networks"`
+	Resources       ResourceSpec                 `json:"resources"`
+	Devices         []DeviceSpec                 `json:"devices"`
+	ContainerHealth *ContainerHealthSpec         `json:"containerHealth"`
+	User            string                       `json:"user"`
+	WorkingDir      string                       `json:"workingDir"`
+	ReadOnly        bool                         `json:"readOnly"`
+	Replicas        int                          `json:"replicas"`
+	Hypervisor      VMHypervisor                 `json:"hypervisor"`
+	Disk            string                       `json:"disk"`
+	Graphics        string                       `json:"graphics"`
+	GuestHealth     *GuestHealthSpec             `json:"guestHealth"`
+	Snapshot        *VMSnapshotSpec              `json:"snapshot"`
+	Model           json.RawMessage              `json:"model"`
+	Endpoint        json.RawMessage              `json:"endpoint"`
+	DevContainer    json.RawMessage              `json:"devcontainer"`
 }
 
 func LoadRegistryManifests(root string) ([]Manifest, error) {
@@ -313,6 +315,10 @@ func validateRegistryRunner(id string, runner registryRunner) error {
 				return fmt.Errorf("devcontainer runner %s build must explicitly name its Dockerfile", id)
 			}
 		}
+	case DriverScriptedLoad:
+		if len(runner.Run) == 0 && len(runner.Tasks) == 0 {
+			return fmt.Errorf("scripted-load runner %s requires run or tasks", id)
+		}
 	}
 	return nil
 }
@@ -387,7 +393,7 @@ func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
 		return HostMobile, true
 	case isDeployRunner(runner) || runner.Driver == string(DriverRemoteControl):
 		return HostKind(id), true
-	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine) || runner.Driver == string(DriverDevContainer):
+	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine) || runner.Driver == string(DriverDevContainer) || runner.Driver == string(DriverScriptedLoad):
 		return HostDesktop, true
 	default:
 		return "", false
@@ -502,6 +508,12 @@ func driverForRunner(runner registryRunner) *Driver {
 			Engine:       cloneEnginePlacement(runner.Engine),
 			Endpoints:    cloneEndpointSpecs(runner.Endpoints),
 			DevContainer: dc,
+		}
+	case DriverScriptedLoad:
+		return &Driver{
+			Kind: DriverScriptedLoad, Action: runner.Action, Package: runner.Package,
+			Permissions: append([]string(nil), runner.Permissions...),
+			Run:         cloneLoadScriptVariants(runner.Run), Tasks: append([]LoadTask(nil), runner.Tasks...),
 		}
 	default:
 		if isDeployRunner(runner) {

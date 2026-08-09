@@ -1,0 +1,31 @@
+"$schema": ../schemas/xallet-service.schema.json
+id: xallet.host.docker
+name: Docker Host Load
+version: 0.1.0
+publisher: xallet
+category: host-bootstrap
+summary: Installs and verifies Docker for local OCI workloads.
+capabilities:
+  - host.package.docker
+  - runtime.oci.docker
+runners:
+  desktop:
+    name: Install Docker on the host
+    driver: scripted-load
+    action: shell
+    package: docker
+    permissions:
+      - host.elevation
+    run:
+      darwin:
+        shell: bash
+        script: brew install --cask docker
+      linux:
+        shell: bash
+        script: curl -fsSL https://get.docker.com | sh
+      wsl:
+        shell: bash
+        script: curl -fsSL https://get.docker.com | sh
+      windows:
+        shell: powershell
+        script: winget install --id Docker.DockerDesktop --exact --accept-source-agreements --accept-package-agreements

@@ -1,0 +1,31 @@
+"$schema": ../schemas/xallet-service.schema.json
+id: xallet.host.ffmpeg
+name: FFmpeg Host Load
+version: 0.1.0
+publisher: xallet
+category: host-bootstrap
+summary: Installs and verifies FFmpeg for local display recording.
+capabilities:
+  - host.package.ffmpeg
+  - display.recording.mp4
+  - display.recording.webm
+runners:
+  desktop:
+    name: Install FFmpeg on the host
+    driver: scripted-load
+    action: shell
+    package: ffmpeg
+    permissions: []
+    run:
+      darwin:
+        shell: bash
+        script: brew install ffmpeg
+      linux:
+        shell: bash
+        script: sudo apt-get update && sudo apt-get install -y ffmpeg
+      wsl:
+        shell: bash
+        script: sudo apt-get update && sudo apt-get install -y ffmpeg
+      windows:
+        shell: powershell
+        script: winget install --id Gyan.FFmpeg.Shared --exact --accept-source-agreements --accept-package-agreements

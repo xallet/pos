@@ -502,9 +502,9 @@
         "message": {
           "type": "string"
         },
-        "action": {
-          "type": "string",
-          "enum": [
+          "action": {
+            "type": "string",
+            "enum": [
             "run",
             "start",
             "stop",
@@ -514,7 +514,8 @@
             "check",
             "snapshot",
             "restore",
-            "console"
+            "console",
+            "shell"
           ]
         },
         "hypervisor": {
@@ -715,12 +716,53 @@
           },
           "uniqueItems": true
         },
+        "run": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scriptVariant"
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/loadTask"
+          }
+        },
         "commands": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "uniqueItems": true
+        }
+      }
+    },
+    "scriptVariant": {
+      "type": "object",
+      "required": ["shell", "script"],
+      "additionalProperties": false,
+      "properties": {
+        "shell": {
+          "enum": ["auto", "sh", "bash", "powershell"]
+        },
+        "script": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "loadTask": {
+      "type": "object",
+      "required": ["id", "action"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "action": {"type": "string", "minLength": 1},
+        "dependsOn": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "approval": {"type": "string"},
+        "run": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/scriptVariant"}
         }
       }
     },
