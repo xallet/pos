@@ -279,11 +279,55 @@ type ReplicationPeerState struct {
 }
 
 type HostRuntimeInventory struct {
-	NodeID       string             `json:"nodeId"`
-	EntityID     string             `json:"entityId"`
-	Engines      []EngineInventory  `json:"engines"`
-	DisplayProbe HostRuntimeDisplay `json:"displayProbe"`
-	ObservedAt   time.Time          `json:"observedAt"`
+	Schema       string                `json:"schema"`
+	NodeID       string                `json:"nodeId"`
+	EntityID     string                `json:"entityId"`
+	Engines      []EngineInventory     `json:"engines"`
+	Objects      []HostRuntimeObject   `json:"objects"`
+	Layers       []HostRuntimeLayer    `json:"layers"`
+	Relations    []HostRuntimeRelation `json:"relations"`
+	DisplayProbe HostRuntimeDisplay    `json:"displayProbe"`
+	ObservedAt   time.Time             `json:"observedAt"`
+}
+
+// HostRuntimeObject is an observed host runtime item. Observed objects are
+// read-only until explicitly adopted; managed objects may be reconciled by
+// Xallet. Kind identifies layer, virtualizer, packager, or container objects
+// without coupling the inventory to one platform.
+type HostRuntimeObject struct {
+	Schema      string    `json:"schema"`
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"`
+	Name        string    `json:"name,omitempty"`
+	PID         int       `json:"pid,omitempty"`
+	ParentID    string    `json:"parentId,omitempty"`
+	PackagerID  string    `json:"packagerId,omitempty"`
+	LayerID     string    `json:"layerId,omitempty"`
+	Status      string    `json:"status,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	Ownership   string    `json:"ownership"` // observed or managed
+	CPUPercent  float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes uint64    `json:"memoryBytes,omitempty"`
+	ObservedAt  time.Time `json:"observedAt"`
+}
+
+type HostRuntimeLayer struct {
+	Schema     string    `json:"schema"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind"`
+	PackagerID string    `json:"packagerId,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+type HostRuntimeRelation struct {
+	Schema     string    `json:"schema"`
+	From       string    `json:"from"`
+	To         string    `json:"to"`
+	Kind       string    `json:"kind"`
+	Evidence   []string  `json:"evidence,omitempty"`
+	Confidence string    `json:"confidence,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
 }
 
 type HostRuntimeDisplay struct {

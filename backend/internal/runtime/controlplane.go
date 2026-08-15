@@ -148,6 +148,17 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("host_runtime_inventories", "display", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return err
 	}
+	if err := c.ensureColumn("host_runtime_inventories", "objects", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"layers", "TEXT NOT NULL DEFAULT '[]'"},
+		{"relations", "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if err := c.ensureColumn("host_runtime_inventories", column.name, column.definition); err != nil {
+			return err
+		}
+	}
 	if err := c.ensureColumn("remote_load_commands", "approval_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}

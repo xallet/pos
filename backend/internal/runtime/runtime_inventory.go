@@ -59,9 +59,11 @@ func (c *ControlPlane) PublishLocalRuntimeInventory(engines []EngineInventory) (
 	}
 	observedAt := time.Now().UTC()
 	value := HostRuntimeInventory{
+		Schema:       "xallet.runtime.inventory.v1",
 		NodeID:       identity.NodeID,
 		EntityID:     entity.ID,
 		Engines:      cloneEngineInventories(engines),
+		Objects:      discoverHostRuntimeObjects(context.Background()),
 		DisplayProbe: displayProbe,
 		ObservedAt:   observedAt,
 	}
@@ -89,11 +91,26 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
+	objectsPayload, err := json.Marshal(value.Objects)
+	if err != nil {
+		return err
+	}
+	layersPayload, err := json.Marshal(value.Layers)
+	if err != nil {
+		return err
+	}
+	relationsPayload, err := json.Marshal(value.Relations)
+	if err != nil {
+		return err
+	}
 	_, err = c.db.Exec(
-		`INSERT INTO host_runtime_inventories(node_id,entity_id,engines,display,observed_at) VALUES(?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,engines=excluded.engines,display=excluded.display,observed_at=excluded.observed_at`,
+		`INSERT INTO host_runtime_inventories(node_id,entity_id,engines,objects,layers,relations,display,observed_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,engines=excluded.engines,objects=excluded.objects,layers=excluded.layers,relations=excluded.relations,display=excluded.display,observed_at=excluded.observed_at`,
 		value.NodeID,
 		value.EntityID,
 		string(payload),
+		string(objectsPayload),
+		string(layersPayload),
+		string(relationsPayload),
 		string(displayPayload),
 		timeText(value.ObservedAt),
 	)
@@ -102,28 +119,38 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 
 func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInventory, error) {
 	var value HostRuntimeInventory
-	var engines, displayPayload, observed string
+	var engines, objects, layers, relations, displayPayload, observed string
 	err := c.db.QueryRow(
-		`SELECT node_id,entity_id,engines,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
+		`SELECT node_id,entity_id,engines,objects,layers,relations,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
 		nodeID,
-	).Scan(&value.NodeID, &value.EntityID, &engines, &displayPayload, &observed)
+	).Scan(&value.NodeID, &value.EntityID, &engines, &objects, &layers, &relations, &displayPayload, &observed)
 	if err != nil {
 		return value, err
 	}
 	if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 		return HostRuntimeInventory{}, err
 	}
+	if objects != "" {
+		if err := json.Unmarshal([]byte(objects), &value.Objects); err != nil {
+			return HostRuntimeInventory{}, err
+		}
+	}
+	_ = json.Unmarshal([]byte(layers), &value.Layers)
+	_ = json.Unmarshal([]byte(relations), &value.Relations)
 	if displayPayload != "" {
 		if err := json.Unmarshal([]byte(displayPayload), &value.DisplayProbe); err != nil {
 			return HostRuntimeInventory{}, err
 		}
+	}
+	if value.Schema == "" {
+		value.Schema = "xallet.runtime.inventory.v1"
 	}
 	value.ObservedAt = parseTime(observed)
 	return value, nil
 }
 
 func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, error) {
-	rows, err := c.db.Query(`SELECT node_id,entity_id,engines,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
+	rows, err := c.db.Query(`SELECT node_id,entity_id,engines,objects,layers,relations,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -131,17 +158,27 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 	values := []HostRuntimeInventory{}
 	for rows.Next() {
 		var value HostRuntimeInventory
-		var engines, displayPayload, observed string
-		if err := rows.Scan(&value.NodeID, &value.EntityID, &engines, &displayPayload, &observed); err != nil {
+		var engines, objects, layers, relations, displayPayload, observed string
+		if err := rows.Scan(&value.NodeID, &value.EntityID, &engines, &objects, &layers, &relations, &displayPayload, &observed); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 			return nil, err
 		}
+		if objects != "" {
+			if err := json.Unmarshal([]byte(objects), &value.Objects); err != nil {
+				return nil, err
+			}
+		}
+		_ = json.Unmarshal([]byte(layers), &value.Layers)
+		_ = json.Unmarshal([]byte(relations), &value.Relations)
 		if displayPayload != "" {
 			if err := json.Unmarshal([]byte(displayPayload), &value.DisplayProbe); err != nil {
 				return nil, err
 			}
+		}
+		if value.Schema == "" {
+			value.Schema = "xallet.runtime.inventory.v1"
 		}
 		value.ObservedAt = parseTime(observed)
 		values = append(values, value)
@@ -159,9 +196,15 @@ func cloneEngineInventories(values []EngineInventory) []EngineInventory {
 }
 
 func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory {
+	if value.Schema == "" {
+		value.Schema = "xallet.runtime.inventory.v1"
+	}
 	display := value.DisplayProbe
 	display.Capabilities = append([]string{}, value.DisplayProbe.Capabilities...)
 	value.Engines = cloneEngineInventories(value.Engines)
+	value.Objects = append([]HostRuntimeObject(nil), value.Objects...)
+	value.Layers = append([]HostRuntimeLayer(nil), value.Layers...)
+	value.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
 	value.DisplayProbe = display
 	return value
 }

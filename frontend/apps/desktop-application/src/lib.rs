@@ -68,6 +68,75 @@ struct DesktopService {
     updated_at: String,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimeObject {
+    #[serde(default)]
+    schema: String,
+    id: String,
+    kind: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    parent_id: String,
+    #[serde(default)]
+    packager_id: String,
+    #[serde(default)]
+    layer_id: String,
+    #[serde(default)]
+    status: String,
+    ownership: String,
+    #[serde(default)]
+    observed_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimeLayer {
+    #[serde(default)]
+    schema: String,
+    id: String,
+    kind: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    packager_id: String,
+    #[serde(default)]
+    observed_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimeRelation {
+    #[serde(default)]
+    schema: String,
+    from: String,
+    to: String,
+    kind: String,
+    #[serde(default)]
+    evidence: Vec<String>,
+    #[serde(default)]
+    confidence: String,
+    #[serde(default)]
+    observed_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimeInventory {
+    #[serde(default)]
+    schema: String,
+    node_id: String,
+    entity_id: String,
+    #[serde(default)]
+    objects: Vec<DesktopRuntimeObject>,
+    #[serde(default)]
+    layers: Vec<DesktopRuntimeLayer>,
+    #[serde(default)]
+    relations: Vec<DesktopRuntimeRelation>,
+    observed_at: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct RegistryHealth {
@@ -819,6 +888,16 @@ fn get_nodes() -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn get_runtime_inventories() -> Result<Vec<DesktopRuntimeInventory>, String> {
+    let payload = gateway_request(reqwest::Method::GET, "/api/runtime-inventories", None)?;
+    let inventories = payload
+        .get("inventories")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    serde_json::from_value(inventories).map_err(|error| format!("decode runtime inventory: {error}"))
+}
+
+#[tauri::command]
 fn create_pairing_token(entity_id: String, role: String) -> Result<Value, String> {
     if entity_id.trim().is_empty() {
         return Err("entity id is required".into());
@@ -1432,6 +1511,7 @@ pub fn run() {
             get_desktop_profile,
             get_node_identity,
             get_nodes,
+            get_runtime_inventories,
             create_pairing_token,
             get_sync_events,
             run_target,

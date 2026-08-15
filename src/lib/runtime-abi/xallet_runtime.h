@@ -26,6 +26,31 @@ extern "C" {
 #define XALLET_RUNTIME_ABI_MAJOR 1u
 #define XALLET_RUNTIME_ABI_MINOR 1u
 #define XALLET_REGISTRY_SCHEMA "xallet.registry.bundle.v1"
+#define XALLET_RUNTIME_INVENTORY_SCHEMA "xallet.runtime.inventory.v1"
+#define XALLET_RUNTIME_OBJECT_SCHEMA "xallet.runtime.object.v1"
+#define XALLET_RUNTIME_LAYER_SCHEMA "xallet.runtime.layer.v1"
+#define XALLET_RUNTIME_RELATION_SCHEMA "xallet.runtime.relation.v1"
+
+typedef enum xallet_runtime_object_kind {
+    XALLET_RUNTIME_OBJECT_LAYER = 0,
+    XALLET_RUNTIME_OBJECT_VIRTUALIZER = 1,
+    XALLET_RUNTIME_OBJECT_PACKAGER = 2,
+    XALLET_RUNTIME_OBJECT_CONTAINER = 3
+} xallet_runtime_object_kind_t;
+
+typedef enum xallet_runtime_object_ownership {
+    XALLET_RUNTIME_OWNERSHIP_OBSERVED = 0,
+    XALLET_RUNTIME_OWNERSHIP_MANAGED = 1
+} xallet_runtime_object_ownership_t;
+
+typedef enum xallet_runtime_relation_kind {
+    XALLET_RUNTIME_RELATION_OWNS = 0,
+    XALLET_RUNTIME_RELATION_CONTAINS = 1,
+    XALLET_RUNTIME_RELATION_PARENT_OF = 2,
+    XALLET_RUNTIME_RELATION_RUNS_ON = 3,
+    XALLET_RUNTIME_RELATION_OBSERVED_THROUGH = 4,
+    XALLET_RUNTIME_RELATION_REFERENCES = 5
+} xallet_runtime_relation_kind_t;
 
 typedef struct xallet_runtime xallet_runtime_t;
 
@@ -90,6 +115,11 @@ XALLET_RUNTIME_API uint32_t xallet_runtime_abi_minor(void);
 XALLET_RUNTIME_API xallet_runtime_status_t
 xallet_runtime_create(const xallet_runtime_config_t *config,
                       xallet_runtime_t **out_runtime);
+
+/* Optional provider entry point. Implementations may load raw registry source
+ * bytes; callers decode and validate JSON/YAML in their host language. */
+XALLET_RUNTIME_API xallet_runtime_result_t
+xallet_registry_load(const xallet_registry_source_config_t *config);
 
 /* Returns a JSON capability/inventory document owned by the runtime. */
 XALLET_RUNTIME_API xallet_runtime_result_t
