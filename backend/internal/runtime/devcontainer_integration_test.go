@@ -24,11 +24,11 @@ func TestDevContainerManifestResolvesEndToEnd(t *testing.T) {
 	if driver.DevContainer == nil {
 		t.Fatalf("driver.DevContainer is nil")
 	}
-	spec, err := ResolveDevContainerApplicationSpec(manifest, driver)
+	spec, err := ResolveDevContainerPocketSpec(manifest, driver)
 	if err != nil {
 		t.Fatalf("resolve devcontainer: %v", err)
 	}
-	svc := spec.Services["main"]
+	svc := spec.Items["main"]
 	if svc.Image != "mcr.microsoft.com/devcontainers/javascript-node:20" {
 		t.Fatalf("image = %v, want javascript-node:20", svc.Image)
 	}

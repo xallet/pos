@@ -300,7 +300,7 @@ provisioning, guest networking and guest-health probing, snapshot
 create/list/restore with retention, the QMP graceful powerdown, the external
 `utm` adapter, and the in-process `vz` (Virtualization.framework) adapter,
 selectable per host through the `XALLET_VM_ADAPTERS` advanced-configuration
-switch. A sample manifest (`registry/services/vm-benign-linux.xallet.yaml`)
+switch. A sample manifest (`infra/registry/services/vm-benign-linux.xallet.yaml`)
 exercises the VM runner shape and is verified by a catalog test. Existing
 process and OCI supervision, health, leases, and cross-host placement remain
 the foundation; the VM runtime reuses their contracts instead of adding a

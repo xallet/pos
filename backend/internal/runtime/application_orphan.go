@@ -15,18 +15,18 @@ import (
 // Start (which persists every created instance before completing). Only
 // engines that implement ContainerResourceLister participate; Apple Container
 // is skipped.
-func (c *ApplicationController) ReconcileOrphans(ctx context.Context) []error {
+func (c *PocketController) ReconcileOrphans(ctx context.Context) []error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reconcileOrphansLocked(ctx)
 }
 
-func (c *ApplicationController) reconcileOrphansLocked(ctx context.Context) []error {
+func (c *PocketController) reconcileOrphansLocked(ctx context.Context) []error {
 	knownContainers := map[string]bool{}
 	knownNetworks := map[string]bool{}
 	knownVolumes := map[string]bool{}
-	for _, record := range c.store.ListApplications() {
-		for _, instance := range record.Instances {
+	for _, record := range c.store.ListPocketRuntimes() {
+		for _, instance := range record.Loads {
 			knownContainers[instance.EngineNativeID] = true
 		}
 		names := make([]string, 0, len(record.Spec.Networks))
@@ -42,8 +42,8 @@ func (c *ApplicationController) reconcileOrphansLocked(ctx context.Context) []er
 				knownVolumes[volume.EngineName] = true
 			}
 		}
-		for serviceID := range record.Spec.Services {
-			for _, volume := range record.Spec.Services[serviceID].Volumes {
+		for serviceID := range record.Spec.Items {
+			for _, volume := range record.Spec.Items[serviceID].Volumes {
 				if volume.Source != "" {
 					knownVolumes[volume.Source] = true
 				}

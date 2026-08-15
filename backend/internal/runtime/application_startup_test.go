@@ -6,7 +6,7 @@ import (
 )
 
 func TestServiceStartupDeadlinePrefersPolicy(t *testing.T) {
-	service := ApplicationService{
+	service := PocketItem{
 		Health:  &ContainerHealthSpec{StartPeriodSeconds: 12, IntervalSeconds: 3, Retries: 5},
 		Startup: &StartupPolicy{DeadlineSeconds: 7},
 	}
@@ -16,7 +16,7 @@ func TestServiceStartupDeadlinePrefersPolicy(t *testing.T) {
 }
 
 func TestServiceStartupDeadlineFallsBackToDerivedHealth(t *testing.T) {
-	service := ApplicationService{
+	service := PocketItem{
 		Health: &ContainerHealthSpec{StartPeriodSeconds: 20, IntervalSeconds: 2, Retries: 6},
 	}
 	got := serviceStartupDeadline(service, "")
@@ -27,7 +27,7 @@ func TestServiceStartupDeadlineFallsBackToDerivedHealth(t *testing.T) {
 }
 
 func TestServiceStartupDeadlineDefault(t *testing.T) {
-	if got := serviceStartupDeadline(ApplicationService{}, ""); got != 30*time.Second {
+	if got := serviceStartupDeadline(PocketItem{}, ""); got != 30*time.Second {
 		t.Fatalf("expected default deadline, got %v", got)
 	}
 }

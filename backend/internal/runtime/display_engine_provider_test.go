@@ -220,6 +220,7 @@ func TestDisplayEngineProviderSchemaMatchesClientVersion(t *testing.T) {
 		"..",
 		"..",
 		"..",
+		"infra",
 		"protocol",
 		"display-engine",
 		"v1",

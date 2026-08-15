@@ -17,10 +17,10 @@
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
-- `registry/services/`: service manifests loaded by the desktop/runtime hosts.
+- `infra/registry/services/`: service manifests loaded by the desktop/runtime hosts.
 - `registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
-- Managed OCI workloads are declared directly in `registry/services/` and are
+- Managed OCI workloads are declared directly in `infra/registry/services/` and are
   executed by `xalletd` through Docker, Podman, or Apple Container adapters.
 
 ## Build, Test, And Development Commands
@@ -35,7 +35,7 @@
   shell scripts that directly own workload lifecycle.
 
 ## Service And Routing Conventions
-- Registry manifests in `registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
+- Registry manifests in `infra/registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
 - Do not hardcode cloud provider host names in runtime code. Use manifest runner keys as dynamic host targets; prefer the generic `deploy-command` driver for new cloud providers unless a provider-specific driver is truly needed.
 - Keep node semantics explicit: desktop/cloud runtimes use `role=host`, browser extensions and iOS use `role=link`, and sync providers use `role=sync`.
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.

@@ -6,94 +6,93 @@ import (
 	"time"
 )
 
-// ServiceHealthView is a structured per-service health summary derived from the
-// observed instances of a multi-service application. It collapses the replicas
-// of a service into a single readiness signal so callers can reason about the
-// application one service at a time rather than container by container.
-type ServiceHealthView struct {
-	ApplicationID string                    `json:"applicationId"`
-	ServiceID     string                    `json:"serviceId"`
-	Status        ApplicationServiceHealth  `json:"status"`
-	Desired       int                       `json:"desired"`
-	Running       int                       `json:"running"`
-	Ready         int                       `json:"ready"`
-	Failed        int                       `json:"failed"`
-	Stopped       int                       `json:"stopped"`
-	Order         int                       `json:"order"`
-	DependsOn     []DependencyView          `json:"dependsOn,omitempty"`
-	Message       string                    `json:"message,omitempty"`
-	Replicas      []ApplicationInstanceView `json:"replicas"`
-	ObservedAt    time.Time                 `json:"observedAt,omitempty"`
+// PocketItemHealthView is a structured per-Item health summary derived from the
+// observed Loads in a Pocket. It collapses the Loads of an Item into a single
+// readiness signal.
+type PocketItemHealthView struct {
+	PocketID   string           `json:"pocketId"`
+	ItemID     string           `json:"itemId"`
+	Status     PocketItemHealth `json:"status"`
+	Desired    int              `json:"desired"`
+	Running    int              `json:"running"`
+	Ready      int              `json:"ready"`
+	Failed     int              `json:"failed"`
+	Stopped    int              `json:"stopped"`
+	Order      int              `json:"order"`
+	DependsOn  []DependencyView `json:"dependsOn,omitempty"`
+	Message    string           `json:"message,omitempty"`
+	Loads      []LoadView       `json:"loads"`
+	ObservedAt time.Time        `json:"observedAt,omitempty"`
 }
 
-// DependencyView describes a service dependency and the readiness condition
-// that must be satisfied before the dependent service is created or updated.
+// DependencyView describes an Item dependency and the readiness condition
+// that must be satisfied before the dependent Item is created or updated.
 type DependencyView struct {
-	ServiceID string `json:"serviceId"`
+	ItemID    string `json:"itemId"`
 	Condition string `json:"condition,omitempty"`
 }
 
-type ApplicationServiceHealth string
+type PocketItemHealth string
 
 const (
-	ServiceHealthUnknown  ApplicationServiceHealth = "unknown"
-	ServiceHealthStarting ApplicationServiceHealth = "starting"
-	ServiceHealthDegraded ApplicationServiceHealth = "degraded"
-	ServiceHealthHealthy  ApplicationServiceHealth = "healthy"
-	ServiceHealthFailed   ApplicationServiceHealth = "failed"
+	PocketItemHealthUnknown  PocketItemHealth = "unknown"
+	PocketItemHealthStarting PocketItemHealth = "starting"
+	PocketItemHealthDegraded PocketItemHealth = "degraded"
+	PocketItemHealthHealthy  PocketItemHealth = "healthy"
+	PocketItemHealthFailed   PocketItemHealth = "failed"
 )
 
-type ApplicationInstanceView struct {
-	ID         string                    `json:"id"`
-	Replica    int                       `json:"replica"`
-	EngineID   EngineID                  `json:"engineId"`
-	Status     ApplicationInstanceStatus `json:"status"`
-	Health     string                    `json:"health,omitempty"`
-	Healthy    bool                      `json:"healthy"`
-	LastError  string                    `json:"lastError,omitempty"`
-	ObservedAt time.Time                 `json:"observedAt,omitempty"`
+type LoadView struct {
+	ID         string     `json:"id"`
+	Replica    int        `json:"replica"`
+	EngineID   EngineID   `json:"engineId"`
+	Status     LoadStatus `json:"status"`
+	Health     string     `json:"health,omitempty"`
+	Healthy    bool       `json:"healthy"`
+	LastError  string     `json:"lastError,omitempty"`
+	ObservedAt time.Time  `json:"observedAt,omitempty"`
 }
 
-// ServiceHealth observes the application, then returns one health view per
-// planned service, aggregating the status of that service's replicas.
-func (c *ApplicationController) ServiceHealth(ctx context.Context, id string) ([]ServiceHealthView, error) {
+// ItemHealth observes a Pocket, then returns one health view per planned Item,
+// aggregating the status of that Item's Loads.
+func (c *PocketController) ItemHealth(ctx context.Context, id string) ([]PocketItemHealthView, error) {
 	record, err := c.Observe(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	views := buildServiceHealthViews(record)
+	views := buildItemHealthViews(record)
 	if len(views) == 0 {
-		views = buildPlannedServiceViews(record)
+		views = buildPlannedItemViews(record)
 	}
 	return views, nil
 }
 
-func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
-	grouped := make(map[string][]ApplicationInstance)
+func buildItemHealthViews(record PocketRuntimeRecord) []PocketItemHealthView {
+	grouped := make(map[string][]Load)
 	order := []string{}
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if _, ok := grouped[instance.ServiceID]; !ok {
 			order = append(order, instance.ServiceID)
 		}
 		grouped[instance.ServiceID] = append(grouped[instance.ServiceID], instance)
 	}
 	sort.Strings(order)
-	orderIndex := serviceOrderIndex(record)
-	views := make([]ServiceHealthView, 0, len(order))
+	orderIndex := itemOrderIndex(record)
+	views := make([]PocketItemHealthView, 0, len(order))
 	for _, serviceID := range order {
-		instances := grouped[serviceID]
-		view := ServiceHealthView{
-			ApplicationID: record.ID,
-			ServiceID:     serviceID,
-			Desired:       desiredReplicas(record, serviceID),
-			Replicas:      make([]ApplicationInstanceView, 0, len(instances)),
-			Order:         orderIndex[serviceID],
-			DependsOn:     dependencyViews(record.Spec, serviceID),
+		loads := grouped[serviceID]
+		view := PocketItemHealthView{
+			PocketID:  record.ID,
+			ItemID:    serviceID,
+			Desired:   desiredReplicas(record, serviceID),
+			Loads:     make([]LoadView, 0, len(loads)),
+			Order:     orderIndex[serviceID],
+			DependsOn: dependencyViews(record.Spec, serviceID),
 		}
 		healthy, running, failed, stopped := 0, 0, 0, 0
 		message := ""
-		for _, instance := range instances {
-			view.Replicas = append(view.Replicas, ApplicationInstanceView{
+		for _, instance := range loads {
+			view.Loads = append(view.Loads, LoadView{
 				ID:         instance.ID,
 				Replica:    instance.Replica,
 				EngineID:   instance.EngineID,
@@ -104,7 +103,7 @@ func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
 				ObservedAt: instance.ObservedAt,
 			})
 			switch instance.Status {
-			case InstanceRunning:
+			case LoadRunning:
 				running++
 				if instance.Healthy {
 					healthy++
@@ -114,12 +113,12 @@ func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
 						message = instance.LastError
 					}
 				}
-			case InstanceFailed:
+			case LoadFailed:
 				failed++
 				if message == "" {
 					message = instance.LastError
 				}
-			case InstanceStopped:
+			case LoadStopped:
 				stopped++
 			default:
 			}
@@ -131,82 +130,82 @@ func buildServiceHealthViews(record ApplicationRecord) []ServiceHealthView {
 		view.Ready = healthy
 		view.Failed = failed
 		view.Stopped = stopped
-		view.Status = summarizeServiceHealth(view, record)
+		view.Status = summarizeItemHealth(view, record)
 		view.Message = message
 		views = append(views, view)
 	}
 	return views
 }
 
-func desiredReplicas(record ApplicationRecord, serviceID string) int {
-	for _, planned := range record.Plan.Services {
-		if planned.ServiceID == serviceID {
+func desiredReplicas(record PocketRuntimeRecord, serviceID string) int {
+	for _, planned := range record.Plan.Items {
+		if planned.ItemID == serviceID {
 			return planned.Replicas
 		}
 	}
-	if service, ok := record.Spec.Services[serviceID]; ok && service.Replicas > 0 {
+	if service, ok := record.Spec.Items[serviceID]; ok && service.Replicas > 0 {
 		return service.Replicas
 	}
 	return 1
 }
 
-func summarizeServiceHealth(view ServiceHealthView, record ApplicationRecord) ApplicationServiceHealth {
+func summarizeItemHealth(view PocketItemHealthView, record PocketRuntimeRecord) PocketItemHealth {
 	if view.Running == 0 && view.Ready == 0 && view.Failed == 0 {
-		return ServiceHealthUnknown
+		return PocketItemHealthUnknown
 	}
 	switch record.Status {
-	case ApplicationStarting:
-		return ServiceHealthStarting
-	case ApplicationFailed:
-		return ServiceHealthFailed
+	case PocketStarting:
+		return PocketItemHealthStarting
+	case PocketFailed:
+		return PocketItemHealthFailed
 	}
 	if view.Ready > 0 && view.Failed == 0 && view.Running == view.Desired {
-		return ServiceHealthHealthy
+		return PocketItemHealthHealthy
 	}
 	if view.Ready > 0 && view.Failed == 0 {
-		return ServiceHealthDegraded
+		return PocketItemHealthDegraded
 	}
 	if view.Failed > 0 && view.Ready == 0 {
-		return ServiceHealthFailed
+		return PocketItemHealthFailed
 	}
-	return ServiceHealthDegraded
+	return PocketItemHealthDegraded
 }
 
-func buildPlannedServiceViews(record ApplicationRecord) []ServiceHealthView {
-	serviceIDs := sortedServiceIDs(record.Spec.Services)
-	orderIndex := serviceOrderIndex(record)
-	views := make([]ServiceHealthView, 0, len(serviceIDs))
+func buildPlannedItemViews(record PocketRuntimeRecord) []PocketItemHealthView {
+	serviceIDs := sortedItemIDs(record.Spec.Items)
+	orderIndex := itemOrderIndex(record)
+	views := make([]PocketItemHealthView, 0, len(serviceIDs))
 	for _, serviceID := range serviceIDs {
-		views = append(views, ServiceHealthView{
-			ApplicationID: record.ID,
-			ServiceID:     serviceID,
-			Status:        ServiceHealthUnknown,
-			Desired:       desiredReplicas(record, serviceID),
-			Replicas:      []ApplicationInstanceView{},
-			Order:         orderIndex[serviceID],
-			DependsOn:     dependencyViews(record.Spec, serviceID),
+		views = append(views, PocketItemHealthView{
+			PocketID:  record.ID,
+			ItemID:    serviceID,
+			Status:    PocketItemHealthUnknown,
+			Desired:   desiredReplicas(record, serviceID),
+			Loads:     []LoadView{},
+			Order:     orderIndex[serviceID],
+			DependsOn: dependencyViews(record.Spec, serviceID),
 		})
 	}
 	return views
 }
 
-// serviceOrderIndex maps service IDs to their topological startup position
-// (0 = started first). Services with no dependencies sort by stable name.
-func serviceOrderIndex(record ApplicationRecord) map[string]int {
-	index := make(map[string]int, len(record.Plan.Services))
-	for position, planned := range record.Plan.Services {
-		index[planned.ServiceID] = position
+// itemOrderIndex maps Item IDs to their topological startup position
+// (0 = started first). Items with no dependencies sort by stable name.
+func itemOrderIndex(record PocketRuntimeRecord) map[string]int {
+	index := make(map[string]int, len(record.Plan.Items))
+	for position, planned := range record.Plan.Items {
+		index[planned.ItemID] = position
 	}
 	if len(index) == 0 {
-		for position, serviceID := range sortedServiceIDs(record.Spec.Services) {
+		for position, serviceID := range sortedItemIDs(record.Spec.Items) {
 			index[serviceID] = position
 		}
 	}
 	return index
 }
 
-func dependencyViews(spec ApplicationSpec, serviceID string) []DependencyView {
-	service, ok := spec.Services[serviceID]
+func dependencyViews(spec PocketSpec, serviceID string) []DependencyView {
+	service, ok := spec.Items[serviceID]
 	if !ok {
 		return nil
 	}
@@ -218,7 +217,7 @@ func dependencyViews(spec ApplicationSpec, serviceID string) []DependencyView {
 	views := make([]DependencyView, 0, len(ids))
 	for _, dependency := range ids {
 		views = append(views, DependencyView{
-			ServiceID: dependency,
+			ItemID:    dependency,
 			Condition: service.DependsOn[dependency].Condition,
 		})
 	}

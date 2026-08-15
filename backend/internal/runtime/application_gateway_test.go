@@ -10,10 +10,10 @@ import (
 )
 
 func TestApplicationGatewayAllocatesRoutesAndFailsOverReplicas(t *testing.T) {
-	gateway := NewApplicationGateway()
-	plan := ApplicationPlan{
-		ApplicationID: "gateway-demo",
-		Services:      []PlannedService{{ServiceID: "api", Replicas: 2, EngineID: EngineDocker}},
+	gateway := NewPocketGateway()
+	plan := PocketPlan{
+		PocketID: "gateway-demo",
+		Items:    []PlannedItem{{ItemID: "api", Replicas: 2, EngineID: EngineDocker}},
 		Routes: []PlannedRoute{{
 			FromService: "worker", ToService: "api", Endpoint: "http",
 			Protocol: "http", Hostname: "api.gateway-demo.xt",
@@ -23,7 +23,7 @@ func TestApplicationGatewayAllocatesRoutesAndFailsOverReplicas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gateway.Stop(plan.ApplicationID) })
+	t.Cleanup(func() { gateway.Stop(plan.PocketID) })
 	if len(prepared.Routes) != 1 || prepared.Routes[0].GatewayPort == 0 || len(prepared.Routes[0].BackendPorts) != 2 {
 		t.Fatalf("unexpected prepared route %+v", prepared.Routes)
 	}
@@ -82,10 +82,10 @@ func TestApplicationGatewayAllocatesRoutesAndFailsOverReplicas(t *testing.T) {
 }
 
 func TestApplicationGatewayStopsListener(t *testing.T) {
-	gateway := NewApplicationGateway()
-	prepared, err := gateway.Prepare(ApplicationPlan{
-		ApplicationID: "stop-demo",
-		Services:      []PlannedService{{ServiceID: "api", Replicas: 1}},
+	gateway := NewPocketGateway()
+	prepared, err := gateway.Prepare(PocketPlan{
+		PocketID: "stop-demo",
+		Items:    []PlannedItem{{ItemID: "api", Replicas: 1}},
 		Routes: []PlannedRoute{{
 			FromService: "worker", ToService: "api", Endpoint: "tcp",
 			Protocol: "tcp", Hostname: "api.stop-demo.xt",
@@ -106,10 +106,10 @@ func TestApplicationGatewayStopsListener(t *testing.T) {
 }
 
 func TestApplicationGatewayRestoresPersistedPorts(t *testing.T) {
-	gateway := NewApplicationGateway()
-	plan := ApplicationPlan{
-		ApplicationID: "restore-demo",
-		Services:      []PlannedService{{ServiceID: "api", Replicas: 1}},
+	gateway := NewPocketGateway()
+	plan := PocketPlan{
+		PocketID: "restore-demo",
+		Items:    []PlannedItem{{ItemID: "api", Replicas: 1}},
 		Routes: []PlannedRoute{{
 			FromService: "worker", ToService: "api", Endpoint: "tcp",
 			Protocol: "tcp", Hostname: "api.restore-demo.xt",
@@ -119,12 +119,12 @@ func TestApplicationGatewayRestoresPersistedPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway.Stop(plan.ApplicationID)
+	gateway.Stop(plan.PocketID)
 	restored, err := gateway.Prepare(prepared)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gateway.Stop(plan.ApplicationID) })
+	t.Cleanup(func() { gateway.Stop(plan.PocketID) })
 	if restored.Routes[0].GatewayPort != prepared.Routes[0].GatewayPort ||
 		restored.Routes[0].BackendPorts[0] != prepared.Routes[0].BackendPorts[0] {
 		t.Fatalf("gateway did not restore persisted allocation: before=%+v after=%+v", prepared.Routes[0], restored.Routes[0])

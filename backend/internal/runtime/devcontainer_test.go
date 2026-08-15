@@ -12,7 +12,7 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 		name    string
 		load    Manifest
 		driver  *Driver
-		want    ApplicationSpec
+		want    PocketSpec
 		wantErr bool
 		errMsg  string
 	}{
@@ -41,9 +41,9 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 				},
 				Platform: "linux/amd64",
 			},
-			want: ApplicationSpec{
+			want: PocketSpec{
 				Name: "test-image",
-				Services: map[string]ApplicationService{
+				Items: map[string]PocketItem{
 					"main": {
 						Image:             "mcr.microsoft.com/devcontainers/javascript-node:20",
 						PullPolicy:        "always",
@@ -57,7 +57,7 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 						SecurityOpt:       []string{"seccomp=unconfined"},
 						RunArgs:           []string{"--shm-size=256m"},
 						PostStartCommands: []string{"echo \"git feature installed\"", "npm install", "npm run dev"},
-						Extension: ApplicationServiceExtension{
+						Extension: PocketItemExtension{
 							Engine: EnginePlacement{Pin: EngineDocker},
 							Endpoints: map[string]EndpointSpec{
 								"app":       {Target: 3000, Protocol: "tcp", Visibility: "application"},
@@ -84,9 +84,9 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 				},
 				Platform: "linux/arm64",
 			},
-			want: ApplicationSpec{
+			want: PocketSpec{
 				Name: "test-build",
-				Services: map[string]ApplicationService{
+				Items: map[string]PocketItem{
 					"main": {
 						Image: "test-build-devcontainer:latest",
 						Build: &ImageBuildSpec{
@@ -100,7 +100,7 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 						Platform:   "linux/arm64",
 						Replicas:   1,
 						WorkingDir: "/workspaces/test-build",
-						Extension: ApplicationServiceExtension{
+						Extension: PocketItemExtension{
 							Engine: EnginePlacement{Pin: EngineDocker},
 							Endpoints: map[string]EndpointSpec{
 								"app": {Target: 8080, Protocol: "tcp", Visibility: "application"},
@@ -121,27 +121,27 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ResolveDevContainerApplicationSpec(tt.load, tt.driver)
+			got, err := ResolveDevContainerPocketSpec(tt.load, tt.driver)
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("ResolveDevContainerApplicationSpec() expected error, got nil")
+					t.Fatalf("ResolveDevContainerPocketSpec() expected error, got nil")
 				}
 				if tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
-					t.Fatalf("ResolveDevContainerApplicationSpec() error = %v, want %v", err, tt.errMsg)
+					t.Fatalf("ResolveDevContainerPocketSpec() error = %v, want %v", err, tt.errMsg)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("ResolveDevContainerApplicationSpec() error = %v", err)
+				t.Fatalf("ResolveDevContainerPocketSpec() error = %v", err)
 			}
 			if got.Name != tt.want.Name {
 				t.Fatalf("Name = %v, want %v", got.Name, tt.want.Name)
 			}
-			if len(got.Services) != len(tt.want.Services) {
-				t.Fatalf("Services count = %d, want %d", len(got.Services), len(tt.want.Services))
+			if len(got.Items) != len(tt.want.Items) {
+				t.Fatalf("Services count = %d, want %d", len(got.Items), len(tt.want.Items))
 			}
-			gotSvc := got.Services["main"]
-			wantSvc := tt.want.Services["main"]
+			gotSvc := got.Items["main"]
+			wantSvc := tt.want.Items["main"]
 			if gotSvc.Image != wantSvc.Image {
 				t.Fatalf("Image = %v, want %v", gotSvc.Image, wantSvc.Image)
 			}
@@ -248,7 +248,7 @@ func TestResolveDevContainerApplicationSpecWithRunnerFallback(t *testing.T) {
 	}
 	// Without engines/runner, OCI features fall back to local resolution and
 	// fail because no .devcontainer/git/install.sh exists.
-	_, err := ResolveDevContainerApplicationSpecWithRunner(load, driver, nil, nil)
+	_, err := ResolveDevContainerPocketSpecWithRunner(load, driver, nil, nil)
 	if err == nil {
 		t.Fatal("expected error for missing local feature, got nil")
 	}

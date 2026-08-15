@@ -14,16 +14,16 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 	if err := s.runInitializeCommands(ctx, load, driver); err != nil {
 		return s.failOCILoad(load.ID, "devcontainer initialize", err)
 	}
-	spec, err := resolveManagedApplicationSpec(load, driver, s.containerEngines, s.runner)
+	spec, err := resolveManagedPocketSpec(load, driver, s.containerEngines, s.runner)
 	if err != nil {
 		return s.failOCILoad(load.ID, "resolve managed application spec", err)
 	}
 	// Inject attached disks: oci disks as bind volumes, and environment hints
 	// from every attached disk for the load.
-	service := spec.Services[ociLoadServiceID]
+	service := spec.Items[ociLoadServiceID]
 	service.Environment = mergedEnvironmentOverrides(service.Environment, s.diskEnvironmentForLoad(load.ID))
 	service.Volumes = append(service.Volumes, s.diskVolumesForLoad(load.ID)...)
-	spec.Services[ociLoadServiceID] = service
+	spec.Items[ociLoadServiceID] = service
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)
@@ -32,15 +32,15 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 	if err != nil {
 		return s.failOCILoad(load.ID, "plan managed application", err)
 	}
-	if _, err := s.store.SaveApplication(spec, plan); err != nil {
+	if _, err := s.store.SavePocket(spec, plan); err != nil {
 		return s.failOCILoad(load.ID, "save managed application", err)
 	}
-	if _, err := s.store.SetApplicationDesired(load.ID, ApplicationRunning); err != nil {
+	if _, err := s.store.SetPocketDesired(load.ID, PocketRunning); err != nil {
 		return s.failOCILoad(load.ID, "set managed application desired state", err)
 	}
 
 	s.store.SetStatus(load.ID, StatusStarting, "creating managed application")
-	record, err := s.applicationController.Up(ctx, load.ID)
+	record, err := s.pocketController.Up(ctx, load.ID)
 	if err != nil {
 		return s.failOCILoad(load.ID, "start managed application", err)
 	}
@@ -48,7 +48,7 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 		!errors.Is(err, ErrControlPlaneNotConfigured) {
 		s.store.AppendLog(load.ID, "publish load endpoints: %v", err)
 	}
-	s.store.AppendLog(load.ID, "managed application %s is running on %s", ociLoadServiceID, applicationEngineSummary(record))
+	s.store.AppendLog(load.ID, "managed application %s is running on %s", ociLoadServiceID, pocketEngineSummary(record))
 	if hasHealthProbe(load) {
 		s.store.RecordHealth(load.ID, HealthStarting, "waiting for health probe")
 		return s.store.SetStatus(load.ID, StatusStarting, "managed application started; waiting for health probe"), nil
@@ -61,17 +61,17 @@ func (s *Supervisor) stopOCILoad(ctx context.Context, load Manifest) (State, err
 }
 
 func (s *Supervisor) stopManagedApplication(ctx context.Context, load Manifest) (State, error) {
-	if _, err := s.store.GetApplication(load.ID); err != nil {
-		if errors.Is(err, ErrApplicationNotFound) {
+	if _, err := s.store.GetPocketRuntime(load.ID); err != nil {
+		if errors.Is(err, ErrPocketNotFound) {
 			return s.store.SetStatus(load.ID, StatusStopped, "managed application is not running"), nil
 		}
 		return s.failOCILoad(load.ID, "load managed application", err)
 	}
 	s.store.SetStatus(load.ID, StatusStopping, "stopping managed application")
-	if _, err := s.store.SetApplicationDesired(load.ID, ApplicationStopped); err != nil {
+	if _, err := s.store.SetPocketDesired(load.ID, PocketStopped); err != nil {
 		return s.failOCILoad(load.ID, "set managed application desired state", err)
 	}
-	if _, err := s.applicationController.Down(ctx, load.ID); err != nil {
+	if _, err := s.pocketController.Down(ctx, load.ID); err != nil {
 		return s.failOCILoad(load.ID, "stop managed application", err)
 	}
 	if driver, driverErr := s.driverFor(load); driverErr == nil {
@@ -136,15 +136,15 @@ func (s *Supervisor) runHostDevContainerCommand(ctx context.Context, load Manife
 	return nil
 }
 
-func resolveManagedApplicationSpec(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (ApplicationSpec, error) {
+func resolveManagedPocketSpec(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (PocketSpec, error) {
 	if driver.Kind == DriverDevContainer && driver.DevContainer != nil {
-		return ResolveDevContainerApplicationSpecWithRunner(load, driver, engines, runner)
+		return ResolveDevContainerPocketSpecWithRunner(load, driver, engines, runner)
 	}
-	return ociApplicationSpec(load, driver), nil
+	return ociPocketSpec(load, driver), nil
 }
 
 func (s *Supervisor) ociLogs(ctx context.Context, loadID string, tail int) (string, error) {
-	return s.applicationController.Logs(ctx, loadID, ociLoadServiceID, tail)
+	return s.pocketController.Logs(ctx, loadID, ociLoadServiceID, tail)
 }
 
 func (s *Supervisor) failOCILoad(loadID, action string, cause error) (State, error) {
@@ -153,8 +153,8 @@ func (s *Supervisor) failOCILoad(loadID, action string, cause error) (State, err
 	return s.store.SetStatus(loadID, StatusFailed, err.Error()), err
 }
 
-func ociApplicationSpec(load Manifest, driver *Driver) ApplicationSpec {
-	service := ApplicationService{
+func ociPocketSpec(load Manifest, driver *Driver) PocketSpec {
+	service := PocketItem{
 		Image:       driver.Image,
 		Build:       cloneImageBuildSpec(driver.Build),
 		PullPolicy:  driver.PullPolicy,
@@ -171,7 +171,7 @@ func ociApplicationSpec(load Manifest, driver *Driver) ApplicationSpec {
 		WorkingDir:  driver.WorkingDir,
 		ReadOnly:    driver.ReadOnly,
 		Replicas:    driver.Replicas,
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine:    cloneEnginePlacement(driver.Engine),
 			Endpoints: cloneEndpointSpecs(driver.Endpoints),
 		},
@@ -180,18 +180,18 @@ func ociApplicationSpec(load Manifest, driver *Driver) ApplicationSpec {
 	for _, network := range driver.Networks {
 		networks[network] = NetworkSpec{}
 	}
-	return ApplicationSpec{
+	return PocketSpec{
 		Name:     load.ID,
 		Networks: networks,
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			ociLoadServiceID: service,
 		},
 	}
 }
 
-func applicationEngineSummary(record ApplicationRecord) string {
-	engines := make([]string, 0, len(record.Instances))
-	for _, instance := range record.Instances {
+func pocketEngineSummary(record PocketRuntimeRecord) string {
+	engines := make([]string, 0, len(record.Loads))
+	for _, instance := range record.Loads {
 		engines = append(engines, string(instance.EngineID))
 	}
 	if len(engines) == 0 {

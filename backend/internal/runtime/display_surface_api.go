@@ -206,7 +206,7 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.supervisor.Stop(r.Context(), manifest); err != nil &&
-		!errors.Is(err, ErrApplicationNotFound) {
+		!errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

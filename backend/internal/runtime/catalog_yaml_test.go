@@ -9,7 +9,7 @@ import (
 
 func TestLoadRegistryManifestsDecodesVirtualMachineRunner(t *testing.T) {
 	root := t.TempDir()
-	directory := filepath.Join(root, "registry", "services")
+	directory := filepath.Join(root, "infra", "registry", "services")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		t.Fatalf("create registry directory: %v", err)
 	}
@@ -65,7 +65,7 @@ runners:
 
 func TestLoadRegistryManifestsUsesCanonicalYAML(t *testing.T) {
 	root := t.TempDir()
-	directory := filepath.Join(root, "registry", "services")
+	directory := filepath.Join(root, "infra", "registry", "services")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		t.Fatalf("create registry directory: %v", err)
 	}
@@ -223,18 +223,18 @@ func TestOCIRegistryRunnerRequiresExplicitEngineAndContainerfile(t *testing.T) {
 }
 
 func TestApplicationPlannerAcceptsRegisteredCustomEngineID(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "custom-oci",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1",
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineID("crun-host")},
 				},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
 		EngineID:     EngineID("crun-host"),
 		Available:    true,
 		Capabilities: []string{"image.oci"},
@@ -242,14 +242,14 @@ func TestApplicationPlannerAcceptsRegisteredCustomEngineID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan custom OCI adapter: %v", err)
 	}
-	if plan.Services[0].EngineID != EngineID("crun-host") {
-		t.Fatalf("unexpected custom engine placement: %+v", plan.Services[0])
+	if plan.Items[0].EngineID != EngineID("crun-host") {
+		t.Fatalf("unexpected custom engine placement: %+v", plan.Items[0])
 	}
 }
 
 func TestLoadRegistryManifestsRejectsLegacyJSONOnlyRegistry(t *testing.T) {
 	root := t.TempDir()
-	directory := filepath.Join(root, "registry", "services")
+	directory := filepath.Join(root, "infra", "registry", "services")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		t.Fatalf("create registry directory: %v", err)
 	}

@@ -11,39 +11,39 @@ import (
 )
 
 var (
-	ErrApplicationVolumeNotFound = errors.New("application volume not found")
-	ErrApplicationVolumeInUse    = errors.New("application volume is in use")
+	ErrPocketVolumeNotFound = errors.New("application volume not found")
+	ErrPocketVolumeInUse    = errors.New("application volume is in use")
 )
 
-type ApplicationVolumeStatus string
+type PocketVolumeStatus string
 
 const (
-	ApplicationVolumePlanned  ApplicationVolumeStatus = "planned"
-	ApplicationVolumeReady    ApplicationVolumeStatus = "ready"
-	ApplicationVolumeAttached ApplicationVolumeStatus = "attached"
-	ApplicationVolumeReleased ApplicationVolumeStatus = "released"
-	ApplicationVolumeFailed   ApplicationVolumeStatus = "failed"
+	PocketVolumePlanned  PocketVolumeStatus = "planned"
+	PocketVolumeReady    PocketVolumeStatus = "ready"
+	PocketVolumeAttached PocketVolumeStatus = "attached"
+	PocketVolumeReleased PocketVolumeStatus = "released"
+	PocketVolumeFailed   PocketVolumeStatus = "failed"
 )
 
-type ApplicationVolumeRecord struct {
-	ID            string                        `json:"id"`
-	ApplicationID string                        `json:"applicationId"`
-	ManifestID    string                        `json:"manifestId"`
-	Driver        string                        `json:"driver"`
-	Scope         string                        `json:"scope"`
-	Access        string                        `json:"access"`
-	Lifecycle     string                        `json:"lifecycle"`
-	Status        ApplicationVolumeStatus       `json:"status"`
-	HostPath      string                        `json:"hostPath,omitempty"`
-	EngineID      EngineID                      `json:"engineId,omitempty"`
-	EngineName    string                        `json:"engineName,omitempty"`
-	Attachments   []ApplicationVolumeAttachment `json:"attachments"`
-	LastError     string                        `json:"lastError,omitempty"`
-	CreatedAt     time.Time                     `json:"createdAt"`
-	UpdatedAt     time.Time                     `json:"updatedAt"`
+type PocketVolumeRecord struct {
+	ID            string                   `json:"id"`
+	ApplicationID string                   `json:"applicationId"`
+	ManifestID    string                   `json:"manifestId"`
+	Driver        string                   `json:"driver"`
+	Scope         string                   `json:"scope"`
+	Access        string                   `json:"access"`
+	Lifecycle     string                   `json:"lifecycle"`
+	Status        PocketVolumeStatus       `json:"status"`
+	HostPath      string                   `json:"hostPath,omitempty"`
+	EngineID      EngineID                 `json:"engineId,omitempty"`
+	EngineName    string                   `json:"engineName,omitempty"`
+	Attachments   []PocketVolumeAttachment `json:"attachments"`
+	LastError     string                   `json:"lastError,omitempty"`
+	CreatedAt     time.Time                `json:"createdAt"`
+	UpdatedAt     time.Time                `json:"updatedAt"`
 }
 
-type ApplicationVolumeAttachment struct {
+type PocketVolumeAttachment struct {
 	InstanceID string    `json:"instanceId"`
 	ServiceID  string    `json:"serviceId"`
 	EngineID   EngineID  `json:"engineId"`
@@ -52,13 +52,13 @@ type ApplicationVolumeAttachment struct {
 	AttachedAt time.Time `json:"attachedAt"`
 }
 
-type ApplicationVolumeView struct {
-	ApplicationVolumeRecord
+type PocketVolumeView struct {
+	PocketVolumeRecord
 	UsageBytes     int64 `json:"usageBytes"`
 	UsageAvailable bool  `json:"usageAvailable"`
 }
 
-func normalizeApplicationVolumeSpec(spec ApplicationVolumeSpec) ApplicationVolumeSpec {
+func normalizePocketVolumeSpec(spec PocketVolumeSpec) PocketVolumeSpec {
 	if spec.Driver == "" {
 		spec.Driver = "xallet-local"
 	}
@@ -78,12 +78,12 @@ func normalizeApplicationVolumeSpec(spec ApplicationVolumeSpec) ApplicationVolum
 	return spec
 }
 
-func validateApplicationVolumeSpecs(spec ApplicationSpec) error {
+func validatePocketVolumeSpecs(spec PocketSpec) error {
 	for manifestID, raw := range spec.Volumes {
 		if !applicationNamePattern.MatchString(manifestID) {
 			return fmt.Errorf("volume %s has an invalid id", manifestID)
 		}
-		volume := normalizeApplicationVolumeSpec(raw)
+		volume := normalizePocketVolumeSpec(raw)
 		switch volume.Driver {
 		case "xallet-local", "engine-local":
 		default:
@@ -112,10 +112,10 @@ func validateApplicationVolumeSpecs(spec ApplicationSpec) error {
 	return nil
 }
 
-func planApplicationVolumes(spec ApplicationSpec, services []PlannedService) ([]PlannedVolume, error) {
-	byService := make(map[string]PlannedService, len(services))
+func planPocketVolumes(spec PocketSpec, services []PlannedItem) ([]PlannedVolume, error) {
+	byService := make(map[string]PlannedItem, len(services))
 	for _, service := range services {
-		byService[service.ServiceID] = service
+		byService[service.ItemID] = service
 	}
 	ids := make([]string, 0, len(spec.Volumes))
 	for id := range spec.Volumes {
@@ -124,16 +124,16 @@ func planApplicationVolumes(spec ApplicationSpec, services []PlannedService) ([]
 	sort.Strings(ids)
 	planned := make([]PlannedVolume, 0, len(ids))
 	for _, id := range ids {
-		volumeSpec := normalizeApplicationVolumeSpec(spec.Volumes[id])
+		volumeSpec := normalizePocketVolumeSpec(spec.Volumes[id])
 		volume := PlannedVolume{
 			ID: id, Driver: volumeSpec.Driver, Scope: volumeSpec.Scope,
 			Access: volumeSpec.Access, Lifecycle: volumeSpec.Lifecycle,
 		}
 		writableInstances := 0
 		engines := map[EngineID]bool{}
-		for _, serviceID := range sortedServiceIDs(spec.Services) {
+		for _, serviceID := range sortedItemIDs(spec.Items) {
 			servicePlan := byService[serviceID]
-			for _, mount := range spec.Services[serviceID].Mounts {
+			for _, mount := range spec.Items[serviceID].Mounts {
 				if mount.Volume != id {
 					continue
 				}
@@ -161,23 +161,23 @@ func planApplicationVolumes(spec ApplicationSpec, services []PlannedService) ([]
 	return planned, nil
 }
 
-func reconcileApplicationVolumeRecords(
+func reconcilePocketVolumeRecords(
 	applicationID string,
-	existing []ApplicationVolumeRecord,
+	existing []PocketVolumeRecord,
 	plan []PlannedVolume,
 	now time.Time,
-) []ApplicationVolumeRecord {
-	byManifestID := make(map[string]ApplicationVolumeRecord, len(existing))
+) []PocketVolumeRecord {
+	byManifestID := make(map[string]PocketVolumeRecord, len(existing))
 	for _, record := range existing {
 		byManifestID[record.ManifestID] = record
 	}
-	result := make([]ApplicationVolumeRecord, 0, len(plan))
+	result := make([]PocketVolumeRecord, 0, len(plan))
 	for _, planned := range plan {
 		record, ok := byManifestID[planned.ID]
 		if !ok {
-			record = ApplicationVolumeRecord{
+			record = PocketVolumeRecord{
 				ID: uuid.NewString(), ApplicationID: applicationID, ManifestID: planned.ID,
-				Status: ApplicationVolumePlanned, Attachments: []ApplicationVolumeAttachment{}, CreatedAt: now,
+				Status: PocketVolumePlanned, Attachments: []PocketVolumeAttachment{}, CreatedAt: now,
 			}
 		}
 		record.ApplicationID = applicationID
@@ -192,14 +192,14 @@ func reconcileApplicationVolumeRecords(
 	return result
 }
 
-func validateApplicationVolumeUpdate(existing []ApplicationVolumeRecord, plan []PlannedVolume) error {
+func validatePocketVolumeUpdate(existing []PocketVolumeRecord, plan []PlannedVolume) error {
 	planned := make(map[string]PlannedVolume, len(plan))
 	for _, volume := range plan {
 		planned[volume.ID] = volume
 	}
 	for _, current := range existing {
 		next, ok := planned[current.ManifestID]
-		mutable := current.Status == ApplicationVolumePlanned || current.Status == ApplicationVolumeReleased
+		mutable := current.Status == PocketVolumePlanned || current.Status == PocketVolumeReleased
 		if !ok && !mutable {
 			return fmt.Errorf(
 				"volume %s is provisioned; release or delete its UUID %s before removing it from the application",
@@ -216,26 +216,26 @@ func validateApplicationVolumeUpdate(existing []ApplicationVolumeRecord, plan []
 	return nil
 }
 
-func applicationVolumeTopologyEqual(left, right ApplicationSpec) bool {
+func pocketVolumeTopologyEqual(left, right PocketSpec) bool {
 	if len(left.Volumes) != len(right.Volumes) {
 		return false
 	}
 	for id, leftVolume := range left.Volumes {
 		rightVolume, ok := right.Volumes[id]
-		if !ok || normalizeApplicationVolumeSpec(leftVolume) != normalizeApplicationVolumeSpec(rightVolume) {
+		if !ok || normalizePocketVolumeSpec(leftVolume) != normalizePocketVolumeSpec(rightVolume) {
 			return false
 		}
 	}
 	serviceIDs := map[string]bool{}
-	for id := range left.Services {
+	for id := range left.Items {
 		serviceIDs[id] = true
 	}
-	for id := range right.Services {
+	for id := range right.Items {
 		serviceIDs[id] = true
 	}
 	for serviceID := range serviceIDs {
-		leftMounts := applicationVolumeMountSet(left.Services[serviceID].Mounts)
-		rightMounts := applicationVolumeMountSet(right.Services[serviceID].Mounts)
+		leftMounts := pocketVolumeMountSet(left.Items[serviceID].Mounts)
+		rightMounts := pocketVolumeMountSet(right.Items[serviceID].Mounts)
 		if len(leftMounts) != len(rightMounts) {
 			return false
 		}
@@ -248,7 +248,7 @@ func applicationVolumeTopologyEqual(left, right ApplicationSpec) bool {
 	return true
 }
 
-func applicationVolumeMountSet(mounts []ApplicationVolumeMount) map[string]bool {
+func pocketVolumeMountSet(mounts []PocketVolumeMount) map[string]bool {
 	set := make(map[string]bool, len(mounts))
 	for _, mount := range mounts {
 		set[mount.Volume+"\x00"+mount.Target] = mount.ReadOnly
@@ -256,28 +256,28 @@ func applicationVolumeMountSet(mounts []ApplicationVolumeMount) map[string]bool 
 	return set
 }
 
-func (s *Store) SetApplicationVolumes(id string, volumes []ApplicationVolumeRecord) (ApplicationRecord, error) {
+func (s *Store) SetPocketVolumes(id string, volumes []PocketVolumeRecord) (PocketRuntimeRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, ok := s.applications[id]
+	record, ok := s.pocketRuntimes[id]
 	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
+		return PocketRuntimeRecord{}, ErrPocketNotFound
 	}
-	record.Volumes = append([]ApplicationVolumeRecord(nil), volumes...)
+	record.Volumes = append([]PocketVolumeRecord(nil), volumes...)
 	record.UpdatedAt = time.Now().UTC()
-	s.applications[id] = cloneApplicationRecord(record)
+	s.pocketRuntimes[id] = clonePocketRuntimeRecord(record)
 	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }
 
-func (s *Store) ListApplicationVolumes() []ApplicationVolumeRecord {
+func (s *Store) ListPocketVolumes() []PocketVolumeRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	volumes := []ApplicationVolumeRecord{}
-	for _, application := range s.applications {
-		volumes = append(volumes, cloneApplicationRecord(application).Volumes...)
+	volumes := []PocketVolumeRecord{}
+	for _, application := range s.pocketRuntimes {
+		volumes = append(volumes, clonePocketRuntimeRecord(application).Volumes...)
 	}
 	sort.Slice(volumes, func(i, j int) bool {
 		return volumes[i].ApplicationID+"\x00"+volumes[i].ManifestID < volumes[j].ApplicationID+"\x00"+volumes[j].ManifestID
@@ -285,26 +285,26 @@ func (s *Store) ListApplicationVolumes() []ApplicationVolumeRecord {
 	return volumes
 }
 
-func (s *Store) GetApplicationVolume(id string) (ApplicationVolumeRecord, error) {
+func (s *Store) GetPocketVolume(id string) (PocketVolumeRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, application := range s.applications {
-		for _, volume := range cloneApplicationRecord(application).Volumes {
+	for _, application := range s.pocketRuntimes {
+		for _, volume := range clonePocketRuntimeRecord(application).Volumes {
 			if volume.ID == id {
 				return volume, nil
 			}
 		}
 	}
-	return ApplicationVolumeRecord{}, ErrApplicationVolumeNotFound
+	return PocketVolumeRecord{}, ErrPocketVolumeNotFound
 }
 
-func applicationVolumeByManifestID(record ApplicationRecord, manifestID string) (ApplicationVolumeRecord, bool) {
+func pocketVolumeByManifestID(record PocketRuntimeRecord, manifestID string) (PocketVolumeRecord, bool) {
 	for _, volume := range record.Volumes {
 		if volume.ManifestID == manifestID {
 			return volume, true
 		}
 	}
-	return ApplicationVolumeRecord{}, false
+	return PocketVolumeRecord{}, false
 }
 
 func managedApplicationVolumeName(id string) string {

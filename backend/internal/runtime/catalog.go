@@ -181,7 +181,7 @@ type registryRunner struct {
 func LoadRegistryManifests(root string) ([]Manifest, error) {
 	matches := []string{}
 	for _, pattern := range []string{"*.xallet.yaml", "*.xallet.yml"} {
-		found, err := filepath.Glob(filepath.Join(root, "registry", "services", pattern))
+		found, err := filepath.Glob(filepath.Join(root, "infra", "registry", "services", pattern))
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 	}
 	sort.Strings(matches)
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no Xallet registry manifests found under %s", filepath.Join(root, "registry", "services"))
+		return nil, fmt.Errorf("no Xallet registry manifests found under %s", filepath.Join(root, "infra", "registry", "services"))
 	}
 
 	loads := make([]Manifest, 0, len(matches))

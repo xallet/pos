@@ -246,7 +246,7 @@ or incompatible makes the plan invalid.
 ## Relationship to Service Registry Manifests
 
 The application specification and current
-`registry/services/*.xallet.yaml` files serve different purposes:
+`infra/registry/services/*.xallet.yaml` files serve different purposes:
 
 - a registry manifest describes a reusable workload and its eligible runners;
 - an application specification composes workload instances and their

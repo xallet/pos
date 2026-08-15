@@ -1660,7 +1660,7 @@ func writeTestRegistry(t *testing.T) string {
 	t.Helper()
 
 	root := t.TempDir()
-	dir := filepath.Join(root, "registry", "services")
+	dir := filepath.Join(root, "infra", "registry", "services")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir registry: %v", err)
 	}

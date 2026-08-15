@@ -45,16 +45,16 @@ func TestStopOCIDisplaySessionDisconnectsProviderBeforeTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := displaySessionTestPlan(application)
-	if _, err := store.SaveApplication(application, plan); err != nil {
+	if _, err := store.SavePocket(application, plan); err != nil {
 		t.Fatal(err)
 	}
 	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
-	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+	if _, err := store.SetPocketDesired(application.Name, PocketRunning); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
 	instances := displaySessionTestInstances(application, now)
-	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, instances, ""); err != nil {
+	if _, err := store.SetPocketRuntime(application.Name, PocketRunning, instances, ""); err != nil {
 		t.Fatal(err)
 	}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: &operationsMu, ops: &operations}
@@ -117,14 +117,14 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
+	if _, err := store.SavePocket(application, displaySessionTestPlan(application)); err != nil {
 		t.Fatal(err)
 	}
 	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
-	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+	if _, err := store.SetPocketDesired(application.Name, PocketRunning); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, displaySessionTestInstances(application, time.Now().UTC()), ""); err != nil {
+	if _, err := store.SetPocketRuntime(application.Name, PocketRunning, displaySessionTestInstances(application, time.Now().UTC()), ""); err != nil {
 		t.Fatal(err)
 	}
 	if control := store.ControlPlane(); control != nil {
@@ -139,7 +139,7 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 			_ = control.Close()
 		}
 	}()
-	restored, err := restoredStore.GetApplication(application.Name)
+	restored, err := restoredStore.GetPocketRuntime(application.Name)
 	if err != nil || restored.DisplaySession == nil {
 		t.Fatalf("display recovery metadata was not reloaded: record=%+v err=%v", restored, err)
 	}
@@ -167,7 +167,7 @@ func TestReconcileOCIDisplaySessionReusesRunningInstances(t *testing.T) {
 	if strings.Contains(joined, " create ") || strings.Contains(joined, " start ") || strings.Contains(joined, " stop ") {
 		t.Fatalf("recovery duplicated or restarted instances:\n%s", joined)
 	}
-	if count := strings.Count(joined, "inspect "); count != len(application.Services) {
+	if count := strings.Count(joined, "inspect "); count != len(application.Items) {
 		t.Fatalf("expected one inspection per existing service, got %d:\n%s", count, joined)
 	}
 }
@@ -207,15 +207,15 @@ func TestReconcileOCIDisplaySessionReconnectsUnhealthyProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveApplication(application, displaySessionTestPlan(application)); err != nil {
+	if _, err := store.SavePocket(application, displaySessionTestPlan(application)); err != nil {
 		t.Fatal(err)
 	}
 	setTestDisplaySessionRuntime(t, store, application, spec, "http://127.0.0.1:17391")
-	if _, err := store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+	if _, err := store.SetPocketDesired(application.Name, PocketRunning); err != nil {
 		t.Fatal(err)
 	}
 	instances := displaySessionTestInstances(application, time.Now().UTC())
-	if _, err := store.SetApplicationRuntime(application.Name, ApplicationRunning, instances, ""); err != nil {
+	if _, err := store.SetPocketRuntime(application.Name, PocketRunning, instances, ""); err != nil {
 		t.Fatal(err)
 	}
 	inspect := map[string]EngineInstanceState{}
@@ -248,9 +248,9 @@ func testHTTPResponse(status int, body string) *http.Response {
 	}
 }
 
-func setTestDisplaySessionRuntime(t *testing.T, store *Store, application ApplicationSpec, spec OCIDisplaySessionSpec, providerBaseURL string) {
+func setTestDisplaySessionRuntime(t *testing.T, store *Store, application PocketSpec, spec OCIDisplaySessionSpec, providerBaseURL string) {
 	t.Helper()
-	if _, err := store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
+	if _, err := store.SetPocketDisplaySession(application.Name, OCIDisplaySessionRuntime{
 		Spec:                     spec,
 		ProviderLoad:             "example.interaction-provider",
 		TargetLoad:               "example.browser-target",
@@ -262,22 +262,22 @@ func setTestDisplaySessionRuntime(t *testing.T, store *Store, application Applic
 	}
 }
 
-func displaySessionTestPlan(application ApplicationSpec) ApplicationPlan {
-	services := make([]PlannedService, 0, len(application.Services))
-	for _, serviceID := range sortedServiceIDs(application.Services) {
-		services = append(services, PlannedService{ServiceID: serviceID, EngineID: EngineDocker})
+func displaySessionTestPlan(application PocketSpec) PocketPlan {
+	services := make([]PlannedItem, 0, len(application.Items))
+	for _, serviceID := range sortedItemIDs(application.Items) {
+		services = append(services, PlannedItem{ItemID: serviceID, EngineID: EngineDocker})
 	}
-	return ApplicationPlan{ApplicationID: application.Name, Name: application.Name, Services: services}
+	return PocketPlan{PocketID: application.Name, Name: application.Name, Items: services}
 }
 
-func displaySessionTestInstances(application ApplicationSpec, now time.Time) []ApplicationInstance {
-	order, _ := applicationServiceOrder(application)
-	instances := make([]ApplicationInstance, 0, len(order))
+func displaySessionTestInstances(application PocketSpec, now time.Time) []Load {
+	order, _ := pocketItemOrder(application)
+	instances := make([]Load, 0, len(order))
 	for _, serviceID := range order {
-		instances = append(instances, ApplicationInstance{
+		instances = append(instances, Load{
 			ID: application.Name + "." + serviceID + ".1", ServiceID: serviceID, Replica: 1,
 			EngineID: EngineDocker, EngineNativeID: engineInstanceName(application.Name, serviceID, 1),
-			Status: InstanceRunning, Healthy: true, Health: "healthy", ObservedAt: now,
+			Status: LoadRunning, Healthy: true, Health: "healthy", ObservedAt: now,
 			CreatedAt: now, UpdatedAt: now,
 		})
 	}
@@ -300,19 +300,19 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateApplicationSpec(application); err != nil {
+	if err := validatePocketSpec(application); err != nil {
 		t.Fatalf("display application is invalid: %v", err)
 	}
 	if !application.Networks["display"].Internal || application.Networks["ingress"].Internal {
 		t.Fatalf("display application networks = %#v", application.Networks)
 	}
-	if len(application.Services) != 4 {
-		t.Fatalf("X11 session services = %#v", application.Services)
+	if len(application.Items) != 4 {
+		t.Fatalf("X11 session services = %#v", application.Items)
 	}
-	surface := application.Services["surface"]
-	target := application.Services["target"]
-	provider := application.Services["engine-provider"]
-	gateway := application.Services["vnc-gateway"]
+	surface := application.Items["surface"]
+	target := application.Items["target"]
+	provider := application.Items["engine-provider"]
+	gateway := application.Items["vnc-gateway"]
 	if surface.Extension.Endpoints["vnc"].Published != 0 ||
 		surface.Extension.Endpoints["vnc"].Visibility != "application" {
 		t.Fatalf("raw VNC endpoint is exposed: %#v", surface.Extension.Endpoints["vnc"])
@@ -342,12 +342,12 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 		gateway.Extension.Endpoints["vnc-websocket"].Published != 6080 {
 		t.Fatalf("authenticated VNC gateway = %#v", gateway)
 	}
-	for name, service := range application.Services {
+	for name, service := range application.Items {
 		if service.Extension.Engine.Pin != EngineDocker {
 			t.Fatalf("service %s is not pinned to Docker: %#v", name, service.Extension.Engine)
 		}
 	}
-	plan, err := (ApplicationPlanner{}).Plan(application, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{
 			"health.container", "image.oci", "network.user", "secret.env", "volume.named",
@@ -356,8 +356,8 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan private display application: %v", err)
 	}
-	if len(plan.Services) != 4 {
-		t.Fatalf("planned display services = %#v", plan.Services)
+	if len(plan.Items) != 4 {
+		t.Fatalf("planned display services = %#v", plan.Items)
 	}
 }
 
@@ -375,8 +375,8 @@ func TestOCIDisplaySessionPreservesOpaqueInteractionOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(application.Services["engine-provider"].Extension.Endpoints) != 1 {
-		t.Fatalf("Xallet invented provider endpoints: %#v", application.Services["engine-provider"].Extension.Endpoints)
+	if len(application.Items["engine-provider"].Extension.Endpoints) != 1 {
+		t.Fatalf("Xallet invented provider endpoints: %#v", application.Items["engine-provider"].Extension.Endpoints)
 	}
 	if string(options) != `{"engineOwned":true,"port":7447}` {
 		t.Fatalf("interaction options changed = %s", options)
@@ -398,18 +398,18 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateApplicationSpec(application); err != nil {
+	if err := validatePocketSpec(application); err != nil {
 		t.Fatalf("Wayland display application is invalid: %v", err)
 	}
-	if len(application.Services) != 3 {
-		t.Fatalf("Wayland session services = %#v", application.Services)
+	if len(application.Items) != 3 {
+		t.Fatalf("Wayland session services = %#v", application.Items)
 	}
-	if _, exists := application.Services["vnc-gateway"]; exists {
+	if _, exists := application.Items["vnc-gateway"]; exists {
 		t.Fatal("Wayland session unexpectedly contains a VNC gateway")
 	}
-	surface := application.Services["surface"]
-	target := application.Services["target"]
-	provider := application.Services["engine-provider"]
+	surface := application.Items["surface"]
+	target := application.Items["target"]
+	provider := application.Items["engine-provider"]
 	if surface.Image != "example/display-wayland:1" ||
 		surface.Build == nil || surface.Build.Context != "infra/display/wayland" {
 		t.Fatalf("Wayland surface image = %#v", surface)
@@ -428,7 +428,7 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 	if len(provider.Volumes) != 0 || provider.Environment["WAYLAND_DISPLAY"] != "" {
 		t.Fatalf("provider unexpectedly owns Wayland attachment: %#v", provider)
 	}
-	plan, err := (ApplicationPlanner{}).Plan(application, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{
 			"health.container", "image.oci", "network.user", "secret.env",
@@ -438,8 +438,8 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan Wayland display application: %v", err)
 	}
-	if len(plan.Services) != 3 {
-		t.Fatalf("planned Wayland services = %#v", plan.Services)
+	if len(plan.Items) != 3 {
+		t.Fatalf("planned Wayland services = %#v", plan.Items)
 	}
 }
 
@@ -459,7 +459,7 @@ func TestBuildOCIMultiMonitorDisplaySessions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			surface := application.Services["surface"]
+			surface := application.Items["surface"]
 			wantLayout := "left,0,0,1280,720,1,normal,true\nright,1280,0,1280,720,1,normal,false"
 			if surface.Environment["MONITOR_LAYOUT"] != wantLayout {
 				t.Fatalf("monitor layout environment = %q", surface.Environment["MONITOR_LAYOUT"])
@@ -482,11 +482,11 @@ func TestBuildOCIRequiredGPUDisplaySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := application.Services["target"]
+	target := application.Items["target"]
 	if !slices.Contains(target.Extension.Engine.Require, "device.gpu") || len(target.Resources.GPUs) != 1 || target.Resources.GPUs[0] != "all" {
 		t.Fatalf("required GPU target delegation = %#v", target)
 	}
-	planner := ApplicationPlanner{}
+	planner := PocketPlanner{}
 	baseCapabilities := []string{"health.container", "image.oci", "network.user"}
 	if _, err := planner.Plan(application, []EngineInventory{{
 		EngineID: EngineDocker, Available: true, Capabilities: baseCapabilities,
@@ -532,17 +532,17 @@ func TestBuildOCIDisplaySessionWithPrivateAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	audio, ok := application.Services["audio"]
+	audio, ok := application.Items["audio"]
 	if !ok || audio.Image != "xallet/display-audio-pulse:local" || len(audio.Volumes) != 1 ||
 		audio.Volumes[0].Lifecycle != "application" {
 		t.Fatalf("private audio service = %#v", audio)
 	}
-	target := application.Services["target"]
+	target := application.Items["target"]
 	if target.Environment["PULSE_SERVER"] != "unix:"+displayAudioPulseSocket ||
 		target.DependsOn["audio"].Condition != "service_healthy" || len(target.Volumes) != 2 {
 		t.Fatalf("audio target attachment = %#v", target)
 	}
-	provider := application.Services["engine-provider"]
+	provider := application.Items["engine-provider"]
 	if provider.Environment["PULSE_SERVER"] != "" || len(provider.Volumes) != 0 {
 		t.Fatalf("interaction provider received raw audio access: %#v", provider)
 	}

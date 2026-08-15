@@ -71,7 +71,7 @@ func diskEnvironmentKey(name string) string {
 // ListDiskViews returns all managed disks plus read-only projections of the
 // loads and application volumes that already own storage, so the whole
 // host's disks are observable through the unified Disk control plane without
-// disturbing the mature ApplicationVolume/VM-supervision paths.
+// disturbing the mature PocketVolume/VM-supervision paths.
 func (s *Supervisor) ListDiskViews() []DiskRecord {
 	byID := make(map[string]DiskRecord, 16)
 	for _, disk := range s.store.ListDisks() {
@@ -154,7 +154,7 @@ func (s *Supervisor) vmLoadDiskViews() []DiskRecord {
 
 // applicationVolumeViews projects managed application volumes into Disk records.
 func (s *Supervisor) applicationVolumeViews() []DiskRecord {
-	records := s.store.ListApplicationVolumes()
+	records := s.store.ListPocketVolumes()
 	views := make([]DiskRecord, 0, len(records))
 	for _, record := range records {
 		placement := DiskHost

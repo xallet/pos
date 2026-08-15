@@ -22,9 +22,9 @@ type Server struct {
 	store                     *Store
 	supervisor                *Supervisor
 	engines                   *EngineRegistry
-	planner                   ApplicationPlanner
+	planner                   PocketPlanner
 	containerEngines          *ContainerEngineRegistry
-	applicationController     *ApplicationController
+	pocketController          *PocketController
 	controlAdvertiseURL       string
 	ingressCounter            uint64
 	ingressTransport          http.RoundTripper
@@ -67,7 +67,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		supervisor:               supervisor,
 		engines:                  supervisor.engines,
 		containerEngines:         supervisor.containerEngines,
-		applicationController:    supervisor.applicationController,
+		pocketController:         supervisor.pocketController,
 		ingressTransport:         http.DefaultTransport,
 		surfaceRuntime:           NewDisplaySurfaceRuntime(store, supervisor),
 		surfaces:                 map[string]*DisplaySurfaceHandle{},
@@ -97,7 +97,7 @@ func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {
 	}
 	s.containerEngines = engines
 	s.supervisor.SetOCIRuntime(s.engines, engines)
-	s.applicationController = s.supervisor.applicationController
+	s.pocketController = s.supervisor.pocketController
 }
 
 func (s *Server) SetControlAdvertiseURL(value string) {
@@ -833,13 +833,13 @@ func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		var input struct {
-			Status ApplicationStatus `json:"status"`
+			Status PocketStatus `json:"status"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
 			return
 		}
-		_, err := s.store.SetApplicationDesired(view.ApplicationID, input.Status)
+		_, err := s.store.SetPocketDesired(view.ApplicationID, input.Status)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -852,33 +852,32 @@ func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request,
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		var record ApplicationRecord
 		var err error
 		switch action[0] {
 		case "start":
-			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationRunning)
+			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketRunning)
 			if err == nil {
-				record, err = s.applicationController.Up(ctx, view.ApplicationID)
+				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
 			}
 		case "stop":
-			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationStopped)
+			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketStopped)
 			if err == nil {
-				record, err = s.applicationController.Down(ctx, view.ApplicationID)
+				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
 			}
 		case "restart":
-			_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationStopped)
+			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketStopped)
 			if err == nil {
-				_, err = s.applicationController.Down(ctx, view.ApplicationID)
+				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
 			}
 			if err == nil {
-				_, err = s.store.SetApplicationDesired(view.ApplicationID, ApplicationRunning)
+				_, err = s.store.SetPocketDesired(view.ApplicationID, PocketRunning)
 			}
 			if err == nil {
-				record, err = s.applicationController.Up(ctx, view.ApplicationID)
+				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
 			}
 		}
 		if err != nil {
-			writeJSON(w, map[string]any{"application": record, "error": err.Error()}, http.StatusBadGateway)
+			writeJSON(w, map[string]any{"pocket": view, "error": err.Error()}, http.StatusBadGateway)
 			return
 		}
 		updated, _ := s.store.GetPocketView(view.PocketID)

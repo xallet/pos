@@ -16,20 +16,20 @@ import (
 )
 
 var (
-	ErrApplicationNotFound = errors.New("application not found")
+	ErrPocketNotFound      = errors.New("pocket not found")
 	applicationNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 )
 
-type ApplicationSpec struct {
-	Schema    string                           `json:"$schema,omitempty"`
-	Name      string                           `json:"name"`
-	Extension ApplicationExtension             `json:"x-xallet,omitempty"`
-	Networks  map[string]NetworkSpec           `json:"networks,omitempty"`
-	Volumes   map[string]ApplicationVolumeSpec `json:"volumes,omitempty"`
-	Services  map[string]ApplicationService    `json:"services"`
+type PocketSpec struct {
+	Schema    string                      `json:"$schema,omitempty"`
+	Name      string                      `json:"name"`
+	Extension PocketExtension             `json:"x-xallet,omitempty"`
+	Networks  map[string]NetworkSpec      `json:"networks,omitempty"`
+	Volumes   map[string]PocketVolumeSpec `json:"volumes,omitempty"`
+	Items     map[string]PocketItem       `json:"items"`
 }
 
-type ApplicationExtension struct {
+type PocketExtension struct {
 	Mode      string `json:"mode,omitempty"`
 	Domain    string `json:"domain,omitempty"`
 	Placement struct {
@@ -37,41 +37,11 @@ type ApplicationExtension struct {
 	} `json:"placement,omitempty"`
 }
 
-type ApplicationService struct {
-	Image             string                      `json:"image"`
-	Build             *ImageBuildSpec             `json:"build,omitempty"`
-	PullPolicy        string                      `json:"pullPolicy,omitempty"`
-	Platform          string                      `json:"platform,omitempty"`
-	Replicas          int                         `json:"replicas,omitempty"`
-	Command           []string                    `json:"command,omitempty"`
-	Environment       map[string]string           `json:"environment,omitempty"`
-	Secrets           map[string]SecretReference  `json:"secrets,omitempty"`
-	Volumes           []VolumeSpec                `json:"volumes,omitempty"`
-	Mounts            []ApplicationVolumeMount    `json:"mounts,omitempty"`
-	Networks          []string                    `json:"networks,omitempty"`
-	Resources         ResourceSpec                `json:"resources,omitempty"`
-	Devices           []DeviceSpec                `json:"devices,omitempty"`
-	Health            *ContainerHealthSpec        `json:"health,omitempty"`
-	Startup           *StartupPolicy              `json:"startup,omitempty"`
-	User              string                      `json:"user,omitempty"`
-	WorkingDir        string                      `json:"workingDir,omitempty"`
-	ReadOnly          bool                        `json:"readOnly,omitempty"`
-	DependsOn         map[string]Dependency       `json:"depends_on,omitempty"`
-	Init              bool                        `json:"init,omitempty"`
-	Privileged        bool                        `json:"privileged,omitempty"`
-	CapAdd            []string                    `json:"capAdd,omitempty"`
-	SecurityOpt       []string                    `json:"securityOpt,omitempty"`
-	RunArgs           []string                    `json:"runArgs,omitempty"`
-	PreStartCommands  []string                    `json:"preStartCommands,omitempty"`
-	PostStartCommands []string                    `json:"postStartCommands,omitempty"`
-	Extension         ApplicationServiceExtension `json:"x-xallet"`
-}
-
 type Dependency struct {
 	Condition string `json:"condition,omitempty"`
 }
 
-// StartupPolicy configures how long a service is allowed to take before it is
+// StartupPolicy configures how long a container Item is allowed to take before it is
 // considered ready. A zero DeadlineSeconds falls back to the health-derived
 // wait limit. Condition accepts "service_started" or "service_healthy".
 type StartupPolicy struct {
@@ -79,7 +49,7 @@ type StartupPolicy struct {
 	DeadlineSeconds int    `json:"deadlineSeconds,omitempty"`
 }
 
-type ApplicationServiceExtension struct {
+type PocketItemExtension struct {
 	Engine    EnginePlacement         `json:"engine"`
 	Pocket    string                  `json:"pocket,omitempty"`
 	Endpoints map[string]EndpointSpec `json:"endpoints,omitempty"`
@@ -151,33 +121,33 @@ type VolumeSpec struct {
 	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
-// ApplicationVolumeSpec declares logical storage owned by Xallet. The map key
-// in ApplicationSpec.Volumes is its manifest-facing ID; Xallet assigns the
-// durable runtime UUID when the application is saved.
-type ApplicationVolumeSpec struct {
+// PocketVolumeSpec declares logical storage owned by Xallet. The map key
+// in PocketSpec.Volumes is its manifest-facing ID; Xallet assigns the
+// durable runtime UUID when the Pocket is saved.
+type PocketVolumeSpec struct {
 	Driver    string `json:"driver,omitempty"`
 	Scope     string `json:"scope,omitempty"`
 	Access    string `json:"access,omitempty"`
 	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
-type ApplicationVolumeMount struct {
+type PocketVolumeMount struct {
 	Volume   string `json:"volume"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
-type ApplicationPlan struct {
-	ApplicationID string           `json:"applicationId"`
-	Name          string           `json:"name"`
-	Domain        string           `json:"domain"`
-	Services      []PlannedService `json:"services"`
-	Pockets       []PlannedPocket  `json:"pockets,omitempty"`
-	Volumes       []PlannedVolume  `json:"volumes,omitempty"`
-	Routes        []PlannedRoute   `json:"routes,omitempty"`
-	Warnings      []string         `json:"warnings"`
-	Fingerprint   string           `json:"fingerprint"`
-	CreatedAt     time.Time        `json:"createdAt"`
+type PocketPlan struct {
+	PocketID    string          `json:"pocketId"`
+	Name        string          `json:"name"`
+	Domain      string          `json:"domain"`
+	Items       []PlannedItem   `json:"items"`
+	Pockets     []PlannedPocket `json:"pockets,omitempty"`
+	Volumes     []PlannedVolume `json:"volumes,omitempty"`
+	Routes      []PlannedRoute  `json:"routes,omitempty"`
+	Warnings    []string        `json:"warnings"`
+	Fingerprint string          `json:"fingerprint"`
+	CreatedAt   time.Time       `json:"createdAt"`
 }
 
 type PlannedVolume struct {
@@ -215,15 +185,14 @@ type PlannedRoute struct {
 }
 
 type PlannedPocket struct {
-	PocketID   string   `json:"pocketId"`
-	EngineID   EngineID `json:"engineId"`
-	ServiceIDs []string `json:"serviceIds"`
+	PocketID string   `json:"pocketId"`
+	EngineID EngineID `json:"engineId"`
+	ItemIDs  []string `json:"itemIds"`
 }
 
-type PlannedService struct {
-	ServiceID    string            `json:"serviceId"`
+type PlannedItem struct {
+	ItemID       string            `json:"itemId"`
 	PocketID     string            `json:"pocketId"`
-	InstanceID   string            `json:"instanceId"`
 	Replicas     int               `json:"replicas"`
 	EngineID     EngineID          `json:"engineId"`
 	Reason       string            `json:"reason"`
@@ -242,62 +211,37 @@ type PlannedEndpoint struct {
 	Hostname   string `json:"hostname"`
 }
 
-type ApplicationRecord struct {
+type PocketRuntimeRecord struct {
 	ID             string                    `json:"id"`
 	Revision       int                       `json:"revision"`
-	Spec           ApplicationSpec           `json:"spec"`
-	Plan           ApplicationPlan           `json:"plan"`
-	Status         ApplicationStatus         `json:"status"`
-	Desired        ApplicationStatus         `json:"desiredStatus"`
-	Instances      []ApplicationInstance     `json:"instances"`
-	Volumes        []ApplicationVolumeRecord `json:"volumes,omitempty"`
+	Spec           PocketSpec                `json:"spec"`
+	Plan           PocketPlan                `json:"plan"`
+	Status         PocketStatus              `json:"status"`
+	Desired        PocketStatus              `json:"desiredStatus"`
+	Loads          []Load                    `json:"loads"`
+	Volumes        []PocketVolumeRecord      `json:"volumes,omitempty"`
 	LastError      string                    `json:"lastError,omitempty"`
 	DisplaySession *OCIDisplaySessionRuntime `json:"displaySession,omitempty"`
 	CreatedAt      time.Time                 `json:"createdAt"`
 	UpdatedAt      time.Time                 `json:"updatedAt"`
 }
 
-type ApplicationStatus string
+type PocketStatus string
 
 const (
-	ApplicationPlanned  ApplicationStatus = "planned"
-	ApplicationStarting ApplicationStatus = "starting"
-	ApplicationRunning  ApplicationStatus = "running"
-	ApplicationStopping ApplicationStatus = "stopping"
-	ApplicationStopped  ApplicationStatus = "stopped"
-	ApplicationFailed   ApplicationStatus = "failed"
+	PocketPlanned  PocketStatus = "planned"
+	PocketStarting PocketStatus = "starting"
+	PocketRunning  PocketStatus = "running"
+	PocketStopping PocketStatus = "stopping"
+	PocketStopped  PocketStatus = "stopped"
+	PocketFailed   PocketStatus = "failed"
 )
 
-type ApplicationInstanceStatus string
+type PocketPlanner struct{}
 
-const (
-	InstanceCreated ApplicationInstanceStatus = "created"
-	InstanceRunning ApplicationInstanceStatus = "running"
-	InstanceStopped ApplicationInstanceStatus = "stopped"
-	InstanceFailed  ApplicationInstanceStatus = "failed"
-)
-
-type ApplicationInstance struct {
-	ID             string                    `json:"id"`
-	ServiceID      string                    `json:"serviceId"`
-	PocketID       string                    `json:"pocketId"`
-	Replica        int                       `json:"replica"`
-	EngineID       EngineID                  `json:"engineId"`
-	EngineNativeID string                    `json:"engineNativeId"`
-	Status         ApplicationInstanceStatus `json:"status"`
-	LastError      string                    `json:"lastError,omitempty"`
-	Health         string                    `json:"health,omitempty"`
-	Healthy        bool                      `json:"healthy"`
-	ObservedAt     time.Time                 `json:"observedAt,omitempty"`
-	CreatedAt      time.Time                 `json:"createdAt"`
-	UpdatedAt      time.Time                 `json:"updatedAt"`
-}
-
-type ApplicationPlanner struct{}
-
-func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInventory) (ApplicationPlan, error) {
-	if err := validateApplicationSpec(spec); err != nil {
-		return ApplicationPlan{}, err
+func (PocketPlanner) Plan(spec PocketSpec, inventories []EngineInventory) (PocketPlan, error) {
+	if err := validatePocketSpec(spec); err != nil {
+		return PocketPlan{}, err
 	}
 
 	available := make(map[EngineID]EngineInventory)
@@ -307,22 +251,22 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 		}
 	}
 	if len(available) == 0 {
-		return ApplicationPlan{}, errors.New("no container engines are available")
+		return PocketPlan{}, errors.New("no container engines are available")
 	}
 
 	domain := strings.TrimSpace(spec.Extension.Domain)
 	if domain == "" {
 		domain = spec.Name + ".xt"
 	}
-	serviceIDs := sortedServiceIDs(spec.Services)
-	planned := make([]PlannedService, 0, len(serviceIDs))
+	serviceIDs := sortedItemIDs(spec.Items)
+	planned := make([]PlannedItem, 0, len(serviceIDs))
 	pocketAssignments := make(map[string]string, len(serviceIDs))
 	for _, serviceID := range serviceIDs {
-		service := spec.Services[serviceID]
+		service := spec.Items[serviceID]
 		placementService := service
 		placementService.Extension.Engine.Require = append([]string(nil), service.Extension.Engine.Require...)
 		for _, mount := range service.Mounts {
-			volume := normalizeApplicationVolumeSpec(spec.Volumes[mount.Volume])
+			volume := normalizePocketVolumeSpec(spec.Volumes[mount.Volume])
 			if volume.Driver == "engine-local" {
 				placementService.Extension.Engine.Require = append(placementService.Extension.Engine.Require, "volume.named")
 			} else {
@@ -334,12 +278,11 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 		}
 		inventory, reason, err := selectEngine(placementService, available)
 		if err != nil {
-			return ApplicationPlan{}, fmt.Errorf("service %s: %w", serviceID, err)
+			return PocketPlan{}, fmt.Errorf("service %s: %w", serviceID, err)
 		}
 		endpoints := plannedEndpoints(serviceID, domain, service.Extension.Endpoints)
-		planned = append(planned, PlannedService{
-			ServiceID:    serviceID,
-			InstanceID:   spec.Name + "." + serviceID + ".1",
+		planned = append(planned, PlannedItem{
+			ItemID:       serviceID,
 			Replicas:     effectiveReplicas(service),
 			EngineID:     inventory.EngineID,
 			Reason:       reason,
@@ -349,50 +292,50 @@ func (ApplicationPlanner) Plan(spec ApplicationSpec, inventories []EngineInvento
 			Endpoints:    endpoints,
 		})
 	}
-	pockets, err := planApplicationPockets(spec, planned)
+	pockets, err := planPocketGroups(spec, planned)
 	if err != nil {
-		return ApplicationPlan{}, err
+		return PocketPlan{}, err
 	}
 	for _, pocket := range pockets {
-		for _, serviceID := range pocket.ServiceIDs {
+		for _, serviceID := range pocket.ItemIDs {
 			pocketAssignments[serviceID] = pocket.PocketID
 		}
 	}
 	for index := range planned {
-		planned[index].PocketID = pocketAssignments[planned[index].ServiceID]
+		planned[index].PocketID = pocketAssignments[planned[index].ItemID]
 	}
 	if err := validatePlannedVolumeScopes(spec, planned); err != nil {
-		return ApplicationPlan{}, err
+		return PocketPlan{}, err
 	}
-	volumes, err := planApplicationVolumes(spec, planned)
+	volumes, err := planPocketVolumes(spec, planned)
 	if err != nil {
-		return ApplicationPlan{}, err
+		return PocketPlan{}, err
 	}
-	routes, err := planApplicationRoutes(spec, planned, domain)
+	routes, err := planPocketRoutes(spec, planned, domain)
 	if err != nil {
-		return ApplicationPlan{}, err
+		return PocketPlan{}, err
 	}
 
-	plan := ApplicationPlan{
-		ApplicationID: spec.Name,
-		Name:          spec.Name,
-		Domain:        domain,
-		Services:      planned,
-		Pockets:       pockets,
-		Volumes:       volumes,
-		Routes:        routes,
-		Warnings:      []string{},
-		CreatedAt:     time.Now().UTC(),
+	plan := PocketPlan{
+		PocketID:  spec.Name,
+		Name:      spec.Name,
+		Domain:    domain,
+		Items:     planned,
+		Pockets:   pockets,
+		Volumes:   volumes,
+		Routes:    routes,
+		Warnings:  []string{},
+		CreatedAt: time.Now().UTC(),
 	}
 	fingerprint, err := planFingerprint(plan)
 	if err != nil {
-		return ApplicationPlan{}, err
+		return PocketPlan{}, err
 	}
 	plan.Fingerprint = fingerprint
 	return plan, nil
 }
 
-func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]PlannedPocket, error) {
+func planPocketGroups(spec PocketSpec, planned []PlannedItem) ([]PlannedPocket, error) {
 	type pocketGroup struct {
 		name     string
 		members  []string
@@ -402,13 +345,13 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 
 	groups := map[string]*pocketGroup{}
 	for _, service := range planned {
-		serviceSpec := spec.Services[service.ServiceID]
+		serviceSpec := spec.Items[service.ItemID]
 		requested := strings.TrimSpace(serviceSpec.Extension.Pocket)
-		groupID := "svc:" + service.ServiceID
-		pocketName := service.ServiceID
+		groupID := "svc:" + service.ItemID
+		pocketName := service.ItemID
 		if requested != "" {
 			if !applicationNamePattern.MatchString(requested) {
-				return nil, fmt.Errorf("service %s pocket %q must match ^[a-z0-9][a-z0-9.-]*$", service.ServiceID, requested)
+				return nil, fmt.Errorf("service %s pocket %q must match ^[a-z0-9][a-z0-9.-]*$", service.ItemID, requested)
 			}
 			groupID = "pocket:" + requested
 			pocketName = requested
@@ -419,9 +362,9 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 			entry = groups[groupID]
 		}
 		if service.EngineID != entry.engineID {
-			return nil, fmt.Errorf("services in pocket %s must use the same engine: %s uses %s, %s uses %s", groupID, entry.members[0], entry.engineID, service.ServiceID, service.EngineID)
+			return nil, fmt.Errorf("services in pocket %s must use the same engine: %s uses %s, %s uses %s", groupID, entry.members[0], entry.engineID, service.ItemID, service.EngineID)
 		}
-		entry.members = append(entry.members, service.ServiceID)
+		entry.members = append(entry.members, service.ItemID)
 		if requested != "" {
 			entry.explicit = true
 		}
@@ -441,7 +384,7 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 			explicit := group.explicit
 			for _, serviceID := range serviceIDs {
 				if explicit {
-					if effectiveReplicas(spec.Services[serviceID]) != 1 {
+					if effectiveReplicas(spec.Items[serviceID]) != 1 {
 						return nil, fmt.Errorf("service %s and other services share pocket %s; explicit pocket groups only support replica 1 today", serviceID, group.name)
 					}
 				}
@@ -449,9 +392,9 @@ func planApplicationPockets(spec ApplicationSpec, planned []PlannedService) ([]P
 		}
 		sort.Strings(serviceIDs)
 		pockets = append(pockets, PlannedPocket{
-			PocketID:   plannedPocketID(spec.Name, pocketID),
-			EngineID:   group.engineID,
-			ServiceIDs: serviceIDs,
+			PocketID: plannedPocketID(spec.Name, pocketID),
+			EngineID: group.engineID,
+			ItemIDs:  serviceIDs,
 		})
 	}
 	return pockets, nil
@@ -462,17 +405,17 @@ func plannedPocketID(applicationID, groupID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed)).String()
 }
 
-func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domain string) ([]PlannedRoute, error) {
+func planPocketRoutes(spec PocketSpec, planned []PlannedItem, domain string) ([]PlannedRoute, error) {
 	engines := make(map[string]EngineID, len(planned))
 	for _, service := range planned {
-		engines[service.ServiceID] = service.EngineID
+		engines[service.ItemID] = service.EngineID
 	}
 	routes := []PlannedRoute{}
 	for networkName, network := range spec.Networks {
 		members := []string{}
 		memberEngines := map[EngineID]bool{}
-		for _, serviceID := range sortedServiceIDs(spec.Services) {
-			if applicationContainsString(spec.Services[serviceID].Networks, networkName) {
+		for _, serviceID := range sortedItemIDs(spec.Items) {
+			if applicationContainsString(spec.Items[serviceID].Networks, networkName) {
 				members = append(members, serviceID)
 				memberEngines[engines[serviceID]] = true
 			}
@@ -496,13 +439,13 @@ func planApplicationRoutes(spec ApplicationSpec, planned []PlannedService, domai
 				if consumerID == producerID || consumerEngine == producerEngine {
 					continue
 				}
-				endpointNames := make([]string, 0, len(spec.Services[producerID].Extension.Endpoints))
-				for endpointName := range spec.Services[producerID].Extension.Endpoints {
+				endpointNames := make([]string, 0, len(spec.Items[producerID].Extension.Endpoints))
+				for endpointName := range spec.Items[producerID].Extension.Endpoints {
 					endpointNames = append(endpointNames, endpointName)
 				}
 				sort.Strings(endpointNames)
 				for _, endpointName := range endpointNames {
-					endpoint := spec.Services[producerID].Extension.Endpoints[endpointName]
+					endpoint := spec.Items[producerID].Extension.Endpoints[endpointName]
 					if endpoint.Visibility == "private" {
 						continue
 					}
@@ -565,18 +508,18 @@ func applicationContainsString(values []string, wanted string) bool {
 	return false
 }
 
-func validatePlannedVolumeScopes(spec ApplicationSpec, planned []PlannedService) error {
+func validatePlannedVolumeScopes(spec PocketSpec, planned []PlannedItem) error {
 	engines := make(map[string]EngineID, len(planned))
 	for _, service := range planned {
-		engines[service.ServiceID] = service.EngineID
+		engines[service.ItemID] = service.EngineID
 	}
 	type namedVolumeUse struct {
 		serviceID string
 		engineID  EngineID
 	}
 	uses := map[string]namedVolumeUse{}
-	for _, serviceID := range sortedServiceIDs(spec.Services) {
-		for _, volume := range spec.Services[serviceID].Volumes {
+	for _, serviceID := range sortedItemIDs(spec.Items) {
+		for _, volume := range spec.Items[serviceID].Volumes {
 			if volume.Type == "bind" || volume.Type == "xallet" {
 				continue
 			}
@@ -593,14 +536,14 @@ func validatePlannedVolumeScopes(spec ApplicationSpec, planned []PlannedService)
 	return nil
 }
 
-func validateApplicationSpec(spec ApplicationSpec) error {
+func validatePocketSpec(spec PocketSpec) error {
 	if !applicationNamePattern.MatchString(spec.Name) {
 		return errors.New("name must match ^[a-z0-9][a-z0-9.-]*$")
 	}
-	if len(spec.Services) == 0 {
+	if len(spec.Items) == 0 {
 		return errors.New("at least one service is required")
 	}
-	if err := validateApplicationVolumeSpecs(spec); err != nil {
+	if err := validatePocketVolumeSpecs(spec); err != nil {
 		return err
 	}
 	mode := spec.Extension.Mode
@@ -621,7 +564,7 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 		}
 	}
 	publishedPorts := map[string]string{}
-	for serviceID, service := range spec.Services {
+	for serviceID, service := range spec.Items {
 		if !applicationNamePattern.MatchString(serviceID) {
 			return fmt.Errorf("service %s has an invalid id", serviceID)
 		}
@@ -677,7 +620,7 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if dependency == serviceID {
 				return fmt.Errorf("service %s cannot depend on itself", serviceID)
 			}
-			if _, ok := spec.Services[dependency]; !ok {
+			if _, ok := spec.Items[dependency]; !ok {
 				return fmt.Errorf("service %s depends on unknown service %s", serviceID, dependency)
 			}
 			switch policy.Condition {
@@ -696,7 +639,7 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			if endpoint.Published < 0 || endpoint.Published > 65535 {
 				return fmt.Errorf("service %s endpoint %s published port must be between 1 and 65535", serviceID, endpointName)
 			}
-			if effectiveReplicas(service) > 1 && endpoint.Published > 0 && !serviceUsesXalletNetwork(spec, service) {
+			if effectiveReplicas(service) > 1 && endpoint.Published > 0 && !itemUsesXalletNetwork(spec, service) {
 				return fmt.Errorf("service %s cannot publish a fixed host port with multiple replicas; use an application network or ingress", serviceID)
 			}
 			if endpoint.Published > 0 {
@@ -756,13 +699,13 @@ func validateApplicationSpec(spec ApplicationSpec) error {
 			mountTargets[mount.Target] = true
 		}
 	}
-	if _, err := applicationServiceOrder(spec); err != nil {
+	if _, err := pocketItemOrder(spec); err != nil {
 		return err
 	}
 	return nil
 }
 
-func serviceUsesXalletNetwork(spec ApplicationSpec, service ApplicationService) bool {
+func itemUsesXalletNetwork(spec PocketSpec, service PocketItem) bool {
 	for _, networkName := range service.Networks {
 		if spec.Networks[networkName].Scope == "xallet" {
 			return true
@@ -785,14 +728,14 @@ func validateEngineIDs(placement EnginePlacement) error {
 	return nil
 }
 
-func effectiveReplicas(service ApplicationService) int {
+func effectiveReplicas(service PocketItem) int {
 	if service.Replicas <= 0 {
 		return 1
 	}
 	return service.Replicas
 }
 
-func selectEngine(service ApplicationService, available map[EngineID]EngineInventory) (EngineInventory, string, error) {
+func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (EngineInventory, string, error) {
 	placement := service.Extension.Engine
 	requirements := append([]string(nil), placement.Require...)
 	if service.Resources.CPUs != "" || service.Resources.Memory != "" || service.Resources.PIDsLimit > 0 {
@@ -925,7 +868,7 @@ func plannedEndpoints(serviceID, domain string, endpoints map[string]EndpointSpe
 	return planned
 }
 
-func sortedServiceIDs(services map[string]ApplicationService) []string {
+func sortedItemIDs(services map[string]PocketItem) []string {
 	ids := make([]string, 0, len(services))
 	for id := range services {
 		ids = append(ids, id)
@@ -943,7 +886,7 @@ func containsEngine(values []EngineID, wanted EngineID) bool {
 	return false
 }
 
-func planFingerprint(plan ApplicationPlan) (string, error) {
+func planFingerprint(plan PocketPlan) (string, error) {
 	plan = resetApplicationRouteRuntime(plan)
 	plan.Fingerprint = ""
 	plan.CreatedAt = time.Time{}
@@ -955,7 +898,7 @@ func planFingerprint(plan ApplicationPlan) (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-func resetApplicationRouteRuntime(plan ApplicationPlan) ApplicationPlan {
+func resetApplicationRouteRuntime(plan PocketPlan) PocketPlan {
 	plan.Routes = append([]PlannedRoute(nil), plan.Routes...)
 	for index := range plan.Routes {
 		plan.Routes[index].BackendPorts = nil
@@ -968,54 +911,55 @@ func resetApplicationRouteRuntime(plan ApplicationPlan) ApplicationPlan {
 	return plan
 }
 
-func cloneApplicationRecord(record ApplicationRecord) ApplicationRecord {
+func clonePocketRuntimeRecord(record PocketRuntimeRecord) PocketRuntimeRecord {
 	payload, _ := json.Marshal(record)
-	var cloned ApplicationRecord
+	var cloned PocketRuntimeRecord
 	_ = json.Unmarshal(payload, &cloned)
 	return cloned
 }
 
-func (s *Store) SaveApplication(spec ApplicationSpec, plan ApplicationPlan) (ApplicationRecord, error) {
+func (s *Store) SavePocket(spec PocketSpec, plan PocketPlan) (PocketRuntimeRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
-	record, exists := s.applications[spec.Name]
+	record, exists := s.pocketRuntimes[spec.Name]
 	if !exists {
-		record = ApplicationRecord{
+		record = PocketRuntimeRecord{
 			ID:        spec.Name,
 			Revision:  1,
-			Status:    ApplicationPlanned,
-			Desired:   ApplicationStopped,
-			Instances: []ApplicationInstance{},
+			Status:    PocketPlanned,
+			Desired:   PocketStopped,
+			Loads:     []Load{},
 			CreatedAt: now,
 		}
 	} else {
-		if err := validateApplicationVolumeUpdate(record.Volumes, plan.Volumes); err != nil {
-			return ApplicationRecord{}, err
+		if err := validatePocketVolumeUpdate(record.Volumes, plan.Volumes); err != nil {
+			return PocketRuntimeRecord{}, err
 		}
 		record.Revision++
 		if record.Status == "" {
-			record.Status = ApplicationPlanned
+			record.Status = PocketPlanned
 		}
 		if record.Desired == "" {
-			record.Desired = ApplicationStopped
+			record.Desired = PocketStopped
 		}
 	}
 	record.Spec = spec
 	record.Plan = plan
 	if err := s.ensureApplicationPocketsLocked(record.ID, spec.Name, plan.Pockets); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	record.Volumes = reconcileApplicationVolumeRecords(record.ID, record.Volumes, plan.Volumes, now)
+	record.Volumes = reconcilePocketVolumeRecords(record.ID, record.Volumes, plan.Volumes, now)
 	// Recovery metadata is controller-owned. A generic application save must
 	// not preserve or create display-session reconciliation behavior.
 	record.DisplaySession = nil
 	record.UpdatedAt = now
-	s.applications[record.ID] = cloneApplicationRecord(record)
+	s.pocketRuntimes[record.ID] = clonePocketRuntimeRecord(record)
+	s.syncApplicationPocketsLocked(record)
 	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }
 
 func (s *Store) ensureApplicationPocketsLocked(applicationID, name string, pockets []PlannedPocket) error {
@@ -1027,98 +971,206 @@ func (s *Store) ensureApplicationPocketsLocked(applicationID, name string, pocke
 	return nil
 }
 
-func (s *Store) SetApplicationRuntime(
-	id string,
-	status ApplicationStatus,
-	instances []ApplicationInstance,
-	lastError string,
-) (ApplicationRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	record, ok := s.applications[id]
-	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
-	}
-	record.Status = status
-	record.Instances = append([]ApplicationInstance(nil), instances...)
-	record.LastError = lastError
-	record.UpdatedAt = time.Now().UTC()
-	s.applications[id] = cloneApplicationRecord(record)
-	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
-	}
-	return cloneApplicationRecord(record), nil
+// pocketLoadID gives every planned service replica a stable Load UUID.
+// The container engine's instance ID remains provider-owned and is stored on
+// Load.LoadID only as a relationship to this canonical Load.
+func pocketLoadID(applicationID, serviceID string, replica int) string {
+	seed := fmt.Sprintf("xallet:application-load/%s/%s/%d", applicationID, serviceID, replica)
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed)).String()
 }
 
-func (s *Store) SetApplicationPlan(id string, plan ApplicationPlan) (ApplicationRecord, error) {
+func (s *Store) syncApplicationPocketsLocked(record PocketRuntimeRecord) {
+	itemsByPocket := map[string][]PocketItem{}
+	loadsByPocket := map[string][]string{}
+	activeLoads := map[string]bool{}
+
+	for _, planned := range record.Plan.Items {
+		service, ok := record.Spec.Items[planned.ItemID]
+		if !ok {
+			continue
+		}
+		replicas := planned.Replicas
+		if replicas <= 0 {
+			replicas = effectiveReplicas(service)
+		}
+		if replicas <= 0 {
+			replicas = 1
+		}
+		item := PocketItem{
+			ID: planned.ItemID, Kind: PocketItemContainer, Name: planned.ItemID,
+			Source: planned.ItemID, Runner: string(planned.EngineID),
+			DesiredStatus: pocketItemDesiredStatus(record.Desired),
+			Configuration: pocketItemConfiguration(record.ID, service, planned),
+		}
+		for replica := 1; replica <= replicas; replica++ {
+			loadID := pocketLoadID(record.ID, planned.ItemID, replica)
+			item.LoadIDs = append(item.LoadIDs, loadID)
+			loadsByPocket[planned.PocketID] = append(loadsByPocket[planned.PocketID], loadID)
+			activeLoads[loadID] = true
+			manifest := pocketItemManifest(record, planned, service, loadID, s.host)
+			s.manifests[loadID] = manifest
+			state, exists := s.states[loadID]
+			if !exists {
+				state = newLoadState(s.host, manifest, time.Now().UTC())
+			}
+			state.LoadID = loadID
+			state.ServiceID = planned.ItemID
+			state.DesiredStatus = itemDesiredStatus(item)
+			if state.Message == "" {
+				state.Message = "application service Load declared"
+			}
+			state.UpdatedAt = time.Now().UTC()
+			s.states[loadID] = state
+		}
+		itemsByPocket[planned.PocketID] = append(itemsByPocket[planned.PocketID], item)
+	}
+
+	for pocketID, pocket := range s.pockets {
+		if pocket.ApplicationID != record.ID {
+			continue
+		}
+		for _, previous := range pocket.Items {
+			for _, loadID := range previous.LoadIDs {
+				if !activeLoads[loadID] {
+					s.retireLoadLocked(loadID, "application service removed; Load is being stopped")
+				}
+			}
+		}
+		pocket.Items = itemsByPocket[pocketID]
+		pocket.LoadIDs = loadsByPocket[pocketID]
+		s.pockets[pocketID] = pocket
+	}
+}
+
+func pocketItemDesiredStatus(status PocketStatus) string {
+	if status == PocketRunning {
+		return string(StatusRunning)
+	}
+	return string(StatusStopped)
+}
+
+func pocketItemConfiguration(applicationID string, service PocketItem, planned PlannedItem) map[string]any {
+	return map[string]any{
+		"applicationId": applicationID,
+		"image":         service.Image,
+		"platform":      service.Platform,
+		"command":       append([]string(nil), service.Command...),
+	}
+}
+
+func pocketItemManifest(record PocketRuntimeRecord, planned PlannedItem, service PocketItem, loadID string, host HostKind) Manifest {
+	placement := cloneEnginePlacement(service.Extension.Engine)
+	placement.Pin = planned.EngineID
+	driver := &Driver{
+		Kind: DriverOCI, Image: service.Image, Build: cloneImageBuildSpec(service.Build),
+		PullPolicy: service.PullPolicy, Platform: service.Platform, Args: append([]string(nil), service.Command...),
+		Environment: cloneStringMap(service.Environment), Secrets: cloneSecretReferences(service.Secrets),
+		Volumes: append([]VolumeSpec(nil), service.Volumes...), Networks: append([]string(nil), service.Networks...),
+		Resources: service.Resources, Devices: append([]DeviceSpec(nil), service.Devices...),
+		ContainerHealth: cloneContainerHealthSpec(service.Health), User: service.User, WorkingDir: service.WorkingDir,
+		Detached: true, Engine: placement,
+	}
+	return Manifest{
+		ID: loadID, ServiceID: planned.ItemID, ApplicationID: record.ID, ItemID: planned.ItemID,
+		Name: planned.ItemID, Category: string(PocketItemContainer), Hosts: map[HostKind]HostTarget{
+			host: {Enabled: true, Driver: driver},
+		},
+	}
+}
+
+func (s *Store) SetPocketRuntime(
+	id string,
+	status PocketStatus,
+	instances []Load,
+	lastError string,
+) (PocketRuntimeRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, ok := s.applications[id]
+	record, ok := s.pocketRuntimes[id]
 	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
+		return PocketRuntimeRecord{}, ErrPocketNotFound
+	}
+	record.Status = status
+	record.Loads = append([]Load(nil), instances...)
+	record.LastError = lastError
+	record.UpdatedAt = time.Now().UTC()
+	s.pocketRuntimes[id] = clonePocketRuntimeRecord(record)
+	if err := s.persistLocked(); err != nil {
+		return PocketRuntimeRecord{}, err
+	}
+	return clonePocketRuntimeRecord(record), nil
+}
+
+func (s *Store) SetPocketPlan(id string, plan PocketPlan) (PocketRuntimeRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.pocketRuntimes[id]
+	if !ok {
+		return PocketRuntimeRecord{}, ErrPocketNotFound
 	}
 	record.Plan = plan
 	record.UpdatedAt = time.Now().UTC()
-	s.applications[id] = cloneApplicationRecord(record)
+	s.pocketRuntimes[id] = clonePocketRuntimeRecord(record)
 	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }
 
-func (s *Store) SetApplicationDesired(id string, desired ApplicationStatus) (ApplicationRecord, error) {
-	if desired != ApplicationRunning && desired != ApplicationStopped {
-		return ApplicationRecord{}, errors.New("application desired status must be running or stopped")
+func (s *Store) SetPocketDesired(id string, desired PocketStatus) (PocketRuntimeRecord, error) {
+	if desired != PocketRunning && desired != PocketStopped {
+		return PocketRuntimeRecord{}, errors.New("application desired status must be running or stopped")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, ok := s.applications[id]
+	record, ok := s.pocketRuntimes[id]
 	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
+		return PocketRuntimeRecord{}, ErrPocketNotFound
 	}
 	record.Desired = desired
 	record.UpdatedAt = time.Now().UTC()
-	s.applications[id] = cloneApplicationRecord(record)
+	s.pocketRuntimes[id] = clonePocketRuntimeRecord(record)
+	s.syncApplicationPocketsLocked(record)
 	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }
 
-func (s *Store) SetApplicationDisplaySession(id string, value OCIDisplaySessionRuntime) (ApplicationRecord, error) {
+func (s *Store) SetPocketDisplaySession(id string, value OCIDisplaySessionRuntime) (PocketRuntimeRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record, ok := s.applications[id]
+	record, ok := s.pocketRuntimes[id]
 	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
+		return PocketRuntimeRecord{}, ErrPocketNotFound
 	}
 	cloned := value
 	record.DisplaySession = &cloned
 	record.UpdatedAt = time.Now().UTC()
-	s.applications[id] = cloneApplicationRecord(record)
+	s.pocketRuntimes[id] = clonePocketRuntimeRecord(record)
 	if err := s.persistLocked(); err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }
 
-func (s *Store) ListApplications() []ApplicationRecord {
+func (s *Store) ListPocketRuntimes() []PocketRuntimeRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	records := make([]ApplicationRecord, 0, len(s.applications))
-	for _, record := range s.applications {
-		records = append(records, cloneApplicationRecord(record))
+	records := make([]PocketRuntimeRecord, 0, len(s.pocketRuntimes))
+	for _, record := range s.pocketRuntimes {
+		records = append(records, clonePocketRuntimeRecord(record))
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
 	return records
 }
 
-func (s *Store) GetApplication(id string) (ApplicationRecord, error) {
+func (s *Store) GetPocketRuntime(id string) (PocketRuntimeRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	record, ok := s.applications[id]
+	record, ok := s.pocketRuntimes[id]
 	if !ok {
-		return ApplicationRecord{}, ErrApplicationNotFound
+		return PocketRuntimeRecord{}, ErrPocketNotFound
 	}
-	return cloneApplicationRecord(record), nil
+	return clonePocketRuntimeRecord(record), nil
 }

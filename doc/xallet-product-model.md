@@ -230,7 +230,7 @@ and ed25519 signatures, so only devices you authorize can join your entity.
 ## What Runs: Workloads
 
 A **Workload** is anything xallet manages and runs on your behalf. Workloads are
-declared as **manifests** (YAML files in `registry/services/*.xallet.yaml`) and
+declared as **manifests** (YAML files in `infra/registry/services/*.xallet.yaml`) and
 reconciled toward their desired state by the Supervisor.
 
 ### Workload types

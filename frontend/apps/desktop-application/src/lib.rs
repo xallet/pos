@@ -326,7 +326,7 @@ fn target_command(target: &TargetConfig) -> String {
 }
 
 fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
-    let registry = root.join("registry/services");
+    let registry = root.join("infra/registry/services");
     let mut paths = fs::read_dir(&registry)
         .map_err(|error| format!("read {}: {error}", registry.display()))?
         .filter_map(Result::ok)
@@ -377,7 +377,7 @@ fn find_workspace_root() -> Option<PathBuf> {
     }
     for candidate in candidates {
         for ancestor in candidate.ancestors() {
-            if ancestor.join("registry/services").is_dir() {
+            if ancestor.join("infra/registry/services").is_dir() {
                 return Some(ancestor.to_path_buf());
             }
         }

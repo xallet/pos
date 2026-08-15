@@ -29,33 +29,33 @@ func (p staticEngineProbe) Probe(context.Context) EngineInventory {
 
 func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("plan application: %v", err)
 	}
 	if len(plan.Pockets) != 3 {
 		t.Fatalf("expected three planned pockets, got %d", len(plan.Pockets))
 	}
-	if len(plan.Services) != 3 {
-		t.Fatalf("expected three planned services, got %d", len(plan.Services))
+	if len(plan.Items) != 3 {
+		t.Fatalf("expected three planned services, got %d", len(plan.Items))
 	}
-	if plan.Services[0].ServiceID != "api" || plan.Services[0].EngineID != EngineDocker {
-		t.Fatalf("expected api on docker, got %+v", plan.Services[0])
+	if plan.Items[0].ItemID != "api" || plan.Items[0].EngineID != EngineDocker {
+		t.Fatalf("expected api on docker, got %+v", plan.Items[0])
 	}
-	if plan.Services[1].ServiceID != "database" || plan.Services[1].EngineID != EngineAppleContainer {
-		t.Fatalf("expected database on apple-container, got %+v", plan.Services[1])
+	if plan.Items[1].ItemID != "database" || plan.Items[1].EngineID != EngineAppleContainer {
+		t.Fatalf("expected database on apple-container, got %+v", plan.Items[1])
 	}
-	if plan.Services[2].ServiceID != "worker" || plan.Services[2].EngineID != EnginePodman {
-		t.Fatalf("expected worker on podman, got %+v", plan.Services[2])
+	if plan.Items[2].ItemID != "worker" || plan.Items[2].EngineID != EnginePodman {
+		t.Fatalf("expected worker on podman, got %+v", plan.Items[2])
 	}
-	if plan.Services[0].Endpoints[0].Hostname != "api.dev.mixed-runtime-demo.xt" {
-		t.Fatalf("unexpected api hostname %q", plan.Services[0].Endpoints[0].Hostname)
+	if plan.Items[0].Endpoints[0].Hostname != "api.dev.mixed-runtime-demo.xt" {
+		t.Fatalf("unexpected api hostname %q", plan.Items[0].Endpoints[0].Hostname)
 	}
 	if !strings.HasPrefix(plan.Fingerprint, "sha256:") {
 		t.Fatalf("expected plan fingerprint, got %q", plan.Fingerprint)
 	}
 
-	replanned, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	replanned, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("replan application: %v", err)
 	}
@@ -65,24 +65,24 @@ func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 }
 
 func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "pocket-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image:     "ghcr.io/example/api:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
 			},
 			"worker": {
 				Image:     "ghcr.io/example/worker:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
 			},
 			"cron": {
 				Image:     "ghcr.io/example/cron:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EnginePodman}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("plan pockets: %v", err)
 	}
@@ -91,8 +91,8 @@ func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
 	}
 
 	pocketsByService := make(map[string]string)
-	for _, service := range plan.Services {
-		pocketsByService[service.ServiceID] = service.PocketID
+	for _, service := range plan.Items {
+		pocketsByService[service.ItemID] = service.PocketID
 	}
 	if pocketsByService["api"] == "" || pocketsByService["worker"] == "" || pocketsByService["cron"] == "" {
 		t.Fatalf("expected each service to get a pocket id: %#v", pocketsByService)
@@ -109,18 +109,18 @@ func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
 
 	var grouped []PlannedPocket
 	for _, pocket := range plan.Pockets {
-		if len(pocket.ServiceIDs) == 0 {
+		if len(pocket.ItemIDs) == 0 {
 			t.Fatalf("expected pocket %s to have at least one service", pocket.PocketID)
 		}
-		if containsString(pocket.ServiceIDs, "api") && containsString(pocket.ServiceIDs, "worker") {
+		if containsString(pocket.ItemIDs, "api") && containsString(pocket.ItemIDs, "worker") {
 			grouped = append(grouped, pocket)
 		}
 	}
-	if len(grouped) != 1 || len(grouped[0].ServiceIDs) != 2 {
+	if len(grouped) != 1 || len(grouped[0].ItemIDs) != 2 {
 		t.Fatalf("expected one shared ui-stack pocket with api and worker, got %#v", grouped)
 	}
 
-	serviceIDs := append([]string(nil), grouped[0].ServiceIDs...)
+	serviceIDs := append([]string(nil), grouped[0].ItemIDs...)
 	sort.Strings(serviceIDs)
 	if serviceIDs[0] != "api" || serviceIDs[1] != "worker" {
 		t.Fatalf("expected pocket service list to be api + worker, got %v", serviceIDs)
@@ -128,41 +128,41 @@ func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
 }
 
 func TestApplicationPlannerRejectsExplicitPocketWithMixedEngines(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "mixed-pocket-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image:     "ghcr.io/example/api:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
 			},
 			"worker": {
 				Image:     "ghcr.io/example/worker:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EnginePodman}, Pocket: "ui-stack"},
 			},
 		},
 	}
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "services in pocket") {
 		t.Fatalf("expected mixed-engine pocket error, got %v", err)
 	}
 }
 
 func TestApplicationPlannerRejectsExplicitPocketWithReplicas(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "replica-pocket-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image:     "ghcr.io/example/api:1.4.0",
 				Replicas:  2,
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
 			},
 			"worker": {
 				Image:     "ghcr.io/example/worker:1.4.0",
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}, Pocket: "ui-stack"},
 			},
 		},
 	}
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "replica 1") {
 		t.Fatalf("expected explicit pocket replica error, got %v", err)
 	}
@@ -170,7 +170,7 @@ func TestApplicationPlannerRejectsExplicitPocketWithReplicas(t *testing.T) {
 
 func TestApplicationPlannerRejectsUnavailablePinnedEngine(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories()[:2])
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories()[:2])
 	if err == nil || !strings.Contains(err.Error(), "pinned engine apple-container is unavailable") {
 		t.Fatalf("expected unavailable pinned engine error, got %v", err)
 	}
@@ -179,7 +179,7 @@ func TestApplicationPlannerRejectsUnavailablePinnedEngine(t *testing.T) {
 func TestApplicationPlannerRejectsNonXTDomain(t *testing.T) {
 	spec := testFederatedApplicationSpec()
 	spec.Extension.Domain = "dev.mixed-runtime-demo.xallet"
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "lowercase .xt domain") {
 		t.Fatalf("expected .xt domain validation error, got %v", err)
 	}
@@ -187,11 +187,11 @@ func TestApplicationPlannerRejectsNonXTDomain(t *testing.T) {
 
 func TestApplicationPlannerRejectsMissingCapability(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	api := spec.Services["api"]
+	api := spec.Items["api"]
 	api.Extension.Engine.Require = append(api.Extension.Engine.Require, "network.magic")
-	spec.Services["api"] = api
+	spec.Items["api"] = api
 
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "network.magic") {
 		t.Fatalf("expected missing capability error, got %v", err)
 	}
@@ -199,14 +199,14 @@ func TestApplicationPlannerRejectsMissingCapability(t *testing.T) {
 
 func TestApplicationPlannerRejectsNamedVolumeAcrossEngines(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	api := spec.Services["api"]
+	api := spec.Items["api"]
 	api.Volumes = []VolumeSpec{{Source: "shared-data", Target: "/data"}}
-	spec.Services["api"] = api
-	worker := spec.Services["worker"]
+	spec.Items["api"] = api
+	worker := spec.Items["worker"]
 	worker.Volumes = []VolumeSpec{{Source: "shared-data", Target: "/data"}}
-	spec.Services["worker"] = worker
+	spec.Items["worker"] = worker
 
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "named volumes are engine-local") {
 		t.Fatalf("expected cross-engine named-volume error, got %v", err)
 	}
@@ -214,31 +214,31 @@ func TestApplicationPlannerRejectsNamedVolumeAcrossEngines(t *testing.T) {
 
 func TestApplicationPlannerAllowsBindVolumeAcrossEngines(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	api := spec.Services["api"]
+	api := spec.Items["api"]
 	api.Volumes = []VolumeSpec{{Source: "shared/data", Target: "/data", Type: "bind"}}
-	spec.Services["api"] = api
-	worker := spec.Services["worker"]
+	spec.Items["api"] = api
+	worker := spec.Items["worker"]
 	worker.Volumes = []VolumeSpec{{Source: "shared/data", Target: "/data", Type: "bind"}}
-	spec.Services["worker"] = worker
+	spec.Items["worker"] = worker
 
-	if _, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories()); err != nil {
+	if _, err := (PocketPlanner{}).Plan(spec, testEngineInventories()); err != nil {
 		t.Fatalf("plan cross-engine bind volume: %v", err)
 	}
 }
 
 func TestApplicationPlannerPlansXalletVolumeAcrossEngines(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	spec.Volumes = map[string]ApplicationVolumeSpec{
+	spec.Volumes = map[string]PocketVolumeSpec{
 		"shared-data": {Driver: "xallet-local", Scope: "host", Access: "shared", Lifecycle: "retain"},
 	}
-	api := spec.Services["api"]
-	api.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
-	spec.Services["api"] = api
-	worker := spec.Services["worker"]
-	worker.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
-	spec.Services["worker"] = worker
+	api := spec.Items["api"]
+	api.Mounts = []PocketVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Items["api"] = api
+	worker := spec.Items["worker"]
+	worker.Mounts = []PocketVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Items["worker"] = worker
 
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("plan Xallet volume: %v", err)
 	}
@@ -252,17 +252,17 @@ func TestApplicationPlannerPlansXalletVolumeAcrossEngines(t *testing.T) {
 
 func TestApplicationPlannerRejectsEngineLocalLogicalVolumeAcrossEngines(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	spec.Volumes = map[string]ApplicationVolumeSpec{
+	spec.Volumes = map[string]PocketVolumeSpec{
 		"shared-data": {Driver: "engine-local", Scope: "engine", Access: "shared"},
 	}
-	api := spec.Services["api"]
-	api.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
-	spec.Services["api"] = api
-	worker := spec.Services["worker"]
-	worker.Mounts = []ApplicationVolumeMount{{Volume: "shared-data", Target: "/data"}}
-	spec.Services["worker"] = worker
+	api := spec.Items["api"]
+	api.Mounts = []PocketVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Items["api"] = api
+	worker := spec.Items["worker"]
+	worker.Mounts = []PocketVolumeMount{{Volume: "shared-data", Target: "/data"}}
+	spec.Items["worker"] = worker
 
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "engine-local") {
 		t.Fatalf("expected engine-local volume placement error, got %v", err)
 	}
@@ -270,14 +270,14 @@ func TestApplicationPlannerRejectsEngineLocalLogicalVolumeAcrossEngines(t *testi
 
 func TestApplicationPlannerEnforcesVolumeAccessModes(t *testing.T) {
 	spec := testFederatedApplicationSpec()
-	spec.Volumes = map[string]ApplicationVolumeSpec{
+	spec.Volumes = map[string]PocketVolumeSpec{
 		"reference-data": {Access: "read-only-many"},
 	}
-	api := spec.Services["api"]
-	api.Mounts = []ApplicationVolumeMount{{Volume: "reference-data", Target: "/data"}}
-	spec.Services["api"] = api
+	api := spec.Items["api"]
+	api.Mounts = []PocketVolumeMount{{Volume: "reference-data", Target: "/data"}}
+	spec.Items["api"] = api
 
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "read-only-many") {
 		t.Fatalf("expected read-only-many validation error, got %v", err)
 	}
@@ -289,30 +289,30 @@ func TestApplicationStoreGeneratesAndPreservesVolumeUUID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "volume-identity",
-		Volumes: map[string]ApplicationVolumeSpec{
+		Volumes: map[string]PocketVolumeSpec{
 			"data": {Driver: "xallet-local"},
 		},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
-				Image: "example/api:1", Mounts: []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Image: "example/api:1", Mounts: []PocketVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.SaveApplication(spec, plan)
+	first, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(first.Volumes) != 1 || first.Volumes[0].ID == "" || first.Volumes[0].ID == "data" {
 		t.Fatalf("expected a generated internal volume UUID, got %+v", first.Volumes)
 	}
-	second, err := store.SaveApplication(spec, plan)
+	second, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestApplicationStoreGeneratesAndPreservesVolumeUUID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := restoredStore.GetApplication(spec.Name)
+	restored, err := restoredStore.GetPocketRuntime(spec.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,21 +335,21 @@ func TestApplicationStoreGeneratesAndPreservesVolumeUUID(t *testing.T) {
 func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:    "volume-api",
-		Volumes: map[string]ApplicationVolumeSpec{"data": {Driver: "xallet-local"}},
-		Services: map[string]ApplicationService{
+		Volumes: map[string]PocketVolumeSpec{"data": {Driver: "xallet-local"}},
+		Items: map[string]PocketItem{
 			"api": {
-				Image: "example/api:1", Mounts: []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Image: "example/api:1", Mounts: []PocketVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := store.SaveApplication(spec, plan)
+	record, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected volume status 200, got %d: %s", response.Code, response.Body.String())
 	}
-	var volume ApplicationVolumeView
+	var volume PocketVolumeView
 	if err := json.NewDecoder(response.Body).Decode(&volume); err != nil {
 		t.Fatal(err)
 	}
@@ -378,13 +378,13 @@ func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
 }
 
 func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:     "route-demo",
 		Networks: map[string]NetworkSpec{"services": {Scope: "xallet"}},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 					Endpoints: map[string]EndpointSpec{
 						"http": {Target: 8080, Published: 18080, Protocol: "http", Visibility: "application"},
@@ -393,11 +393,11 @@ func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
 			},
 			"worker": {
 				Image: "example/worker:1", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EnginePodman}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,28 +411,28 @@ func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
 		route.Environment != "XALLET_SERVICE_API_HTTP_URL" {
 		t.Fatalf("unexpected route %+v", route)
 	}
-	environment := applicationRouteEnvironment(plan, "worker", map[string]string{"WORKER": "true"})
+	environment := pocketRouteEnvironment(plan, "worker", map[string]string{"WORKER": "true"})
 	if environment[route.Environment] != route.URL || environment["WORKER"] != "true" {
 		t.Fatalf("unexpected routed environment %+v", environment)
 	}
 }
 
 func TestApplicationPlannerRejectsEngineLocalNetworkAcrossEngines(t *testing.T) {
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:     "isolated-network-demo",
 		Networks: map[string]NetworkSpec{"services": {Scope: "engine-local"}},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 			"worker": {
 				Image: "example/worker:1", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EnginePodman}},
 			},
 		},
 	}
-	_, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "spans multiple engines") {
 		t.Fatalf("expected cross-engine network scope error, got %v", err)
 	}
@@ -463,7 +463,7 @@ func TestApplicationAPICreatesAndListsPersistedPlan(t *testing.T) {
 		t.Fatalf("expected create status 201, got %d: %s", res.Code, res.Body.String())
 	}
 
-	var created ApplicationRecord
+	var created PocketRuntimeRecord
 	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
 		t.Fatalf("decode created application: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestApplicationAPICreatesAndListsPersistedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore persistent store: %v", err)
 	}
-	record, err := restored.GetApplication("mixed-runtime-demo")
+	record, err := restored.GetPocketRuntime("mixed-runtime-demo")
 	if err != nil {
 		t.Fatalf("get restored application: %v", err)
 	}
@@ -531,13 +531,13 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 		t.Fatalf("expected up status 200, got %d: %s", res.Code, res.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/instances", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/loads", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"running"`) {
 		t.Fatalf("expected running instances response, got %d: %s", res.Code, res.Body.String())
 	}
-	record, err := store.GetApplication("mixed-runtime-demo")
+	record, err := store.GetPocketRuntime("mixed-runtime-demo")
 	if err != nil || len(record.Plan.Pockets) == 0 {
 		t.Fatalf("expected application pockets after start: %v, %+v", err, record.Plan.Pockets)
 	}
@@ -548,6 +548,9 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 	}
 	if pocketView.Items[0].LoadIDs[0] != pocketView.Loads[0].LoadID || pocketView.Loads[0].ItemID != pocketView.Items[0].ID {
 		t.Fatalf("expected application Item/Load linkage: %+v", pocketView)
+	}
+	if _, err := uuid.Parse(pocketView.Loads[0].LoadID); err != nil || pocketView.Loads[0].ApplicationID != "mixed-runtime-demo" {
+		t.Fatalf("expected canonical application Load identity, load=%+v err=%v", pocketView.Loads[0], err)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/status", nil)
 	res = httptest.NewRecorder()
@@ -571,21 +574,21 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 	}
 }
 
-func testFederatedApplicationSpec() ApplicationSpec {
-	return ApplicationSpec{
+func testFederatedApplicationSpec() PocketSpec {
+	return PocketSpec{
 		Name: "mixed-runtime-demo",
-		Extension: ApplicationExtension{
+		Extension: PocketExtension{
 			Mode:   "strict",
 			Domain: "dev.mixed-runtime-demo.xt",
 		},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image:    "ghcr.io/example/api:1.4.0",
 				Platform: "linux/arm64",
 				DependsOn: map[string]Dependency{
 					"database": {Condition: "service_healthy"},
 				},
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{
 						Prefer:  []EngineID{EngineDocker, EnginePodman},
 						Require: []string{"network.tcp"},
@@ -598,7 +601,7 @@ func testFederatedApplicationSpec() ApplicationSpec {
 			"worker": {
 				Image:    "ghcr.io/example/worker:1.4.0",
 				Platform: "linux/arm64",
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{
 						Prefer:  []EngineID{EnginePodman},
 						Avoid:   []EngineID{EngineDocker},
@@ -609,7 +612,7 @@ func testFederatedApplicationSpec() ApplicationSpec {
 			"database": {
 				Image:    "postgres:18",
 				Platform: "linux/arm64",
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{
 						Pin:     EngineAppleContainer,
 						Require: []string{"network.tcp", "volume.named"},

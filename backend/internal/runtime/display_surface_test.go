@@ -103,11 +103,11 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 	if got := handle.Surface.Environment["DISPLAY"]; got != "host.docker.internal:99" {
 		t.Fatalf("DISPLAY = %q", got)
 	}
-	application := ociApplicationSpec(loads.started[0], driver)
-	if err := validateApplicationSpec(application); err != nil {
+	application := ociPocketSpec(loads.started[0], driver)
+	if err := validatePocketSpec(application); err != nil {
 		t.Fatalf("generated OCI surface application is invalid: %v", err)
 	}
-	if _, err := (ApplicationPlanner{}).Plan(application, []EngineInventory{{
+	if _, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{"image.oci", "health.container"},
 	}}); err != nil {
@@ -152,11 +152,11 @@ func TestDisplaySurfaceRuntimeOCIWayland(t *testing.T) {
 		!containsString(handle.Surface.Capabilities, "display.handle.wayland-socket-volume") {
 		t.Fatalf("Wayland surface = %#v", handle.Surface)
 	}
-	application := ociApplicationSpec(manifest, driver)
-	if err := validateApplicationSpec(application); err != nil {
+	application := ociPocketSpec(manifest, driver)
+	if err := validatePocketSpec(application); err != nil {
 		t.Fatalf("generated OCI Wayland application is invalid: %v", err)
 	}
-	if _, err := (ApplicationPlanner{}).Plan(application, []EngineInventory{{
+	if _, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{"image.oci", "health.container", "volume.lifecycle"},
 	}}); err != nil {

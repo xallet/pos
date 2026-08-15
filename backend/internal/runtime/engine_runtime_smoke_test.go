@@ -34,12 +34,12 @@ func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(shared) })
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	volumeName := "xallet-smoke-shared-" + suffix
-	gateway := NewApplicationGateway()
-	gatewayPlan, err := gateway.Prepare(ApplicationPlan{
-		ApplicationID: "docker-podman-smoke",
-		Services: []PlannedService{
-			{ServiceID: "docker", EngineID: EngineDocker, Replicas: 1},
-			{ServiceID: "podman", EngineID: EnginePodman, Replicas: 1},
+	gateway := NewPocketGateway()
+	gatewayPlan, err := gateway.Prepare(PocketPlan{
+		PocketID: "docker-podman-smoke",
+		Items: []PlannedItem{
+			{ItemID: "docker", EngineID: EngineDocker, Replicas: 1},
+			{ItemID: "podman", EngineID: EnginePodman, Replicas: 1},
 		},
 		Routes: []PlannedRoute{
 			{FromService: "podman", ToService: "docker", Endpoint: "http", Protocol: "http", Hostname: "docker.smoke.xt"},

@@ -13,12 +13,12 @@ import (
 	"time"
 )
 
-type ApplicationGateway struct {
+type PocketGateway struct {
 	mu           sync.RWMutex
 	applications map[string]*applicationGatewayRuntime
 	listen       func(string, string) (net.Listener, error)
 	dial         func(context.Context, string, string) (net.Conn, error)
-	audit        func(ApplicationGatewayAuditEvent)
+	audit        func(PocketGatewayAuditEvent)
 }
 
 type applicationGatewayRuntime struct {
@@ -38,13 +38,13 @@ type applicationGatewayRoute struct {
 	rejected      atomic.Uint64
 }
 
-type ApplicationGatewayRouteStats struct {
+type PocketGatewayRouteStats struct {
 	Connections  uint64 `json:"connections"`
 	DialFailures uint64 `json:"dialFailures"`
 	Rejected     uint64 `json:"rejected"`
 }
 
-type ApplicationGatewayAuditEvent struct {
+type PocketGatewayAuditEvent struct {
 	Kind          string
 	ApplicationID string
 	ServiceID     string
@@ -55,28 +55,28 @@ type ApplicationGatewayAuditEvent struct {
 	OccurredAt    time.Time
 }
 
-type ApplicationGatewayRouteView struct {
+type PocketGatewayRouteView struct {
 	PlannedRoute
-	Stats ApplicationGatewayRouteStats `json:"stats"`
+	Stats PocketGatewayRouteStats `json:"stats"`
 }
 
-func NewApplicationGateway() *ApplicationGateway {
+func NewPocketGateway() *PocketGateway {
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
-	return &ApplicationGateway{
+	return &PocketGateway{
 		applications: map[string]*applicationGatewayRuntime{},
 		listen:       net.Listen,
 		dial:         dialer.DialContext,
 	}
 }
 
-func (g *ApplicationGateway) SetAuditSink(sink func(ApplicationGatewayAuditEvent)) {
+func (g *PocketGateway) SetAuditSink(sink func(PocketGatewayAuditEvent)) {
 	g.mu.Lock()
 	g.audit = sink
 	g.mu.Unlock()
 }
 
-func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, error) {
-	g.Stop(plan.ApplicationID)
+func (g *PocketGateway) Prepare(plan PocketPlan) (PocketPlan, error) {
+	g.Stop(plan.PocketID)
 	if len(plan.Routes) == 0 {
 		return plan, nil
 	}
@@ -90,8 +90,8 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 	}
 	targets := map[string]targetSpec{}
 	replicas := map[string]int{}
-	for _, service := range plan.Services {
-		replicas[service.ServiceID] = service.Replicas
+	for _, service := range plan.Items {
+		replicas[service.ItemID] = service.Replicas
 	}
 	for _, route := range plan.Routes {
 		key := applicationGatewayTargetKey(route.ToService, route.Endpoint)
@@ -118,7 +118,7 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 		listener, err := g.listen("tcp", address)
 		if err != nil {
 			closeApplicationGatewayRuntime(runtime)
-			return ApplicationPlan{}, fmt.Errorf("listen for Xallet route %s.%s: %w", target.service, target.endpoint, err)
+			return PocketPlan{}, fmt.Errorf("listen for Xallet route %s.%s: %w", target.service, target.endpoint, err)
 		}
 		gatewayPort := listener.Addr().(*net.TCPAddr).Port
 		allocated[gatewayPort] = true
@@ -135,7 +135,7 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 			if err != nil {
 				_ = listener.Close()
 				closeApplicationGatewayRuntime(runtime)
-				return ApplicationPlan{}, fmt.Errorf("allocate backend for Xallet route %s.%s: %w", target.service, target.endpoint, err)
+				return PocketPlan{}, fmt.Errorf("allocate backend for Xallet route %s.%s: %w", target.service, target.endpoint, err)
 			}
 			backendPorts[index] = port
 			allocated[port] = true
@@ -148,7 +148,7 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 			}
 		}
 		routeRuntime := &applicationGatewayRoute{
-			applicationID: plan.ApplicationID, serviceID: target.service,
+			applicationID: plan.PocketID, serviceID: target.service,
 			endpoint: target.endpoint, visibility: visibility, listener: listener,
 		}
 		for _, port := range backendPorts {
@@ -166,12 +166,12 @@ func (g *ApplicationGateway) Prepare(plan ApplicationPlan) (ApplicationPlan, err
 		}
 	}
 	g.mu.Lock()
-	g.applications[plan.ApplicationID] = runtime
+	g.applications[plan.PocketID] = runtime
 	g.mu.Unlock()
 	return plan, nil
 }
 
-func (g *ApplicationGateway) Endpoints(
+func (g *PocketGateway) Endpoints(
 	applicationID, serviceID string,
 	replica int,
 	endpoints map[string]EndpointSpec,
@@ -200,7 +200,7 @@ func (g *ApplicationGateway) Endpoints(
 	return resolved
 }
 
-func (g *ApplicationGateway) Stop(applicationID string) {
+func (g *PocketGateway) Stop(applicationID string) {
 	g.mu.Lock()
 	runtime := g.applications[applicationID]
 	delete(g.applications, applicationID)
@@ -208,29 +208,29 @@ func (g *ApplicationGateway) Stop(applicationID string) {
 	closeApplicationGatewayRuntime(runtime)
 }
 
-func (g *ApplicationGateway) Has(applicationID string) bool {
+func (g *PocketGateway) Has(applicationID string) bool {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.applications[applicationID] != nil
 }
 
-func (g *ApplicationGateway) Stats(applicationID, serviceID, endpoint string) ApplicationGatewayRouteStats {
+func (g *PocketGateway) Stats(applicationID, serviceID, endpoint string) PocketGatewayRouteStats {
 	g.mu.RLock()
 	runtime := g.applications[applicationID]
 	g.mu.RUnlock()
 	if runtime == nil {
-		return ApplicationGatewayRouteStats{}
+		return PocketGatewayRouteStats{}
 	}
 	route := runtime.routes[applicationGatewayTargetKey(serviceID, endpoint)]
 	if route == nil {
-		return ApplicationGatewayRouteStats{}
+		return PocketGatewayRouteStats{}
 	}
-	return ApplicationGatewayRouteStats{
+	return PocketGatewayRouteStats{
 		Connections: route.connections.Load(), DialFailures: route.dialFailures.Load(), Rejected: route.rejected.Load(),
 	}
 }
 
-func (g *ApplicationGateway) serveRoute(route *applicationGatewayRoute) {
+func (g *PocketGateway) serveRoute(route *applicationGatewayRoute) {
 	for {
 		connection, err := route.listener.Accept()
 		if err != nil {
@@ -248,7 +248,7 @@ func (g *ApplicationGateway) serveRoute(route *applicationGatewayRoute) {
 	}
 }
 
-func (g *ApplicationGateway) forwardConnection(route *applicationGatewayRoute, downstream net.Conn) {
+func (g *PocketGateway) forwardConnection(route *applicationGatewayRoute, downstream net.Conn) {
 	defer downstream.Close()
 	if len(route.upstreams) == 0 {
 		return
@@ -284,14 +284,14 @@ func (g *ApplicationGateway) forwardConnection(route *applicationGatewayRoute, d
 	<-done
 }
 
-func (g *ApplicationGateway) emitAudit(route *applicationGatewayRoute, kind, remoteAddress, upstream string) {
+func (g *PocketGateway) emitAudit(route *applicationGatewayRoute, kind, remoteAddress, upstream string) {
 	g.mu.RLock()
 	sink := g.audit
 	g.mu.RUnlock()
 	if sink == nil {
 		return
 	}
-	sink(ApplicationGatewayAuditEvent{
+	sink(PocketGatewayAuditEvent{
 		Kind: kind, ApplicationID: route.applicationID, ServiceID: route.serviceID,
 		Endpoint: route.endpoint, Visibility: route.visibility,
 		RemoteAddress: remoteAddress, Upstream: upstream, OccurredAt: time.Now().UTC(),

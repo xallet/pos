@@ -49,9 +49,9 @@ func (c *ControlPlane) PlanLoadPlacement(
 				available[engine.EngineID] = cloneEngineInventory(engine)
 			}
 		}
-		engine, reason, selectErr := selectEngine(ApplicationService{
+		engine, reason, selectErr := selectEngine(PocketItem{
 			Image: driver.Image,
-			Extension: ApplicationServiceExtension{
+			Extension: PocketItemExtension{
 				Engine: cloneEnginePlacement(driver.Engine),
 			},
 		}, available)

@@ -56,7 +56,7 @@ type OCIDisplaySessionSpec struct {
 type OCIDisplaySession struct {
 	ID              string                               `json:"id"`
 	ApplicationID   string                               `json:"applicationId"`
-	Status          ApplicationStatus                    `json:"status"`
+	Status          PocketStatus                         `json:"status"`
 	ProviderLoad    string                               `json:"providerLoad"`
 	TargetLoad      string                               `json:"targetLoad"`
 	ProviderBaseURL string                               `json:"providerBaseUrl"`
@@ -329,21 +329,21 @@ func BuildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
 	providerManifest Manifest,
 	targetManifests ...Manifest,
-) (ApplicationSpec, error) {
+) (PocketSpec, error) {
 	spec = spec.withDefaults()
 	if err := spec.validate(); err != nil {
-		return ApplicationSpec{}, err
+		return PocketSpec{}, err
 	}
 	provider, err := describeDisplayEngineProviderLoad(providerManifest)
 	if err != nil {
-		return ApplicationSpec{}, err
+		return PocketSpec{}, err
 	}
 	if len(targetManifests) != 1 {
-		return ApplicationSpec{}, errors.New("display session application requires exactly one target load")
+		return PocketSpec{}, errors.New("display session application requires exactly one target load")
 	}
 	target, err := describeDisplayTargetLoad(targetManifests[0])
 	if err != nil {
-		return ApplicationSpec{}, err
+		return PocketSpec{}, err
 	}
 	return buildOCIDisplaySessionApplication(spec, provider, target)
 }
@@ -352,19 +352,19 @@ func buildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
 	provider displayEngineProviderLoad,
 	target displayTargetLoad,
-) (ApplicationSpec, error) {
+) (PocketSpec, error) {
 	if err := validateDisplayTargetSurfaceCapability(
 		target.Manifest,
 		spec.Surface.Backend(),
 	); err != nil {
-		return ApplicationSpec{}, err
+		return PocketSpec{}, err
 	}
 	sessionEngine := spec.ContainerEngine
 	if sessionEngine == "" {
 		providerEngine := provider.Driver.Engine.Pin
 		targetEngine := target.Driver.Engine.Pin
 		if providerEngine != "" && targetEngine != "" && providerEngine != targetEngine {
-			return ApplicationSpec{}, fmt.Errorf(
+			return PocketSpec{}, fmt.Errorf(
 				"display provider engine %s conflicts with target engine %s; select compatible loads",
 				providerEngine,
 				targetEngine,
@@ -376,7 +376,7 @@ func buildOCIDisplaySessionApplication(
 		}
 	}
 	if sessionEngine == "" {
-		return ApplicationSpec{}, errors.New(
+		return PocketSpec{}, errors.New(
 			"display session requires containerEngine or a provider or target load pinned to one OCI engine",
 		)
 	}
@@ -387,11 +387,11 @@ func buildOCIDisplaySessionApplication(
 		providerEndpoint.Published = spec.ProviderPort
 	}
 	if providerEndpoint.Published == 0 {
-		return ApplicationSpec{}, errors.New("display engine provider endpoint requires a published port")
+		return PocketSpec{}, errors.New("display engine provider endpoint requires a published port")
 	}
 	if spec.Surface.Placement == display.SurfaceOCIX11 &&
 		providerEndpoint.Published == spec.GatewayPort {
-		return ApplicationSpec{}, errors.New("display engine provider and gateway published ports must be unique")
+		return PocketSpec{}, errors.New("display engine provider and gateway published ports must be unique")
 	}
 	providerEndpoint.Visibility = "private"
 	providerEndpoints[provider.EndpointName] = providerEndpoint
@@ -408,9 +408,9 @@ func buildOCIDisplaySessionApplication(
 		sessionEngine,
 	)
 	if err != nil {
-		return ApplicationSpec{}, err
+		return PocketSpec{}, err
 	}
-	services := map[string]ApplicationService{
+	services := map[string]PocketItem{
 		"surface": surfaceService,
 		"target":  targetService,
 		"engine-provider": {
@@ -433,7 +433,7 @@ func buildOCIDisplaySessionApplication(
 			WorkingDir: provider.Driver.WorkingDir,
 			ReadOnly:   provider.Driver.ReadOnly,
 			Replicas:   provider.Driver.Replicas,
-			Extension: ApplicationServiceExtension{
+			Extension: PocketItemExtension{
 				Engine:    providerPlacement,
 				Endpoints: providerEndpoints,
 			},
@@ -445,13 +445,13 @@ func buildOCIDisplaySessionApplication(
 	if spec.Surface.Placement == display.SurfaceOCIX11 {
 		services["vnc-gateway"] = buildOCIDisplaySessionVNCGateway(spec, placement)
 	}
-	return ApplicationSpec{
+	return PocketSpec{
 		Name: "display-session-" + spec.ID,
 		Networks: map[string]NetworkSpec{
 			"display": {Internal: true},
 			"ingress": {},
 		},
-		Services: services,
+		Items: services,
 	}, nil
 }
 
@@ -475,12 +475,12 @@ func validateDisplayTargetSurfaceCapability(
 func buildOCIDisplaySessionTarget(
 	spec OCIDisplaySessionSpec,
 	target displayTargetLoad,
-	surfaceService ApplicationService,
+	surfaceService PocketItem,
 	surface display.Surface,
 	sessionEngine EngineID,
-) (ApplicationService, error) {
+) (PocketItem, error) {
 	if target.Driver.Replicas > 1 {
-		return ApplicationService{}, errors.New("display target load must use exactly one replica")
+		return PocketItem{}, errors.New("display target load must use exactly one replica")
 	}
 	endpoints := cloneEndpointSpecs(target.Driver.Endpoints)
 	for name, endpoint := range endpoints {
@@ -489,7 +489,7 @@ func buildOCIDisplaySessionTarget(
 		endpoints[name] = endpoint
 	}
 	if err := validateDisplayInteractionTarget(spec.Target, endpoints); err != nil {
-		return ApplicationService{}, err
+		return PocketItem{}, err
 	}
 	environment := cloneStringMap(target.Driver.Environment)
 	for key, value := range surface.Environment {
@@ -501,7 +501,7 @@ func buildOCIDisplaySessionTarget(
 		var err error
 		volumes, err = attachDisplaySurfaceVolume(volumes, surfaceService.Volumes[0])
 		if err != nil {
-			return ApplicationService{}, err
+			return PocketItem{}, err
 		}
 	}
 	if spec.Surface.Audio.Enabled() {
@@ -509,7 +509,7 @@ func buildOCIDisplaySessionTarget(
 		var err error
 		volumes, err = attachDisplaySurfaceVolume(volumes, audioMount)
 		if err != nil {
-			return ApplicationService{}, fmt.Errorf("attach display audio runtime: %w", err)
+			return PocketItem{}, fmt.Errorf("attach display audio runtime: %w", err)
 		}
 		environment["PULSE_SERVER"] = "unix:" + displayAudioPulseSocket
 		environment["XALLET_AUDIO_RUNTIME_DIR"] = displayAudioRuntimeDirectory
@@ -529,7 +529,7 @@ func buildOCIDisplaySessionTarget(
 	if spec.Surface.Audio.Enabled() {
 		dependsOn["audio"] = Dependency{Condition: "service_healthy"}
 	}
-	return ApplicationService{
+	return PocketItem{
 		Image:       target.Driver.Image,
 		Build:       cloneImageBuildSpec(target.Driver.Build),
 		PullPolicy:  target.Driver.PullPolicy,
@@ -547,7 +547,7 @@ func buildOCIDisplaySessionTarget(
 		WorkingDir:  target.Driver.WorkingDir,
 		ReadOnly:    target.Driver.ReadOnly,
 		Replicas:    target.Driver.Replicas,
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine: EnginePlacement{
 				Pin:     sessionEngine,
 				Require: engineRequirements,
@@ -623,7 +623,7 @@ func validateDisplayInteractionTarget(
 func buildOCIDisplaySessionSurface(
 	spec OCIDisplaySessionSpec,
 	placement EnginePlacement,
-) (ApplicationService, display.Surface) {
+) (PocketItem, display.Surface) {
 	surface := display.Surface{
 		ID: spec.Surface.ID, Placement: spec.Surface.Placement,
 		Backend: spec.Surface.Backend(), LoadID: "display-session-" + spec.ID,
@@ -659,7 +659,7 @@ func buildOCIDisplaySessionSurface(
 			surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 		}
 		appendRequestedAudioCapabilities(&surface)
-		return ApplicationService{
+		return PocketItem{
 			Image: spec.Surface.OCIImage,
 			Build: &ImageBuildSpec{Context: "infra/display/wayland", File: "Containerfile"},
 			Environment: map[string]string{
@@ -675,7 +675,7 @@ func buildOCIDisplaySessionSurface(
 				Command:         []string{"wayland-info"},
 				IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
 			},
-			Extension: ApplicationServiceExtension{Engine: placement},
+			Extension: PocketItemExtension{Engine: placement},
 		}, surface
 	}
 
@@ -700,7 +700,7 @@ func buildOCIDisplaySessionSurface(
 		surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 	}
 	appendRequestedAudioCapabilities(&surface)
-	return ApplicationService{
+	return PocketItem{
 		Image: spec.Surface.OCIImage,
 		Build: &ImageBuildSpec{Context: "infra/display/x11", File: "Containerfile"},
 		Environment: map[string]string{
@@ -714,7 +714,7 @@ func buildOCIDisplaySessionSurface(
 			Command:         []string{"xdpyinfo", "-display", ":" + strconv.Itoa(spec.Surface.DisplayNumber)},
 			IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
 		},
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine: placement,
 			Endpoints: map[string]EndpointSpec{
 				"x11": {Target: 6000 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
@@ -731,9 +731,9 @@ func displayAudioRuntimeMount(spec OCIDisplaySessionSpec) VolumeSpec {
 	}
 }
 
-func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePlacement) ApplicationService {
+func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePlacement) PocketItem {
 	audio := spec.Surface.Audio
-	return ApplicationService{
+	return PocketItem{
 		Image: "xallet/display-audio-pulse:local",
 		Build: &ImageBuildSpec{Context: "infra/display/audio", File: "Containerfile"},
 		Environment: map[string]string{
@@ -755,7 +755,7 @@ func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePla
 			Command:         []string{"test", "-f", displayAudioRuntimeDirectory + "/.ready"},
 			IntervalSeconds: 3, TimeoutSeconds: 2, Retries: 20,
 		},
-		Extension: ApplicationServiceExtension{Engine: placement},
+		Extension: PocketItemExtension{Engine: placement},
 	}
 }
 
@@ -785,8 +785,8 @@ func defaultString(value, fallback string) string {
 func buildOCIDisplaySessionVNCGateway(
 	spec OCIDisplaySessionSpec,
 	placement EnginePlacement,
-) ApplicationService {
-	return ApplicationService{
+) PocketItem {
+	return PocketItem{
 		Image: "xallet/vnc-gateway:local",
 		Build: &ImageBuildSpec{
 			Context: ".",
@@ -806,7 +806,7 @@ func buildOCIDisplaySessionVNCGateway(
 		DependsOn: map[string]Dependency{
 			"surface": {Condition: "service_healthy"},
 		},
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine: placement,
 			Endpoints: map[string]EndpointSpec{
 				"vnc-websocket": {
@@ -881,7 +881,7 @@ func (s *Server) startOCIDisplaySession(
 		return OCIDisplaySession{}, err
 	}
 	if spec.Surface.Acceleration.Policy == display.AccelerationAuto {
-		engineID := application.Services["target"].Extension.Engine.Pin
+		engineID := application.Items["target"].Extension.Engine.Pin
 		for _, inventory := range inventories {
 			if inventory.EngineID == engineID && inventory.Available &&
 				slices.Contains(inventory.Capabilities, "device.gpu") {
@@ -898,10 +898,10 @@ func (s *Server) startOCIDisplaySession(
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SaveApplication(application, plan); err != nil {
+	if _, err := s.store.SavePocket(application, plan); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
+	if _, err := s.store.SetPocketDisplaySession(application.Name, OCIDisplaySessionRuntime{
 		Spec:                     spec,
 		ProviderLoad:             provider.Manifest.ServiceID,
 		TargetLoad:               target.Manifest.ServiceID,
@@ -911,10 +911,10 @@ func (s *Server) startOCIDisplaySession(
 	}); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SetApplicationDesired(application.Name, ApplicationRunning); err != nil {
+	if _, err := s.store.SetPocketDesired(application.Name, PocketRunning); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	record, err := s.applicationController.Up(ctx, application.Name)
+	record, err := s.pocketController.Up(ctx, application.Name)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -944,17 +944,17 @@ func (s *Server) startOCIDisplaySession(
 		return OCIDisplaySession{}, fmt.Errorf("connect interaction engine: %w", err)
 	}
 	session.Interaction = &interaction
-	if observed, observeErr := s.applicationController.Observe(ctx, application.Name); observeErr == nil {
+	if observed, observeErr := s.pocketController.Observe(ctx, application.Name); observeErr == nil {
 		record = observed
 	}
-	effectiveMonitors, err := observeOCIDisplaySessionMonitors(ctx, s.applicationController, record, session.Surface)
+	effectiveMonitors, err := observeOCIDisplaySessionMonitors(ctx, s.pocketController, record, session.Surface)
 	if err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
 		return OCIDisplaySession{}, fmt.Errorf("observe display monitor layout: %w", err)
 	}
 	session.Surface.Monitors = effectiveMonitors
 	acceleration, accelerationCapabilities, err := observeOCIDisplaySessionAcceleration(
-		ctx, s.applicationController, record, spec.Surface.Acceleration,
+		ctx, s.pocketController, record, spec.Surface.Acceleration,
 	)
 	if err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
@@ -964,7 +964,7 @@ func (s *Server) startOCIDisplaySession(
 	session.Surface.Capabilities = append(session.Surface.Capabilities, accelerationCapabilities...)
 	if spec.Surface.Audio.Enabled() {
 		audio, audioCapabilities, audioErr := observeOCIDisplaySessionAudio(
-			ctx, s.applicationController, record, spec.Surface.Audio,
+			ctx, s.pocketController, record, spec.Surface.Audio,
 		)
 		if audioErr != nil {
 			_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
@@ -982,20 +982,20 @@ func (s *Server) stopOCIDisplaySession(
 	id string,
 ) error {
 	applicationID := "display-session-" + id
-	record, getErr := s.store.GetApplication(applicationID)
+	record, getErr := s.store.GetPocketRuntime(applicationID)
 	if getErr != nil {
 		return getErr
 	}
-	if _, err := s.store.SetApplicationDesired(applicationID, ApplicationStopped); err != nil {
+	if _, err := s.store.SetPocketDesired(applicationID, PocketStopped); err != nil {
 		return err
 	}
 	disconnectErr := s.disconnectOCIDisplaySession(ctx, record)
-	_, downErr := s.applicationController.Down(ctx, applicationID)
+	_, downErr := s.pocketController.Down(ctx, applicationID)
 	s.auditDisplayAudioStopped(record.DisplaySession)
 	return errors.Join(disconnectErr, downErr)
 }
 
-func (s *Server) disconnectOCIDisplaySession(ctx context.Context, record ApplicationRecord) error {
+func (s *Server) disconnectOCIDisplaySession(ctx context.Context, record PocketRuntimeRecord) error {
 	runtimeSpec := record.DisplaySession
 	if runtimeSpec == nil {
 		return nil
@@ -1023,7 +1023,7 @@ func (s *Server) disconnectOCIDisplaySession(ctx context.Context, record Applica
 }
 
 func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDisplaySession, error) {
-	record, err := s.store.GetApplication("display-session-" + id)
+	record, err := s.store.GetPocketRuntime("display-session-" + id)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -1031,9 +1031,9 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 	if runtimeSpec == nil {
 		return OCIDisplaySession{}, errors.New("application is not an OCI display session")
 	}
-	record, observeErr := s.applicationController.Observe(ctx, record.ID)
+	record, observeErr := s.pocketController.Observe(ctx, record.ID)
 	effectiveSpec := runtimeSpec.Spec
-	effectiveSpec.Surface.GPUEnabled = len(record.Spec.Services["target"].Resources.GPUs) > 0
+	effectiveSpec.Surface.GPUEnabled = len(record.Spec.Items["target"].Resources.GPUs) > 0
 	_, surface := buildOCIDisplaySessionSurface(effectiveSpec, EnginePlacement{})
 	session := OCIDisplaySession{
 		ID: id, ApplicationID: record.ID, Status: record.Status,
@@ -1042,19 +1042,19 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 		ProviderBaseURL: runtimeSpec.ProviderBaseURL,
 		Surface:         surface, Target: runtimeSpec.Spec.Target,
 	}
-	if record.Status == ApplicationRunning {
-		if monitors, monitorErr := observeOCIDisplaySessionMonitors(ctx, s.applicationController, record, session.Surface); monitorErr == nil {
+	if record.Status == PocketRunning {
+		if monitors, monitorErr := observeOCIDisplaySessionMonitors(ctx, s.pocketController, record, session.Surface); monitorErr == nil {
 			session.Surface.Monitors = monitors
 		}
 		if acceleration, capabilities, accelerationErr := observeOCIDisplaySessionAcceleration(
-			ctx, s.applicationController, record, runtimeSpec.Spec.Surface.Acceleration,
+			ctx, s.pocketController, record, runtimeSpec.Spec.Surface.Acceleration,
 		); accelerationErr == nil {
 			session.Surface.Acceleration = acceleration
 			session.Surface.Capabilities = append(session.Surface.Capabilities, capabilities...)
 		}
 		if runtimeSpec.Spec.Surface.Audio.Enabled() {
 			if audio, capabilities, audioErr := observeOCIDisplaySessionAudio(
-				ctx, s.applicationController, record, runtimeSpec.Spec.Surface.Audio,
+				ctx, s.pocketController, record, runtimeSpec.Spec.Surface.Audio,
 			); audioErr == nil {
 				session.Surface.Audio = audio
 				session.Surface.Capabilities = append(session.Surface.Capabilities, capabilities...)
@@ -1091,16 +1091,16 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 
 func observeOCIDisplaySessionMonitors(
 	ctx context.Context,
-	controller *ApplicationController,
-	record ApplicationRecord,
+	controller *PocketController,
+	record PocketRuntimeRecord,
 	surface display.Surface,
 ) ([]display.Monitor, error) {
 	if controller == nil {
 		return nil, errors.New("application controller is unavailable")
 	}
 	instanceID := ""
-	for _, instance := range record.Instances {
-		if instance.ServiceID == "surface" && instance.Status == InstanceRunning {
+	for _, instance := range record.Loads {
+		if instance.ServiceID == "surface" && instance.Status == LoadRunning {
 			instanceID = instance.ID
 			break
 		}
@@ -1116,7 +1116,7 @@ func observeOCIDisplaySessionMonitors(
 	var err error
 	switch surface.Backend {
 	case display.SurfaceBackendX11:
-		displayValue := record.Spec.Services["surface"].Environment["DISPLAY_NUMBER"]
+		displayValue := record.Spec.Items["surface"].Environment["DISPLAY_NUMBER"]
 		output, err = controller.Exec(ctx, record.ID, instanceID, []string{
 			"xrandr", "--display", ":" + displayValue, "--listmonitors",
 		})
@@ -1125,7 +1125,7 @@ func observeOCIDisplaySessionMonitors(
 		}
 		return parseX11MonitorLayout(output, requested)
 	case display.SurfaceBackendWayland:
-		runtimeDirectory := record.Spec.Services["surface"].Environment["XDG_RUNTIME_DIR"]
+		runtimeDirectory := record.Spec.Items["surface"].Environment["XDG_RUNTIME_DIR"]
 		output, err = controller.Exec(ctx, record.ID, instanceID, []string{
 			"swaymsg", "--socket", runtimeDirectory + "/sway-ipc.sock",
 			"--type", "get_outputs", "--raw",
@@ -1210,16 +1210,16 @@ func parseWaylandMonitorLayout(payload []byte, requested []display.Monitor) ([]d
 
 func observeOCIDisplaySessionAcceleration(
 	ctx context.Context,
-	controller *ApplicationController,
-	record ApplicationRecord,
+	controller *PocketController,
+	record PocketRuntimeRecord,
 	request display.AccelerationRequest,
 ) (display.AccelerationObservation, []string, error) {
 	if controller == nil {
 		return display.AccelerationObservation{}, nil, errors.New("application controller is unavailable")
 	}
 	instanceID := ""
-	for _, instance := range record.Instances {
-		if instance.ServiceID == "target" && instance.Status == InstanceRunning {
+	for _, instance := range record.Loads {
+		if instance.ServiceID == "target" && instance.Status == LoadRunning {
 			instanceID = instance.ID
 			break
 		}
@@ -1306,16 +1306,16 @@ func parseDisplayAcceleration(outputs map[string]string) display.AccelerationObs
 
 func observeOCIDisplaySessionAudio(
 	ctx context.Context,
-	controller *ApplicationController,
-	record ApplicationRecord,
+	controller *PocketController,
+	record PocketRuntimeRecord,
 	request display.AudioRequest,
 ) (display.AudioObservation, []string, error) {
 	if controller == nil {
 		return display.AudioObservation{}, nil, errors.New("application controller is unavailable")
 	}
 	instanceID := ""
-	for _, instance := range record.Instances {
-		if instance.ServiceID == "audio" && instance.Status == InstanceRunning {
+	for _, instance := range record.Loads {
+		if instance.ServiceID == "audio" && instance.Status == LoadRunning {
 			instanceID = instance.ID
 			break
 		}
@@ -1404,20 +1404,20 @@ func parsePulseAudioDevices(sinks, sources string, request display.AudioRequest)
 	return observation
 }
 
-func displaySessionObservations(record ApplicationRecord, interaction *DisplayEngineInstance, now time.Time) map[string]DisplaySessionObservation {
+func displaySessionObservations(record PocketRuntimeRecord, interaction *DisplayEngineInstance, now time.Time) map[string]DisplaySessionObservation {
 	observations := map[string]DisplaySessionObservation{}
 	roles := []string{"surface", "target", "engine-provider"}
-	if _, ok := record.Spec.Services["audio"]; ok {
+	if _, ok := record.Spec.Items["audio"]; ok {
 		roles = append(roles, "audio")
 	}
 	for _, role := range roles {
 		observation := DisplaySessionObservation{Status: "missing", ObservedAt: now, Reason: "service instance is missing"}
-		for _, instance := range record.Instances {
+		for _, instance := range record.Loads {
 			if instance.ServiceID != role {
 				continue
 			}
 			observation.Status = string(instance.Status)
-			observation.Healthy = instance.Status == InstanceRunning && (record.Spec.Services[role].Health == nil || instance.Healthy)
+			observation.Healthy = instance.Status == LoadRunning && (record.Spec.Items[role].Health == nil || instance.Healthy)
 			observation.ObservedAt = instance.ObservedAt
 			if observation.ObservedAt.IsZero() {
 				observation.ObservedAt = instance.UpdatedAt
@@ -1446,21 +1446,21 @@ func displaySessionObservations(record ApplicationRecord, interaction *DisplayEn
 
 func (s *Server) ReconcileOCIDisplaySessions(ctx context.Context) []error {
 	failures := []error{}
-	for _, record := range s.store.ListApplications() {
+	for _, record := range s.store.ListPocketRuntimes() {
 		runtimeSpec := record.DisplaySession
 		if runtimeSpec == nil {
 			continue
 		}
-		if record.Desired == ApplicationStopped {
+		if record.Desired == PocketStopped {
 			if err := s.stopOCIDisplaySession(ctx, runtimeSpec.Spec.ID); err != nil {
 				failures = append(failures, fmt.Errorf("reconcile display session %s stopped: %w", runtimeSpec.Spec.ID, err))
 			}
 			continue
 		}
-		observed, observeErr := s.applicationController.Observe(ctx, record.ID)
-		if observeErr != nil || observed.Status != ApplicationRunning {
+		observed, observeErr := s.pocketController.Observe(ctx, record.ID)
+		if observeErr != nil || observed.Status != PocketRunning {
 			_ = s.disconnectOCIDisplaySession(ctx, observed)
-			if _, err := s.applicationController.Up(ctx, record.ID); err != nil {
+			if _, err := s.pocketController.Up(ctx, record.ID); err != nil {
 				failures = append(failures, fmt.Errorf("reconcile display session %s application: %w", runtimeSpec.Spec.ID, err))
 				continue
 			}

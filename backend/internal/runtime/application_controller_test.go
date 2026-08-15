@@ -20,9 +20,9 @@ func TestApplicationControllerResolvesSecretsWithoutPersistingValues(t *testing.
 	if err := os.WriteFile(secretPath, []byte("from-file\n"), 0o600); err != nil {
 		t.Fatalf("write secret: %v", err)
 	}
-	controller := NewApplicationController(NewStore(HostDesktop, NewCatalog(nil)), nil)
+	controller := NewPocketController(NewStore(HostDesktop, NewCatalog(nil)), nil)
 	controller.SetRoot(root)
-	service := ApplicationService{
+	service := PocketItem{
 		Environment: map[string]string{"PLAIN": "value"},
 		Secrets: map[string]SecretReference{
 			"ENV_SECRET":  {Environment: "XALLET_TEST_SECRET", Required: true},
@@ -67,7 +67,7 @@ func (e *fakeContainerListerEngine) ListContainers(_ context.Context) ([]string,
 	return append([]string(nil), e.containers...), nil
 }
 
-func (e *fakeContainerListerEngine) ListApplicationContainers(_ context.Context, applicationID string) ([]string, error) {
+func (e *fakeContainerListerEngine) ListPocketContainers(_ context.Context, applicationID string) ([]string, error) {
 	return append([]string(nil), e.appTags[applicationID]...), nil
 }
 
@@ -197,14 +197,14 @@ func TestApplicationControllerCleansResidualContainers(t *testing.T) {
 			"app-1": {"c-residual", "c-known"},
 		},
 	}
-	controller := NewApplicationController(
+	controller := NewPocketController(
 		NewStore(HostDesktop, NewCatalog(nil)),
 		NewContainerEngineRegistry(engine),
 	)
 
-	record := ApplicationRecord{
+	record := PocketRuntimeRecord{
 		ID: "app-1",
-		Instances: []ApplicationInstance{{
+		Loads: []Load{{
 			ID:             "i-known",
 			ServiceID:      "main",
 			EngineID:       EngineDocker,
@@ -236,7 +236,7 @@ func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
 	engine := &fakeVolumeContainerEngine{fakeContainerEngine: &fakeContainerEngine{
 		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
 	}}
-	controller := NewApplicationController(
+	controller := NewPocketController(
 		NewStore(HostDesktop, NewCatalog(nil)),
 		NewContainerEngineRegistry(engine),
 	)
@@ -244,15 +244,15 @@ func TestApplicationControllerDeduplicatesSharedVolumeLifecycle(t *testing.T) {
 		Source: "shared-wayland-runtime", Target: "/run/xallet-wayland",
 		Type: "named", Lifecycle: "application",
 	}
-	record := ApplicationRecord{
+	record := PocketRuntimeRecord{
 		ID: "shared-volume",
-		Spec: ApplicationSpec{Services: map[string]ApplicationService{
+		Spec: PocketSpec{Items: map[string]PocketItem{
 			"surface":         {Volumes: []VolumeSpec{shared}},
 			"engine-provider": {Volumes: []VolumeSpec{shared}},
 		}},
-		Plan: ApplicationPlan{Services: []PlannedService{
-			{ServiceID: "surface", EngineID: EngineDocker},
-			{ServiceID: "engine-provider", EngineID: EngineDocker},
+		Plan: PocketPlan{Items: []PlannedItem{
+			{ItemID: "surface", EngineID: EngineDocker},
+			{ItemID: "engine-provider", EngineID: EngineDocker},
 		}},
 	}
 	if err := controller.ensureVolumes(context.Background(), record); err != nil {
@@ -271,40 +271,40 @@ func TestApplicationControllerAssignsPocketIDFromPlan(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	operations := &[]string{}
 	mu := &sync.Mutex{}
-	controller := NewApplicationController(
+	controller := NewPocketController(
 		store,
 		NewContainerEngineRegistry(
 			&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations},
 			&fakeContainerEngine{id: EnginePodman, mu: mu, ops: operations},
 		),
 	)
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "pocket-id-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
-				Image: "example/api:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+				Image: "example/api:1", PullPolicy: "never", Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 					Pocket: "backend-stack",
 				},
 			},
 			"worker": {
-				Image: "example/worker:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+				Image: "example/worker:1", PullPolicy: "never", Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 					Pocket: "backend-stack",
 				},
 			},
 			"cron": {
-				Image: "example/cron:1", PullPolicy: "never", Extension: ApplicationServiceExtension{
+				Image: "example/cron:1", PullPolicy: "never", Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EnginePodman},
 				},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := store.SaveApplication(spec, plan)
+	record, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,12 +313,12 @@ func TestApplicationControllerAssignsPocketIDFromPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("up application: %v", err)
 	}
-	if len(record.Instances) != 3 {
-		t.Fatalf("expected 3 instances, got %+v", record.Instances)
+	if len(record.Loads) != 3 {
+		t.Fatalf("expected 3 instances, got %+v", record.Loads)
 	}
 
 	pocketIDs := map[string]string{}
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		pocketIDs[instance.ServiceID] = instance.PocketID
 		if instance.PocketID == "" {
 			t.Fatalf("instance %s missing pocket id", instance.ServiceID)
@@ -345,27 +345,27 @@ func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
 	mu := &sync.Mutex{}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations, specs: created}
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	root := t.TempDir()
 	controller.SetRoot(root)
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "tracked-volume",
-		Volumes: map[string]ApplicationVolumeSpec{
+		Volumes: map[string]PocketVolumeSpec{
 			"data": {Driver: "xallet-local", Scope: "host", Access: "single-writer", Lifecycle: "retain"},
 		},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1", PullPolicy: "never",
-				Mounts:    []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Mounts:    []PocketVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := store.SaveApplication(spec, plan)
+	record, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,10 +388,10 @@ func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !view.UsageAvailable || view.UsageBytes != 6 || view.Status != ApplicationVolumeAttached || len(view.Attachments) != 1 {
+	if !view.UsageAvailable || view.UsageBytes != 6 || view.Status != PocketVolumeAttached || len(view.Attachments) != 1 {
 		t.Fatalf("unexpected tracked volume %+v", view)
 	}
-	if _, err := controller.DeleteVolume(context.Background(), volumeID); !errors.Is(err, ErrApplicationVolumeInUse) {
+	if _, err := controller.DeleteVolume(context.Background(), volumeID); !errors.Is(err, ErrPocketVolumeInUse) {
 		t.Fatalf("expected attached-volume deletion refusal, got %v", err)
 	}
 	if _, err := controller.Down(context.Background(), record.ID); err != nil {
@@ -401,14 +401,14 @@ func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Status != ApplicationVolumeReady || len(view.Attachments) != 0 || view.UsageBytes != 6 {
+	if view.Status != PocketVolumeReady || len(view.Attachments) != 0 || view.UsageBytes != 6 {
 		t.Fatalf("retained volume was not released correctly %+v", view)
 	}
 	view, err = controller.DeleteVolume(context.Background(), volumeID)
 	if err != nil {
 		t.Fatalf("delete retained volume: %v", err)
 	}
-	if view.Status != ApplicationVolumeReleased {
+	if view.Status != PocketVolumeReleased {
 		t.Fatalf("unexpected deleted volume status %+v", view)
 	}
 	if _, err := os.Stat(wantPath); !os.IsNotExist(err) {
@@ -420,19 +420,19 @@ func TestApplicationControllerDeletesApplicationLifecycleVolume(t *testing.T) {
 	operations := &[]string{}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	root := t.TempDir()
 	controller.SetRoot(root)
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "temporary-volume",
-		Volumes: map[string]ApplicationVolumeSpec{
+		Volumes: map[string]PocketVolumeSpec{
 			"scratch": {Driver: "xallet-local", Lifecycle: "application"},
 		},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"worker": {
 				Image: "example/worker:1", PullPolicy: "never",
-				Mounts:    []ApplicationVolumeMount{{Volume: "scratch", Target: "/scratch"}},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Mounts:    []PocketVolumeMount{{Volume: "scratch", Target: "/scratch"}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 		},
 	}
@@ -440,18 +440,18 @@ func TestApplicationControllerDeletesApplicationLifecycleVolume(t *testing.T) {
 	for index := range inventories {
 		inventories[index].Capabilities = append(inventories[index].Capabilities, "volume.lifecycle")
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, inventories)
+	plan, err := (PocketPlanner{}).Plan(spec, inventories)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := store.SaveApplication(spec, plan)
+	record, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := controller.Up(context.Background(), record.ID); err != nil {
 		t.Fatal(err)
 	}
-	path := controller.applicationVolumePath(record.Volumes[0].ID)
+	path := controller.pocketVolumePath(record.Volumes[0].ID)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("expected prepared volume: %v", err)
 	}
@@ -465,22 +465,22 @@ func TestApplicationControllerDeletesApplicationLifecycleVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Status != ApplicationVolumeReleased || !view.UsageAvailable || view.UsageBytes != 0 {
+	if view.Status != PocketVolumeReleased || !view.UsageAvailable || view.UsageBytes != 0 {
 		t.Fatalf("unexpected released volume view %+v", view)
 	}
 }
 
 func TestApplicationControllerPreparesAndCleansXalletVolume(t *testing.T) {
 	root := t.TempDir()
-	controller := NewApplicationController(NewStore(HostDesktop, NewCatalog(nil)), nil)
+	controller := NewPocketController(NewStore(HostDesktop, NewCatalog(nil)), nil)
 	controller.SetRoot(root)
 	volume := VolumeSpec{Source: "shared-data", Target: "/data", Type: "xallet", Lifecycle: "application"}
-	record := ApplicationRecord{
+	record := PocketRuntimeRecord{
 		ID: "storage-demo",
-		Spec: ApplicationSpec{Services: map[string]ApplicationService{
+		Spec: PocketSpec{Items: map[string]PocketItem{
 			"api": {Volumes: []VolumeSpec{volume}},
 		}},
-		Plan: ApplicationPlan{Services: []PlannedService{{ServiceID: "api", EngineID: EngineDocker}}},
+		Plan: PocketPlan{Items: []PlannedItem{{ItemID: "api", EngineID: EngineDocker}}},
 	}
 	if err := controller.ensureVolumes(context.Background(), record); err != nil {
 		t.Fatal(err)
@@ -503,13 +503,13 @@ func TestApplicationControllerPreparesAndCleansXalletVolume(t *testing.T) {
 
 func TestApplicationControllerPublishesServicesThroughXalletGateway(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:     "gateway-controller-demo",
 		Networks: map[string]NetworkSpec{"services": {Scope: "xallet"}},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1", PullPolicy: "never", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 					Endpoints: map[string]EndpointSpec{
 						"http": {Target: 8080, Protocol: "http", Visibility: "application"},
@@ -518,24 +518,24 @@ func TestApplicationControllerPublishesServicesThroughXalletGateway(t *testing.T
 			},
 			"worker": {
 				Image: "example/worker:1", PullPolicy: "never", Networks: []string{"services"},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EnginePodman}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EnginePodman}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.Routes[0].GatewayPort != 0 || plan.Routes[0].RequestedPort != 0 {
 		t.Fatalf("planning must not allocate runtime ports: %+v", plan.Routes[0])
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatal(err)
 	}
 	operations := &[]string{}
 	created := &[]InstanceSpec{}
 	mu := &sync.Mutex{}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(
+	controller := NewPocketController(store, NewContainerEngineRegistry(
 		&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations, specs: created},
 		&fakeContainerEngine{id: EnginePodman, mu: mu, ops: operations, specs: created},
 	))
@@ -578,10 +578,10 @@ func TestApplicationGatewayWritesDurableConnectionAudit(t *testing.T) {
 	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-audit", DisplayName: "Gateway Audit"}); err != nil {
 		t.Fatal(err)
 	}
-	controller := NewApplicationController(store, nil)
-	plan, err := controller.gateway.Prepare(ApplicationPlan{
-		ApplicationID: "audit-demo",
-		Services:      []PlannedService{{ServiceID: "api", Replicas: 1}},
+	controller := NewPocketController(store, nil)
+	plan, err := controller.gateway.Prepare(PocketPlan{
+		PocketID: "audit-demo",
+		Items:    []PlannedItem{{ItemID: "api", Replicas: 1}},
 		Routes: []PlannedRoute{{
 			FromService: "worker", ToService: "api", Endpoint: "tcp",
 			Protocol: "tcp", Visibility: "application", Hostname: "api.audit-demo.xt",
@@ -628,7 +628,7 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 	if err != nil {
 		t.Fatalf("up application: %v", err)
 	}
-	if record.Status != ApplicationRunning || len(record.Instances) != 3 {
+	if record.Status != PocketRunning || len(record.Loads) != 3 {
 		t.Fatalf("expected running application with three instances, got %+v", record)
 	}
 
@@ -636,7 +636,7 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 	if err != nil {
 		t.Fatalf("idempotent up: %v", err)
 	}
-	if record.Status != ApplicationRunning {
+	if record.Status != PocketRunning {
 		t.Fatalf("expected application to remain running, got %s", record.Status)
 	}
 
@@ -644,7 +644,7 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 	if err != nil {
 		t.Fatalf("down application: %v", err)
 	}
-	if record.Status != ApplicationStopped || len(record.Instances) != 0 {
+	if record.Status != PocketStopped || len(record.Loads) != 0 {
 		t.Fatalf("expected stopped application with no instances, got %+v", record)
 	}
 
@@ -679,11 +679,11 @@ func TestApplicationControllerStartsDependenciesAndStopsInReverse(t *testing.T) 
 		}
 	}
 
-	persisted, err := store.GetApplication("mixed-runtime-demo")
+	persisted, err := store.GetPocketRuntime("mixed-runtime-demo")
 	if err != nil {
 		t.Fatalf("get application: %v", err)
 	}
-	if persisted.Status != ApplicationStopped {
+	if persisted.Status != PocketStopped {
 		t.Fatalf("expected persisted stopped status, got %s", persisted.Status)
 	}
 }
@@ -697,11 +697,11 @@ func TestApplicationControllerRollsBackPartialStartup(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "podman start failed") {
 		t.Fatalf("expected podman start failure, got %v", err)
 	}
-	if record.Status != ApplicationFailed {
+	if record.Status != PocketFailed {
 		t.Fatalf("expected failed application, got %s", record.Status)
 	}
-	if len(record.Instances) != 0 {
-		t.Fatalf("expected complete rollback, retained instances %+v", record.Instances)
+	if len(record.Loads) != 0 {
+		t.Fatalf("expected complete rollback, retained instances %+v", record.Loads)
 	}
 
 	got := strings.Join(*operations, "\n")
@@ -720,23 +720,23 @@ func TestApplicationControllerRollsBackPartialStartup(t *testing.T) {
 
 func TestApplicationControllerRollbackRemovesScopedResourcesAndRetainsExplicitVolumes(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:     "rollback-resources",
 		Networks: map[string]NetworkSpec{"private": {Internal: true}},
-		Services: map[string]ApplicationService{"target": {
+		Items: map[string]PocketItem{"target": {
 			Image:    "example/target:1",
 			Networks: []string{"private"},
 			Volumes: []VolumeSpec{
 				{Source: "session-runtime", Target: "/run/session", Type: "named", Lifecycle: "application"},
 				{Source: "target-profile", Target: "/data/profile", Type: "named", Lifecycle: "retain"},
 			},
-			Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 		}},
 	}
-	plan := ApplicationPlan{ApplicationID: spec.Name, Name: spec.Name, Services: []PlannedService{{
-		ServiceID: "target", EngineID: EngineDocker,
+	plan := PocketPlan{PocketID: spec.Name, Name: spec.Name, Items: []PlannedItem{{
+		ItemID: "target", EngineID: EngineDocker,
 	}}}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatal(err)
 	}
 	operations := &[]string{}
@@ -744,7 +744,7 @@ func TestApplicationControllerRollbackRemovesScopedResourcesAndRetainsExplicitVo
 		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
 		fail: map[string]error{"start": errors.New("target start failed")},
 	}}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	if _, err := controller.Up(context.Background(), spec.Name); err == nil {
 		t.Fatal("expected startup failure")
 	}
@@ -768,23 +768,23 @@ func TestApplicationControllerRollbackRemovesScopedResourcesAndRetainsExplicitVo
 
 func TestApplicationControllerMarksConfiguredUnhealthyServiceFailed(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{Name: "health-failure", Services: map[string]ApplicationService{
+	spec := PocketSpec{Name: "health-failure", Items: map[string]PocketItem{
 		"target": {
 			Image: "example/target:1", Health: &ContainerHealthSpec{Command: []string{"check"}},
-			Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+			Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 		},
 	}}
-	plan := ApplicationPlan{ApplicationID: spec.Name, Name: spec.Name, Services: []PlannedService{{ServiceID: "target", EngineID: EngineDocker}}}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	plan := PocketPlan{PocketID: spec.Name, Name: spec.Name, Items: []PlannedItem{{ItemID: "target", EngineID: EngineDocker}}}
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	instances := []ApplicationInstance{{
+	instances := []Load{{
 		ID: "health-failure.target.1", ServiceID: "target", Replica: 1,
 		EngineID: EngineDocker, EngineNativeID: "xallet-health-failure-target-1",
-		Status: InstanceRunning, CreatedAt: now, UpdatedAt: now,
+		Status: LoadRunning, CreatedAt: now, UpdatedAt: now,
 	}}
-	if _, err := store.SetApplicationRuntime(spec.Name, ApplicationRunning, instances, ""); err != nil {
+	if _, err := store.SetPocketRuntime(spec.Name, PocketRunning, instances, ""); err != nil {
 		t.Fatal(err)
 	}
 	operations := &[]string{}
@@ -794,13 +794,13 @@ func TestApplicationControllerMarksConfiguredUnhealthyServiceFailed(t *testing.T
 			Exists: true, Running: true, Status: "running", Health: "unhealthy", Healthy: false,
 		}},
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	record, err := controller.Observe(context.Background(), spec.Name)
-	if err == nil || record.Status != ApplicationFailed || !strings.Contains(record.LastError, "target: container health is unhealthy") {
+	if err == nil || record.Status != PocketFailed || !strings.Contains(record.LastError, "target: container health is unhealthy") {
 		t.Fatalf("unexpected unhealthy observation: record=%+v err=%v", record, err)
 	}
-	if record.Instances[0].ObservedAt.IsZero() || record.Instances[0].Health != "unhealthy" {
-		t.Fatalf("health observation was not persisted: %+v", record.Instances[0])
+	if record.Loads[0].ObservedAt.IsZero() || record.Loads[0].Health != "unhealthy" {
+		t.Fatalf("health observation was not persisted: %+v", record.Loads[0])
 	}
 }
 
@@ -823,19 +823,19 @@ func TestApplicationControllerReturnsServiceLogs(t *testing.T) {
 
 func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "replica-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"worker": {
 				Image:    "example/worker:1",
 				Replicas: 3,
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 				},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
 		EngineID:     EngineDocker,
 		Available:    true,
 		Capabilities: []string{"image.oci"},
@@ -843,21 +843,21 @@ func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan replicas: %v", err)
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatalf("save replicas: %v", err)
 	}
 	operations := &[]string{}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 
 	record, err := controller.Up(context.Background(), spec.Name)
 	if err != nil {
 		t.Fatalf("start replicas: %v", err)
 	}
-	if len(record.Instances) != 3 {
-		t.Fatalf("expected three replicas, got %+v", record.Instances)
+	if len(record.Loads) != 3 {
+		t.Fatalf("expected three replicas, got %+v", record.Loads)
 	}
-	for replica, instance := range record.Instances {
+	for replica, instance := range record.Loads {
 		if instance.Replica != replica+1 {
 			t.Fatalf("unexpected replica identity: %+v", instance)
 		}
@@ -866,30 +866,30 @@ func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
 
 func TestApplicationControllerNeverPullPolicyUsesLocalImage(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "local-image-demo",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"provider": {
 				Image: "example/provider:local", PullPolicy: "never",
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 				},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{"image.oci"},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatal(err)
 	}
 	operations := &[]string{}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
 		t.Fatal(err)
 	}
@@ -901,14 +901,14 @@ func TestApplicationControllerNeverPullPolicyUsesLocalImage(t *testing.T) {
 
 func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevision(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name:     "rolling-demo",
 		Networks: map[string]NetworkSpec{"app": {}},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image:    "example/api:1",
 				Networks: []string{"app"},
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 				},
 			},
@@ -919,26 +919,26 @@ func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevisio
 		Available:    true,
 		Capabilities: []string{"image.oci", "network.user"},
 	}}
-	plan, err := (ApplicationPlanner{}).Plan(spec, inventory)
+	plan, err := (PocketPlanner{}).Plan(spec, inventory)
 	if err != nil {
 		t.Fatalf("plan initial revision: %v", err)
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatalf("save initial revision: %v", err)
 	}
 	operations := &[]string{}
 	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
 		t.Fatalf("start initial revision: %v", err)
 	}
 
 	updated := spec
-	updated.Services = map[string]ApplicationService{"api": spec.Services["api"]}
-	api := updated.Services["api"]
+	updated.Items = map[string]PocketItem{"api": spec.Items["api"]}
+	api := updated.Items["api"]
 	api.Image = "example/api:2"
-	updated.Services["api"] = api
-	updatedPlan, err := (ApplicationPlanner{}).Plan(updated, inventory)
+	updated.Items["api"] = api
+	updatedPlan, err := (PocketPlanner{}).Plan(updated, inventory)
 	if err != nil {
 		t.Fatalf("plan updated revision: %v", err)
 	}
@@ -946,7 +946,7 @@ func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevisio
 	if err != nil {
 		t.Fatalf("rolling update: %v", err)
 	}
-	if record.Status != ApplicationRunning || record.Spec.Services["api"].Image != "example/api:2" {
+	if record.Status != PocketRunning || record.Spec.Items["api"].Image != "example/api:2" {
 		t.Fatalf("unexpected updated record: %+v", record)
 	}
 	joined := strings.Join(*operations, "\n")
@@ -975,15 +975,15 @@ func assertOrdered(t *testing.T, ops string, sequence []string) {
 func testApplicationController(
 	t *testing.T,
 	failures map[EngineID]map[string]error,
-) (*Store, *ApplicationController, *[]string) {
+) (*Store, *PocketController, *[]string) {
 	t.Helper()
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	spec := testFederatedApplicationSpec()
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatalf("plan application: %v", err)
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatalf("save application: %v", err)
 	}
 
@@ -999,6 +999,6 @@ func testApplicationController(
 			logText: string(id) + " logs",
 		})
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engines...))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engines...))
 	return store, controller, operations
 }

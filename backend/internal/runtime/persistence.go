@@ -15,19 +15,19 @@ import (
 const persistedStateVersion = 8
 
 type persistedRuntimeState struct {
-	Version          int                 `json:"version"`
-	LocalIdentity    *LocalNodeIdentity  `json:"localIdentity,omitempty"`
-	Nodes            []NodeRecord        `json:"nodes"`
-	ControlEvents    []ControlEvent      `json:"controlEvents"`
-	Loads            []State             `json:"loads,omitempty"`
-	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
-	Applications     []ApplicationRecord `json:"applications,omitempty"`
-	Pockets          []PocketRecord      `json:"pockets,omitempty"`
-	Disks            []DiskRecord        `json:"disks,omitempty"`
-	Drives           []DriveRecord       `json:"drives,omitempty"`
-	DriveMounts      []DriveMountRecord  `json:"driveMounts,omitempty"`
-	PairingTokens    []PairingToken      `json:"pairingTokens,omitempty"`
-	SyncSeq          int64               `json:"syncSeq"`
+	Version          int                   `json:"version"`
+	LocalIdentity    *LocalNodeIdentity    `json:"localIdentity,omitempty"`
+	Nodes            []NodeRecord          `json:"nodes"`
+	ControlEvents    []ControlEvent        `json:"controlEvents"`
+	Loads            []State               `json:"loads,omitempty"`
+	RuntimeManifests []Manifest            `json:"runtimeManifests,omitempty"`
+	PocketRuntimes   []PocketRuntimeRecord `json:"pocketRuntimes,omitempty"`
+	Pockets          []PocketRecord        `json:"pockets,omitempty"`
+	Disks            []DiskRecord          `json:"disks,omitempty"`
+	Drives           []DriveRecord         `json:"drives,omitempty"`
+	DriveMounts      []DriveMountRecord    `json:"driveMounts,omitempty"`
+	PairingTokens    []PairingToken        `json:"pairingTokens,omitempty"`
+	SyncSeq          int64                 `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -109,9 +109,11 @@ func (s *Store) loadPersistedState() error {
 				continue
 			}
 			s.manifests[manifest.ID] = manifest
-			s.ensurePocketLocked(manifest.ID, "", manifest.ServiceID)
+			if manifest.ApplicationID == "" {
+				s.ensureManifestPocketLocked(manifest)
+			}
 			s.states[manifest.ID] = newLoadState(s.host, manifest, time.Now().UTC())
-			if !catalogBound[manifest.ServiceID] {
+			if manifest.ApplicationID == "" && !catalogBound[manifest.ServiceID] {
 				s.catalog.SetLoadID(manifest.ServiceID, manifest.ID)
 				catalogBound[manifest.ServiceID] = true
 			}
@@ -177,15 +179,15 @@ func (s *Store) loadPersistedState() error {
 			}
 			s.states[load.LoadID] = cloneState(load)
 		}
-		s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
-		for _, application := range persisted.Applications {
+		s.pocketRuntimes = make(map[string]PocketRuntimeRecord, len(persisted.PocketRuntimes))
+		for _, application := range persisted.PocketRuntimes {
 			if application.Status == "" {
-				application.Status = ApplicationPlanned
+				application.Status = PocketPlanned
 			}
-			if application.Instances == nil {
-				application.Instances = []ApplicationInstance{}
+			if application.Loads == nil {
+				application.Loads = []Load{}
 			}
-			s.applications[application.ID] = cloneApplicationRecord(application)
+			s.pocketRuntimes[application.ID] = clonePocketRuntimeRecord(application)
 		}
 		if persisted.Version >= 5 {
 			s.disks = make(map[string]DiskRecord, len(persisted.Disks))
@@ -229,8 +231,11 @@ func (s *Store) loadPersistedState() error {
 			pocket.Items = clonePocketItems(pocket.Items)
 			s.pockets[pocket.PocketID] = pocket
 		}
+		for _, application := range s.pocketRuntimes {
+			s.syncApplicationPocketsLocked(application)
+		}
 	} else {
-		s.applications = map[string]ApplicationRecord{}
+		s.pocketRuntimes = map[string]PocketRuntimeRecord{}
 		s.disks = map[string]DiskRecord{}
 		s.drives = map[string]DriveRecord{}
 		s.driveMounts = map[string]DriveMountRecord{}
@@ -251,7 +256,7 @@ func (s *Store) persistLocked() error {
 		ControlEvents:    []ControlEvent{},
 		Loads:            []State{},
 		RuntimeManifests: []Manifest{},
-		Applications:     []ApplicationRecord{},
+		PocketRuntimes:   []PocketRuntimeRecord{},
 		Pockets:          []PocketRecord{},
 		Disks:            []DiskRecord{},
 		Drives:           []DriveRecord{},
@@ -267,8 +272,8 @@ func (s *Store) persistLocked() error {
 		}
 		state.PairingTokens = append(state.PairingTokens, clonePairingToken(token))
 	}
-	for _, application := range s.applications {
-		state.Applications = append(state.Applications, cloneApplicationRecord(application))
+	for _, application := range s.pocketRuntimes {
+		state.PocketRuntimes = append(state.PocketRuntimes, clonePocketRuntimeRecord(application))
 	}
 	for _, pocket := range s.pockets {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
@@ -296,8 +301,8 @@ func (s *Store) persistLocked() error {
 	sort.Slice(state.Loads, func(i, j int) bool {
 		return state.Loads[i].LoadID < state.Loads[j].LoadID
 	})
-	sort.Slice(state.Applications, func(i, j int) bool {
-		return state.Applications[i].ID < state.Applications[j].ID
+	sort.Slice(state.PocketRuntimes, func(i, j int) bool {
+		return state.PocketRuntimes[i].ID < state.PocketRuntimes[j].ID
 	})
 	sort.Slice(state.Pockets, func(i, j int) bool {
 		return state.Pockets[i].PocketID < state.Pockets[j].PocketID

@@ -8,7 +8,7 @@ import (
 )
 
 // TestDiskViewsIncludeApplicationVolumesAcrossRestart verifies the D0 view
-// mapping: an ApplicationVolume surfaces as a read-only Disk view, is listed by
+// mapping: a PocketVolume surfaces as a read-only Disk view, is listed by
 // GET /api/disks, and survives a daemon restart through the persisted store.
 func TestDiskViewsIncludeApplicationVolumesAcrossRestart(t *testing.T) {
 	root := t.TempDir()
@@ -16,27 +16,27 @@ func TestDiskViewsIncludeApplicationVolumesAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("persistent store: %v", err)
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry())
+	controller := NewPocketController(store, NewContainerEngineRegistry())
 	controller.SetRoot(root)
 
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "view-volume",
-		Volumes: map[string]ApplicationVolumeSpec{
+		Volumes: map[string]PocketVolumeSpec{
 			"data": {Driver: "xallet-local", Scope: "host", Access: "single-writer", Lifecycle: "retain"},
 		},
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1", PullPolicy: "never",
-				Mounts:    []ApplicationVolumeMount{{Volume: "data", Target: "/data"}},
-				Extension: ApplicationServiceExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+				Mounts:    []PocketVolumeMount{{Volume: "data", Target: "/data"}},
+				Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
 			},
 		},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, testEngineInventories())
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := store.SaveApplication(spec, plan)
+	record, err := store.SavePocket(spec, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDiskViewsIncludeApplicationVolumesAcrossRestart(t *testing.T) {
 		}
 	}
 	if view == nil {
-		t.Fatalf("expected ApplicationVolume %s to appear among disk views, got %v", volumeID, body.Disks)
+		t.Fatalf("expected PocketVolume %s to appear among disk views, got %v", volumeID, body.Disks)
 	}
 	if view.Format != "application" || view.Source != "load" {
 		t.Fatalf("unexpected volume view %+v", view)

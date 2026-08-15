@@ -11,12 +11,12 @@
 2. [The Store: In-Memory Runtime State](#the-store-in-memory-runtime-state)
 3. [Control Plane: SQLite-Backed Entity & Account Graph](#control-plane-sqlite-backed-entity--account-graph)
 4. [Node Model: The Device Graph](#node-model-the-device-graph)
-5. [Program Model: Workloads](#program-model-workloads)
+5. [Provider Model: Registry Loads](#provider-model-registry-loads)
    - [Manifest (Desired State)](#manifest-desired-state)
    - [State (Observed State)](#state-observed-state)
    - [Driver Kinds](#driver-kinds)
 6. [Supervisor & Reconciler: The Control Loop](#supervisor--reconciler-the-control-loop)
-7. [Application Controller: Container Lifecycle](#application-controller-container-lifecycle)
+7. [Pocket Controller: Container Item Lifecycle](#pocket-controller-container-item-lifecycle)
 8. [How It All Fits Together](#how-it-all-fits-together)
 
 ---
@@ -64,6 +64,27 @@ The backend (`xalletd`) has two major responsibilities:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+### Runtime vocabulary
+
+The runtime uses one model across package, process, container, and virtualizer
+adapters:
+
+```text
+Pocket = user-defined execution intent
+  └── Item = declared component
+        └── Load = live runtime realization
+```
+
+`PocketSpec` and `PocketItem` are the canonical desired-state types. The
+`PocketController` resolves Items, selects an adapter, creates Loads, and
+reconciles their observations. `LoadSpec` and `LoadObservation` keep provider
+details behind a common runtime shape.
+
+The old “application” term remains only at the composition HTTP boundary
+(`/api/applications`) and in provider-facing fields such as a registry's
+`ServiceID`. Internally, the saved record is a `PocketRuntimeRecord`, the
+controller is a `PocketController`, and live instances are `Load`s.
+
 ---
 
 ## The Store: In-Memory Runtime State
@@ -82,7 +103,7 @@ type Store struct {
     events        []ChannelEvent             // inbound provider events
     nodes         map[string]NodeRecord      // nodeId → node metadata
     control       []ControlEvent             // node lifecycle events
-    applications  map[string]ApplicationRecord  // running app records
+    pocketRuntimes map[string]PocketRuntimeRecord // saved Pocket plans and Loads
     disks         map[string]DiskRecord      // attached disk images
     drives        map[string]DriveRecord     // drive mount state
     pairingTokens map[string]PairingToken    // device pairing tokens
@@ -381,14 +402,15 @@ via ed25519 signatures on replication traffic.
 
 ---
 
-## Program Model: Workloads
+## Provider Model: Registry Loads
 
 **Files:** `types.go` (Manifest, State, Driver), `supervisor.go`, `reconciler.go`
 
-Xallet treats every running thing as a **Workload**. A workload has a **Manifest** (desired
-state declared in YAML) and a **State** (observed reality tracked in the Store).
-
-The Supervisor continuously reconciles State → Manifest.
+Registry entries still use `Manifest`, `Driver`, and `State` internally because
+they are provider definitions. They are adapter-layer vocabulary, not the
+user-facing execution model. User intent is a `PocketSpec` containing
+`PocketItem`s; the supervisor materializes those declarations as `Load`s and
+observes them through `LoadObservation`.
 
 ### Manifest (Desired State)
 
@@ -417,7 +439,7 @@ type HostTarget struct {
 }
 ```
 
-Manifests are loaded from `registry/services/*.xallet.yaml`. The `Driver` on each
+Manifests are loaded from `infra/registry/services/*.xallet.yaml`. The `Driver` on each
 `HostTarget` determines how the workload runs on that host.
 
 ### State (Observed State)
@@ -525,33 +547,32 @@ The reconciler also handles:
 
 ---
 
-## Application Controller: Container Lifecycle
+## Pocket Controller: Container Item Lifecycle
 
-**Files:** `application_controller.go`, `engine_runtime.go`, `oci_workload.go`
+**Files:** `application_controller.go`, `engine_runtime.go`, `oci_load.go`
 
-For OCI and devcontainer workloads, the `ApplicationController` manages the full
-container lifecycle.
+For OCI and devcontainer Items, the `PocketController` manages the container
+Load lifecycle. The controller is the container-oriented implementation of the
+broader Pocket reconciler; package, process, and virtualizer Items use their
+corresponding runtime adapters through the same Item → Load model.
 
-### ApplicationRecord
+### PocketSpec and PocketItem
 
 ```go
-type ApplicationRecord struct {
-    ID            string
-    Name          string
-    Desired       ApplicationDesired  // running | stopped
-    Status        ApplicationStatus   // running | stopping | failed | ...
-    Services      map[string]ApplicationService
-    Volumes       []VolumeSpec
-    Networks      []string
-    UpdatedAt     time.Time
+type PocketSpec struct {
+    Name      string
+    Items     map[string]PocketItem
+    Volumes   map[string]PocketVolumeSpec
+    Networks  map[string]NetworkSpec
+    Extension PocketExtension
 }
-```
 
-### ApplicationService
-
-```go
-type ApplicationService struct {
+type PocketItem struct {
     ID               string
+    Kind             PocketItemKind // package | process | container | virtualizer
+    Source           string
+    Runner           string
+    DesiredStatus    string
     Image            string
     Build            *ImageBuildSpec
     PullPolicy       string
@@ -559,10 +580,10 @@ type ApplicationService struct {
     Replicas         int
     Command          []string
     Environment      map[string]string
-    SensitiveEnvironment map[string]string  // secrets
+    Secrets           map[string]SecretReference
     Volumes          []VolumeSpec
+    Mounts           []PocketVolumeMount
     Networks         []string
-    NetworkAliases   []string
     Resources        ResourceSpec
     Devices          []DeviceSpec
     Health           *ContainerHealthSpec
@@ -576,9 +597,15 @@ type ApplicationService struct {
     RunArgs          []string
     PreStartCommands  []string   // onCreateCommand (devcontainer)
     PostStartCommands []string   // features + postCreate + postStart (devcontainer)
-    Extension        ApplicationServiceExtension
+    Extension        PocketItemExtension
 }
 ```
+
+`PocketSpec` is the user-defined execution intent. Each `PocketItem` is a
+declared component. When the controller reconciles the Pocket, each Item can
+produce one or more live `Load` records. Container-specific fields remain on
+`PocketItem` because the container adapter needs them; package, process, and
+virtualizer Items use the provider-neutral fields.
 
 ### EngineRuntime
 
@@ -590,7 +617,7 @@ type ApplicationService struct {
 Operations: `Pull`, `Build`, `Create`, `Start`, `Stop`, `Remove`, `Logs`, `Inspect`, `Exec`,
 `Stats`, `Events`, `PruneImages`, `PruneVolumes`, `Login`.
 
-This is what lets xallet run the same workload on Docker, Podman, or Apple Container
+This is what lets Xallet run the same container Item on Docker, Podman, or Apple Container
 without changing the manifest.
 
 ---
@@ -613,40 +640,40 @@ xalletd main()
   │     └─► SetOCIRuntime(engines, controller)
   │
   └─► Start HTTP server (server.go)
-        ├─► /api/workloads  → Supervisor
+        ├─► /api/loads       → Supervisor
         ├─► /api/entity     → ControlPlane
         ├─► /api/account-links → ControlPlane
         ├─► ...
         └─► /.well-known/xallet-node → discovery
 ```
 
-### Starting a workload (e.g. Browserless)
+### Starting a registry Load (e.g. Browserless)
 
 ```
-POST /api/workloads/{id}/start
+POST /api/loads/{id}/start
   │
   ▼
-Supervisor.StartWorkload()
+Supervisor.Start()
   │
   ├─► ResetRestart(workload.ID)          ← clears stale restart counter
   │
   ├─► runInitializeCommands()            ← host-side lifecycle hooks
   │     └─► sh -c "..." from supervisor.root
   │
-  ├─► resolveManagedApplicationSpec()    ← resolve manifest → ApplicationSpec
-  │     ├─► OCI driver        → ociApplicationSpec()
-  │     ├─► DevContainer driver → ResolveDevContainerApplicationSpecWithRunner()
+  ├─► resolveManagedPocketSpec()         ← resolve manifest → PocketSpec
+  │     ├─► OCI driver        → ociPocketSpec()
+  │     ├─► DevContainer driver → ResolveDevContainerPocketSpecWithRunner()
   │     │     └─► resolve OCI features (pull + extract install.sh)
   │     └─► Process driver    → process spec
   │
   ├─► Inject disk volumes + env
   │
   ▼
-applicationController.Up(workload.ID, spec)
+PocketController.Up(workload.ID, spec)
   │
   ├─► cleanupResidualContainers()        ← sweep orphaned containers
-  ├─► cleanupInstances()                  ← remove stale records
-  ├─► PlanApplication(spec)               ← compute desired state
+  ├─► cleanupLoads()                      ← remove stale Load records
+  ├─► PocketPlanner.Plan(spec)            ← compute desired Item/Load state
   ├─► Apply(spec)                         ← create/start containers
   │     ├─► engine.Pull(image)
   │     ├─► engine.Create(instanceSpec)
@@ -707,10 +734,10 @@ Node B (browser extension, link)
 | Concern | Backend | Persistence | API |
 |---------|---------|-------------|-----|
 | Entity / Account / Grant / Route / Delivery / Audit | Control Plane | SQLite (`control.db`) | `/api/entity`, `/api/account-links`, `/api/grants`, `/api/routes`, `/api/deliveries`, `/api/audit` |
-| Workload desired state | Store (in-memory) | fs/sqlite/memory | `/api/workloads` |
-| Workload observed state | Store (in-memory) | fs/sqlite/memory | `/api/workloads` |
+| Registry Load desired state | Store (in-memory) | fs/sqlite/memory | `/api/loads` |
+| Registry Load observed state | Store (in-memory) | fs/sqlite/memory | `/api/loads` |
 | Node graph | Store + Control Plane | SQLite | `/api/nodes`, `/api/hosts` |
-| Container runtime | ApplicationController | engine CLIs | (internal) |
+| Container Item runtime | PocketController | engine CLIs | (internal) |
 | Process runtime | Supervisor | OS process table | (internal) |
 | VM runtime | VirtualMachineManager | disk images | (internal) |
 | Event routing | ControlPlane worker | SQLite | `/api/events` |
@@ -731,21 +758,21 @@ to a single user's digital identity and services rather than a cluster of machin
 |--------------------|-------------------|----------------|
 | Cluster | Entity | `Entity` + `ControlPlane` (SQLite `control.db`) |
 | Node | Node | `NodeRecord` in Store + control plane `graph_nodes` |
-| Pod | Workload | `Manifest` (desired) + `State` (observed) |
+| Pod | Pocket / Load | `PocketSpec` + `LoadObservation` |
 | Service | Capability | `Capabilities []string` on Manifest + `NodeEndpoint` |
-| Deployment / Manifest | Manifest | `registry/services/*.xallet.yaml` loaded into `Catalog` |
+| Deployment / Manifest | Manifest | `infra/registry/services/*.xallet.yaml` loaded into `Catalog` |
 | Controller / Reconcile | Supervisor + Reconciler | `supervisor.go`, `reconciler.go` |
 | Ingress | Route | `Route` + `Delivery` + delivery worker in `controlplane.go` |
-| ConfigMap | Environment + Secrets | `Environment`, `SensitiveEnvironment`, `Secrets` on `Driver` / `ApplicationService` |
+| ConfigMap | Environment + Secrets | `Environment`, `SensitiveEnvironment`, `Secrets` on `Driver` / `PocketItem` |
 | PersistentVolume | Disk / Volume | `DiskRecord`, `DriveRecord`, `VolumeSpec` |
 | ServiceAccount / RBAC | Grant | `Grant` with `AllowedFields`, `Approval` policy |
 | Endpoint | NodeEndpoint | `NodeEndpoint` table in control plane |
 | Namespace | Entity scope | All control plane tables scoped by `entity_id` |
 | Label selector | Capability + placement | `TargetCapability`, `TargetPlacement`, `PreferredNodeID` on `Route` |
 | Scheduler | Supervisor placement | `HostTarget` per `HostKind`, `NodePlacement` on routes |
-| kubelet | ApplicationController | `application_controller.go` — manages container/process/VM lifecycle |
+| kubelet | PocketController | `application_controller.go` — reconciles Items into container/process/virtualizer Loads |
 | CRI (container runtime) | ContainerEngine | `engine_runtime.go` — Docker / Podman / Apple Container abstraction |
-| API server | REST API | `server.go` — `/api/workloads`, `/api/entity`, `/api/account-links`, etc. |
+| API server | REST API | `server.go` — `/api/pockets`, `/api/loads`, `/api/entity`, `/api/account-links`, etc. |
 | etcd | Store + ControlPlane | `Store` (in-memory + snapshot) + `ControlPlane` (SQLite) |
 | Operator | Adapter | Provider-specific adapters (Telegram, WhatsApp, browser, etc.) |
 | CRD | Manifest extension | `Extension` fields, `Customizations`, `DevContainerSpec` |

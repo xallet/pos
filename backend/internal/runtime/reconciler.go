@@ -59,7 +59,6 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 			}
 		}
 	}
-	s.reconcileApplications(ctx)
 	s.reconcileOrphans(ctx)
 }
 
@@ -69,38 +68,11 @@ func (s *Supervisor) reconcileOrphans(ctx context.Context) {
 		return
 	}
 	s.lastOrphanSweep = now
-	for _, failure := range s.applicationController.ReconcileOrphans(ctx) {
+	for _, failure := range s.pocketController.ReconcileOrphans(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
 		s.store.AppendLog("orphan-sweep", "%v", failure)
-	}
-}
-
-func (s *Supervisor) reconcileApplications(ctx context.Context) {
-	for _, record := range s.store.ListApplications() {
-		if ctx.Err() != nil {
-			return
-		}
-		switch record.Desired {
-		case ApplicationRunning:
-			observeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-			observed, err := s.applicationController.Observe(observeContext, record.ID)
-			cancel()
-			if err == nil && observed.Status == ApplicationRunning {
-				continue
-			}
-			startContext, startCancel := context.WithTimeout(ctx, 2*time.Minute)
-			_, _ = s.applicationController.Up(startContext, record.ID)
-			startCancel()
-		case ApplicationStopped:
-			if len(record.Instances) == 0 && record.Status == ApplicationStopped {
-				continue
-			}
-			stopContext, cancel := context.WithTimeout(ctx, 30*time.Second)
-			_, _ = s.applicationController.Down(stopContext, record.ID)
-			cancel()
-		}
 	}
 }
 
@@ -120,11 +92,58 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 		}
 		s.reconcileManagedProcess(ctx, load, driver, state)
 	case DriverOCI, DriverDevContainer:
+		if load.ApplicationID != "" {
+			s.reconcileApplicationLoad(ctx, load, state)
+			return
+		}
 		s.reconcileOCI(ctx, load, driver, state)
 	case DriverVirtualMachine:
 		s.reconcileVirtualMachine(ctx, load, driver)
 	case DriverPackage:
 		s.reconcilePackage(ctx, load, driver)
+	}
+}
+
+// reconcileApplicationLoad makes the canonical application service Loads the
+// entry point for application runtime reconciliation. The application
+// controller remains responsible for dependency ordering, network, storage,
+// and engine-specific container operations; it is no longer a parallel
+// desired-state loop.
+func (s *Supervisor) reconcileApplicationLoad(ctx context.Context, load Manifest, state State) {
+	record, err := s.store.GetPocketRuntime(load.ApplicationID)
+	if err != nil {
+		s.store.SetStatus(load.ID, StatusUnsupported, "application for Load is unavailable")
+		return
+	}
+	if state.DesiredStatus == StatusStopped {
+		if record.Desired != PocketStopped {
+			_, _ = s.store.SetPocketDesired(load.ApplicationID, PocketStopped)
+		}
+		if record.Status != PocketStopped && len(record.Loads) > 0 {
+			if _, stopErr := s.pocketController.Down(ctx, load.ApplicationID); stopErr != nil {
+				s.store.SetStatus(load.ID, StatusFailed, "stop application Load: "+stopErr.Error())
+				return
+			}
+		}
+		_ = s.store.ReplacePocketLoads(load.ApplicationID, nil)
+		return
+	}
+
+	if record.Desired != PocketRunning {
+		if _, err := s.store.SetPocketDesired(load.ApplicationID, PocketRunning); err != nil {
+			s.store.SetStatus(load.ID, StatusFailed, "set application desired state: "+err.Error())
+			return
+		}
+	}
+	if record.Status != PocketRunning {
+		if _, err := s.pocketController.Up(ctx, load.ApplicationID); err != nil {
+			s.store.SetStatus(load.ID, StatusFailed, "start application Load: "+err.Error())
+			return
+		}
+		record, _ = s.store.GetPocketRuntime(load.ApplicationID)
+	}
+	if err := s.store.ReplacePocketLoads(load.ApplicationID, record.Loads); err != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "observe application Load: "+err.Error())
 	}
 }
 
@@ -237,17 +256,17 @@ func (s *Supervisor) reconcileOCI(
 		return
 	}
 
-	record, err := s.applicationController.Observe(ctx, load.ID)
-	if err == nil && record.Status == ApplicationRunning {
+	record, err := s.pocketController.Observe(ctx, load.ID)
+	if err == nil && record.Status == PocketRunning {
 		s.observeHealth(ctx, load, driver, state, func() {
-			if _, downErr := s.applicationController.Down(ctx, load.ID); downErr != nil {
+			if _, downErr := s.pocketController.Down(ctx, load.ID); downErr != nil {
 				s.store.AppendLog(load.ID, "stop unhealthy managed OCI load: %v", downErr)
 			}
 		})
 		return
 	}
 	if err != nil {
-		if !errors.Is(err, ErrApplicationNotFound) {
+		if !errors.Is(err, ErrPocketNotFound) {
 			s.store.AppendLog(load.ID, "observe managed OCI load: %v", err)
 		}
 	}

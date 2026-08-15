@@ -47,18 +47,19 @@ The rules are:
    adapters within the same Pocket.
 3. A Pocket can contain heterogeneous Items, such as a package Item, a
    container Item, and a virtualizer Item.
-4. A service replica normally compiles to one Pocket. Three replicas produce
-   three Pocket UUIDs.
+4. An Item replica normally compiles to one Load. Three replicas produce three
+   Load UUIDs under the same Item and Pocket.
 5. Init containers and sidecars can later share the Pocket's network and
    storage attachments when the selected runtime supports that behavior.
 6. Services placed on different OCI engines are separate Pockets. XNI and XSI
    connect them through explicit Xallet-owned resources; Xallet must not
    pretend Docker and Podman share a native namespace.
-7. An application is a desired-state group of Pockets, networks, volumes,
-   routes, and policies. It is not itself the scheduling unit.
+7. A legacy application composition is represented as a PocketSpec with Items,
+   networks, volumes, routes, and policies. The Pocket—not the legacy
+   application wrapper—is the scheduling unit.
 
-Application services use the same model: each planned service becomes a
-container Item in its application Pocket, and each running replica becomes a
+Registry and container compositions use the same model: each planned component
+becomes a container Item in its Pocket, and each running replica becomes a
 container Load linked through that Item. Registry definitions and direct Pocket
 requests therefore share one runtime path.
 
@@ -222,7 +223,7 @@ The network identity belongs to the Pocket. Individual containers receive the
 attachment details required by their runtime, but consumers address the Pocket
 through its declared service endpoints.
 
-The existing application gateway, route environment injection, `.xt` host
+The existing Pocket gateway, route environment injection, `.xt` host
 mapping, network planning, visibility rules, and durable connection audit form
 the first XNI implementation.
 

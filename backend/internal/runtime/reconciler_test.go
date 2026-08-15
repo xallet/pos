@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type fakeHealthProber struct {
@@ -211,12 +213,12 @@ func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
 func TestReconcilerConvergesStandaloneApplicationDesiredState(t *testing.T) {
 	catalog := NewCatalog(nil)
 	store := NewStore(HostDesktop, catalog)
-	spec := ApplicationSpec{
+	spec := PocketSpec{
 		Name: "standalone-app",
-		Services: map[string]ApplicationService{
+		Items: map[string]PocketItem{
 			"api": {
 				Image: "example/api:1",
-				Extension: ApplicationServiceExtension{
+				Extension: PocketItemExtension{
 					Engine: EnginePlacement{Pin: EngineDocker},
 				},
 			},
@@ -227,14 +229,14 @@ func TestReconcilerConvergesStandaloneApplicationDesiredState(t *testing.T) {
 		Available:    true,
 		Capabilities: []string{"image.oci"},
 	}
-	plan, err := (ApplicationPlanner{}).Plan(spec, []EngineInventory{inventory})
+	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{inventory})
 	if err != nil {
 		t.Fatalf("plan application: %v", err)
 	}
-	if _, err := store.SaveApplication(spec, plan); err != nil {
+	if _, err := store.SavePocket(spec, plan); err != nil {
 		t.Fatalf("save application: %v", err)
 	}
-	if _, err := store.SetApplicationDesired(spec.Name, ApplicationRunning); err != nil {
+	if _, err := store.SetPocketDesired(spec.Name, PocketRunning); err != nil {
 		t.Fatalf("set application desired state: %v", err)
 	}
 	operations := &[]string{}
@@ -249,11 +251,19 @@ func TestReconcilerConvergesStandaloneApplicationDesiredState(t *testing.T) {
 	)
 
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	record, err := store.GetApplication(spec.Name)
+	record, err := store.GetPocketRuntime(spec.Name)
 	if err != nil {
 		t.Fatalf("get application: %v", err)
 	}
-	if record.Status != ApplicationRunning || len(record.Instances) != 1 {
+	if record.Status != PocketRunning || len(record.Loads) != 1 {
 		t.Fatalf("expected standalone application convergence, got %+v operations=%v", record, *operations)
+	}
+	pocketID := record.Plan.Pockets[0].PocketID
+	view, ok := store.GetPocketView(pocketID)
+	if !ok || len(view.Items) != 1 || len(view.Loads) != 1 || view.Loads[0].ApplicationID != spec.Name || view.Loads[0].ItemID != "api" {
+		t.Fatalf("expected reconciled application to expose canonical Item/Load view, got %+v", view)
+	}
+	if _, err := uuid.Parse(view.Loads[0].LoadID); err != nil {
+		t.Fatalf("expected application Load UUID, got %q: %v", view.Loads[0].LoadID, err)
 	}
 }

@@ -27,33 +27,33 @@ const (
 	dependencyConditionHealthy
 )
 
-type ApplicationController struct {
+type PocketController struct {
 	mu      sync.Mutex
 	store   *Store
 	engines *ContainerEngineRegistry
-	gateway *ApplicationGateway
+	gateway *PocketGateway
 	root    string
 }
 
-func NewApplicationController(store *Store, engines *ContainerEngineRegistry) *ApplicationController {
+func NewPocketController(store *Store, engines *ContainerEngineRegistry) *PocketController {
 	if engines == nil {
 		engines = NewContainerEngineRegistry()
 	}
-	controller := &ApplicationController{store: store, engines: engines, gateway: NewApplicationGateway(), root: "."}
+	controller := &PocketController{store: store, engines: engines, gateway: NewPocketGateway(), root: "."}
 	controller.configureGatewayAudit()
 	return controller
 }
 
-func (c *ApplicationController) SetGateway(gateway *ApplicationGateway) {
+func (c *PocketController) SetGateway(gateway *PocketGateway) {
 	if gateway == nil {
-		gateway = NewApplicationGateway()
+		gateway = NewPocketGateway()
 	}
 	c.gateway = gateway
 	c.configureGatewayAudit()
 }
 
-func (c *ApplicationController) configureGatewayAudit() {
-	c.gateway.SetAuditSink(func(event ApplicationGatewayAuditEvent) {
+func (c *PocketController) configureGatewayAudit() {
+	c.gateway.SetAuditSink(func(event PocketGatewayAuditEvent) {
 		control := c.store.ControlPlane()
 		if control == nil {
 			return
@@ -74,37 +74,37 @@ func (c *ApplicationController) configureGatewayAudit() {
 	})
 }
 
-func (c *ApplicationController) SetRoot(root string) {
+func (c *PocketController) SetRoot(root string) {
 	if strings.TrimSpace(root) == "" {
 		root = "."
 	}
 	c.root = root
 }
 
-func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationRecord, error) {
+func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	record, err := c.store.GetApplication(id)
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	if record.Status == ApplicationRunning {
+	if record.Status == PocketRunning {
 		observed, observeErr := c.observeLocked(ctx, record)
-		if observeErr == nil && observed.Status == ApplicationRunning {
+		if observeErr == nil && observed.Status == PocketRunning {
 			return observed, nil
 		}
 		record = observed
 	}
 
-	if len(record.Instances) > 0 {
+	if len(record.Loads) > 0 {
 		c.gateway.Stop(id)
-		remaining, cleanupErrors := c.cleanupInstances(ctx, record.Instances)
+		remaining, cleanupErrors := c.cleanupLoads(ctx, record.Loads)
 		if len(cleanupErrors) > 0 {
-			message := "clean stale application instances: " + strings.Join(cleanupErrors, "; ")
-			failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, remaining, message)
+			message := "clean stale application loads: " + strings.Join(cleanupErrors, "; ")
+			failed, persistErr := c.store.SetPocketRuntime(id, PocketFailed, remaining, message)
 			if persistErr != nil {
-				return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+				return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 			}
 			return failed, errors.New(message)
 		}
@@ -115,32 +115,32 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 	// (e.g. 3000/9222) and prevent this start from programming networking.
 	if residualErrors := c.cleanupResidualContainers(ctx, record); len(residualErrors) > 0 {
 		message := "clean residual application containers: " + strings.Join(residualErrors, "; ")
-		failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, message)
+		failed, persistErr := c.store.SetPocketRuntime(id, PocketFailed, []Load{}, message)
 		if persistErr != nil {
-			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+			return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
 	}
 
-	if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, []ApplicationInstance{}, ""); err != nil {
-		return ApplicationRecord{}, err
+	if _, err := c.store.SetPocketRuntime(id, PocketStarting, []Load{}, ""); err != nil {
+		return PocketRuntimeRecord{}, err
 	}
 	preparedPlan, err := c.gateway.Prepare(record.Plan)
 	if err != nil {
 		return c.failStart(id, nil, err)
 	}
-	record, err = c.store.SetApplicationPlan(id, preparedPlan)
+	record, err = c.store.SetPocketPlan(id, preparedPlan)
 	if err != nil {
 		return c.failStart(id, nil, err)
 	}
 
-	order, err := applicationServiceOrder(record.Spec)
+	order, err := pocketItemOrder(record.Spec)
 	if err != nil {
 		return c.failStart(id, nil, err)
 	}
-	planned := make(map[string]PlannedService, len(record.Plan.Services))
-	for _, service := range record.Plan.Services {
-		planned[service.ServiceID] = service
+	planned := make(map[string]PlannedItem, len(record.Plan.Items))
+	for _, service := range record.Plan.Items {
+		planned[service.ItemID] = service
 	}
 	if err := c.ensureVolumes(ctx, record); err != nil {
 		return c.failStart(id, nil, err)
@@ -150,37 +150,37 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 	}
 
 	instanceCapacity := 0
-	for _, service := range record.Spec.Services {
+	for _, service := range record.Spec.Items {
 		instanceCapacity += effectiveReplicas(service)
 	}
-	instances := make([]ApplicationInstance, 0, instanceCapacity)
+	loads := make([]Load, 0, instanceCapacity)
 	for _, serviceID := range order {
 		servicePlan, ok := planned[serviceID]
 		if !ok {
-			return c.failStart(id, instances, fmt.Errorf("service %s is missing from saved plan", serviceID))
+			return c.failStart(id, loads, fmt.Errorf("service %s is missing from saved plan", serviceID))
 		}
 		engine, ok := c.engines.Get(servicePlan.EngineID)
 		if !ok {
-			return c.failStart(id, instances, fmt.Errorf("engine adapter %s is unavailable", servicePlan.EngineID))
+			return c.failStart(id, loads, fmt.Errorf("engine adapter %s is unavailable", servicePlan.EngineID))
 		}
-		service := record.Spec.Services[serviceID]
-		if err := c.waitForDependencies(ctx, record.Spec, serviceID, instances); err != nil {
-			return c.failStart(id, instances, err)
+		service := record.Spec.Items[serviceID]
+		if err := c.waitForDependencies(ctx, record.Spec, serviceID, loads); err != nil {
+			return c.failStart(id, loads, err)
 		}
 		if service.Build != nil {
 			build := c.resolveBuild(*service.Build)
 			if err := engine.Build(ctx, service.Image, build, service.Platform); err != nil {
-				return c.failStart(id, instances, fmt.Errorf("build service %s: %w", serviceID, err))
+				return c.failStart(id, loads, fmt.Errorf("build service %s: %w", serviceID, err))
 			}
 		} else if service.PullPolicy != "never" {
 			if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
-				return c.failStart(id, instances, fmt.Errorf("pull service %s: %w", serviceID, err))
+				return c.failStart(id, loads, fmt.Errorf("pull service %s: %w", serviceID, err))
 			}
 		}
 
 		sensitiveEnvironment, err := c.resolveSecrets(service)
 		if err != nil {
-			return c.failStart(id, instances, fmt.Errorf("resolve service %s secrets: %w", serviceID, err))
+			return c.failStart(id, loads, fmt.Errorf("resolve service %s secrets: %w", serviceID, err))
 		}
 		for replica := 1; replica <= effectiveReplicas(service); replica++ {
 			now := time.Now().UTC()
@@ -191,9 +191,9 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
+				Environment:          pocketRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: sensitiveEnvironment,
-				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
+				ExtraHosts:           pocketRouteHosts(record.Plan, serviceID),
 				Endpoints:            c.gateway.Endpoints(record.ID, serviceID, replica, service.Extension.Endpoints),
 				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -214,7 +214,7 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 			}
 			engineInstance, err := engine.Create(ctx, instanceSpec)
 			if err != nil {
-				return c.failStart(id, instances, fmt.Errorf("create service %s replica %d: %w", serviceID, replica, err))
+				return c.failStart(id, loads, fmt.Errorf("create service %s replica %d: %w", serviceID, replica, err))
 			}
 			if len(instanceSpec.PreStartCommands) > 0 {
 				if operator, ok := engine.(ContainerOperator); ok {
@@ -229,36 +229,37 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 					}
 				}
 			}
-			instance := ApplicationInstance{
+			instance := Load{
 				ID:             fmt.Sprintf("%s.%s.%d", record.ID, serviceID, replica),
+				LoadID:         pocketLoadID(record.ID, serviceID, replica),
 				ServiceID:      serviceID,
 				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
 				EngineID:       engine.ID(),
 				EngineNativeID: engineInstance.ID,
-				Status:         InstanceCreated,
+				Status:         LoadCreated,
 				CreatedAt:      now,
 				UpdatedAt:      now,
 			}
-			instances = append(instances, instance)
+			loads = append(loads, instance)
 			if manager, ok := engine.(ContainerNetworkManager); ok && len(instanceSpec.Networks) > 1 {
 				for _, network := range instanceSpec.Networks[1:] {
 					if err := manager.ConnectNetwork(ctx, engineInstance, network, instanceSpec.NetworkAliases); err != nil {
-						return c.failStart(id, instances, fmt.Errorf("connect service %s replica %d network: %w", serviceID, replica, err))
+						return c.failStart(id, loads, fmt.Errorf("connect service %s replica %d network: %w", serviceID, replica, err))
 					}
 				}
 			}
-			if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, instances, ""); err != nil {
-				return c.failStart(id, instances, fmt.Errorf("persist created service %s: %w", serviceID, err))
+			if _, err := c.store.SetPocketRuntime(id, PocketStarting, loads, ""); err != nil {
+				return c.failStart(id, loads, fmt.Errorf("persist created service %s: %w", serviceID, err))
 			}
 
 			if err := engine.Start(ctx, engineInstance); err != nil {
-				instances[len(instances)-1].LastError = err.Error()
-				instances[len(instances)-1].UpdatedAt = time.Now().UTC()
-				return c.failStart(id, instances, fmt.Errorf("start service %s replica %d: %w", serviceID, replica, err))
+				loads[len(loads)-1].LastError = err.Error()
+				loads[len(loads)-1].UpdatedAt = time.Now().UTC()
+				return c.failStart(id, loads, fmt.Errorf("start service %s replica %d: %w", serviceID, replica, err))
 			}
-			instances[len(instances)-1].Status = InstanceRunning
-			instances[len(instances)-1].UpdatedAt = time.Now().UTC()
+			loads[len(loads)-1].Status = LoadRunning
+			loads[len(loads)-1].UpdatedAt = time.Now().UTC()
 			if len(instanceSpec.PostStartCommands) > 0 {
 				if operator, ok := engine.(ContainerOperator); ok {
 					for _, command := range instanceSpec.PostStartCommands {
@@ -272,35 +273,35 @@ func (c *ApplicationController) Up(ctx context.Context, id string) (ApplicationR
 					}
 				}
 			}
-			if err := c.attachApplicationVolumes(id, serviceID, instances[len(instances)-1], service.Mounts); err != nil {
-				return c.failStart(id, instances, fmt.Errorf("persist volume attachments for service %s: %w", serviceID, err))
+			if err := c.attachApplicationVolumes(id, serviceID, loads[len(loads)-1], service.Mounts); err != nil {
+				return c.failStart(id, loads, fmt.Errorf("persist volume attachments for service %s: %w", serviceID, err))
 			}
-			if _, err := c.store.SetApplicationRuntime(id, ApplicationStarting, instances, ""); err != nil {
-				return c.failStart(id, instances, fmt.Errorf("persist running service %s: %w", serviceID, err))
+			if _, err := c.store.SetPocketRuntime(id, PocketStarting, loads, ""); err != nil {
+				return c.failStart(id, loads, fmt.Errorf("persist running service %s: %w", serviceID, err))
 			}
 		}
 	}
 
-	if err := c.store.ReplaceApplicationPocketLoads(id, instances); err != nil {
-		return c.failStart(id, instances, fmt.Errorf("persist application pocket loads: %w", err))
+	if err := c.store.ReplacePocketLoads(id, loads); err != nil {
+		return c.failStart(id, loads, fmt.Errorf("persist application pocket loads: %w", err))
 	}
-	return c.store.SetApplicationRuntime(id, ApplicationRunning, instances, "")
+	return c.store.SetPocketRuntime(id, PocketRunning, loads, "")
 }
 
-func (c *ApplicationController) Update(
+func (c *PocketController) Update(
 	ctx context.Context,
-	spec ApplicationSpec,
-	plan ApplicationPlan,
-) (ApplicationRecord, error) {
+	spec PocketSpec,
+	plan PocketPlan,
+) (PocketRuntimeRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	previous, err := c.store.GetApplication(spec.Name)
+	previous, err := c.store.GetPocketRuntime(spec.Name)
 	if err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
-	if previous.Status != ApplicationRunning {
-		return c.store.SaveApplication(spec, plan)
+	if previous.Status != PocketRunning {
+		return c.store.SavePocket(spec, plan)
 	}
 	if len(plan.Routes) > 0 || len(previous.Plan.Routes) > 0 {
 		return previous, errors.New("rolling update of Xallet gateway routes is not supported yet; stop the application before updating")
@@ -308,15 +309,15 @@ func (c *ApplicationController) Update(
 	if hasPublishedEndpoints(previous.Spec) || hasPublishedEndpoints(spec) {
 		return previous, errors.New("rolling update with fixed published host ports requires an ingress; stop the application before updating")
 	}
-	if !applicationVolumeTopologyEqual(previous.Spec, spec) {
+	if !pocketVolumeTopologyEqual(previous.Spec, spec) {
 		return previous, errors.New("rolling update cannot change logical volumes or mounts; stop the application before updating storage")
 	}
 
-	record, err := c.store.SaveApplication(spec, plan)
+	record, err := c.store.SavePocket(spec, plan)
 	if err != nil {
 		return previous, err
 	}
-	if _, err := c.store.SetApplicationDesired(spec.Name, ApplicationRunning); err != nil {
+	if _, err := c.store.SetPocketDesired(spec.Name, PocketRunning); err != nil {
 		return previous, err
 	}
 	if err := c.ensureVolumes(ctx, record); err != nil {
@@ -326,15 +327,15 @@ func (c *ApplicationController) Update(
 		return c.rollbackUpdate(ctx, previous, nil, err)
 	}
 
-	order, err := applicationServiceOrder(record.Spec)
+	order, err := pocketItemOrder(record.Spec)
 	if err != nil {
 		return c.rollbackUpdate(ctx, previous, nil, err)
 	}
-	planned := make(map[string]PlannedService, len(record.Plan.Services))
-	for _, service := range record.Plan.Services {
-		planned[service.ServiceID] = service
+	planned := make(map[string]PlannedItem, len(record.Plan.Items))
+	for _, service := range record.Plan.Items {
+		planned[service.ItemID] = service
 	}
-	replacements := []ApplicationInstance{}
+	replacements := []Load{}
 	for _, serviceID := range order {
 		servicePlan, ok := planned[serviceID]
 		if !ok {
@@ -344,7 +345,7 @@ func (c *ApplicationController) Update(
 		if !ok {
 			return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("engine adapter %s is unavailable", servicePlan.EngineID))
 		}
-		service := record.Spec.Services[serviceID]
+		service := record.Spec.Items[serviceID]
 		if err := c.waitForDependencies(ctx, record.Spec, serviceID, replacements); err != nil {
 			return c.rollbackUpdate(ctx, previous, replacements, err)
 		}
@@ -370,9 +371,9 @@ func (c *ApplicationController) Update(
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          applicationRouteEnvironment(record.Plan, serviceID, service.Environment),
+				Environment:          pocketRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: secrets,
-				ExtraHosts:           applicationRouteHosts(record.Plan, serviceID),
+				ExtraHosts:           pocketRouteHosts(record.Plan, serviceID),
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
 				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -408,14 +409,14 @@ func (c *ApplicationController) Update(
 					}
 				}
 			}
-			instance := ApplicationInstance{
+			instance := Load{
 				ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
 				ServiceID:      serviceID,
 				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
 				EngineID:       engine.ID(),
 				EngineNativeID: engineInstance.ID,
-				Status:         InstanceCreated,
+				Status:         LoadCreated,
 				CreatedAt:      now,
 				UpdatedAt:      now,
 			}
@@ -430,7 +431,7 @@ func (c *ApplicationController) Update(
 			if err := engine.Start(ctx, engineInstance); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("start update service %s replica %d: %w", serviceID, replica, err))
 			}
-			replacements[len(replacements)-1].Status = InstanceRunning
+			replacements[len(replacements)-1].Status = LoadRunning
 			replacements[len(replacements)-1].UpdatedAt = time.Now().UTC()
 			if len(instanceSpec.PostStartCommands) > 0 {
 				if operator, ok := engine.(ContainerOperator); ok {
@@ -448,58 +449,58 @@ func (c *ApplicationController) Update(
 			if err := c.attachApplicationVolumes(record.ID, serviceID, replacements[len(replacements)-1], service.Mounts); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, err)
 			}
-			combined := append(append([]ApplicationInstance(nil), previous.Instances...), replacements...)
-			if _, err := c.store.SetApplicationRuntime(record.ID, ApplicationStarting, combined, "rolling update"); err != nil {
+			combined := append(append([]Load(nil), previous.Loads...), replacements...)
+			if _, err := c.store.SetPocketRuntime(record.ID, PocketStarting, combined, "rolling update"); err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, err)
 			}
 		}
-		if err := c.waitForServiceHealth(ctx, record.Spec, serviceID, replacements); err != nil {
+		if err := c.waitForItemHealth(ctx, record.Spec, serviceID, replacements); err != nil {
 			return c.rollbackUpdate(ctx, previous, replacements, err)
 		}
 	}
 
-	remaining, cleanupErrors := c.cleanupInstances(ctx, previous.Instances)
+	remaining, cleanupErrors := c.cleanupLoads(ctx, previous.Loads)
 	if len(cleanupErrors) > 0 {
 		combined := append(remaining, replacements...)
 		message := "remove previous revision: " + strings.Join(cleanupErrors, "; ")
-		failed, persistErr := c.store.SetApplicationRuntime(record.ID, ApplicationFailed, combined, message)
+		failed, persistErr := c.store.SetPocketRuntime(record.ID, PocketFailed, combined, message)
 		if persistErr != nil {
-			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+			return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
 	}
-	if err := c.detachApplicationVolumes(record.ID, previous.Instances); err != nil {
-		return ApplicationRecord{}, err
+	if err := c.detachApplicationVolumes(record.ID, previous.Loads); err != nil {
+		return PocketRuntimeRecord{}, err
 	}
-	return c.store.SetApplicationRuntime(record.ID, ApplicationRunning, replacements, "")
+	return c.store.SetPocketRuntime(record.ID, PocketRunning, replacements, "")
 }
 
-func (c *ApplicationController) rollbackUpdate(
+func (c *PocketController) rollbackUpdate(
 	ctx context.Context,
-	previous ApplicationRecord,
-	replacements []ApplicationInstance,
+	previous PocketRuntimeRecord,
+	replacements []Load,
 	cause error,
-) (ApplicationRecord, error) {
-	_, cleanupErrors := c.cleanupInstances(ctx, replacements)
+) (PocketRuntimeRecord, error) {
+	_, cleanupErrors := c.cleanupLoads(ctx, replacements)
 	if err := c.detachApplicationVolumes(previous.ID, replacements); err != nil {
 		cleanupErrors = append(cleanupErrors, "detach replacement volumes: "+err.Error())
 	}
-	if _, err := c.store.SaveApplication(previous.Spec, previous.Plan); err != nil {
-		return ApplicationRecord{}, errors.Join(cause, err)
+	if _, err := c.store.SavePocket(previous.Spec, previous.Plan); err != nil {
+		return PocketRuntimeRecord{}, errors.Join(cause, err)
 	}
 	message := cause.Error()
 	if len(cleanupErrors) > 0 {
 		message += "; rollback: " + strings.Join(cleanupErrors, "; ")
 	}
-	record, err := c.store.SetApplicationRuntime(previous.ID, ApplicationRunning, previous.Instances, "")
+	record, err := c.store.SetPocketRuntime(previous.ID, PocketRunning, previous.Loads, "")
 	if err != nil {
-		return ApplicationRecord{}, errors.Join(errors.New(message), err)
+		return PocketRuntimeRecord{}, errors.Join(errors.New(message), err)
 	}
 	return record, errors.New(message)
 }
 
-func hasPublishedEndpoints(spec ApplicationSpec) bool {
-	for _, service := range spec.Services {
+func hasPublishedEndpoints(spec PocketSpec) bool {
+	for _, service := range spec.Items {
 		for _, endpoint := range service.Extension.Endpoints {
 			if endpoint.Published > 0 {
 				return true
@@ -509,48 +510,48 @@ func hasPublishedEndpoints(spec ApplicationSpec) bool {
 	return false
 }
 
-func (c *ApplicationController) Observe(ctx context.Context, id string) (ApplicationRecord, error) {
+func (c *PocketController) Observe(ctx context.Context, id string) (PocketRuntimeRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	record, err := c.store.GetApplication(id)
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
 	return c.observeLocked(ctx, record)
 }
 
-func (c *ApplicationController) observeLocked(ctx context.Context, record ApplicationRecord) (ApplicationRecord, error) {
+func (c *PocketController) observeLocked(ctx context.Context, record PocketRuntimeRecord) (PocketRuntimeRecord, error) {
 	var err error
 	record, err = c.ensureGateway(record)
 	if err != nil {
 		return record, err
 	}
-	if len(record.Instances) == 0 {
-		if err := c.store.ReplaceApplicationPocketLoads(record.ID, nil); err != nil {
-			return ApplicationRecord{}, err
+	if len(record.Loads) == 0 {
+		if err := c.store.ReplacePocketLoads(record.ID, nil); err != nil {
+			return PocketRuntimeRecord{}, err
 		}
-		return c.store.SetApplicationRuntime(record.ID, ApplicationStopped, []ApplicationInstance{}, "")
+		return c.store.SetPocketRuntime(record.ID, PocketStopped, []Load{}, "")
 	}
-	observed := make([]ApplicationInstance, 0, len(record.Instances))
+	observed := make([]Load, 0, len(record.Loads))
 	failures := []string{}
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if _, ok := c.engines.Get(instance.EngineID); !ok {
-			instance.Status = InstanceFailed
+			instance.Status = LoadFailed
 			instance.LastError = "engine adapter is unavailable"
 			observed = append(observed, instance)
 			failures = append(failures, instance.ServiceID+": engine adapter is unavailable")
 		}
 	}
-	states, probeErr := c.probeInstances(ctx, "", record.Instances)
+	states, probeErr := c.probeLoads(ctx, "", record.Loads)
 	probeIndex := 0
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if _, ok := c.engines.Get(instance.EngineID); !ok {
 			continue
 		}
 		state := states[probeIndex]
 		probeIndex++
 		if probeErr != nil {
-			instance.Status = InstanceFailed
+			instance.Status = LoadFailed
 			instance.LastError = probeErr.Error()
 			observed = append(observed, instance)
 			failures = append(failures, instance.ServiceID+": "+probeErr.Error())
@@ -567,8 +568,8 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 		instance.Healthy = state.Healthy
 		instance.LastError = ""
 		if state.Running {
-			instance.Status = InstanceRunning
-			service := record.Spec.Services[instance.ServiceID]
+			instance.Status = LoadRunning
+			service := record.Spec.Items[instance.ServiceID]
 			if service.Health != nil && !state.Healthy {
 				reason := "container health is " + state.Health
 				if state.Health == "" {
@@ -578,23 +579,23 @@ func (c *ApplicationController) observeLocked(ctx context.Context, record Applic
 				failures = append(failures, instance.ServiceID+": "+reason)
 			}
 		} else {
-			instance.Status = InstanceStopped
+			instance.Status = LoadStopped
 			failures = append(failures, instance.ServiceID+": container is "+state.Status)
 		}
 		observed = append(observed, instance)
 	}
-	if len(failures) == 0 && len(observed) == len(record.Instances) {
-		return c.store.SetApplicationRuntime(record.ID, ApplicationRunning, observed, "")
+	if len(failures) == 0 && len(observed) == len(record.Loads) {
+		return c.store.SetPocketRuntime(record.ID, PocketRunning, observed, "")
 	}
 	message := strings.Join(failures, "; ")
-	failed, err := c.store.SetApplicationRuntime(record.ID, ApplicationFailed, observed, message)
+	failed, err := c.store.SetPocketRuntime(record.ID, PocketFailed, observed, message)
 	if err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
 	return failed, errors.New(message)
 }
 
-func (c *ApplicationController) ensureGateway(record ApplicationRecord) (ApplicationRecord, error) {
+func (c *PocketController) ensureGateway(record PocketRuntimeRecord) (PocketRuntimeRecord, error) {
 	if len(record.Plan.Routes) == 0 || c.gateway.Has(record.ID) {
 		return record, nil
 	}
@@ -602,7 +603,7 @@ func (c *ApplicationController) ensureGateway(record ApplicationRecord) (Applica
 	if err != nil {
 		return record, err
 	}
-	updated, err := c.store.SetApplicationPlan(record.ID, prepared)
+	updated, err := c.store.SetPocketPlan(record.ID, prepared)
 	if err != nil {
 		c.gateway.Stop(record.ID)
 		return record, err
@@ -610,70 +611,70 @@ func (c *ApplicationController) ensureGateway(record ApplicationRecord) (Applica
 	return updated, nil
 }
 
-func (c *ApplicationController) Down(ctx context.Context, id string) (ApplicationRecord, error) {
+func (c *PocketController) Down(ctx context.Context, id string) (PocketRuntimeRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	record, err := c.store.GetApplication(id)
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
-		return ApplicationRecord{}, err
+		return PocketRuntimeRecord{}, err
 	}
 	c.gateway.Stop(id)
-	if len(record.Instances) == 0 {
+	if len(record.Loads) == 0 {
 		if networkErrors := c.cleanupNetworks(ctx, record); len(networkErrors) > 0 {
-			return c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, strings.Join(networkErrors, "; "))
+			return c.store.SetPocketRuntime(id, PocketFailed, []Load{}, strings.Join(networkErrors, "; "))
 		}
 		if volumeErrors := c.cleanupVolumes(ctx, record); len(volumeErrors) > 0 {
-			return c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, strings.Join(volumeErrors, "; "))
+			return c.store.SetPocketRuntime(id, PocketFailed, []Load{}, strings.Join(volumeErrors, "; "))
 		}
-		if _, err := c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
-			return ApplicationRecord{}, err
+		if _, err := c.store.SetPocketPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
+			return PocketRuntimeRecord{}, err
 		}
-		return c.store.SetApplicationRuntime(id, ApplicationStopped, []ApplicationInstance{}, "")
+		return c.store.SetPocketRuntime(id, PocketStopped, []Load{}, "")
 	}
-	if _, err := c.store.SetApplicationRuntime(id, ApplicationStopping, record.Instances, ""); err != nil {
-		return ApplicationRecord{}, err
+	if _, err := c.store.SetPocketRuntime(id, PocketStopping, record.Loads, ""); err != nil {
+		return PocketRuntimeRecord{}, err
 	}
-	remaining, cleanupErrors := c.cleanupInstances(ctx, record.Instances)
+	remaining, cleanupErrors := c.cleanupLoads(ctx, record.Loads)
 	if len(cleanupErrors) > 0 {
 		message := strings.Join(cleanupErrors, "; ")
-		failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, remaining, message)
+		failed, persistErr := c.store.SetPocketRuntime(id, PocketFailed, remaining, message)
 		if persistErr != nil {
-			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+			return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
 	}
 	if networkErrors := c.cleanupNetworks(ctx, record); len(networkErrors) > 0 {
 		message := strings.Join(networkErrors, "; ")
-		failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, message)
+		failed, persistErr := c.store.SetPocketRuntime(id, PocketFailed, []Load{}, message)
 		if persistErr != nil {
-			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+			return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
 	}
 	if volumeErrors := c.cleanupVolumes(ctx, record); len(volumeErrors) > 0 {
 		message := strings.Join(volumeErrors, "; ")
-		failed, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, []ApplicationInstance{}, message)
+		failed, persistErr := c.store.SetPocketRuntime(id, PocketFailed, []Load{}, message)
 		if persistErr != nil {
-			return ApplicationRecord{}, errors.Join(errors.New(message), persistErr)
+			return PocketRuntimeRecord{}, errors.Join(errors.New(message), persistErr)
 		}
 		return failed, errors.New(message)
 	}
-	if _, err := c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
-		return ApplicationRecord{}, err
+	if _, err := c.store.SetPocketPlan(id, resetApplicationRouteRuntime(record.Plan)); err != nil {
+		return PocketRuntimeRecord{}, err
 	}
-	if err := c.store.ReplaceApplicationPocketLoads(id, nil); err != nil {
-		return ApplicationRecord{}, err
+	if err := c.store.ReplacePocketLoads(id, nil); err != nil {
+		return PocketRuntimeRecord{}, err
 	}
-	return c.store.SetApplicationRuntime(id, ApplicationStopped, []ApplicationInstance{}, "")
+	return c.store.SetPocketRuntime(id, PocketStopped, []Load{}, "")
 }
 
-func (c *ApplicationController) Logs(ctx context.Context, id, serviceID string, tail int) (string, error) {
-	record, err := c.store.GetApplication(id)
+func (c *PocketController) Logs(ctx context.Context, id, serviceID string, tail int) (string, error) {
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
 		return "", err
 	}
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if instance.ServiceID != serviceID {
 			continue
 		}
@@ -686,7 +687,7 @@ func (c *ApplicationController) Logs(ctx context.Context, id, serviceID string, 
 	return "", fmt.Errorf("service instance %s not found", serviceID)
 }
 
-func (c *ApplicationController) Exec(
+func (c *PocketController) Exec(
 	ctx context.Context,
 	id string,
 	instanceID string,
@@ -703,7 +704,7 @@ func (c *ApplicationController) Exec(
 	return operator.Exec(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID}, command)
 }
 
-func (c *ApplicationController) Stats(
+func (c *PocketController) Stats(
 	ctx context.Context,
 	id string,
 	instanceID string,
@@ -719,14 +720,14 @@ func (c *ApplicationController) Stats(
 	return operator.Stats(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
 }
 
-func (c *ApplicationController) GatewayRoutes(id string) ([]ApplicationGatewayRouteView, error) {
-	record, err := c.store.GetApplication(id)
+func (c *PocketController) GatewayRoutes(id string) ([]PocketGatewayRouteView, error) {
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
 		return nil, err
 	}
-	routes := make([]ApplicationGatewayRouteView, 0, len(record.Plan.Routes))
+	routes := make([]PocketGatewayRouteView, 0, len(record.Plan.Routes))
 	for _, route := range record.Plan.Routes {
-		routes = append(routes, ApplicationGatewayRouteView{
+		routes = append(routes, PocketGatewayRouteView{
 			PlannedRoute: route,
 			Stats:        c.gateway.Stats(id, route.ToService, route.Endpoint),
 		})
@@ -734,40 +735,40 @@ func (c *ApplicationController) GatewayRoutes(id string) ([]ApplicationGatewayRo
 	return routes, nil
 }
 
-func (c *ApplicationController) applicationInstance(
+func (c *PocketController) applicationInstance(
 	id string,
 	instanceID string,
-) (ApplicationInstance, ContainerEngine, error) {
-	record, err := c.store.GetApplication(id)
+) (Load, ContainerEngine, error) {
+	record, err := c.store.GetPocketRuntime(id)
 	if err != nil {
-		return ApplicationInstance{}, nil, err
+		return Load{}, nil, err
 	}
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if instance.ID != instanceID && instance.EngineNativeID != instanceID {
 			continue
 		}
 		engine, ok := c.engines.Get(instance.EngineID)
 		if !ok {
-			return ApplicationInstance{}, nil, fmt.Errorf("engine adapter %s is unavailable", instance.EngineID)
+			return Load{}, nil, fmt.Errorf("engine adapter %s is unavailable", instance.EngineID)
 		}
 		return instance, engine, nil
 	}
-	return ApplicationInstance{}, nil, fmt.Errorf("application instance %s not found", instanceID)
+	return Load{}, nil, fmt.Errorf("application instance %s not found", instanceID)
 }
 
-func (c *ApplicationController) failStart(
+func (c *PocketController) failStart(
 	id string,
-	instances []ApplicationInstance,
+	loads []Load,
 	cause error,
-) (ApplicationRecord, error) {
+) (PocketRuntimeRecord, error) {
 	c.gateway.Stop(id)
-	if record, err := c.store.GetApplication(id); err == nil {
-		_, _ = c.store.SetApplicationPlan(id, resetApplicationRouteRuntime(record.Plan))
+	if record, err := c.store.GetPocketRuntime(id); err == nil {
+		_, _ = c.store.SetPocketPlan(id, resetApplicationRouteRuntime(record.Plan))
 	}
 	rollbackContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	remaining, cleanupErrors := c.cleanupInstances(rollbackContext, instances)
-	if record, err := c.store.GetApplication(id); err == nil {
+	remaining, cleanupErrors := c.cleanupLoads(rollbackContext, loads)
+	if record, err := c.store.GetPocketRuntime(id); err == nil {
 		cleanupErrors = append(cleanupErrors, c.cleanupNetworks(rollbackContext, record)...)
 		cleanupErrors = append(cleanupErrors, c.cleanupVolumes(rollbackContext, record)...)
 	}
@@ -775,24 +776,24 @@ func (c *ApplicationController) failStart(
 	if len(cleanupErrors) > 0 {
 		message += "; rollback: " + strings.Join(cleanupErrors, "; ")
 	}
-	record, persistErr := c.store.SetApplicationRuntime(id, ApplicationFailed, remaining, message)
+	record, persistErr := c.store.SetPocketRuntime(id, PocketFailed, remaining, message)
 	if persistErr != nil {
-		return ApplicationRecord{}, errors.Join(cause, persistErr)
+		return PocketRuntimeRecord{}, errors.Join(cause, persistErr)
 	}
 	return record, errors.New(message)
 }
 
-func (c *ApplicationController) cleanupInstances(
+func (c *PocketController) cleanupLoads(
 	ctx context.Context,
-	instances []ApplicationInstance,
-) ([]ApplicationInstance, []string) {
-	remaining := []ApplicationInstance{}
+	loads []Load,
+) ([]Load, []string) {
+	remaining := []Load{}
 	failures := []string{}
-	for index := len(instances) - 1; index >= 0; index-- {
-		instance := instances[index]
+	for index := len(loads) - 1; index >= 0; index-- {
+		instance := loads[index]
 		engine, ok := c.engines.Get(instance.EngineID)
 		if !ok {
-			instance.Status = InstanceFailed
+			instance.Status = LoadFailed
 			instance.LastError = "engine adapter is unavailable"
 			instance.UpdatedAt = time.Now().UTC()
 			remaining = append(remaining, instance)
@@ -806,10 +807,10 @@ func (c *ApplicationController) cleanupInstances(
 			// OrbStack reset). Nothing left to stop or remove; treat as
 			// cleaned so a fresh start is not blocked by a ghost record.
 			exists = false
-			instance.Status = InstanceStopped
+			instance.Status = LoadStopped
 			instance.LastError = ""
 			instance.UpdatedAt = time.Now().UTC()
-		} else if instance.Status == InstanceRunning {
+		} else if instance.Status == LoadRunning {
 			if err := engine.Stop(ctx, engineInstance, 10); err != nil {
 				instance.LastError = err.Error()
 				instance.UpdatedAt = time.Now().UTC()
@@ -817,7 +818,7 @@ func (c *ApplicationController) cleanupInstances(
 				failures = append(failures, fmt.Sprintf("stop %s: %v", instance.ServiceID, err))
 				continue
 			}
-			instance.Status = InstanceStopped
+			instance.Status = LoadStopped
 			instance.LastError = ""
 			instance.UpdatedAt = time.Now().UTC()
 		}
@@ -840,18 +841,18 @@ func (c *ApplicationController) cleanupInstances(
 // this application that are not present in the persisted record. These arise
 // from crashes or interrupted starts and can hold published ports, so they
 // must be swept before a fresh start can program external connectivity.
-func (c *ApplicationController) cleanupResidualContainers(ctx context.Context, record ApplicationRecord) []string {
-	known := make(map[string]bool, len(record.Instances))
-	for _, instance := range record.Instances {
+func (c *PocketController) cleanupResidualContainers(ctx context.Context, record PocketRuntimeRecord) []string {
+	known := make(map[string]bool, len(record.Loads))
+	for _, instance := range record.Loads {
 		known[instance.EngineNativeID] = true
 	}
 	failures := []string{}
 	for _, engine := range c.engines.List() {
-		lister, ok := engine.(ApplicationContainerLister)
+		lister, ok := engine.(PocketContainerLister)
 		if !ok {
 			continue
 		}
-		ids, err := lister.ListApplicationContainers(ctx, record.ID)
+		ids, err := lister.ListPocketContainers(ctx, record.ID)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", engine.ID(), err))
 			continue
@@ -868,39 +869,39 @@ func (c *ApplicationController) cleanupResidualContainers(ctx context.Context, r
 	return failures
 }
 
-func (c *ApplicationController) waitForDependencies(
+func (c *PocketController) waitForDependencies(
 	ctx context.Context,
-	spec ApplicationSpec,
+	spec PocketSpec,
 	serviceID string,
-	instances []ApplicationInstance,
+	loads []Load,
 ) error {
-	dependencies := spec.Services[serviceID].DependsOn
+	dependencies := spec.Items[serviceID].DependsOn
 	for dependencyID, policy := range dependencies {
 		condition := dependencyCondition(policy.Condition)
 		if condition == dependencyConditionNone {
 			continue
 		}
-		dependency := spec.Services[dependencyID]
+		dependency := spec.Items[dependencyID]
 		if condition == dependencyConditionHealthy && dependency.Health == nil {
 			// Images may not expose an engine-level health check. Preserve
 			// dependency ordering and treat a started dependency as ready.
 			continue
 		}
 		deadline := time.Now().Add(serviceStartupDeadline(dependency, policy.Condition))
-		if err := c.waitForService(ctx, spec, dependencyID, instances, readinessForCondition(condition), deadline); err != nil {
+		if err := c.waitForItem(ctx, spec, dependencyID, loads, readinessForCondition(condition), deadline); err != nil {
 			return fmt.Errorf("dependency %s: %w", dependencyID, err)
 		}
 	}
 	return nil
 }
 
-func (c *ApplicationController) waitForServiceHealth(
+func (c *PocketController) waitForItemHealth(
 	ctx context.Context,
-	spec ApplicationSpec,
+	spec PocketSpec,
 	serviceID string,
-	instances []ApplicationInstance,
+	loads []Load,
 ) error {
-	service := spec.Services[serviceID]
+	service := spec.Items[serviceID]
 	ready := readinessRunningAndHealthy
 	if policy := service.Startup; policy != nil && policy.Condition == "service_started" {
 		ready = readinessRunning
@@ -909,25 +910,25 @@ func (c *ApplicationController) waitForServiceHealth(
 		ready = readinessRunning
 	}
 	deadline := time.Now().Add(serviceStartupDeadline(service, ""))
-	return c.waitForService(ctx, spec, serviceID, instances, ready, deadline)
+	return c.waitForItem(ctx, spec, serviceID, loads, ready, deadline)
 }
 
-// waitForService polls the running state of a service's replicas until every
+// waitForItem polls the running state of a service's replicas until every
 // replica satisfies ready, probing concurrently within a bounded window.
-func (c *ApplicationController) waitForService(
+func (c *PocketController) waitForItem(
 	ctx context.Context,
-	spec ApplicationSpec,
+	spec PocketSpec,
 	serviceID string,
-	instances []ApplicationInstance,
+	loads []Load,
 	ready func(EngineInstanceState) bool,
 	deadline time.Time,
 ) error {
-	target := effectiveReplicas(spec.Services[serviceID])
+	target := effectiveReplicas(spec.Items[serviceID])
 	for {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("service %s did not become ready before startup deadline", serviceID)
 		}
-		states, err := c.probeInstances(ctx, serviceID, instances)
+		states, err := c.probeLoads(ctx, serviceID, loads)
 		if err != nil {
 			return err
 		}
@@ -948,18 +949,18 @@ func (c *ApplicationController) waitForService(
 	}
 }
 
-// probeInstances inspects the engine state for every replica of serviceID (or
+// probeLoads inspects the engine state for every replica of serviceID (or
 // every instance when serviceID is empty) using a bounded amount of
 // parallelism. It returns one state per matching instance in original order.
 // A nil probeErr means every engine was reachable; individual probe
 // failures are surfaced via the returned error for simpler bounded callers.
-func (c *ApplicationController) probeInstances(
+func (c *PocketController) probeLoads(
 	ctx context.Context,
 	serviceID string,
-	instances []ApplicationInstance,
+	loads []Load,
 ) ([]EngineInstanceState, error) {
-	replicas := make([]ApplicationInstance, 0, len(instances))
-	for _, instance := range instances {
+	replicas := make([]Load, 0, len(loads))
+	for _, instance := range loads {
 		if serviceID != "" && instance.ServiceID != serviceID {
 			continue
 		}
@@ -1016,7 +1017,7 @@ func readinessForCondition(kind dependencyConditionKind) func(EngineInstanceStat
 	}
 }
 
-func serviceStartupDeadline(service ApplicationService, condition string) time.Duration {
+func serviceStartupDeadline(service PocketItem, condition string) time.Duration {
 	if service.Startup != nil && service.Startup.DeadlineSeconds > 0 {
 		return time.Duration(service.Startup.DeadlineSeconds) * time.Second
 	}
@@ -1051,8 +1052,8 @@ func healthWaitLimit(health *ContainerHealthSpec) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func applicationServiceOrder(spec ApplicationSpec) ([]string, error) {
-	ids := sortedServiceIDs(spec.Services)
+func pocketItemOrder(spec PocketSpec) ([]string, error) {
+	ids := sortedItemIDs(spec.Items)
 	state := make(map[string]int, len(ids))
 	order := make([]string, 0, len(ids))
 	var visit func(string) error
@@ -1064,8 +1065,8 @@ func applicationServiceOrder(spec ApplicationSpec) ([]string, error) {
 			return nil
 		}
 		state[id] = 1
-		dependencies := make([]string, 0, len(spec.Services[id].DependsOn))
-		for dependency := range spec.Services[id].DependsOn {
+		dependencies := make([]string, 0, len(spec.Items[id].DependsOn))
+		for dependency := range spec.Items[id].DependsOn {
 			dependencies = append(dependencies, dependency)
 		}
 		sort.Strings(dependencies)
@@ -1098,7 +1099,7 @@ func engineRevisionInstanceName(applicationID, serviceID string, revision, repli
 	return strings.Trim(name, "-.")
 }
 
-func (c *ApplicationController) resolveBuild(build ImageBuildSpec) ImageBuildSpec {
+func (c *PocketController) resolveBuild(build ImageBuildSpec) ImageBuildSpec {
 	if !filepath.IsAbs(build.Context) {
 		build.Context = filepath.Join(c.root, build.Context)
 	}
@@ -1111,7 +1112,7 @@ func (c *ApplicationController) resolveBuild(build ImageBuildSpec) ImageBuildSpe
 	return build
 }
 
-func (c *ApplicationController) resolveVolumes(applicationID string, volumes []VolumeSpec) []VolumeSpec {
+func (c *PocketController) resolveVolumes(applicationID string, volumes []VolumeSpec) []VolumeSpec {
 	resolved := append([]VolumeSpec(nil), volumes...)
 	for index := range resolved {
 		if resolved[index].Type == "xallet" {
@@ -1124,14 +1125,14 @@ func (c *ApplicationController) resolveVolumes(applicationID string, volumes []V
 	return resolved
 }
 
-func (c *ApplicationController) resolveServiceVolumes(
-	record ApplicationRecord,
+func (c *PocketController) resolveServiceVolumes(
+	record PocketRuntimeRecord,
 	legacy []VolumeSpec,
-	mounts []ApplicationVolumeMount,
+	mounts []PocketVolumeMount,
 ) []VolumeSpec {
 	resolved := c.resolveVolumes(record.ID, legacy)
 	for _, mount := range mounts {
-		volume, ok := applicationVolumeByManifestID(record, mount.Volume)
+		volume, ok := pocketVolumeByManifestID(record, mount.Volume)
 		if !ok {
 			continue
 		}
@@ -1140,7 +1141,7 @@ func (c *ApplicationController) resolveServiceVolumes(
 			spec.Source = managedApplicationVolumeName(volume.ID)
 			spec.Type = "named"
 		} else {
-			spec.Source = c.applicationVolumePath(volume.ID)
+			spec.Source = c.pocketVolumePath(volume.ID)
 			spec.Type = "bind"
 		}
 		resolved = append(resolved, spec)
@@ -1148,15 +1149,15 @@ func (c *ApplicationController) resolveServiceVolumes(
 	return resolved
 }
 
-func (c *ApplicationController) xalletVolumePath(applicationID, source string) string {
+func (c *PocketController) xalletVolumePath(applicationID, source string) string {
 	return filepath.Join(c.root, ".xallet", "storage", "applications", applicationID, source)
 }
 
-func (c *ApplicationController) applicationVolumePath(id string) string {
+func (c *PocketController) pocketVolumePath(id string) string {
 	return filepath.Join(c.root, ".xallet", "storage", "volumes", id)
 }
 
-func applicationRouteEnvironment(plan ApplicationPlan, serviceID string, environment map[string]string) map[string]string {
+func pocketRouteEnvironment(plan PocketPlan, serviceID string, environment map[string]string) map[string]string {
 	resolved := cloneStringMap(environment)
 	for _, route := range plan.Routes {
 		if route.FromService == serviceID {
@@ -1166,7 +1167,7 @@ func applicationRouteEnvironment(plan ApplicationPlan, serviceID string, environ
 	return resolved
 }
 
-func applicationRouteHosts(plan ApplicationPlan, serviceID string) map[string]string {
+func pocketRouteHosts(plan PocketPlan, serviceID string) map[string]string {
 	hosts := map[string]string{}
 	for _, route := range plan.Routes {
 		if route.FromService == serviceID {
@@ -1176,7 +1177,7 @@ func applicationRouteHosts(plan ApplicationPlan, serviceID string) map[string]st
 	return hosts
 }
 
-func (c *ApplicationController) resolveNetworks(applicationID string, networks []string) []string {
+func (c *PocketController) resolveNetworks(applicationID string, networks []string) []string {
 	resolved := make([]string, 0, len(networks))
 	for _, network := range networks {
 		resolved = append(resolved, managedNetworkName(applicationID, network))
@@ -1191,12 +1192,12 @@ func managedNetworkName(applicationID, network string) string {
 	), "-.")
 }
 
-func (c *ApplicationController) ensureNetworks(ctx context.Context, record ApplicationRecord) error {
+func (c *PocketController) ensureNetworks(ctx context.Context, record PocketRuntimeRecord) error {
 	if len(record.Spec.Networks) == 0 {
 		return nil
 	}
 	engineIDs := map[EngineID]bool{}
-	for _, service := range record.Plan.Services {
+	for _, service := range record.Plan.Items {
 		engineIDs[service.EngineID] = true
 	}
 	for engineID := range engineIDs {
@@ -1225,10 +1226,10 @@ func (c *ApplicationController) ensureNetworks(ctx context.Context, record Appli
 	return nil
 }
 
-func (c *ApplicationController) cleanupNetworks(ctx context.Context, record ApplicationRecord) []string {
+func (c *PocketController) cleanupNetworks(ctx context.Context, record PocketRuntimeRecord) []string {
 	failures := []string{}
 	engineIDs := map[EngineID]bool{}
-	for _, service := range record.Plan.Services {
+	for _, service := range record.Plan.Items {
 		engineIDs[service.EngineID] = true
 	}
 	names := make([]string, 0, len(record.Spec.Networks))
@@ -1255,39 +1256,39 @@ func (c *ApplicationController) cleanupNetworks(ctx context.Context, record Appl
 	return failures
 }
 
-func (c *ApplicationController) ensureVolumes(ctx context.Context, record ApplicationRecord) error {
-	volumeRecords := append([]ApplicationVolumeRecord(nil), record.Volumes...)
+func (c *PocketController) ensureVolumes(ctx context.Context, record PocketRuntimeRecord) error {
+	volumeRecords := append([]PocketVolumeRecord(nil), record.Volumes...)
 	for index := range volumeRecords {
 		volume := &volumeRecords[index]
 		volume.LastError = ""
 		switch volume.Driver {
 		case "xallet-local":
-			path := c.applicationVolumePath(volume.ID)
+			path := c.pocketVolumePath(volume.ID)
 			if err := os.MkdirAll(path, 0o700); err != nil {
-				volume.Status, volume.LastError = ApplicationVolumeFailed, err.Error()
-				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				volume.Status, volume.LastError = PocketVolumeFailed, err.Error()
+				_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
 				return fmt.Errorf("prepare Xallet volume %s: %w", volume.ManifestID, err)
 			}
 			info, err := os.Stat(path)
 			if err != nil || !info.IsDir() {
 				problem := fmt.Errorf("Xallet volume %s is not a directory", volume.ManifestID)
-				volume.Status, volume.LastError = ApplicationVolumeFailed, problem.Error()
-				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				volume.Status, volume.LastError = PocketVolumeFailed, problem.Error()
+				_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
 				return problem
 			}
 			volume.HostPath = path
 			volume.EngineID = ""
 			volume.EngineName = ""
 			if len(volume.Attachments) == 0 {
-				volume.Status = ApplicationVolumeReady
+				volume.Status = PocketVolumeReady
 			}
 		case "engine-local":
 			engineIDs := plannedVolumeEngineIDs(record.Plan, volume.ManifestID)
 			if len(engineIDs) == 0 {
-				volume.Status = ApplicationVolumePlanned
+				volume.Status = PocketVolumePlanned
 				continue
 			}
-			if volume.EngineID != "" && volume.EngineID != engineIDs[0] && volume.Status != ApplicationVolumeReleased {
+			if volume.EngineID != "" && volume.EngineID != engineIDs[0] && volume.Status != PocketVolumeReleased {
 				return fmt.Errorf(
 					"volume %s is owned by engine %s and cannot move to %s without export/import",
 					volume.ManifestID, volume.EngineID, engineIDs[0],
@@ -1308,33 +1309,33 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 				"co.xallet.volume.name": volume.ManifestID,
 			}
 			if err := manager.EnsureVolume(ctx, name, labels); err != nil {
-				volume.Status, volume.LastError = ApplicationVolumeFailed, err.Error()
-				_, _ = c.store.SetApplicationVolumes(record.ID, volumeRecords)
+				volume.Status, volume.LastError = PocketVolumeFailed, err.Error()
+				_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
 				return fmt.Errorf("ensure volume %s on %s: %w", volume.ManifestID, engineIDs[0], err)
 			}
 			volume.EngineName = name
 			volume.EngineID = engineIDs[0]
 			volume.HostPath = ""
 			if len(volume.Attachments) == 0 {
-				volume.Status = ApplicationVolumeReady
+				volume.Status = PocketVolumeReady
 			}
 		}
 		volume.UpdatedAt = time.Now().UTC()
 		c.auditApplicationVolume("APPLICATION_VOLUME_PREPARED", *volume, nil)
 	}
 	if len(volumeRecords) > 0 {
-		if _, err := c.store.SetApplicationVolumes(record.ID, volumeRecords); err != nil {
+		if _, err := c.store.SetPocketVolumes(record.ID, volumeRecords); err != nil {
 			return fmt.Errorf("persist application volumes: %w", err)
 		}
 	}
 
-	plans := map[string]PlannedService{}
-	for _, planned := range record.Plan.Services {
-		plans[planned.ServiceID] = planned
+	plans := map[string]PlannedItem{}
+	for _, planned := range record.Plan.Items {
+		plans[planned.ItemID] = planned
 	}
 	ensured := map[string]bool{}
-	for _, serviceID := range sortedServiceIDs(record.Spec.Services) {
-		service := record.Spec.Services[serviceID]
+	for _, serviceID := range sortedItemIDs(record.Spec.Items) {
+		service := record.Spec.Items[serviceID]
 		planned, ok := plans[serviceID]
 		if !ok {
 			continue
@@ -1379,20 +1380,20 @@ func (c *ApplicationController) ensureVolumes(ctx context.Context, record Applic
 	return nil
 }
 
-func (c *ApplicationController) cleanupVolumes(ctx context.Context, record ApplicationRecord) []string {
-	plans := map[string]PlannedService{}
-	for _, planned := range record.Plan.Services {
-		plans[planned.ServiceID] = planned
+func (c *PocketController) cleanupVolumes(ctx context.Context, record PocketRuntimeRecord) []string {
+	plans := map[string]PlannedItem{}
+	for _, planned := range record.Plan.Items {
+		plans[planned.ItemID] = planned
 	}
 	failures := []string{}
-	volumeRecords := append([]ApplicationVolumeRecord(nil), record.Volumes...)
+	volumeRecords := append([]PocketVolumeRecord(nil), record.Volumes...)
 	for index := range volumeRecords {
 		volume := &volumeRecords[index]
 		deleteFailures := []string{}
 		if volume.Lifecycle == "application" {
 			switch volume.Driver {
 			case "xallet-local":
-				if err := os.RemoveAll(c.applicationVolumePath(volume.ID)); err != nil {
+				if err := os.RemoveAll(c.pocketVolumePath(volume.ID)); err != nil {
 					failures = append(failures, fmt.Sprintf("remove Xallet volume %s: %v", volume.ManifestID, err))
 					deleteFailures = append(deleteFailures, err.Error())
 				}
@@ -1421,20 +1422,20 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 				}
 			}
 			if len(deleteFailures) == 0 {
-				volume.Status = ApplicationVolumeReleased
+				volume.Status = PocketVolumeReleased
 				volume.HostPath = ""
 				volume.EngineID = ""
 				volume.EngineName = ""
 				volume.LastError = ""
 			} else {
-				volume.Status = ApplicationVolumeFailed
+				volume.Status = PocketVolumeFailed
 				volume.LastError = strings.Join(deleteFailures, "; ")
 			}
 		} else {
-			volume.Status = ApplicationVolumeReady
+			volume.Status = PocketVolumeReady
 			volume.LastError = ""
 		}
-		volume.Attachments = []ApplicationVolumeAttachment{}
+		volume.Attachments = []PocketVolumeAttachment{}
 		volume.UpdatedAt = time.Now().UTC()
 		event := "APPLICATION_VOLUME_RELEASED"
 		if len(deleteFailures) > 0 {
@@ -1443,13 +1444,13 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 		c.auditApplicationVolume(event, *volume, map[string]any{"deleted": volume.Lifecycle == "application" && len(deleteFailures) == 0})
 	}
 	if len(volumeRecords) > 0 {
-		if _, err := c.store.SetApplicationVolumes(record.ID, volumeRecords); err != nil {
+		if _, err := c.store.SetPocketVolumes(record.ID, volumeRecords); err != nil {
 			failures = append(failures, "persist released application volumes: "+err.Error())
 		}
 	}
 	removed := map[string]bool{}
-	for _, serviceID := range sortedServiceIDs(record.Spec.Services) {
-		service := record.Spec.Services[serviceID]
+	for _, serviceID := range sortedItemIDs(record.Spec.Items) {
+		service := record.Spec.Items[serviceID]
 		planned, ok := plans[serviceID]
 		if !ok {
 			continue
@@ -1487,7 +1488,7 @@ func (c *ApplicationController) cleanupVolumes(ctx context.Context, record Appli
 	return failures
 }
 
-func plannedVolumeEngineIDs(plan ApplicationPlan, manifestID string) []EngineID {
+func plannedVolumeEngineIDs(plan PocketPlan, manifestID string) []EngineID {
 	seen := map[EngineID]bool{}
 	for _, volume := range plan.Volumes {
 		if volume.ID != manifestID {
@@ -1505,16 +1506,16 @@ func plannedVolumeEngineIDs(plan ApplicationPlan, manifestID string) []EngineID 
 	return ids
 }
 
-func (c *ApplicationController) attachApplicationVolumes(
+func (c *PocketController) attachApplicationVolumes(
 	applicationID string,
 	serviceID string,
-	instance ApplicationInstance,
-	mounts []ApplicationVolumeMount,
+	instance Load,
+	mounts []PocketVolumeMount,
 ) error {
 	if len(mounts) == 0 {
 		return nil
 	}
-	record, err := c.store.GetApplication(applicationID)
+	record, err := c.store.GetPocketRuntime(applicationID)
 	if err != nil {
 		return err
 	}
@@ -1531,11 +1532,11 @@ func (c *ApplicationController) attachApplicationVolumes(
 					attachments = append(attachments, attachment)
 				}
 			}
-			volume.Attachments = append(attachments, ApplicationVolumeAttachment{
+			volume.Attachments = append(attachments, PocketVolumeAttachment{
 				InstanceID: instance.ID, ServiceID: serviceID, EngineID: instance.EngineID,
 				Target: mount.Target, ReadOnly: mount.ReadOnly, AttachedAt: time.Now().UTC(),
 			})
-			volume.Status = ApplicationVolumeAttached
+			volume.Status = PocketVolumeAttached
 			volume.UpdatedAt = time.Now().UTC()
 			volume.LastError = ""
 			changed = true
@@ -1548,19 +1549,19 @@ func (c *ApplicationController) attachApplicationVolumes(
 	if !changed {
 		return nil
 	}
-	_, err = c.store.SetApplicationVolumes(applicationID, record.Volumes)
+	_, err = c.store.SetPocketVolumes(applicationID, record.Volumes)
 	return err
 }
 
-func (c *ApplicationController) detachApplicationVolumes(applicationID string, instances []ApplicationInstance) error {
-	if len(instances) == 0 {
+func (c *PocketController) detachApplicationVolumes(applicationID string, loads []Load) error {
+	if len(loads) == 0 {
 		return nil
 	}
-	instanceIDs := make(map[string]bool, len(instances))
-	for _, instance := range instances {
+	instanceIDs := make(map[string]bool, len(loads))
+	for _, instance := range loads {
 		instanceIDs[instance.ID] = true
 	}
-	record, err := c.store.GetApplication(applicationID)
+	record, err := c.store.GetPocketRuntime(applicationID)
 	if err != nil {
 		return err
 	}
@@ -1580,19 +1581,19 @@ func (c *ApplicationController) detachApplicationVolumes(applicationID string, i
 			kept = append(kept, attachment)
 		}
 		volume.Attachments = kept
-		if len(kept) == 0 && volume.Status == ApplicationVolumeAttached {
-			volume.Status = ApplicationVolumeReady
+		if len(kept) == 0 && volume.Status == PocketVolumeAttached {
+			volume.Status = PocketVolumeReady
 		}
 		volume.UpdatedAt = time.Now().UTC()
 	}
 	if !changed {
 		return nil
 	}
-	_, err = c.store.SetApplicationVolumes(applicationID, record.Volumes)
+	_, err = c.store.SetPocketVolumes(applicationID, record.Volumes)
 	return err
 }
 
-func (c *ApplicationController) auditApplicationVolume(kind string, volume ApplicationVolumeRecord, details map[string]any) {
+func (c *PocketController) auditApplicationVolume(kind string, volume PocketVolumeRecord, details map[string]any) {
 	control := c.store.ControlPlane()
 	if control == nil {
 		return
@@ -1616,70 +1617,70 @@ func (c *ApplicationController) auditApplicationVolume(kind string, volume Appli
 	control.audit(entity.ID, kind, volume.ID, details)
 }
 
-func (c *ApplicationController) VolumeViews(applicationID string) ([]ApplicationVolumeView, error) {
-	volumes := c.store.ListApplicationVolumes()
-	views := make([]ApplicationVolumeView, 0, len(volumes))
+func (c *PocketController) VolumeViews(applicationID string) ([]PocketVolumeView, error) {
+	volumes := c.store.ListPocketVolumes()
+	views := make([]PocketVolumeView, 0, len(volumes))
 	for _, volume := range volumes {
 		if applicationID != "" && volume.ApplicationID != applicationID {
 			continue
 		}
-		usage, available, err := c.applicationVolumeUsage(volume)
+		usage, available, err := c.pocketVolumeUsage(volume)
 		if err != nil {
 			return nil, err
 		}
-		views = append(views, ApplicationVolumeView{
-			ApplicationVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
+		views = append(views, PocketVolumeView{
+			PocketVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
 		})
 	}
 	return views, nil
 }
 
-func (c *ApplicationController) VolumeView(id string) (ApplicationVolumeView, error) {
-	volume, err := c.store.GetApplicationVolume(id)
+func (c *PocketController) VolumeView(id string) (PocketVolumeView, error) {
+	volume, err := c.store.GetPocketVolume(id)
 	if err != nil {
-		return ApplicationVolumeView{}, err
+		return PocketVolumeView{}, err
 	}
-	usage, available, err := c.applicationVolumeUsage(volume)
+	usage, available, err := c.pocketVolumeUsage(volume)
 	if err != nil {
-		return ApplicationVolumeView{}, err
+		return PocketVolumeView{}, err
 	}
-	return ApplicationVolumeView{
-		ApplicationVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
+	return PocketVolumeView{
+		PocketVolumeRecord: volume, UsageBytes: usage, UsageAvailable: available,
 	}, nil
 }
 
-func (c *ApplicationController) DeleteVolume(ctx context.Context, id string) (ApplicationVolumeView, error) {
+func (c *PocketController) DeleteVolume(ctx context.Context, id string) (PocketVolumeView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	volume, err := c.store.GetApplicationVolume(id)
+	volume, err := c.store.GetPocketVolume(id)
 	if err != nil {
-		return ApplicationVolumeView{}, err
+		return PocketVolumeView{}, err
 	}
-	application, err := c.store.GetApplication(volume.ApplicationID)
+	application, err := c.store.GetPocketRuntime(volume.ApplicationID)
 	if err != nil {
-		return ApplicationVolumeView{}, err
+		return PocketVolumeView{}, err
 	}
-	if len(volume.Attachments) > 0 || len(application.Instances) > 0 || application.Status == ApplicationStarting ||
-		application.Status == ApplicationRunning || application.Status == ApplicationStopping {
-		return ApplicationVolumeView{}, fmt.Errorf("%w: stop application %s before deleting volume %s", ErrApplicationVolumeInUse, application.ID, id)
+	if len(volume.Attachments) > 0 || len(application.Loads) > 0 || application.Status == PocketStarting ||
+		application.Status == PocketRunning || application.Status == PocketStopping {
+		return PocketVolumeView{}, fmt.Errorf("%w: stop application %s before deleting volume %s", ErrPocketVolumeInUse, application.ID, id)
 	}
 	switch volume.Driver {
 	case "xallet-local":
-		if err := os.RemoveAll(c.applicationVolumePath(volume.ID)); err != nil {
-			return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
+		if err := os.RemoveAll(c.pocketVolumePath(volume.ID)); err != nil {
+			return PocketVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
 		}
 	case "engine-local":
 		if volume.EngineID != "" {
 			engine, ok := c.engines.Get(volume.EngineID)
 			if !ok {
-				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: engine %s is unavailable", id, volume.EngineID)
+				return PocketVolumeView{}, fmt.Errorf("delete volume %s: engine %s is unavailable", id, volume.EngineID)
 			}
 			manager, ok := engine.(ContainerVolumeManager)
 			if !ok {
-				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: engine %s does not support managed volumes", id, volume.EngineID)
+				return PocketVolumeView{}, fmt.Errorf("delete volume %s: engine %s does not support managed volumes", id, volume.EngineID)
 			}
 			if err := manager.RemoveVolume(ctx, managedApplicationVolumeName(volume.ID)); err != nil {
-				return ApplicationVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
+				return PocketVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
 			}
 		}
 	}
@@ -1687,30 +1688,30 @@ func (c *ApplicationController) DeleteVolume(ctx context.Context, id string) (Ap
 		if application.Volumes[index].ID != id {
 			continue
 		}
-		application.Volumes[index].Status = ApplicationVolumeReleased
+		application.Volumes[index].Status = PocketVolumeReleased
 		application.Volumes[index].HostPath = ""
 		application.Volumes[index].EngineID = ""
 		application.Volumes[index].EngineName = ""
-		application.Volumes[index].Attachments = []ApplicationVolumeAttachment{}
+		application.Volumes[index].Attachments = []PocketVolumeAttachment{}
 		application.Volumes[index].LastError = ""
 		application.Volumes[index].UpdatedAt = time.Now().UTC()
 		volume = application.Volumes[index]
 		break
 	}
-	if _, err := c.store.SetApplicationVolumes(application.ID, application.Volumes); err != nil {
-		return ApplicationVolumeView{}, err
+	if _, err := c.store.SetPocketVolumes(application.ID, application.Volumes); err != nil {
+		return PocketVolumeView{}, err
 	}
 	c.auditApplicationVolume("APPLICATION_VOLUME_DELETED", volume, nil)
-	return ApplicationVolumeView{ApplicationVolumeRecord: volume, UsageAvailable: volume.Driver == "xallet-local"}, nil
+	return PocketVolumeView{PocketVolumeRecord: volume, UsageAvailable: volume.Driver == "xallet-local"}, nil
 }
 
-func (c *ApplicationController) applicationVolumeUsage(volume ApplicationVolumeRecord) (int64, bool, error) {
+func (c *PocketController) pocketVolumeUsage(volume PocketVolumeRecord) (int64, bool, error) {
 	if volume.Driver != "xallet-local" {
 		return 0, false, nil
 	}
 	path := volume.HostPath
 	if path == "" {
-		path = c.applicationVolumePath(volume.ID)
+		path = c.pocketVolumePath(volume.ID)
 	}
 	var total int64
 	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
@@ -1731,7 +1732,7 @@ func (c *ApplicationController) applicationVolumeUsage(volume ApplicationVolumeR
 	return total, true, nil
 }
 
-func (c *ApplicationController) resolveEnvironment(service ApplicationService) (map[string]string, error) {
+func (c *PocketController) resolveEnvironment(service PocketItem) (map[string]string, error) {
 	environment := cloneStringMap(service.Environment)
 	secrets, err := c.resolveSecrets(service)
 	if err != nil {
@@ -1743,7 +1744,7 @@ func (c *ApplicationController) resolveEnvironment(service ApplicationService) (
 	return environment, nil
 }
 
-func (c *ApplicationController) resolveSecrets(service ApplicationService) (map[string]string, error) {
+func (c *PocketController) resolveSecrets(service PocketItem) (map[string]string, error) {
 	environment := map[string]string{}
 	for key, reference := range service.Secrets {
 		var value string

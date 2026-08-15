@@ -81,6 +81,10 @@ const (
 	StatusFailed      LoadStatus = "failed"
 	StatusUnsupported LoadStatus = "unsupported"
 	StatusInstalled   LoadStatus = "installed"
+	LoadCreated       LoadStatus = "created"
+	LoadRunning       LoadStatus = StatusRunning
+	LoadStopped       LoadStatus = StatusStopped
+	LoadFailed        LoadStatus = StatusFailed
 
 	HealthUnknown       HealthStatus = "unknown"
 	HealthStarting      HealthStatus = "starting"
@@ -256,19 +260,21 @@ type HostTarget struct {
 }
 
 type Manifest struct {
-	ID           string                  `json:"loadId"`
-	ServiceID    string                  `json:"id"`
-	Name         string                  `json:"name"`
-	Version      string                  `json:"version"`
-	Summary      string                  `json:"summary"`
-	Category     string                  `json:"category"`
-	Capabilities []string                `json:"capabilities"`
-	Features     []string                `json:"features,omitempty"`
-	Secrets      []Secret                `json:"secrets,omitempty"`
-	Ports        []Port                  `json:"ports,omitempty"`
-	Health       *HealthCheck            `json:"health,omitempty"`
-	Restart      RestartPolicy           `json:"restart,omitempty"`
-	Hosts        map[HostKind]HostTarget `json:"hosts"`
+	ID            string                  `json:"loadId"`
+	ServiceID     string                  `json:"id"`
+	ApplicationID string                  `json:"applicationId,omitempty"`
+	ItemID        string                  `json:"itemId,omitempty"`
+	Name          string                  `json:"name"`
+	Version       string                  `json:"version"`
+	Summary       string                  `json:"summary"`
+	Category      string                  `json:"category"`
+	Capabilities  []string                `json:"capabilities"`
+	Features      []string                `json:"features,omitempty"`
+	Secrets       []Secret                `json:"secrets,omitempty"`
+	Ports         []Port                  `json:"ports,omitempty"`
+	Health        *HealthCheck            `json:"health,omitempty"`
+	Restart       RestartPolicy           `json:"restart,omitempty"`
+	Hosts         map[HostKind]HostTarget `json:"hosts"`
 }
 
 type State struct {

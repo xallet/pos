@@ -27,11 +27,11 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
 }
 
-func (s *Server) handleApplicationInstanceAction(
+func (s *Server) handleApplicationLoadAction(
 	w http.ResponseWriter,
 	r *http.Request,
 	id string,
-	instanceID string,
+	loadID string,
 	action string,
 ) {
 	switch action {
@@ -51,23 +51,23 @@ func (s *Server) handleApplicationInstanceAction(
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		output, err := s.applicationController.Exec(ctx, id, instanceID, input.Command)
+		output, err := s.pocketController.Exec(ctx, id, loadID, input.Command)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		writeJSON(w, map[string]any{"applicationId": id, "instanceId": instanceID, "output": output}, http.StatusOK)
+		writeJSON(w, map[string]any{"applicationId": id, "loadId": loadID, "output": output}, http.StatusOK)
 	case "stats":
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		stats, err := s.applicationController.Stats(r.Context(), id, instanceID)
+		stats, err := s.pocketController.Stats(r.Context(), id, loadID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		writeJSON(w, map[string]any{"applicationId": id, "instanceId": instanceID, "stats": stats}, http.StatusOK)
+		writeJSON(w, map[string]any{"applicationId": id, "loadId": loadID, "stats": stats}, http.StatusOK)
 	default:
 		http.NotFound(w, r)
 	}
@@ -218,15 +218,15 @@ func (s *Server) handleApplications(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, map[string]any{"applications": s.store.ListApplications()}, http.StatusOK)
+		writeJSON(w, map[string]any{"applications": s.store.ListPocketRuntimes()}, http.StatusOK)
 	case http.MethodPost:
 		spec, ok := decodeApplicationSpec(w, r)
 		if !ok {
 			return
 		}
-		if existing, err := s.store.GetApplication(spec.Name); err == nil {
+		if existing, err := s.store.GetPocketRuntime(spec.Name); err == nil {
 			switch existing.Status {
-			case ApplicationStarting, ApplicationRunning, ApplicationStopping:
+			case PocketStarting, PocketRunning, PocketStopping:
 				http.Error(w, "stop the application before updating its plan", http.StatusConflict)
 				return
 			}
@@ -236,7 +236,7 @@ func (s *Server) handleApplications(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
-		record, err := s.store.SaveApplication(spec, plan)
+		record, err := s.store.SavePocket(spec, plan)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -257,8 +257,8 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 1 {
 		switch r.Method {
 		case http.MethodGet:
-			record, err := s.store.GetApplication(id)
-			if errors.Is(err, ErrApplicationNotFound) {
+			record, err := s.store.GetPocketRuntime(id)
+			if errors.Is(err, ErrPocketNotFound) {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
@@ -281,8 +281,8 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 				return
 			}
-			record, err := s.applicationController.Update(r.Context(), spec, plan)
-			if errors.Is(err, ErrApplicationNotFound) {
+			record, err := s.pocketController.Update(r.Context(), spec, plan)
+			if errors.Is(err, ErrPocketNotFound) {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
@@ -302,18 +302,18 @@ func (s *Server) handleApplication(w http.ResponseWriter, r *http.Request) {
 		s.handleApplicationUp(w, r, id)
 	case len(parts) == 2 && parts[1] == "down":
 		s.handleApplicationDown(w, r, id)
-	case len(parts) == 2 && parts[1] == "instances":
-		s.handleApplicationInstances(w, r, id)
+	case len(parts) == 2 && parts[1] == "loads":
+		s.handleApplicationLoads(w, r, id)
 	case len(parts) == 2 && parts[1] == "routes":
 		s.handleApplicationRoutes(w, r, id)
 	case len(parts) == 2 && parts[1] == "volumes":
 		s.handleApplicationVolumes(w, r, id)
 	case len(parts) == 2 && parts[1] == "desired":
 		s.handleApplicationDesired(w, r, id)
-	case len(parts) == 2 && parts[1] == "services":
-		s.handleApplicationServices(w, r, id)
-	case len(parts) == 4 && parts[1] == "instances" && parts[2] != "" && parts[3] != "":
-		s.handleApplicationInstanceAction(w, r, id, parts[2], parts[3])
+	case len(parts) == 2 && parts[1] == "items":
+		s.handleApplicationItems(w, r, id)
+	case len(parts) == 4 && parts[1] == "loads" && parts[2] != "" && parts[3] != "":
+		s.handleApplicationLoadAction(w, r, id, parts[2], parts[3])
 	case len(parts) == 3 && parts[1] == "logs" && parts[2] != "":
 		s.handleApplicationLogs(w, r, id, parts[2])
 	default:
@@ -330,7 +330,7 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	volumes, err := s.applicationController.VolumeViews(r.URL.Query().Get("applicationId"))
+	volumes, err := s.pocketController.VolumeViews(r.URL.Query().Get("applicationId"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -344,22 +344,22 @@ func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var volume ApplicationVolumeView
+	var volume PocketVolumeView
 	var err error
 	switch r.Method {
 	case http.MethodGet:
-		volume, err = s.applicationController.VolumeView(id)
+		volume, err = s.pocketController.VolumeView(id)
 	case http.MethodDelete:
-		volume, err = s.applicationController.DeleteVolume(r.Context(), id)
+		volume, err = s.pocketController.DeleteVolume(r.Context(), id)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if errors.Is(err, ErrApplicationVolumeNotFound) {
+	if errors.Is(err, ErrPocketVolumeNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	if errors.Is(err, ErrApplicationVolumeInUse) {
+	if errors.Is(err, ErrPocketVolumeInUse) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
@@ -375,14 +375,14 @@ func (s *Server) handleApplicationVolumes(w http.ResponseWriter, r *http.Request
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if _, err := s.store.GetApplication(id); errors.Is(err, ErrApplicationNotFound) {
+	if _, err := s.store.GetPocketRuntime(id); errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	} else if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	volumes, err := s.applicationController.VolumeViews(id)
+	volumes, err := s.pocketController.VolumeViews(id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -395,8 +395,8 @@ func (s *Server) handleApplicationRoutes(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	routes, err := s.applicationController.GatewayRoutes(id)
-	if errors.Is(err, ErrApplicationNotFound) {
+	routes, err := s.pocketController.GatewayRoutes(id)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -412,16 +412,16 @@ func (s *Server) handleApplicationUp(w http.ResponseWriter, r *http.Request, id 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if _, err := s.store.SetApplicationDesired(id, ApplicationRunning); err != nil {
-		if errors.Is(err, ErrApplicationNotFound) {
+	if _, err := s.store.SetPocketDesired(id, PocketRunning); err != nil {
+		if errors.Is(err, ErrPocketNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 		} else {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
-	record, err := s.applicationController.Up(r.Context(), id)
-	if errors.Is(err, ErrApplicationNotFound) {
+	record, err := s.supervisor.ReconcileApplication(r.Context(), id)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -437,16 +437,16 @@ func (s *Server) handleApplicationDown(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if _, err := s.store.SetApplicationDesired(id, ApplicationStopped); err != nil {
-		if errors.Is(err, ErrApplicationNotFound) {
+	if _, err := s.store.SetPocketDesired(id, PocketStopped); err != nil {
+		if errors.Is(err, ErrPocketNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 		} else {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
-	record, err := s.applicationController.Down(r.Context(), id)
-	if errors.Is(err, ErrApplicationNotFound) {
+	record, err := s.supervisor.ReconcileApplication(r.Context(), id)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -463,7 +463,7 @@ func (s *Server) handleApplicationDesired(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var input struct {
-		Status ApplicationStatus `json:"status"`
+		Status PocketStatus `json:"status"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -471,8 +471,8 @@ func (s *Server) handleApplicationDesired(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid desired-state payload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	record, err := s.store.SetApplicationDesired(id, input.Status)
-	if errors.Is(err, ErrApplicationNotFound) {
+	record, err := s.store.SetPocketDesired(id, input.Status)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -484,13 +484,13 @@ func (s *Server) handleApplicationDesired(w http.ResponseWriter, r *http.Request
 	writeJSON(w, record, http.StatusAccepted)
 }
 
-func (s *Server) handleApplicationInstances(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) handleApplicationLoads(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	record, err := s.store.GetApplication(id)
-	if errors.Is(err, ErrApplicationNotFound) {
+	record, err := s.store.GetPocketRuntime(id)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -501,17 +501,17 @@ func (s *Server) handleApplicationInstances(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, map[string]any{
 		"applicationId": id,
 		"status":        record.Status,
-		"instances":     record.Instances,
+		"loads":         record.Loads,
 	}, http.StatusOK)
 }
 
-func (s *Server) handleApplicationServices(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) handleApplicationItems(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	views, err := s.applicationController.ServiceHealth(r.Context(), id)
-	if errors.Is(err, ErrApplicationNotFound) {
+	views, err := s.pocketController.ItemHealth(r.Context(), id)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -520,8 +520,8 @@ func (s *Server) handleApplicationServices(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, map[string]any{
-		"applicationId": id,
-		"services":      views,
+		"pocketId": id,
+		"items":    views,
 	}, http.StatusOK)
 }
 
@@ -539,8 +539,8 @@ func (s *Server) handleApplicationLogs(w http.ResponseWriter, r *http.Request, i
 		}
 		tail = parsed
 	}
-	logs, err := s.applicationController.Logs(r.Context(), id, serviceID, tail)
-	if errors.Is(err, ErrApplicationNotFound) {
+	logs, err := s.pocketController.Logs(r.Context(), id, serviceID, tail)
+	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -555,7 +555,7 @@ func (s *Server) handleApplicationLogs(w http.ResponseWriter, r *http.Request, i
 	}, http.StatusOK)
 }
 
-func (s *Server) planApplication(r *http.Request, spec ApplicationSpec) (ApplicationPlan, error) {
+func (s *Server) planApplication(r *http.Request, spec PocketSpec) (PocketPlan, error) {
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(r.Context())
@@ -563,13 +563,13 @@ func (s *Server) planApplication(r *http.Request, spec ApplicationSpec) (Applica
 	return s.planner.Plan(spec, inventories)
 }
 
-func decodeApplicationSpec(w http.ResponseWriter, r *http.Request) (ApplicationSpec, bool) {
-	var spec ApplicationSpec
+func decodeApplicationSpec(w http.ResponseWriter, r *http.Request) (PocketSpec, bool) {
+	var spec PocketSpec
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&spec); err != nil {
 		http.Error(w, "invalid application payload: "+err.Error(), http.StatusBadRequest)
-		return ApplicationSpec{}, false
+		return PocketSpec{}, false
 	}
 	return spec, true
 }

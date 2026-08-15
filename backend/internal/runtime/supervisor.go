@@ -38,9 +38,9 @@ type Supervisor struct {
 	healthProber          HealthProber
 	engines               *EngineRegistry
 	containerEngines      *ContainerEngineRegistry
-	applicationController *ApplicationController
+	pocketController      *PocketController
 	endpointAdvertiseHost string
-	planner               ApplicationPlanner
+	planner               PocketPlanner
 	processMu             sync.Mutex
 	reconcileMu           sync.Mutex
 	reconcileWake         chan struct{}
@@ -77,8 +77,8 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 	supervisor.vmManagers = map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: NewQEMUManager(nil),
 	}
-	supervisor.applicationController = NewApplicationController(store, supervisor.containerEngines)
-	supervisor.applicationController.SetRoot(root)
+	supervisor.pocketController = NewPocketController(store, supervisor.containerEngines)
+	supervisor.pocketController.SetRoot(root)
 	return supervisor
 }
 
@@ -116,6 +116,48 @@ func (s *Supervisor) WakeReconciler() {
 	}
 }
 
+// ReconcilePocket runs the canonical Item → Load reconciliation for one
+// Pocket. It is used by synchronous API actions so start/stop/restart have the
+// same behavior as the background supervisor loop.
+func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	view, ok := s.store.GetPocketView(pocketID)
+	if !ok {
+		return fmt.Errorf("pocket %s not found", pocketID)
+	}
+	for _, loadView := range view.Loads {
+		load, ok := s.store.GetRuntimeManifest(loadView.LoadID)
+		if !ok {
+			continue
+		}
+		driver, err := s.driverFor(load)
+		if err != nil {
+			continue
+		}
+		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+		s.reconcileLoad(probeContext, load, driver)
+		cancel()
+	}
+	return nil
+}
+
+// ReconcileApplication routes application lifecycle actions through its
+// canonical application Pockets instead of calling the application controller
+// directly from the HTTP surface.
+func (s *Supervisor) ReconcileApplication(ctx context.Context, applicationID string) (PocketRuntimeRecord, error) {
+	record, err := s.store.GetPocketRuntime(applicationID)
+	if err != nil {
+		return PocketRuntimeRecord{}, err
+	}
+	for _, pocket := range record.Plan.Pockets {
+		if err := s.ReconcilePocket(ctx, pocket.PocketID); err != nil {
+			return record, err
+		}
+	}
+	return s.store.GetPocketRuntime(applicationID)
+}
+
 func (s *Supervisor) SetProcessManager(manager ProcessManager) {
 	if manager == nil {
 		manager = ExecProcessManager{}
@@ -144,8 +186,8 @@ func (s *Supervisor) SetOCIRuntime(engines *EngineRegistry, containers *Containe
 	s.reconcileMu.Lock()
 	s.engines = engines
 	s.containerEngines = containers
-	s.applicationController = NewApplicationController(s.store, containers)
-	s.applicationController.SetRoot(s.root)
+	s.pocketController = NewPocketController(s.store, containers)
+	s.pocketController.SetRoot(s.root)
 	s.reconcileMu.Unlock()
 }
 
@@ -157,6 +199,12 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
+	if load.ApplicationID != "" {
+		state, _ := s.store.Get(load.ID)
+		s.reconcileApplicationLoad(ctx, load, state)
+		state, _ = s.store.Get(load.ID)
+		return state, nil
+	}
 	if driver.Kind == DriverOCI || driver.Kind == DriverDevContainer {
 		return s.startOCILoad(ctx, load, driver)
 	}
@@ -201,6 +249,12 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
 	s.store.SetDesiredStatus(load.ID, StatusStopped)
+	if load.ApplicationID != "" {
+		state, _ := s.store.Get(load.ID)
+		s.reconcileApplicationLoad(ctx, load, state)
+		state, _ = s.store.Get(load.ID)
+		return state, nil
+	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.stopManagedProcess(ctx, load.ID, driver)
 	}

@@ -64,7 +64,7 @@ Xallet authorization policy.
 ## Boundary protocol
 
 The provider-neutral protocol version is `interaction.engine/v1alpha1`. The
-Xallet schema is [`protocol/display-engine/v1/provider.schema.json`](../../protocol/display-engine/v1/provider.schema.json).
+Xallet schema is [`infra/protocol/display-engine/v1/provider.schema.json`](../../infra/protocol/display-engine/v1/provider.schema.json).
 Jangolova implements this contract but does not own its namespace.
 
 The operations are:

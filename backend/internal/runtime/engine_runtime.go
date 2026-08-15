@@ -97,12 +97,12 @@ type ContainerResourceLister interface {
 	ListVolumes(context.Context) ([]string, error)
 }
 
-// ApplicationContainerLister lists containers belonging to a specific Xallet
-// application (labelled co.xallet.application=<id>). Engines that implement
+// PocketContainerLister lists containers belonging to a specific Xallet
+// Pocket (labelled co.xallet.application=<id>). Engines that implement
 // this let the controller sweep residual containers that hold ports or leave
 // the engine in a bad state before starting a load.
-type ApplicationContainerLister interface {
-	ListApplicationContainers(context.Context, string) ([]string, error)
+type PocketContainerLister interface {
+	ListPocketContainers(context.Context, string) ([]string, error)
 }
 
 type CLIContainerEngine struct {
@@ -505,7 +505,7 @@ func (e *CLIContainerEngine) ListContainers(ctx context.Context) ([]string, erro
 	return splitListOutput(output), nil
 }
 
-func (e *CLIContainerEngine) ListApplicationContainers(ctx context.Context, applicationID string) ([]string, error) {
+func (e *CLIContainerEngine) ListPocketContainers(ctx context.Context, applicationID string) ([]string, error) {
 	if e.id == EngineAppleContainer {
 		return nil, nil
 	}

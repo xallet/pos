@@ -6,7 +6,7 @@ lifecycle.
 
 ## Registry workloads
 
-Service manifests are YAML files under `registry/services/*.xallet.yaml`.
+Service manifests are YAML files under `infra/registry/services/*.xallet.yaml`.
 An OCI runner can pull an image or build it from a `Containerfile`:
 
 ```yaml

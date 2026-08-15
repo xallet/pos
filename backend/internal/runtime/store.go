@@ -29,27 +29,27 @@ var (
 )
 
 type Store struct {
-	host          HostKind
-	catalog       Catalog
-	mu            sync.RWMutex
-	states        map[string]State
-	manifests     map[string]Manifest
-	events        []ChannelEvent
-	nodes         map[string]NodeRecord
-	control       []ControlEvent
-	applications  map[string]ApplicationRecord
-	pockets       map[string]PocketRecord
-	disks         map[string]DiskRecord
-	drives        map[string]DriveRecord
-	driveMounts   map[string]DriveMountRecord
-	pairingTokens map[string]PairingToken
-	localIdentity *LocalNodeIdentity
-	eventSeq      int64
-	nodeSeq       int64
-	syncSeq       int64
-	statePath     string
-	snapshot      stateSnapshotStore
-	controlPlane  *ControlPlane
+	host           HostKind
+	catalog        Catalog
+	mu             sync.RWMutex
+	states         map[string]State
+	manifests      map[string]Manifest
+	events         []ChannelEvent
+	nodes          map[string]NodeRecord
+	control        []ControlEvent
+	pocketRuntimes map[string]PocketRuntimeRecord
+	pockets        map[string]PocketRecord
+	disks          map[string]DiskRecord
+	drives         map[string]DriveRecord
+	driveMounts    map[string]DriveMountRecord
+	pairingTokens  map[string]PairingToken
+	localIdentity  *LocalNodeIdentity
+	eventSeq       int64
+	nodeSeq        int64
+	syncSeq        int64
+	statePath      string
+	snapshot       stateSnapshotStore
+	controlPlane   *ControlPlane
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -61,19 +61,19 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		manifests[load.ID] = load
 	}
 	store := &Store{
-		host:          host,
-		catalog:       catalog,
-		states:        states,
-		manifests:     manifests,
-		events:        []ChannelEvent{},
-		nodes:         map[string]NodeRecord{},
-		control:       []ControlEvent{},
-		applications:  map[string]ApplicationRecord{},
-		pockets:       map[string]PocketRecord{},
-		disks:         map[string]DiskRecord{},
-		drives:        map[string]DriveRecord{},
-		driveMounts:   map[string]DriveMountRecord{},
-		pairingTokens: map[string]PairingToken{},
+		host:           host,
+		catalog:        catalog,
+		states:         states,
+		manifests:      manifests,
+		events:         []ChannelEvent{},
+		nodes:          map[string]NodeRecord{},
+		control:        []ControlEvent{},
+		pocketRuntimes: map[string]PocketRuntimeRecord{},
+		pockets:        map[string]PocketRecord{},
+		disks:          map[string]DiskRecord{},
+		drives:         map[string]DriveRecord{},
+		driveMounts:    map[string]DriveMountRecord{},
+		pairingTokens:  map[string]PairingToken{},
 	}
 	for _, load := range catalog.List() {
 		store.ensureManifestPocketLocked(load)
@@ -292,7 +292,7 @@ func (s *Store) MaterializePocketItems() error {
 	return s.persistLocked()
 }
 
-func (s *Store) EnsureApplicationPockets(applicationID, name string, pockets []PlannedPocket) error {
+func (s *Store) EnsurePocketGroups(applicationID, name string, pockets []PlannedPocket) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, planned := range pockets {
@@ -327,40 +327,64 @@ func (s *Store) AttachLoadToPocket(pocketID, loadID string) error {
 	return s.persistLocked()
 }
 
-func (s *Store) ReplaceApplicationPocketLoads(applicationID string, instances []ApplicationInstance) error {
+func (s *Store) ReplacePocketLoads(applicationID string, instances []Load) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	loadsByPocket := map[string][]string{}
-	loadsByService := map[string][]string{}
-	for _, instance := range instances {
-		loadsByPocket[instance.PocketID] = append(loadsByPocket[instance.PocketID], instance.ID)
-		loadsByService[instance.ServiceID] = append(loadsByService[instance.ServiceID], instance.ID)
+	application, applicationExists := s.pocketRuntimes[applicationID]
+	if !applicationExists {
+		return ErrPocketNotFound
 	}
-	application, applicationExists := s.applications[applicationID]
+	s.syncApplicationPocketsLocked(application)
+	instancesByLoad := map[string]Load{}
+	for _, instance := range instances {
+		loadID := instance.LoadID
+		if loadID == "" {
+			loadID = pocketLoadID(applicationID, instance.ServiceID, instance.Replica)
+		}
+		instancesByLoad[loadID] = instance
+	}
 	for pocketID, pocket := range s.pockets {
 		if pocket.ApplicationID != applicationID {
 			continue
 		}
-		pocket.LoadIDs = append([]string(nil), loadsByPocket[pocketID]...)
-		items := []PocketItem{}
-		if applicationExists {
-			for _, service := range application.Plan.Services {
-				if service.PocketID != pocketID {
+		for _, item := range pocket.Items {
+			for _, loadID := range item.LoadIDs {
+				state, ok := s.states[loadID]
+				if !ok {
 					continue
 				}
-				item := PocketItem{
-					ID: service.ServiceID, Kind: PocketItemContainer, Name: service.ServiceID,
-					Source: service.ServiceID, Runner: string(service.EngineID),
-					DesiredStatus: string(StatusStopped),
-					LoadIDs:       append([]string(nil), loadsByService[service.ServiceID]...),
+				instance, running := instancesByLoad[loadID]
+				if !running {
+					state.Status = StatusStopped
+					state.Message = "application service Load is not running"
+				} else {
+					switch instance.Status {
+					case LoadRunning:
+						state.Status = StatusRunning
+					case LoadCreated:
+						state.Status = StatusStarting
+					case LoadFailed:
+						state.Status = StatusFailed
+					default:
+						state.Status = StatusStopped
+					}
+					state.Message = instance.LastError
+					if state.Message == "" {
+						state.Message = "application service Load observed"
+					}
+					if instance.Health != "" {
+						if instance.Healthy {
+							state.Health.Status = HealthHealthy
+						} else {
+							state.Health.Status = HealthUnhealthy
+						}
+						state.Health.Message = instance.Health
+					}
 				}
-				if application.Desired == ApplicationRunning {
-					item.DesiredStatus = string(StatusRunning)
-				}
-				items = append(items, item)
+				state.UpdatedAt = time.Now().UTC()
+				s.states[loadID] = state
 			}
 		}
-		pocket.Items = items
 		s.pockets[pocketID] = pocket
 	}
 	return s.persistLocked()

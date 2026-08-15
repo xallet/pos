@@ -31,25 +31,25 @@ func TestApplicationControllerReconcileOrphansRemovesUnreferencedResources(t *te
 			"xallet-stale-data",
 		},
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 
-	record := ApplicationRecord{
+	record := PocketRuntimeRecord{
 		ID: "app",
-		Instances: []ApplicationInstance{{
+		Loads: []Load{{
 			EngineID: EngineDocker, EngineNativeID: "xallet-app-api-1",
 		}},
-		Spec: ApplicationSpec{
+		Spec: PocketSpec{
 			Name:     "app",
 			Networks: map[string]NetworkSpec{"display": {}},
-			Services: map[string]ApplicationService{
+			Items: map[string]PocketItem{
 				"api": {Volumes: []VolumeSpec{{Source: "xallet-app-data"}}},
 			},
 		},
 	}
-	if _, err := store.SaveApplication(record.Spec, displaySessionTestPlan(record.Spec)); err != nil {
+	if _, err := store.SavePocket(record.Spec, displaySessionTestPlan(record.Spec)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetApplicationRuntime(record.ID, ApplicationRunning, record.Instances, ""); err != nil {
+	if _, err := store.SetPocketRuntime(record.ID, PocketRunning, record.Loads, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,23 +89,23 @@ func TestApplicationControllerReconcileOrphansKeepsStoppedInstances(t *testing.T
 		networks:   []string{"xallet-app-display"},
 		volumes:    []string{},
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 
-	record := ApplicationRecord{
+	record := PocketRuntimeRecord{
 		ID: "app",
-		Instances: []ApplicationInstance{{
+		Loads: []Load{{
 			EngineID: EngineDocker, EngineNativeID: "xallet-app-api-1",
 		}},
-		Spec: ApplicationSpec{
+		Spec: PocketSpec{
 			Name:     "app",
 			Networks: map[string]NetworkSpec{"display": {}},
-			Services: map[string]ApplicationService{"api": {}},
+			Items:    map[string]PocketItem{"api": {}},
 		},
 	}
-	if _, err := store.SaveApplication(record.Spec, displaySessionTestPlan(record.Spec)); err != nil {
+	if _, err := store.SavePocket(record.Spec, displaySessionTestPlan(record.Spec)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetApplicationRuntime(record.ID, ApplicationStopped, record.Instances, ""); err != nil {
+	if _, err := store.SetPocketRuntime(record.ID, PocketStopped, record.Loads, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -121,7 +121,7 @@ func TestApplicationControllerReconcileOrphansSkipsAppleContainer(t *testing.T) 
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	operations := &[]string{}
 	apple := &fakeContainerEngine{id: EngineAppleContainer, mu: &sync.Mutex{}, ops: operations}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(apple))
+	controller := NewPocketController(store, NewContainerEngineRegistry(apple))
 
 	if failures := controller.ReconcileOrphans(context.Background()); len(failures) != 0 {
 		t.Fatalf("orphan reconcile on non-lister engine: %v", failures)
@@ -142,10 +142,10 @@ func TestOCIDisplaySessionOrphanSweepRemovesForcedExitLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := displaySessionTestPlan(application)
-	if _, err := store.SaveApplication(application, plan); err != nil {
+	if _, err := store.SavePocket(application, plan); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetApplicationDesired(application.Name, ApplicationStopped); err != nil {
+	if _, err := store.SetPocketDesired(application.Name, PocketStopped); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +157,7 @@ func TestOCIDisplaySessionOrphanSweepRemovesForcedExitLeftovers(t *testing.T) {
 		containers: []string{"xallet-display-session-browser-one-target-1"},
 		networks:   []string{"xallet-stale-display-network"},
 	}
-	controller := NewApplicationController(store, NewContainerEngineRegistry(engine))
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
 
 	if failures := controller.ReconcileOrphans(context.Background()); len(failures) != 0 {
 		t.Fatalf("orphan reconcile failures: %v", failures)

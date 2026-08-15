@@ -155,12 +155,12 @@ func runOCIDisplaySessionSmoke(
 		!session.Surface.Audio.SystemCapture || len(session.Surface.Audio.Devices) != 3 {
 		t.Fatalf("effective audio observation = %#v", session.Surface.Audio)
 	}
-	record, err := server.store.GetApplication(session.ApplicationID)
+	record, err := server.store.GetPocketRuntime(session.ApplicationID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	targetInstance := ""
-	for _, instance := range record.Instances {
+	for _, instance := range record.Loads {
 		if instance.ServiceID == "target" {
 			targetInstance = instance.ID
 			break
@@ -169,7 +169,7 @@ func runOCIDisplaySessionSmoke(
 	if targetInstance == "" {
 		t.Fatal("target instance is unavailable for audio socket verification")
 	}
-	if _, err := server.applicationController.Exec(ctx, record.ID, targetInstance, []string{
+	if _, err := server.pocketController.Exec(ctx, record.ID, targetInstance, []string{
 		"test", "-S", displayAudioPulseSocket,
 	}); err != nil {
 		t.Fatalf("authorized target cannot reach private audio socket: %v", err)

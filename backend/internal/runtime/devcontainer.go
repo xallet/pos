@@ -13,10 +13,10 @@ import (
 	"strings"
 )
 
-func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (ApplicationSpec, error) {
+func ResolveDevContainerPocketSpec(load Manifest, driver *Driver) (PocketSpec, error) {
 	dc := driver.DevContainer
 	if dc == nil {
-		return ApplicationSpec{}, errors.New("devcontainer spec is nil")
+		return PocketSpec{}, errors.New("devcontainer spec is nil")
 	}
 
 	image := dc.OverrideImage
@@ -149,7 +149,7 @@ func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (Applicat
 	for featureID, ref := range dc.Features {
 		scripts, err := resolveFeatureScripts(featureID, ref)
 		if err != nil {
-			return ApplicationSpec{}, fmt.Errorf("resolve feature %s: %w", featureID, err)
+			return PocketSpec{}, fmt.Errorf("resolve feature %s: %w", featureID, err)
 		}
 		for _, script := range scripts {
 			postCreateCommands = append(postCreateCommands, script.Content)
@@ -160,7 +160,7 @@ func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (Applicat
 	postStartCommands := append([]string(nil), postCreateCommands...)
 	postStartCommands = append(postStartCommands, dc.PostStartCommand...)
 
-	service := ApplicationService{
+	service := PocketItem{
 		Image:             image,
 		Build:             build,
 		PullPolicy:        "always",
@@ -179,7 +179,7 @@ func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (Applicat
 		RunArgs:           append([]string(nil), dc.RunArgs...),
 		PreStartCommands:  append([]string(nil), dc.OnCreateCommand...),
 		PostStartCommands: postStartCommands,
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine: EnginePlacement{
 				Pin: EngineDocker,
 			},
@@ -197,9 +197,9 @@ func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (Applicat
 		service.Command = []string{dc.Entrypoint}
 	}
 
-	return ApplicationSpec{
-		Name:     load.ID,
-		Services: map[string]ApplicationService{"main": service},
+	return PocketSpec{
+		Name:  load.ID,
+		Items: map[string]PocketItem{"main": service},
 	}, nil
 }
 
@@ -469,13 +469,13 @@ func devcontainerVolumesEqual(left, right []VolumeSpec) bool {
 	return true
 }
 
-// ResolveDevContainerApplicationSpecWithRunner resolves a devcontainer driver
-// into an xallet ApplicationSpec. When engines/runner are provided, OCI
+// ResolveDevContainerPocketSpecWithRunner resolves a devcontainer driver
+// into an xallet PocketSpec. When engines/runner are provided, OCI
 // devcontainer features (ghcr.io/devcontainers/features/*) are pulled and
 // executed; without them only local .devcontainer/ features are resolved.
-func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (ApplicationSpec, error) {
+func ResolveDevContainerPocketSpecWithRunner(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (PocketSpec, error) {
 	if driver == nil || driver.DevContainer == nil {
-		return ApplicationSpec{}, errors.New("devcontainer spec is nil")
+		return PocketSpec{}, errors.New("devcontainer spec is nil")
 	}
 
 	dc := driver.DevContainer
@@ -621,7 +621,7 @@ func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver,
 			scripts, err = resolveFeatureScripts(featureID, ref)
 		}
 		if err != nil {
-			return ApplicationSpec{}, fmt.Errorf("resolve feature %s: %w", featureID, err)
+			return PocketSpec{}, fmt.Errorf("resolve feature %s: %w", featureID, err)
 		}
 		for _, script := range scripts {
 			postCreateCommands = append(postCreateCommands, script.Content)
@@ -632,7 +632,7 @@ func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver,
 	postStartCommands := append([]string(nil), postCreateCommands...)
 	postStartCommands = append(postStartCommands, dc.PostStartCommand...)
 
-	service := ApplicationService{
+	service := PocketItem{
 		Image:             image,
 		Build:             build,
 		PullPolicy:        "always",
@@ -651,7 +651,7 @@ func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver,
 		RunArgs:           append([]string(nil), dc.RunArgs...),
 		PreStartCommands:  append([]string(nil), dc.OnCreateCommand...),
 		PostStartCommands: postStartCommands,
-		Extension: ApplicationServiceExtension{
+		Extension: PocketItemExtension{
 			Engine: EnginePlacement{
 				Pin: EngineDocker,
 			},
@@ -669,8 +669,8 @@ func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver,
 		service.Command = []string{dc.Entrypoint}
 	}
 
-	return ApplicationSpec{
-		Name:     load.ID,
-		Services: map[string]ApplicationService{"main": service},
+	return PocketSpec{
+		Name:  load.ID,
+		Items: map[string]PocketItem{"main": service},
 	}, nil
 }
