@@ -4,7 +4,7 @@
 
 Xallet is an entity-centered execution and control plane. It manages the
 environment required to run digital capabilities for an entity, from
-virtualizers and containers through packages and live processes, provider sessions,
+virtualizers and containers through packages and live Loads, provider sessions,
 permissions, and authorized actions.
 
 An entity may be a person, company, team, household, agent, or organization.
@@ -31,15 +31,15 @@ coordinates the layers above and below the workload runtime around an entity.
 ```text
 Entity intent and policy
         ↓
+Pocket and Items
+        ↓
 Xallet control plane
         ↓
 Node placement and capability routing
         ↓
-Virtualizer / VM / container engine
+Live Loads
         ↓
-Package and language runtime
-        ↓
-Process / adapter / local model / script
+Virtualizer / container / package / process provider
         ↓
 Provider account session and authorized action
 ```
@@ -100,8 +100,8 @@ The inventory should record at least:
   observations when available.
 
 This lets future packagers report an active installed application running on a
-host computer while keeping the installed artifact separate from each live
-process instance.
+host computer while keeping the Item definition separate from each live Load
+and its process observations.
 
 Xallet should expose one workload lifecycle regardless of the substrate:
 

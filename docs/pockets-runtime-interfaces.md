@@ -4,12 +4,19 @@ Status: architecture proposal for the next backend implementation
 
 ## Purpose
 
-Xallet needs a stable unit between a workload definition and the individual
-containers created by Docker, Podman, Apple Container, or another OCI engine.
-That unit is a **Pocket**.
+Xallet needs a stable unit for the user's complete execution intent. That unit
+is a **Pocket**. A Pocket contains one or more declared **Items**. Each Item
+may require a package, container, virtualizer, process, or another runtime
+resource.
 
-A Pocket is Xallet's pod-like placement, identity, lifecycle, networking, and
-storage unit. The design takes the useful separation behind Kubernetes CRI,
+When an Item is materialized on a node, Xallet creates a live **Load**. A Load
+is the observed runtime realization of an Item: an installed package, a live
+container, a running virtualizer, or another active execution resource.
+
+A Pocket is Xallet's user-defined placement, identity, lifecycle, networking,
+storage, and policy unit. It is similar to a pod or application group, but it
+is defined from the entity's intent and may contain heterogeneous Items. The
+design takes the useful separation behind Kubernetes CRI,
 CNI, and CSI, but it does not make Xallet a Kubernetes implementation and does
 not claim compatibility with those protocols.
 
@@ -28,27 +35,58 @@ introduced only when an out-of-process adapter is required.
 
 ## Pocket Model
 
-A Pocket is the smallest resource Xallet schedules onto a host. It has one
-generated UUID and contains one or more cooperating containers.
+A Pocket is the smallest user-defined execution intent Xallet schedules onto a
+host. It has one generated UUID and contains one or more Items. Each Item may
+produce one or more Loads.
 
 The rules are:
 
 1. A Pocket is placed on exactly one Xallet `host` node.
-2. A Pocket selects exactly one runtime adapter for all of its containers.
-3. A service replica normally compiles to one Pocket. Three replicas produce
+2. A Pocket selects exactly one runtime adapter for all of its containers when
+   the Items are container-based; heterogeneous Items may use compatible
+   adapters within the same Pocket.
+3. A Pocket can contain heterogeneous Items, such as a package Item, a
+   container Item, and a virtualizer Item.
+4. A service replica normally compiles to one Pocket. Three replicas produce
    three Pocket UUIDs.
-4. Init containers and sidecars can later share the Pocket's network and
+5. Init containers and sidecars can later share the Pocket's network and
    storage attachments when the selected runtime supports that behavior.
-5. Services placed on different OCI engines are separate Pockets. XNI and XSI
+6. Services placed on different OCI engines are separate Pockets. XNI and XSI
    connect them through explicit Xallet-owned resources; Xallet must not
    pretend Docker and Podman share a native namespace.
-6. An application is a desired-state group of Pockets, networks, volumes,
+7. An application is a desired-state group of Pockets, networks, volumes,
    routes, and policies. It is not itself the scheduling unit.
 
 This preserves the existing user-facing service model. Initially, `xalletd`
-can compile every application service replica or registry workload instance
-into an internal Pocket. An explicit multi-container `pockets:` YAML surface
-can be added later without changing the runtime resource model.
+can compile every application service replica or registry definition into an
+internal Pocket. An explicit multi-item `pockets:` YAML surface can be added
+later without changing the runtime resource model.
+
+### Pocket, Item, and Load
+
+```text
+Pocket = user-defined execution intent
+  └── Item = declared component or requirement
+        └── Load = live runtime realization on a node
+```
+
+Examples:
+
+```text
+Pocket: customer-support
+  Item: support-vm       kind=virtualizer
+    Load: vz-instance-1  state=running
+  Item: telegram-app     kind=container
+    Load: container-1    state=running
+  Item: node-dependency  kind=package
+    Load: npm-package-1  state=installed
+```
+
+An Item is declarative and belongs to the Pocket definition. A Load is
+observable and belongs to runtime state. Loads have their own identity,
+provider-native identity, placement, lifecycle, health, and resource
+observations. A Load can contain or expose child process observations when the
+selected runtime supports them.
 
 ### Identity
 
@@ -57,8 +95,10 @@ generated UUIDs:
 
 ```text
 service definition id     example-api             portable authoring identity
-workload id               UUID                    desired workload identity
-pocket id                 UUID                    scheduled replica identity
+workload id               UUID                    legacy desired identity
+pocket id                 UUID                    user-defined execution intent
+item id                   stable ID               declared Pocket component
+load id                   UUID                    live runtime realization
 container native id       engine-owned value      private adapter detail
 volume id                 UUID                    durable storage identity
 network attachment id     UUID                    runtime attachment identity
