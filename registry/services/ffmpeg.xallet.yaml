@@ -16,6 +16,12 @@ runners:
     action: shell
     package: ffmpeg
     permissions: []
+    tasks:
+      - id: screen-recording-permission
+        action: request-permission
+        permission: macos.screen-recording
+        platform:
+          - darwin
     run:
       darwin:
         shell: bash

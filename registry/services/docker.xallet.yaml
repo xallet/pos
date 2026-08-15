@@ -16,6 +16,11 @@ runners:
     package: docker
     permissions:
       - host.elevation
+    tasks:
+      - id: host-elevation
+        action: request-permission
+        permission: host.elevation
+        approval: required
     run:
       darwin:
         shell: bash

@@ -85,6 +85,8 @@ func inspectHostLoad(_ context.Context, id string, now time.Time) (HostLoad, err
 
 type hostLoadTaskAdapter struct{}
 
+var hostPermissionOpener = openHostPermissionSettings
+
 func (hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTaskResult, error) {
 	switch task.Action {
 	case LoadTaskDetectBinary:
@@ -109,7 +111,14 @@ func (hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTask
 		}
 		return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "package installation requires explicit approval"}, nil
 	case LoadTaskRequestPermission:
-		return LoadTaskResult{Status: LoadTaskPermissionRequired, Message: fmt.Sprintf("permission onboarding required for %s", task.Permission)}, nil
+		if task.Approval == "required" {
+			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "permission onboarding requires explicit approval"}, nil
+		}
+		target, err := hostPermissionOpener(ctx, task.Permission)
+		if err != nil {
+			return LoadTaskResult{}, err
+		}
+		return LoadTaskResult{Status: LoadTaskPermissionRequired, Message: "permission onboarding opened" + target}, nil
 	case LoadTaskVerify:
 		if task.Capability == "display.recording" {
 			load, err := inspectHostLoad(ctx, "ffmpeg", time.Now().UTC())
@@ -124,6 +133,37 @@ func (hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTask
 	default:
 		return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: fmt.Sprintf("task action %s requires a platform adapter", task.Action)}, nil
 	}
+}
+
+func openHostPermissionSettings(ctx context.Context, permission string) (string, error) {
+	var command *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		if permission != "macos.screen-recording" {
+			return "", fmt.Errorf("unsupported macOS permission %s", permission)
+		}
+		command = exec.CommandContext(ctx, "open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+	case "windows":
+		if permission != "windows.screen-capture" {
+			return "", fmt.Errorf("unsupported Windows permission %s", permission)
+		}
+		command = exec.CommandContext(ctx, "cmd", "/c", "start", "ms-settings:privacy")
+	case "linux":
+		switch permission {
+		case "linux.pipewire-portal":
+			command = exec.CommandContext(ctx, "xdg-open", "settings://privacy")
+		case "linux.x11":
+			return " (X11 does not require a separate settings flow)", nil
+		default:
+			return "", fmt.Errorf("unsupported Linux permission %s", permission)
+		}
+	default:
+		return "", fmt.Errorf("permission onboarding is unsupported on %s", runtime.GOOS)
+	}
+	if err := command.Start(); err != nil {
+		return "", fmt.Errorf("open permission settings: %w", err)
+	}
+	return " (follow the operating system prompt)", nil
 }
 
 func containsHostLoadString(values []string, target string) bool {
