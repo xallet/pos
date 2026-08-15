@@ -4,6 +4,26 @@ import type {
   XalletRegistryTargetView,
 } from './types';
 
+/** Where a packaged host resolves service definitions from. */
+export type XalletRegistrySourceKind = 'filesystem' | 'bundle' | 'remote';
+
+export type XalletRegistrySourceConfig = {
+  kind: XalletRegistrySourceKind;
+  root?: string;
+  url?: string;
+  bundlePath?: string;
+  cachePath?: string;
+};
+
+export type XalletRegistryBundle = {
+  schema: 'xallet.registry.bundle.v1';
+  source?: string;
+  fetchedAt?: string;
+  services: XalletRegistryServiceManifest[];
+};
+
+export type XalletRegistryCatalogResponse = XalletRegistryBundle;
+
 const botStarterFiles = {
   'package.json': JSON.stringify(
     {

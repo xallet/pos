@@ -24,8 +24,11 @@ the runtime control plane.
 
 The ABI owns low-level runtime concerns: native inventory/capability probing
 and command dispatch for a runtime handle. Identity, grants, routing, audit,
-registry loading, persistence, and API authentication remain control-plane
-responsibilities in Go. Rust should use this boundary only when it needs to
+persistence, and API authentication remain control-plane responsibilities in
+Go. Registry sources are selected through the additive
+`xallet_registry_source_config_t` contract and return the
+`xallet.registry.bundle.v1` JSON document; Go still owns the source adapters.
+Rust should use this boundary only when it needs to
 perform the same local runtime work without going through `xalletd`.
 
 The first command/result schemas should be documented alongside the Go
