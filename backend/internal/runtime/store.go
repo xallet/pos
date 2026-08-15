@@ -266,9 +266,13 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 }
 
 func pocketItemsEquivalent(previous, next PocketItem) bool {
-	return previous.ID == next.ID && previous.Kind == next.Kind &&
-		previous.Source == next.Source && previous.Runner == next.Runner &&
-		reflect.DeepEqual(previous.Configuration, next.Configuration)
+	previous.LoadIDs = nil
+	next.LoadIDs = nil
+	// Replica count is reconciled independently so scaling preserves the
+	// identities of existing replicas and only creates or retires the delta.
+	previous.Replicas = 0
+	next.Replicas = 0
+	return reflect.DeepEqual(previous, next)
 }
 
 func (s *Store) retireLoadLocked(loadID, message string) {

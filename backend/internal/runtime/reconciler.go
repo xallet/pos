@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -164,16 +165,41 @@ func (s *Supervisor) reconcilePackage(ctx context.Context, load Manifest, driver
 		s.store.SetStatus(load.ID, StatusUnsupported, "package runner requires a package name")
 		return
 	}
-	installed, err := (HostPackageAdapter{}).Verify(ctx, packageName, packageName)
+	binary := strings.TrimSpace(driver.PackageBinary)
+	if binary == "" {
+		binary = packageName
+	}
+	adapter := s.packageAdapter
+	if adapter == nil {
+		adapter = HostPackageAdapter{}
+	}
+	installed, err := adapter.Verify(ctx, packageName, binary)
 	if err != nil {
 		s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("verify package %s: %v", packageName, err))
 		return
 	}
-	if !installed {
-		s.store.SetStatus(load.ID, StatusUnsupported, fmt.Sprintf("package %s is not installed", packageName))
+	if installed {
+		s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s is installed", packageName))
 		return
 	}
-	s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s is installed", packageName))
+	if strings.EqualFold(strings.TrimSpace(driver.PackageApproval), "approved") {
+		if err := adapter.Install(ctx, packageName); err != nil {
+			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("install package %s: %v", packageName, err))
+			return
+		}
+		installed, err = adapter.Verify(ctx, packageName, binary)
+		if err != nil {
+			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("verify installed package %s: %v", packageName, err))
+			return
+		}
+		if !installed {
+			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("package %s installation completed but binary %s is unavailable", packageName, binary))
+			return
+		}
+		s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s installed", packageName))
+		return
+	}
+	s.store.SetStatus(load.ID, StatusApprovalRequired, fmt.Sprintf("package %s requires explicit installation approval", packageName))
 }
 
 func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, load Manifest, driver *Driver) {

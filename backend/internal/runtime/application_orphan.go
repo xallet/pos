@@ -63,14 +63,14 @@ func (c *PocketController) reconcileOrphansLocked(ctx context.Context) []error {
 			}
 		}
 		for _, network := range listOrphaned(ctx, lister.ListNetworks, knownNetworks) {
-			if manager, ok := engine.(ContainerNetworkManager); ok {
+			if manager, ok := engine.(XNI); ok {
 				if err := manager.RemoveNetwork(ctx, network); err != nil {
 					failures = append(failures, fmt.Errorf("remove orphan network %s on %s: %w", network, engine.ID(), err))
 				}
 			}
 		}
 		for _, volume := range listOrphaned(ctx, lister.ListVolumes, knownVolumes) {
-			if manager, ok := engine.(ContainerVolumeManager); ok {
+			if manager, ok := engine.(XSI); ok {
 				if err := manager.RemoveVolume(ctx, volume); err != nil {
 					failures = append(failures, fmt.Errorf("remove orphan volume %s on %s: %w", volume, engine.ID(), err))
 				}

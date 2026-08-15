@@ -164,6 +164,7 @@ type RegistryRunner struct {
 	Command         string                       `json:"command"`
 	CWD             string                       `json:"cwd"`
 	Binary          string                       `json:"binary"`
+	Approval        string                       `json:"approval"`
 	Args            []string                     `json:"args"`
 	Env             map[string]string            `json:"env"`
 	Detached        bool                         `json:"detached"`
@@ -492,6 +493,14 @@ func driverForRunner(runner RegistryRunner) *Driver {
 			Environment:    cloneStringMap(runner.Env),
 			Detached:       runner.Detached,
 			TimeoutSeconds: runner.TimeoutSeconds,
+		}
+	case DriverPackage:
+		return &Driver{
+			Kind:            DriverPackage,
+			Package:         runner.Package,
+			PackageBinary:   runner.Binary,
+			PackageApproval: runner.Approval,
+			InstallCommand:  runner.InstallCommand,
 		}
 	case DriverExtensionSpoke:
 		return &Driver{

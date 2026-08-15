@@ -74,17 +74,18 @@ type LoadStatus string
 type HealthStatus string
 
 const (
-	StatusStopped     LoadStatus = "stopped"
-	StatusStarting    LoadStatus = "starting"
-	StatusRunning     LoadStatus = "running"
-	StatusStopping    LoadStatus = "stopping"
-	StatusFailed      LoadStatus = "failed"
-	StatusUnsupported LoadStatus = "unsupported"
-	StatusInstalled   LoadStatus = "installed"
-	LoadCreated       LoadStatus = "created"
-	LoadRunning       LoadStatus = StatusRunning
-	LoadStopped       LoadStatus = StatusStopped
-	LoadFailed        LoadStatus = StatusFailed
+	StatusStopped          LoadStatus = "stopped"
+	StatusStarting         LoadStatus = "starting"
+	StatusRunning          LoadStatus = "running"
+	StatusStopping         LoadStatus = "stopping"
+	StatusFailed           LoadStatus = "failed"
+	StatusUnsupported      LoadStatus = "unsupported"
+	StatusInstalled        LoadStatus = "installed"
+	StatusApprovalRequired LoadStatus = "approval-required"
+	LoadCreated            LoadStatus = "created"
+	LoadRunning            LoadStatus = StatusRunning
+	LoadStopped            LoadStatus = StatusStopped
+	LoadFailed             LoadStatus = StatusFailed
 
 	HealthUnknown       HealthStatus = "unknown"
 	HealthStarting      HealthStatus = "starting"
@@ -130,6 +131,8 @@ type Driver struct {
 	TimeoutSeconds  int                          `json:"timeoutSeconds,omitempty"`
 	Reason          string                       `json:"reason,omitempty"`
 	Package         string                       `json:"package,omitempty"`
+	PackageBinary   string                       `json:"packageBinary,omitempty"`
+	PackageApproval string                       `json:"packageApproval,omitempty"`
 	Commands        []string                     `json:"commands,omitempty"`
 	PreviewPort     int                          `json:"previewPort,omitempty"`
 	InstallCommand  string                       `json:"installCommand,omitempty"`

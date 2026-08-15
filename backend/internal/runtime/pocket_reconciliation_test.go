@@ -60,6 +60,51 @@ func TestPocketItemRemovalHidesLoadAndRetiresRuntimeState(t *testing.T) {
 	}
 }
 
+func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	first, err := store.UpsertPocket(PocketInput{
+		ID:    "33333333-3333-4333-8333-333333333333",
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 2, Source: "worker", DesiredStatus: string(StatusRunning)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items[0].LoadIDs) != 2 {
+		t.Fatalf("expected two replicas, got %+v", first.Items[0].LoadIDs)
+	}
+	firstReplica := first.Items[0].LoadIDs[0]
+	secondReplica := first.Items[0].LoadIDs[1]
+
+	second, err := store.UpsertPocket(PocketInput{
+		ID:    first.PocketID,
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 3, Source: "worker", DesiredStatus: string(StatusRunning)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items[0].LoadIDs) != 3 || second.Items[0].LoadIDs[0] != firstReplica || second.Items[0].LoadIDs[1] != secondReplica {
+		t.Fatalf("expected existing replicas to remain stable, got %+v", second.Items[0].LoadIDs)
+	}
+	thirdLoad := second.Items[0].LoadIDs[2]
+
+	third, err := store.UpsertPocket(PocketInput{
+		ID:    first.PocketID,
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 1, Source: "worker", DesiredStatus: string(StatusRunning)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Items[0].LoadIDs) != 1 || third.Items[0].LoadIDs[0] != firstReplica {
+		t.Fatalf("expected scale-down to retain replica one, got %+v", third.Items[0].LoadIDs)
+	}
+	for _, loadID := range []string{secondReplica, thirdLoad} {
+		state, ok := store.Get(loadID)
+		if !ok || state.DesiredStatus != StatusStopped {
+			t.Fatalf("expected retired replica %s to be stopped, state=%+v found=%t", loadID, state, ok)
+		}
+	}
+}
+
 type fakePackageAdapter struct {
 	installed bool
 	verified  bool
@@ -87,5 +132,38 @@ func TestHostLoadTaskAdapterInstallsOnlyAfterApproval(t *testing.T) {
 	result, err = taskAdapter.Execute(context.Background(), LoadTask{Action: LoadTaskInstallPackage, Package: "ffmpeg", Binary: "ffmpeg", Approval: "approved"})
 	if err != nil || result.Status != LoadTaskReady || !adapter.installed {
 		t.Fatalf("expected approved installation, result=%+v installed=%t err=%v", result, adapter.installed, err)
+	}
+}
+
+func TestPackageLoadReconciliationInstallsOnlyAfterApproval(t *testing.T) {
+	manifest := Manifest{
+		ID:        "44444444-4444-4444-8444-444444444444",
+		ServiceID: "ffmpeg",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverPackage, Package: "ffmpeg", PackageBinary: "ffmpeg"}},
+		},
+	}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{manifest}))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	adapter := &fakePackageAdapter{}
+	supervisor.SetPackageAdapter(adapter)
+	if _, err := supervisor.SetDesired(manifest, StatusInstalled); err != nil {
+		t.Fatal(err)
+	}
+	supervisor.ReconcileOnce(context.Background(), NewCatalog([]Manifest{manifest}))
+	state, _ := store.Get(manifest.ID)
+	if state.Status != StatusApprovalRequired || adapter.installed {
+		t.Fatalf("expected approval-required package state, state=%+v installed=%t", state, adapter.installed)
+	}
+
+	manifest.Hosts[HostDesktop].Driver.PackageApproval = "approved"
+	store.RegisterRuntimeManifest(manifest)
+	if _, err := supervisor.SetDesired(manifest, StatusInstalled); err != nil {
+		t.Fatal(err)
+	}
+	supervisor.ReconcileOnce(context.Background(), NewCatalog([]Manifest{manifest}))
+	state, _ = store.Get(manifest.ID)
+	if state.Status != StatusInstalled || !adapter.installed {
+		t.Fatalf("expected approved package installation, state=%+v installed=%t", state, adapter.installed)
 	}
 }

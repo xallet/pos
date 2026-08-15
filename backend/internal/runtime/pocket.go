@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +70,7 @@ type PocketItemInput struct {
 	Name          string         `json:"name,omitempty"`
 	Source        string         `json:"source,omitempty"`
 	Runner        string         `json:"runner,omitempty"`
+	Replicas      int            `json:"replicas,omitempty"`
 	DesiredStatus string         `json:"desiredStatus,omitempty"`
 	Configuration map[string]any `json:"configuration,omitempty"`
 }
@@ -409,28 +412,70 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 		default:
 			return nil, errors.New("unsupported pocket item kind at index " + strconv.Itoa(index))
 		}
-		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
+		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
 	}
 	return result, nil
 }
 
 func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
+	activeLoadIDs := make([]string, 0, len(pocket.Items))
 	for index := range pocket.Items {
 		item := &pocket.Items[index]
-		if item.Kind == PocketItemCapability || len(item.LoadIDs) > 0 {
+		if item.Kind == PocketItemCapability {
 			continue
 		}
-		loadID := uuid.NewString()
-		manifest := s.manifestForPocketItem(*item, loadID)
-		state := newLoadState(s.host, manifest, time.Now().UTC())
-		state.DesiredStatus = itemDesiredStatus(*item)
-		state.Message = "materialized from pocket item"
-		s.manifests[loadID] = manifest
-		s.states[loadID] = state
-		item.LoadIDs = []string{loadID}
-		pocket.LoadIDs = append(pocket.LoadIDs, loadID)
+		replicas := effectivePocketItemReplicas(*item)
+		if len(item.LoadIDs) > replicas {
+			for _, loadID := range item.LoadIDs[replicas:] {
+				s.retireLoadLocked(loadID, "pocket item replica removed; load is being stopped")
+			}
+			item.LoadIDs = append([]string(nil), item.LoadIDs[:replicas]...)
+		}
+		for replica := len(item.LoadIDs) + 1; replica <= replicas; replica++ {
+			loadID := pocketItemLoadID(pocket.PocketID, *item, replica)
+			manifest := s.manifestForPocketItem(*item, loadID)
+			state := newLoadState(s.host, manifest, time.Now().UTC())
+			state.DesiredStatus = itemDesiredStatus(*item)
+			state.Message = "materialized from pocket item"
+			s.manifests[loadID] = manifest
+			s.states[loadID] = state
+			item.LoadIDs = append(item.LoadIDs, loadID)
+		}
+		activeLoadIDs = append(activeLoadIDs, item.LoadIDs...)
 	}
+	pocket.LoadIDs = uniquePocketStrings(activeLoadIDs)
 	return nil
+}
+
+func effectivePocketItemReplicas(item PocketItem) int {
+	if item.Replicas <= 0 {
+		return 1
+	}
+	return item.Replicas
+}
+
+// pocketItemLoadID is stable for an unchanged Item and changes when its
+// declared source/configuration changes. That gives reconciliation a durable
+// identity for unchanged replicas while making replacement explicit.
+func pocketItemLoadID(pocketID string, item PocketItem, replica int) string {
+	copy := item
+	copy.LoadIDs = nil
+	payload, _ := json.Marshal(copy)
+	seed := fmt.Sprintf("xallet:pocket-load/v1/%s/%s/%d/%s", pocketID, item.ID, replica, payload)
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed)).String()
+}
+
+func uniquePocketStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		result = append(result, value)
+	}
+	return result
 }
 
 func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
@@ -490,6 +535,14 @@ func driverForPocketItem(item PocketItem) *Driver {
 		base.Package = stringValue("package")
 		if base.Package == "" {
 			base.Package = item.Source
+		}
+		base.PackageBinary = stringValue("binary")
+		if base.PackageBinary == "" {
+			base.PackageBinary = base.Package
+		}
+		base.PackageApproval = stringValue("approval")
+		if base.PackageApproval == "" {
+			base.PackageApproval = stringValue("packageApproval")
 		}
 	case PocketItemContainer:
 		base.Kind = DriverOCI

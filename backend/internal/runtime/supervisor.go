@@ -38,6 +38,7 @@ type Supervisor struct {
 	healthProber          HealthProber
 	engines               *EngineRegistry
 	containerEngines      *ContainerEngineRegistry
+	packageAdapter        PackageAdapter
 	pocketController      *PocketController
 	endpointAdvertiseHost string
 	planner               PocketPlanner
@@ -79,6 +80,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 	}
 	supervisor.pocketController = NewPocketController(store, supervisor.containerEngines)
 	supervisor.pocketController.SetRoot(root)
+	supervisor.packageAdapter = HostPackageAdapter{}
 	return supervisor
 }
 
@@ -173,6 +175,18 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 	}
 	s.reconcileMu.Lock()
 	s.healthProber = prober
+	s.reconcileMu.Unlock()
+}
+
+// SetPackageAdapter installs the host package provider used by package Loads.
+// Verification is safe and always allowed; installation is performed only when
+// the Load's packageApproval value is explicitly approved.
+func (s *Supervisor) SetPackageAdapter(adapter PackageAdapter) {
+	if adapter == nil {
+		adapter = HostPackageAdapter{}
+	}
+	s.reconcileMu.Lock()
+	s.packageAdapter = adapter
 	s.reconcileMu.Unlock()
 }
 

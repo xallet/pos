@@ -53,7 +53,10 @@ type EngineInstanceState struct {
 	Health  string
 }
 
-type ContainerEngine interface {
+// XRI is the provider-neutral runtime boundary for OCI-style Loads. Xallet
+// owns desired state and placement; an XRI provider owns image, instance, and
+// process mechanics for one execution engine.
+type XRI interface {
 	ID() EngineID
 	Pull(context.Context, string, string) error
 	Build(context.Context, string, ImageBuildSpec, string) error
@@ -65,15 +68,38 @@ type ContainerEngine interface {
 	Inspect(context.Context, EngineInstance) (EngineInstanceState, error)
 }
 
-type ContainerNetworkManager interface {
+// ContainerEngine is kept as the concrete compatibility name used by the
+// existing controller and tests. Every container engine is an XRI provider.
+type ContainerEngine interface {
+	XRI
+}
+
+// XNI is the network attachment boundary. Network identity and policy remain
+// Xallet-owned while the provider translates them to engine-local primitives.
+type XNI interface {
 	EnsureNetwork(context.Context, string, NetworkSpec) error
 	ConnectNetwork(context.Context, EngineInstance, string, []string) error
 	RemoveNetwork(context.Context, string) error
 }
 
-type ContainerVolumeManager interface {
+// ContainerNetworkManager is the compatibility name for an engine's XNI
+// implementation.
+type ContainerNetworkManager interface {
+	XNI
+}
+
+// XSI is the storage attachment boundary. The logical volume record and
+// lifecycle policy live in Xallet; this provider owns native volume creation
+// and deletion.
+type XSI interface {
 	EnsureVolume(context.Context, string, map[string]string) error
 	RemoveVolume(context.Context, string) error
+}
+
+// ContainerVolumeManager is the compatibility name for an engine's XSI
+// implementation.
+type ContainerVolumeManager interface {
+	XSI
 }
 
 type ContainerOperator interface {

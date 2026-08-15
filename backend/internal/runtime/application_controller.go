@@ -28,18 +28,19 @@ const (
 )
 
 type PocketController struct {
-	mu      sync.Mutex
-	store   *Store
-	engines *ContainerEngineRegistry
-	gateway *PocketGateway
-	root    string
+	mu       sync.Mutex
+	store    *Store
+	engines  *ContainerEngineRegistry
+	gateway  *PocketGateway
+	localXSI XSI
+	root     string
 }
 
 func NewPocketController(store *Store, engines *ContainerEngineRegistry) *PocketController {
 	if engines == nil {
 		engines = NewContainerEngineRegistry()
 	}
-	controller := &PocketController{store: store, engines: engines, gateway: NewPocketGateway(), root: "."}
+	controller := &PocketController{store: store, engines: engines, gateway: NewPocketGateway(), localXSI: LocalXSI{}, root: "."}
 	controller.configureGatewayAudit()
 	return controller
 }
@@ -242,7 +243,7 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 				UpdatedAt:      now,
 			}
 			loads = append(loads, instance)
-			if manager, ok := engine.(ContainerNetworkManager); ok && len(instanceSpec.Networks) > 1 {
+			if manager, ok := engine.(XNI); ok && len(instanceSpec.Networks) > 1 {
 				for _, network := range instanceSpec.Networks[1:] {
 					if err := manager.ConnectNetwork(ctx, engineInstance, network, instanceSpec.NetworkAliases); err != nil {
 						return c.failStart(id, loads, fmt.Errorf("connect service %s replica %d network: %w", serviceID, replica, err))
@@ -421,7 +422,7 @@ func (c *PocketController) Update(
 				UpdatedAt:      now,
 			}
 			replacements = append(replacements, instance)
-			if manager, ok := engine.(ContainerNetworkManager); ok && len(instanceSpec.Networks) > 1 {
+			if manager, ok := engine.(XNI); ok && len(instanceSpec.Networks) > 1 {
 				for _, network := range instanceSpec.Networks[1:] {
 					if err := manager.ConnectNetwork(ctx, engineInstance, network, instanceSpec.NetworkAliases); err != nil {
 						return c.rollbackUpdate(ctx, previous, replacements, err)
@@ -1205,7 +1206,7 @@ func (c *PocketController) ensureNetworks(ctx context.Context, record PocketRunt
 		if !ok {
 			return fmt.Errorf("engine adapter %s is unavailable", engineID)
 		}
-		manager, ok := engine.(ContainerNetworkManager)
+		manager, ok := engine.(XNI)
 		if !ok {
 			return fmt.Errorf("engine %s does not support application networks", engineID)
 		}
@@ -1243,7 +1244,7 @@ func (c *PocketController) cleanupNetworks(ctx context.Context, record PocketRun
 			failures = append(failures, fmt.Sprintf("remove networks: engine %s unavailable", engineID))
 			continue
 		}
-		manager, ok := engine.(ContainerNetworkManager)
+		manager, ok := engine.(XNI)
 		if !ok {
 			continue
 		}
@@ -1264,17 +1265,10 @@ func (c *PocketController) ensureVolumes(ctx context.Context, record PocketRunti
 		switch volume.Driver {
 		case "xallet-local":
 			path := c.pocketVolumePath(volume.ID)
-			if err := os.MkdirAll(path, 0o700); err != nil {
+			if err := c.localXSI.EnsureVolume(ctx, path, map[string]string{"co.xallet.volume.id": volume.ID}); err != nil {
 				volume.Status, volume.LastError = PocketVolumeFailed, err.Error()
 				_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
 				return fmt.Errorf("prepare Xallet volume %s: %w", volume.ManifestID, err)
-			}
-			info, err := os.Stat(path)
-			if err != nil || !info.IsDir() {
-				problem := fmt.Errorf("Xallet volume %s is not a directory", volume.ManifestID)
-				volume.Status, volume.LastError = PocketVolumeFailed, problem.Error()
-				_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
-				return problem
 			}
 			volume.HostPath = path
 			volume.EngineID = ""
@@ -1298,7 +1292,7 @@ func (c *PocketController) ensureVolumes(ctx context.Context, record PocketRunti
 			if !ok {
 				return fmt.Errorf("engine adapter %s is unavailable", engineIDs[0])
 			}
-			manager, ok := engine.(ContainerVolumeManager)
+			manager, ok := engine.(XSI)
 			if !ok {
 				return fmt.Errorf("engine %s does not support managed volumes", engineIDs[0])
 			}
@@ -1347,19 +1341,15 @@ func (c *PocketController) ensureVolumes(ctx context.Context, record PocketRunti
 		for _, volume := range service.Volumes {
 			if volume.Type == "xallet" {
 				path := c.xalletVolumePath(record.ID, volume.Source)
-				if err := os.MkdirAll(path, 0o700); err != nil {
+				if err := c.localXSI.EnsureVolume(ctx, path, map[string]string{"co.xallet.application": record.ID}); err != nil {
 					return fmt.Errorf("prepare Xallet volume %s: %w", volume.Source, err)
-				}
-				info, err := os.Stat(path)
-				if err != nil || !info.IsDir() {
-					return fmt.Errorf("Xallet volume %s is not a directory", volume.Source)
 				}
 				continue
 			}
 			if volume.Type == "bind" {
 				continue
 			}
-			manager, ok := engine.(ContainerVolumeManager)
+			manager, ok := engine.(XSI)
 			if !ok {
 				return fmt.Errorf("engine %s does not support managed volumes", planned.EngineID)
 			}
@@ -1393,7 +1383,7 @@ func (c *PocketController) cleanupVolumes(ctx context.Context, record PocketRunt
 		if volume.Lifecycle == "application" {
 			switch volume.Driver {
 			case "xallet-local":
-				if err := os.RemoveAll(c.pocketVolumePath(volume.ID)); err != nil {
+				if err := c.localXSI.RemoveVolume(ctx, c.pocketVolumePath(volume.ID)); err != nil {
 					failures = append(failures, fmt.Sprintf("remove Xallet volume %s: %v", volume.ManifestID, err))
 					deleteFailures = append(deleteFailures, err.Error())
 				}
@@ -1409,7 +1399,7 @@ func (c *PocketController) cleanupVolumes(ctx context.Context, record PocketRunt
 						deleteFailures = append(deleteFailures, "engine "+string(engineID)+" unavailable")
 						continue
 					}
-					manager, ok := engine.(ContainerVolumeManager)
+					manager, ok := engine.(XSI)
 					if !ok {
 						failures = append(failures, fmt.Sprintf("remove volume %s: engine %s does not support managed volumes", volume.ManifestID, engineID))
 						deleteFailures = append(deleteFailures, "engine "+string(engineID)+" does not support managed volumes")
@@ -1460,14 +1450,14 @@ func (c *PocketController) cleanupVolumes(ctx context.Context, record PocketRunt
 			failures = append(failures, fmt.Sprintf("remove volumes: engine %s unavailable", planned.EngineID))
 			continue
 		}
-		manager, ok := engine.(ContainerVolumeManager)
+		manager, ok := engine.(XSI)
 		if !ok {
 			continue
 		}
 		for _, volume := range service.Volumes {
 			if volume.Type == "xallet" && volume.Lifecycle == "application" {
 				path := c.xalletVolumePath(record.ID, volume.Source)
-				if err := os.RemoveAll(path); err != nil {
+				if err := c.localXSI.RemoveVolume(ctx, path); err != nil {
 					failures = append(failures, fmt.Sprintf("remove Xallet volume %s: %v", volume.Source, err))
 				}
 				continue
@@ -1666,7 +1656,7 @@ func (c *PocketController) DeleteVolume(ctx context.Context, id string) (PocketV
 	}
 	switch volume.Driver {
 	case "xallet-local":
-		if err := os.RemoveAll(c.pocketVolumePath(volume.ID)); err != nil {
+		if err := c.localXSI.RemoveVolume(ctx, c.pocketVolumePath(volume.ID)); err != nil {
 			return PocketVolumeView{}, fmt.Errorf("delete volume %s: %w", id, err)
 		}
 	case "engine-local":
@@ -1675,7 +1665,7 @@ func (c *PocketController) DeleteVolume(ctx context.Context, id string) (PocketV
 			if !ok {
 				return PocketVolumeView{}, fmt.Errorf("delete volume %s: engine %s is unavailable", id, volume.EngineID)
 			}
-			manager, ok := engine.(ContainerVolumeManager)
+			manager, ok := engine.(XSI)
 			if !ok {
 				return PocketVolumeView{}, fmt.Errorf("delete volume %s: engine %s does not support managed volumes", id, volume.EngineID)
 			}

@@ -190,10 +190,11 @@ apple-container   Apple Container XRI adapter
 <future id>       another capability-advertising adapter
 ```
 
-The existing `ContainerEngine` and its optional network, volume, registry, and
-operator interfaces are the prototype for XRI. The next implementation should
-move their arguments from application/service-shaped data to Pocket-shaped
-prepare and observe requests without exposing CLI behavior to clients.
+The Go runtime now exposes `XRI`, `XNI`, and `XSI` contracts. `ContainerEngine`
+is retained as a compatibility name for an XRI provider, while optional engine
+implementations satisfy XNI and XSI independently. The controller only asks an
+adapter for the boundary it needs; clients never receive CLI behavior or
+engine-native resource IDs.
 
 ## XNI — Xallet Network Interface
 
@@ -258,6 +259,16 @@ driver with explicit consistency semantics.
 The existing logical-volume planner, UUID records, attachment inventory, usage
 reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
 form the first XSI implementation.
+
+### Package Loads and Approval
+
+Package Items reconcile through a `PackageAdapter`. Verification is always
+safe. If the binary is missing, the Load reports `approval-required` unless its
+provider-neutral configuration explicitly contains `approval: approved`.
+Only then may the adapter install the package; Xallet verifies the binary again
+and records `installed` or `failed`. This keeps package installation an
+auditable control-plane decision rather than an implicit side effect of
+observation.
 
 ## Pocket Compilation
 
@@ -384,18 +395,26 @@ The first Pocket runtime boundary is now active in `xalletd`:
   OCI, virtualizer, or package observation adapters; and
 - Item `loadIds` and runtime observations survive persistence and restart.
 
+The completed runtime work includes:
+
+- explicit Go XRI, XNI, and XSI provider contracts wired into Pocket network
+  and storage preparation, cleanup, and orphan handling;
+- deterministic Item/Load identities that preserve unchanged replicas while
+  creating replacement Loads for changed Items;
+- replica scale-up and scale-down with stopped retired Loads; and
+- package installation reconciliation with an explicit approval gate and
+  post-install verification.
+
 The remaining sequence is:
 
 1. Move application services onto the same Item materialization path instead
    of creating parallel application-only runtime records.
 2. Reframe the existing container-engine registry as XRI Pocket prepare,
    lifecycle, and observe operations.
-3. Move network plans and gateway allocations behind XNI attachment records and
+3. Move network plans and gateway allocations behind durable XNI attachment records and
    Pocket endpoint publication.
-4. Move logical volumes behind XSI attachment records and enforce access
+4. Move logical volumes behind durable XSI attachment records and enforce access
    reservations against Pocket UUIDs.
-5. Add desired-state removal, replacement, and replica reconciliation for
-   changed or deleted Items.
-6. Replicate Pocket placement and observation across host peers; add cross-node
+5. Replicate Pocket placement and observation across host peers; add cross-node
    XNI/XSI drivers only when their security and consistency contracts are
    explicit.
