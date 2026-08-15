@@ -889,7 +889,7 @@ fn get_nodes() -> Result<Value, String> {
 
 #[tauri::command]
 fn get_runtime_inventories() -> Result<Vec<DesktopRuntimeInventory>, String> {
-    let payload = gateway_request(reqwest::Method::GET, "/api/runtime-inventories", None)?;
+    let payload = gateway_request(reqwest::Method::GET, "/api/inventories", None)?;
     let inventories = payload
         .get("inventories")
         .cloned()

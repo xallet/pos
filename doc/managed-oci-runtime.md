@@ -99,7 +99,7 @@ service definition with `GET /api/workloads/by-service-id/{id}`. The resolver
 returns `Content-Location: /api/workloads/{workloadId}`. A service-definition
 ID is rejected when used in the canonical UUID path.
 
-For distributed planning, `PUT /api/runtime-inventory/local` publishes the
+For distributed planning, `PUT /api/inventories/local` publishes the
 current host's OCI engine observations into the signed entity replication
 stream. `PUT /api/workloads/{workloadId}/placement` then records a compatible
 trusted host and engine. Placement is currently planning state; remote

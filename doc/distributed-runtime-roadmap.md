@@ -88,8 +88,8 @@ container port is not assumed to understand Xallet delivery envelopes.
 
 The first Phase 3 increment is available:
 
-- `PUT /api/runtime-inventory/local` probes and publishes the local host;
-- `GET /api/runtime-inventories` returns entity-wide replicated inventories;
+- `PUT /api/inventories/local` probes and publishes the local host;
+- `GET /api/inventories` returns entity-wide replicated inventories;
 - `PUT /api/workloads/{workloadId}/placement` selects a trusted compatible
   host, optionally constrained with `{"preferredNodeId":"..."}`;
 - `GET /api/workloads/{workloadId}/placement` returns the durable placement.

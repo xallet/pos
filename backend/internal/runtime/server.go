@@ -132,8 +132,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/audit", s.handleAudit)
 	mux.HandleFunc("/api/replication/events", s.handleReplication)
 	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
-	mux.HandleFunc("/api/runtime-inventories", s.handleRuntimeInventories)
-	mux.HandleFunc("/api/runtime-inventory/local", s.handleLocalRuntimeInventory)
+	mux.HandleFunc("/api/inventories", s.handleRuntimeInventories)
+	mux.HandleFunc("/api/inventories/local", s.handleLocalRuntimeInventory)
 	mux.HandleFunc("/api/ingress", s.handleEntityIngresses)
 	mux.HandleFunc("/ingress/", s.handleEntityIngressProxy)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
@@ -188,7 +188,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -1117,16 +1117,18 @@ func (s *Server) discovery() NodeDiscovery {
 			"sync.deliveryRetry",
 		},
 		Endpoints: map[string]string{
-			"discovery":    "/api/discovery",
-			"identity":     "/api/identity",
-			"pockets":      "/api/pockets",
-			"pairingToken": "/api/pairing/tokens",
-			"pairingClaim": "/api/pairing/claim",
-			"nodes":        "/api/nodes",
-			"syncEvents":   "/api/sync/events",
-			"replication":  "/api/replication/events",
-			"loads":        "/api/loads",
-			"ingress":      "/api/ingress",
+			"discovery":      "/api/discovery",
+			"identity":       "/api/identity",
+			"pockets":        "/api/pockets",
+			"pairingToken":   "/api/pairing/tokens",
+			"pairingClaim":   "/api/pairing/claim",
+			"nodes":          "/api/nodes",
+			"inventories":    "/api/inventories",
+			"localInventory": "/api/inventories/local",
+			"syncEvents":     "/api/sync/events",
+			"replication":    "/api/replication/events",
+			"loads":          "/api/loads",
+			"ingress":        "/api/ingress",
 		},
 	}
 }
