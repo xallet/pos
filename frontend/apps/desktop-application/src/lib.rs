@@ -130,8 +130,6 @@ struct ServiceConfig {
     #[serde(default)]
     health: RegistryHealth,
     runners: HashMap<String, TargetConfig>,
-    #[serde(skip)]
-    source: String,
 }
 
 struct DesktopState {
@@ -149,7 +147,8 @@ impl DesktopState {
     fn new() -> Self {
         let root = find_workspace_root().unwrap_or_else(|| PathBuf::from("."));
         let features = DesktopFeatures::load(&root);
-        let catalog = load_registry(&root).unwrap_or_default();
+        let (daemon, daemon_status) = start_daemon_if_needed(&root, &features);
+        let catalog = load_registry_from_gateway().unwrap_or_default();
         let services = catalog
             .iter()
             .map(|config| {
@@ -159,7 +158,6 @@ impl DesktopState {
                 )
             })
             .collect();
-        let (daemon, daemon_status) = start_daemon_if_needed(&root, &features);
         let nearby = NearbyService::new(client_config_root());
         Self {
             root,
@@ -325,43 +323,6 @@ fn target_command(target: &TargetConfig) -> String {
         .to_string()
 }
 
-fn load_registry(root: &Path) -> Result<Vec<ServiceConfig>, String> {
-    let registry = root.join("infra/registry/services");
-    let mut paths = fs::read_dir(&registry)
-        .map_err(|error| format!("read {}: {error}", registry.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(".xallet.yaml") || name.ends_with(".xallet.yml"))
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-
-    paths
-        .into_iter()
-        .map(|path| {
-            let payload =
-                fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
-            let mut config: ServiceConfig = serde_yaml::from_slice(&payload)
-                .map_err(|error| format!("parse {}: {error}", path.display()))?;
-            if config.id.is_empty() || config.name.is_empty() || config.runners.is_empty() {
-                return Err(format!(
-                    "{}: service requires id, name, and at least one runner",
-                    path.display()
-                ));
-            }
-            config.source = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            Ok(config)
-        })
-        .collect()
-}
-
 fn find_workspace_root() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(root) = env::var("XALLET_ROOT") {
@@ -377,7 +338,10 @@ fn find_workspace_root() -> Option<PathBuf> {
     }
     for candidate in candidates {
         for ancestor in candidate.ancestors() {
-            if ancestor.join("infra/registry/services").is_dir() {
+            if ancestor.join("backend/go.mod").is_file()
+                || ancestor.join("backend/xalletd").is_dir()
+                || ancestor.join(".xallet").is_dir()
+            {
                 return Some(ancestor.to_path_buf());
             }
         }
@@ -409,6 +373,22 @@ fn gateway_request(
         return Err(format!("xalletd returned {status}: {}", message.trim()));
     }
     response.json().map_err(|error| error.to_string())
+}
+
+fn load_registry_from_gateway() -> Result<Vec<ServiceConfig>, String> {
+    let payload = gateway_request(reqwest::Method::GET, "/api/registry/services", None)?;
+    let services = payload
+        .get("services")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let mut catalog: Vec<ServiceConfig> = serde_json::from_value(services)
+        .map_err(|error| format!("decode registry catalog: {error}"))?;
+    for config in &mut catalog {
+        for (id, target) in &mut config.runners {
+            target.id = id.clone();
+        }
+    }
+    Ok(catalog)
 }
 
 fn gateway_available() -> bool {
@@ -764,7 +744,7 @@ fn refresh_one(state: &DesktopState, config: &ServiceConfig) -> Result<DesktopSe
 
 #[tauri::command]
 fn get_services(state: State<'_, DesktopState>) -> Result<Vec<DesktopService>, String> {
-    let catalog = load_registry(&state.root)?;
+    let catalog = load_registry_from_gateway()?;
     *state
         .catalog
         .lock()

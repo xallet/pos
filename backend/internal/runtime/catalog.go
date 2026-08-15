@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,7 +15,9 @@ import (
 )
 
 type Catalog struct {
-	loads []Manifest
+	loads           []Manifest
+	registryEntries []RegistryManifest
+	registrySource  string
 }
 
 func NewCatalog(loads []Manifest) Catalog {
@@ -31,11 +34,36 @@ func NewCatalog(loads []Manifest) Catalog {
 }
 
 func NewCatalogFromRegistry(root string) (Catalog, error) {
-	loads, err := LoadRegistryManifests(root)
-	if err != nil {
-		return Catalog{}, err
+	return NewCatalogFromSource(context.Background(), FilesystemRegistrySource{Root: root})
+}
+
+func newCatalogFromRegistryEntries(entries []RegistryManifest) (Catalog, error) {
+	loads := make([]Manifest, 0, len(entries))
+	serviceIDs := make(map[string]string, len(entries))
+	for index, entry := range entries {
+		manifest, err := registryToManifest(entry)
+		if err != nil {
+			return Catalog{}, fmt.Errorf("registry entry %d: %w", index, err)
+		}
+		if previous, exists := serviceIDs[manifest.ServiceID]; exists {
+			return Catalog{}, fmt.Errorf("duplicate service id %q (already declared by %s)", manifest.ServiceID, previous)
+		}
+		serviceIDs[manifest.ServiceID] = manifest.ServiceID
+		loads = append(loads, manifest)
 	}
-	return NewCatalog(loads), nil
+	catalog := NewCatalog(loads)
+	catalog.registryEntries = append([]RegistryManifest(nil), entries...)
+	return catalog, nil
+}
+
+// RegistryEntries returns the source documents used to construct this catalog.
+// It is intended for registry API clients, not runtime reconciliation.
+func (c Catalog) RegistryEntries() []RegistryManifest {
+	return append([]RegistryManifest(nil), c.registryEntries...)
+}
+
+func (c Catalog) RegistrySource() string {
+	return c.registrySource
 }
 
 func (c Catalog) List() []Manifest {
@@ -109,7 +137,7 @@ func (c Catalog) Hosts(active HostKind) []HostKind {
 	return hosts
 }
 
-type registryManifest struct {
+type RegistryManifest struct {
 	Schema       string                    `json:"$schema"`
 	ID           string                    `json:"id"`
 	Name         string                    `json:"name"`
@@ -124,10 +152,10 @@ type registryManifest struct {
 	Ports        []Port                    `json:"ports"`
 	Health       *HealthCheck              `json:"health"`
 	Restart      RestartPolicy             `json:"restart"`
-	Runners      map[string]registryRunner `json:"runners"`
+	Runners      map[string]RegistryRunner `json:"runners"`
 }
 
-type registryRunner struct {
+type RegistryRunner struct {
 	Name            string                       `json:"name"`
 	Driver          string                       `json:"driver"`
 	Supported       *bool                        `json:"supported"`
@@ -178,7 +206,23 @@ type registryRunner struct {
 	DevContainer    json.RawMessage              `json:"devcontainer"`
 }
 
+// Keep the package-private name available for focused catalog tests while the
+// source contract uses the exported RegistryRunner type.
+type registryRunner = RegistryRunner
+
 func LoadRegistryManifests(root string) ([]Manifest, error) {
+	entries, err := loadRegistryEntriesFromFilesystem(root)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := newCatalogFromRegistryEntries(entries)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.List(), nil
+}
+
+func loadRegistryEntriesFromFilesystem(root string) ([]RegistryManifest, error) {
 	matches := []string{}
 	for _, pattern := range []string{"*.xallet.yaml", "*.xallet.yml"} {
 		found, err := filepath.Glob(filepath.Join(root, "infra", "registry", "services", pattern))
@@ -192,43 +236,42 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 		return nil, fmt.Errorf("no Xallet registry manifests found under %s", filepath.Join(root, "infra", "registry", "services"))
 	}
 
-	loads := make([]Manifest, 0, len(matches))
-	serviceIDs := make(map[string]string, len(matches))
+	entries := make([]RegistryManifest, 0, len(matches))
 	for _, path := range matches {
 		payload, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
 
-		var document any
-		if err := yaml.Unmarshal(payload, &document); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		normalized, err := json.Marshal(document)
+		entry, err := parseRegistryManifest(payload, path)
 		if err != nil {
-			return nil, fmt.Errorf("%s: normalize YAML: %w", path, err)
+			return nil, err
 		}
-		var registry registryManifest
-		decoder := json.NewDecoder(bytes.NewReader(normalized))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&registry); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		manifest, err := registryToManifest(registry)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if previous, exists := serviceIDs[manifest.ServiceID]; exists {
-			return nil, fmt.Errorf("%s: duplicate service id %q (already declared by %s)", path, manifest.ServiceID, previous)
-		}
-		serviceIDs[manifest.ServiceID] = path
-		loads = append(loads, manifest)
+		entries = append(entries, entry)
 	}
 
-	return loads, nil
+	return entries, nil
 }
 
-func registryToManifest(registry registryManifest) (Manifest, error) {
+func parseRegistryManifest(payload []byte, source string) (RegistryManifest, error) {
+	var document any
+	if err := yaml.Unmarshal(payload, &document); err != nil {
+		return RegistryManifest{}, fmt.Errorf("%s: %w", source, err)
+	}
+	normalized, err := json.Marshal(document)
+	if err != nil {
+		return RegistryManifest{}, fmt.Errorf("%s: normalize YAML: %w", source, err)
+	}
+	var registry RegistryManifest
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&registry); err != nil {
+		return RegistryManifest{}, fmt.Errorf("%s: %w", source, err)
+	}
+	return registry, nil
+}
+
+func registryToManifest(registry RegistryManifest) (Manifest, error) {
 	if registry.ID == "" || registry.Name == "" {
 		return Manifest{}, fmt.Errorf("registry service requires id and name")
 	}
@@ -260,7 +303,7 @@ func registryToManifest(registry registryManifest) (Manifest, error) {
 	}, nil
 }
 
-func validateRegistryRunner(id string, runner registryRunner) error {
+func validateRegistryRunner(id string, runner RegistryRunner) error {
 	switch DriverKind(runner.Driver) {
 	case DriverOCI:
 		if runner.PullPolicy != "" && runner.PullPolicy != "always" && runner.PullPolicy != "never" {
@@ -332,7 +375,7 @@ func validVMHypervisor(hypervisor VMHypervisor) bool {
 	}
 }
 
-func registryRunnersToHosts(runners map[string]registryRunner) map[HostKind]HostTarget {
+func registryRunnersToHosts(runners map[string]RegistryRunner) map[HostKind]HostTarget {
 	hosts := make(map[HostKind]HostTarget)
 	keys := make([]string, 0, len(runners))
 	for key := range runners {
@@ -383,7 +426,7 @@ func hostPriority(host HostKind) int {
 	}
 }
 
-func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
+func hostForRunner(id string, runner RegistryRunner) (HostKind, bool) {
 	switch {
 	case id == "local" || id == "desktop":
 		return HostDesktop, true
@@ -400,21 +443,21 @@ func hostForRunner(id string, runner registryRunner) (HostKind, bool) {
 	}
 }
 
-func runnerEnabled(runner registryRunner) bool {
+func runnerEnabled(runner RegistryRunner) bool {
 	if runner.Supported != nil {
 		return *runner.Supported
 	}
 	return runner.Driver != string(DriverRemoteControl)
 }
 
-func isDeployRunner(runner registryRunner) bool {
+func isDeployRunner(runner RegistryRunner) bool {
 	return runner.Driver == string(DriverDeployCommand) ||
 		strings.HasSuffix(runner.Driver, "-worker") ||
 		runner.Driver == "vercel" ||
 		runner.Action == "deploy"
 }
 
-func driverForRunner(runner registryRunner) *Driver {
+func driverForRunner(runner RegistryRunner) *Driver {
 	switch DriverKind(runner.Driver) {
 	case DriverOCI:
 		return &Driver{
@@ -527,7 +570,7 @@ func driverForRunner(runner registryRunner) *Driver {
 	}
 }
 
-func runnerCommandBinary(runner registryRunner) string {
+func runnerCommandBinary(runner RegistryRunner) string {
 	if runner.Binary != "" {
 		return runner.Binary
 	}
@@ -538,7 +581,7 @@ func runnerCommandBinary(runner registryRunner) string {
 	return fields[0]
 }
 
-func runnerCommandArgs(runner registryRunner) []string {
+func runnerCommandArgs(runner RegistryRunner) []string {
 	if runner.Binary != "" || len(runner.Args) > 0 {
 		return runner.Args
 	}
@@ -549,7 +592,7 @@ func runnerCommandArgs(runner registryRunner) []string {
 	return fields[1:]
 }
 
-func runnerCommand(runner registryRunner) string {
+func runnerCommand(runner RegistryRunner) string {
 	if runner.Command != "" {
 		return runner.Command
 	}

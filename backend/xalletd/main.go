@@ -25,9 +25,13 @@ func main() {
 		log.Fatalf("state backend: %v", err)
 	}
 
-	catalog, err := runtime.NewCatalogFromRegistry(root)
+	registrySource, err := runtime.NewRegistrySourceFromEnv(root)
 	if err != nil {
-		log.Fatalf("load registry catalog: %v", err)
+		log.Fatalf("configure registry source: %v", err)
+	}
+	catalog, err := runtime.NewCatalogFromSource(context.Background(), registrySource)
+	if err != nil {
+		log.Fatalf("load registry catalog from %s: %v", registrySource.Description(), err)
 	}
 	store, err := runtime.NewStoreWithBackend(host, catalog, statePath, stateBackend)
 	if err != nil {

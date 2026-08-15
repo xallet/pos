@@ -48,10 +48,10 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Shared Runtime
 
-- `frontend/libs/runtime-core`: service manifests, host capability types, and runtime state helpers.
+- `src/lib/runtime-core`: service manifests, registry source, host capability types, and runtime state helpers.
 - Workloads declare desktop and browser-extension drivers from the same catalog.
-- `infra/registry/services/*.xallet.yaml`: local registry entries loaded dynamically by the Tauri desktop host and `xalletd`.
-- `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
+- `infra/registry/services/*.xallet.yaml`: development registry entries loaded by `xalletd`; the Tauri desktop host consumes the daemon catalog API.
+- `infra/registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
 - `doc/node-runtime-architecture.md`: role and placement model for device and
   remote nodes with capability-driven behavior.
 - `doc/plans/virtual-machine-runtime-roadmap.md`: xalletd supervises process,

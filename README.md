@@ -16,8 +16,9 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
 - **Xallet shell:** `backend/xalletd` is the backend node runtime. As a device
   peer it runs inside or beside the desktop app; as a remote peer it runs as the
   cloud/server runtime for durable webhooks, public APIs, routes, and sync.
-- **Registry:** `infra/registry/services/*.xallet.yaml` declares provider adapters,
-  capabilities, ports, secrets, health checks, and runner targets.
+- **Registry:** `xalletd` resolves provider adapters from a development
+  filesystem, packaged bundle, or remote registry; each source exposes the
+  same `xallet.registry.bundle.v1` contract.
 - **Managed OCI runtime:** `xalletd` directly builds, pulls, creates, starts,
   observes, logs, stops, and removes adapter containers through Docker, Podman,
   or Apple Container. Docker Compose is not part of the runtime path.
@@ -44,10 +45,10 @@ serve the digital-wallet model.
 - `frontend/apps/desktop-application/`: Tauri/Rust desktop gateway console with a React/Vite frontend.
 - `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes shipped separately from the browser extension.
-- `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
+- `src/lib/runtime-core/`: shared manifest, registry source, host capability, and runtime state types.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
-- `infra/registry/services/`: local service manifests loaded by the desktop/runtime hosts.
-- `registry/schemas/`: JSON schema for service manifests.
+- `infra/registry/services/`: development filesystem source for service manifests.
+- `infra/registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as Telegram webhook and local script runner.
 - `infra/docker/telegram/`: local Telegram Bot API container.
 
@@ -73,7 +74,16 @@ Default local ports:
 
 ## Service Registry
 
-Dynamic service discovery reads `infra/registry/services/*.xallet.yaml`.
+The desktop app reads the resolved catalog from `xalletd` at
+`GET /api/registry/services`; it does not read development files directly.
+`xalletd` defaults to `infra/registry/services/*.xallet.yaml` for development,
+but supports these runtime selections:
+
+- `XALLET_REGISTRY_SOURCE=filesystem` with optional `XALLET_REGISTRY_ROOT`.
+- `XALLET_REGISTRY_SOURCE=bundle` with `XALLET_REGISTRY_BUNDLE` pointing to a
+  packaged JSON/YAML bundle.
+- `XALLET_REGISTRY_SOURCE=remote` with `XALLET_REGISTRY_URL` pointing to a
+  registry endpoint returning `xallet.registry.bundle.v1`.
 
 Manifest runners are runtime targets:
 

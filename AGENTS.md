@@ -15,10 +15,11 @@
 - `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
 - `frontend/exts/ios-share-extension/` and `frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
-- `frontend/libs/runtime-core/`: shared manifest, registry, host capability, and runtime state types.
+- `src/lib/runtime-core/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
+- `src/lib/runtime-abi/`: stable C declarations for native runtime and registry contracts.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
-- `infra/registry/services/`: service manifests loaded by the desktop/runtime hosts.
-- `registry/schemas/`: JSON schema for service manifests.
+- `infra/registry/services/`: development filesystem source for service manifests; runtime hosts must resolve through xalletd registry sources.
+- `infra/registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
 - Managed OCI workloads are declared directly in `infra/registry/services/` and are
   executed by `xalletd` through Docker, Podman, or Apple Container adapters.
@@ -35,7 +36,7 @@
   shell scripts that directly own workload lifecycle.
 
 ## Service And Routing Conventions
-- Registry manifests in `infra/registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets.
+- Registry manifests in `infra/registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets. `xalletd` may also load the same contract from a bundle or remote registry.
 - Do not hardcode cloud provider host names in runtime code. Use manifest runner keys as dynamic host targets; prefer the generic `deploy-command` driver for new cloud providers unless a provider-specific driver is truly needed.
 - Keep node semantics explicit: desktop/cloud runtimes use `role=host`, browser extensions and iOS use `role=link`, and sync providers use `role=sync`.
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.

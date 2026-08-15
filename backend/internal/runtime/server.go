@@ -112,6 +112,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/identity", s.handleIdentity)
 	mux.HandleFunc("/api/hosts", s.handleHosts)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
+	mux.HandleFunc("/api/registry/services", s.handleRegistryServices)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/", s.handleNode)
@@ -190,7 +191,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks", "/api/drives"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -259,6 +260,22 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, s.catalog.ForHost(host), http.StatusOK)
+}
+
+func (s *Server) handleRegistryServices(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/registry/services" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, RegistryBundle{
+		Schema:   "xallet.registry.bundle.v1",
+		Source:   s.catalog.RegistrySource(),
+		Services: s.catalog.RegistryEntries(),
+	}, http.StatusOK)
 }
 
 // handleLoads is the canonical load collection and remote-command endpoint.
