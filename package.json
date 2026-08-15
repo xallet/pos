@@ -9,7 +9,7 @@
     "frontend/exts/*/*",
     "frontend/libs/*",
     "frontend/mods/*",
-    "lib/*"
+    "src/lib/*"
   ],
   "scripts": {
     "dev": "turbo dev",

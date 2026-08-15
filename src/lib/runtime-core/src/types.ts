@@ -704,19 +704,19 @@ export type XalletRegistryTargetView = {
   runner: XalletRegistryRunner;
 };
 
-export type XalletServiceHealthStatus =
+export type XalletItemHealthStatus =
   | 'unknown'
   | 'starting'
   | 'degraded'
   | 'healthy'
   | 'failed';
 
-export type XalletServiceDependencyView = {
-  serviceId: string;
+export type XalletItemDependencyView = {
+  itemId: string;
   condition?: 'service_started' | 'service_healthy';
 };
 
-export type XalletServiceReplicaView = {
+export type XalletLoadView = {
   id: string;
   replica: number;
   engineId: string;
@@ -727,23 +727,23 @@ export type XalletServiceReplicaView = {
   observedAt?: string;
 };
 
-export type XalletServiceHealthView = {
-  applicationId: string;
-  serviceId: string;
-  status: XalletServiceHealthStatus;
+export type XalletItemHealthView = {
+  pocketId: string;
+  itemId: string;
+  status: XalletItemHealthStatus;
   desired: number;
   running: number;
   ready: number;
   failed: number;
   stopped: number;
   order: number;
-  dependsOn?: { serviceId: string; condition?: string }[];
+  dependsOn?: XalletItemDependencyView[];
   message?: string;
-  replicas: XalletServiceReplicaView[];
+  loads: XalletLoadView[];
   observedAt?: string;
 };
 
-export type XalletApplicationServicesResponse = {
-  applicationId: string;
-  services: XalletServiceHealthView[];
+export type XalletPocketItemsResponse = {
+  pocketId: string;
+  items: XalletItemHealthView[];
 };
