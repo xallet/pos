@@ -292,7 +292,7 @@ type HostRuntimeInventory struct {
 
 // HostRuntimeObject is an observed host runtime item. Observed objects are
 // read-only until explicitly adopted; managed objects may be reconciled by
-// Xallet. Kind identifies layer, virtualizer, packager, or container objects
+// Xallet. Kind identifies layer, virtualizer, manager, or container objects
 // without coupling the inventory to one platform.
 type HostRuntimeObject struct {
 	Schema      string    `json:"schema"`
@@ -301,7 +301,7 @@ type HostRuntimeObject struct {
 	Name        string    `json:"name,omitempty"`
 	PID         int       `json:"pid,omitempty"`
 	ParentID    string    `json:"parentId,omitempty"`
-	PackagerID  string    `json:"packagerId,omitempty"`
+	ManagerID   string    `json:"managerId,omitempty"`
 	LayerID     string    `json:"layerId,omitempty"`
 	Status      string    `json:"status,omitempty"`
 	Source      string    `json:"source,omitempty"`
@@ -316,7 +316,7 @@ type HostRuntimeLayer struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name,omitempty"`
 	Kind       string    `json:"kind"`
-	PackagerID string    `json:"packagerId,omitempty"`
+	ManagerID  string    `json:"managerId,omitempty"`
 	ObservedAt time.Time `json:"observedAt"`
 }
 

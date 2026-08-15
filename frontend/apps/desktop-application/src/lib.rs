@@ -80,7 +80,7 @@ struct DesktopRuntimeObject {
     #[serde(default)]
     parent_id: String,
     #[serde(default)]
-    packager_id: String,
+    manager_id: String,
     #[serde(default)]
     layer_id: String,
     #[serde(default)]
@@ -100,7 +100,7 @@ struct DesktopRuntimeLayer {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    packager_id: String,
+    manager_id: String,
     #[serde(default)]
     observed_at: String,
 }

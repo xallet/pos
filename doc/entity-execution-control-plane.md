@@ -89,8 +89,8 @@ Live process inventory: running instances, health, resource use, and exits
 The inventory should record at least:
 
 - package or application identity and version;
-- installation source and manager (npm, Go, Python, Homebrew, system, or
-  another packager);
+- installation source and package manager (npm, Go, Python, Homebrew, system,
+  or another manager);
 - host/node and optional virtualizer or container runtime;
 - desired state (`installed`, `enabled`, `disabled`, or `removed`);
 - observed state (`installed`, `idle`, `starting`, `running`, `stopped`, or
@@ -99,9 +99,9 @@ The inventory should record at least:
 - process IDs or runtime IDs, health, start time, exit reason, and resource
   observations when available.
 
-This lets future packagers report an active installed application running on a
-host computer while keeping the Item definition separate from each live Load
-and its process observations.
+This lets future package managers report an active installed application
+running on a host computer while keeping the Item definition separate from
+each live Load and its process observations.
 
 Xallet should expose one Load lifecycle regardless of the substrate:
 

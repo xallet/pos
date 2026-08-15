@@ -34,7 +34,7 @@ extern "C" {
 typedef enum xallet_runtime_object_kind {
     XALLET_RUNTIME_OBJECT_LAYER = 0,
     XALLET_RUNTIME_OBJECT_VIRTUALIZER = 1,
-    XALLET_RUNTIME_OBJECT_PACKAGER = 2,
+    XALLET_RUNTIME_OBJECT_MANAGER = 2,
     XALLET_RUNTIME_OBJECT_CONTAINER = 3
 } xallet_runtime_object_kind_t;
 

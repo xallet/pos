@@ -62,15 +62,16 @@ schema `xallet.runtime.object.v1`; its `layers` and `relations` arrays use
 }
 ```
 
-`kind` is one of `layer`, `virtualizer`, `packager`, or `container`.
-Layers represent host processes, packagers represent container engines, and
+`kind` is one of `layer`, `virtualizer`, `manager`, or `container`.
+Layers represent execution processes; managers represent apps, installers, or
+engines that create, supervise, or provide those layers; and
 virtualizers represent VM providers. `ownership` is either `observed` or `managed`; observation never
 grants lifecycle control. `parentId` links a process to its host process, a VM
 to its virtualization provider, or a container to its engine. Fields may be
 omitted when the platform cannot provide them.
 
 Layers are first-class execution boundaries. Objects may reference a
-`packagerId` and `layerId`; relations connect objects and layers with kinds
+`managerId` and `layerId`; relations connect objects and layers with kinds
 `owns`, `contains`, `parent-of`, `runs-on`, `observed-through`, or
 `references`. Each relation may include evidence and a confidence value
 (`low`, `medium`, or `high`) so inferred attribution remains distinguishable
