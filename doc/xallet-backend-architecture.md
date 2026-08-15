@@ -80,10 +80,11 @@ Pocket = user-defined execution intent
 reconciles their observations. `LoadSpec` and `LoadObservation` keep provider
 details behind a common runtime shape.
 
-The old “application” term remains only at the composition HTTP boundary
-(`/api/applications`) and in provider-facing fields such as a registry's
-`ServiceID`. Internally, the saved record is a `PocketRuntimeRecord`, the
-controller is a `PocketController`, and live instances are `Load`s.
+The old “application” term is no longer a public HTTP boundary. Composition
+state is exposed through `/api/pockets` and `/api/loads`; provider-facing
+fields such as a registry's `ServiceID` remain adapter vocabulary. Internally,
+the saved record is a `PocketRuntimeRecord`, the controller is a
+`PocketController`, and live instances are `Load`s.
 
 ---
 

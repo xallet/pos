@@ -146,23 +146,21 @@ boundaries adapt the working engine, gateway, and volume systems without
 claiming Kubernetes CRI/CNI/CSI protocol compatibility. See
 [Pockets and Runtime Interfaces](pockets-runtime-interfaces.md).
 
-## Applications
+## Pockets
 
 The application API accepts JSON because it is an HTTP API; YAML is the
 canonical on-disk registry format.
 
-- `POST /api/applications/plan` validates placement without changing state.
-- `POST /api/applications` saves an application.
-- `PUT /api/applications/{id}` performs a rolling replacement for running
-  services that use application networking and do not bind fixed host ports.
-- `PUT /api/applications/{id}/desired` sets `running` or `stopped`.
-- `POST /api/applications/{id}/up` and `/down` perform synchronous convergence.
-- `GET /api/applications/{id}/instances` returns observed instances.
-- `GET /api/applications/{id}/logs/{service}?tail=200` returns service logs.
-- `POST /api/applications/{id}/instances/{instance}/exec` executes an argument
-  array without a shell.
-- `GET /api/applications/{id}/instances/{instance}/stats` returns a metrics
-  snapshot when the selected engine supports it.
+- `POST /api/pockets` saves a Pocket and its Items.
+- `GET /api/pockets` lists Pockets and their live Loads.
+- `GET /api/pockets/{pocketId}` returns one Pocket.
+- `GET /api/pockets/{pocketId}/items` returns Item health aggregated from Loads.
+- `GET /api/pockets/{pocketId}/loads` returns the Pocket's live Loads.
+- `GET /api/loads/{loadId}` and its subroutes expose individual Load state and
+  operations.
+
+The former `/api/applications` composition endpoint has been removed. Planning,
+placement, and reconciliation are now internal Pocket controller operations.
 
 Applications can declare:
 
@@ -242,7 +240,7 @@ Storage inventory uses UUID paths:
 - `GET /api/volumes`
 - `GET /api/volumes/{volumeUuid}`
 - `DELETE /api/volumes/{volumeUuid}` after its application is stopped
-- `GET /api/applications/{applicationId}/volumes`
+- `GET /api/volumes?applicationId={pocketId}`
 
 Raw `bind` mounts and the older per-service `type: xallet` form remain accepted
 for compatibility, but they do not provide the full logical-volume inventory.
@@ -286,11 +284,11 @@ allocations and the worker receives a URL such as
 publishes `container:8080` only to its assigned loopback backend port; consumers
 connect to the Xallet listener instead of directly to Docker or Podman.
 
-`published` is now optional for cross-engine application endpoints. When set,
+`published` is now optional for cross-engine Pocket Item endpoints. When set,
 it requests a stable Xallet gateway port; when omitted, Xallet chooses one.
 The gateway provides transparent HTTP, WebSocket, and TCP forwarding,
 round-robin selection across replicas, and connection-level failover when an
-upstream cannot be reached. `GET /api/applications/{id}/routes` reports the
+upstream cannot be reached. Pocket route observations report the
 resolved URLs, gateway/backend ports, connection count, and failed upstream
 dials. Application-visible listeners reject source addresses that are neither
 loopback nor private; broader `host` and `entity` visibility remains explicit.

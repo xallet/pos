@@ -149,9 +149,6 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/engines", s.handleEngines)
 	mux.HandleFunc("/api/engines/", s.handleEngineOperation)
 	mux.HandleFunc("/api/engines/probe", s.handleEngineProbe)
-	mux.HandleFunc("/api/applications/plan", s.handleApplicationPlan)
-	mux.HandleFunc("/api/applications", s.handleApplications)
-	mux.HandleFunc("/api/applications/", s.handleApplication)
 	mux.HandleFunc("/api/volumes", s.handleVolumes)
 	mux.HandleFunc("/api/volumes/", s.handleVolume)
 	mux.HandleFunc("/api/disks", s.handleDisks)
@@ -191,7 +188,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/applications", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/runtime-inventory", "/api/runtime-inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -795,6 +792,19 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, view.Loads, http.StatusOK)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "items" && r.Method == http.MethodGet {
+		views, err := s.pocketController.ItemHealthForPocket(r.Context(), parts[0])
+		if errors.Is(err, ErrPocketNotFound) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"pocketId": parts[0], "items": views}, http.StatusOK)
 		return
 	}
 	if !hasLoad {

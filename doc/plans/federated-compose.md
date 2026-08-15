@@ -10,11 +10,10 @@ The control-plane foundation is implemented:
 
 - Docker, Podman, and Apple Container capability probes;
 - `GET /api/engines` and `POST /api/engines/probe`;
-- strict application parsing and JSON Schema validation;
+- strict Pocket Item parsing and JSON Schema validation;
 - deterministic `pin`, `prefer`, `avoid`, capability, and platform placement;
-- `POST /api/applications/plan` for read-only planning;
-- persisted application plans through `GET|POST /api/applications` and
-  `GET /api/applications/{id}`; and
+- persisted Pocket plans through `GET|POST /api/pockets` and
+  `GET /api/pockets/{pocketId}`; and
 - structured Docker, Podman, and Apple Container lifecycle adapters;
 - persisted application/instance lifecycle state;
 - dependency-ordered startup and reverse-order shutdown;
@@ -23,10 +22,8 @@ The control-plane foundation is implemented:
 - top-level logical volumes with generated runtime UUIDs, access policies,
   attachment inventory, usage reporting, and lifecycle cleanup;
 - desired-versus-observed inspection and repair for registry OCI workloads;
-- `POST /api/applications/{id}/up` and
-  `POST /api/applications/{id}/down`;
-- `GET /api/applications/{id}/instances` and
-  `GET /api/applications/{id}/logs/{serviceId}`; and
+- `GET /api/pockets/{pocketId}/items` and
+  `GET /api/pockets/{pocketId}/loads`; and
 - a three-engine example at `examples/federated-compose.xallet.yaml`.
 
 The Xallet host gateway is implemented for Docker and Podman HTTP, WebSocket,
@@ -641,18 +638,13 @@ mode can be explicit.
 GET    /api/engines
 POST   /api/engines/probe
 
-POST   /api/applications/plan
-POST   /api/applications
-GET    /api/applications
-GET    /api/applications/{id}
-PUT    /api/applications/{id}
-DELETE /api/applications/{id}
-
-POST   /api/applications/{id}/up
-POST   /api/applications/{id}/down
-GET    /api/applications/{id}/instances
-GET    /api/applications/{id}/events
-GET    /api/instances/{id}/logs
+POST   /api/pockets
+GET    /api/pockets
+GET    /api/pockets/{pocketId}
+PUT    /api/pockets/{pocketId}
+GET    /api/pockets/{pocketId}/items
+GET    /api/pockets/{pocketId}/loads
+GET    /api/loads/{loadId}
 ```
 
 Mutating operations should accept an idempotency key. `plan` is read-only and

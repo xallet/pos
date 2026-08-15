@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -369,12 +368,6 @@ func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
 		t.Fatalf("unexpected volume response %+v", volume)
 	}
 
-	request = httptest.NewRequest(http.MethodGet, "/api/applications/"+spec.Name+"/volumes", nil)
-	response = httptest.NewRecorder()
-	server.Routes().ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), volumeID) {
-		t.Fatalf("expected application volume inventory, got %d: %s", response.Code, response.Body.String())
-	}
 }
 
 func TestApplicationPlannerBuildsCrossEngineXalletRoutes(t *testing.T) {
@@ -438,139 +431,36 @@ func TestApplicationPlannerRejectsEngineLocalNetworkAcrossEngines(t *testing.T) 
 	}
 }
 
-func TestApplicationAPICreatesAndListsPersistedPlan(t *testing.T) {
-	root := writeTestRegistry(t)
-	catalog, err := NewCatalogFromRegistry(root)
-	if err != nil {
-		t.Fatalf("load catalog: %v", err)
-	}
-	statePath := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
-	if err != nil {
-		t.Fatalf("create persistent store: %v", err)
-	}
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
-	server.engines = testEngineRegistry()
-
-	body := bytes.NewBuffer(nil)
-	if err := json.NewEncoder(body).Encode(testFederatedApplicationSpec()); err != nil {
-		t.Fatalf("encode application: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/applications", body)
-	res := httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusCreated {
-		t.Fatalf("expected create status 201, got %d: %s", res.Code, res.Body.String())
-	}
-
-	var created PocketRuntimeRecord
-	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
-		t.Fatalf("decode created application: %v", err)
-	}
-	if created.ID != "mixed-runtime-demo" || created.Revision != 1 {
-		t.Fatalf("unexpected created application %+v", created)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo", nil)
-	res = httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK {
-		t.Fatalf("expected get status 200, got %d: %s", res.Code, res.Body.String())
-	}
-
-	restored, err := NewPersistentStore(HostDesktop, catalog, statePath)
-	if err != nil {
-		t.Fatalf("restore persistent store: %v", err)
-	}
-	record, err := restored.GetPocketRuntime("mixed-runtime-demo")
-	if err != nil {
-		t.Fatalf("get restored application: %v", err)
-	}
-	if record.Plan.Fingerprint != created.Plan.Fingerprint {
-		t.Fatalf("expected restored fingerprint %s, got %s", created.Plan.Fingerprint, record.Plan.Fingerprint)
-	}
-}
-
-func TestApplicationPlanAPIRejectsUnknownFields(t *testing.T) {
-	root := writeTestRegistry(t)
-	catalog, err := NewCatalogFromRegistry(root)
-	if err != nil {
-		t.Fatalf("load catalog: %v", err)
-	}
-	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
-	server.engines = testEngineRegistry()
-
-	req := httptest.NewRequest(
-		http.MethodPost,
-		"/api/applications/plan",
-		strings.NewReader(`{"name":"demo","services":{},"surprise":true}`),
-	)
-	res := httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusBadRequest {
-		t.Fatalf("expected strict decode status 400, got %d: %s", res.Code, res.Body.String())
-	}
-}
-
-func TestApplicationLifecycleAPI(t *testing.T) {
-	store, controller, _ := testApplicationController(t, nil)
+func TestApplicationsEndpointIsRemoved(t *testing.T) {
 	catalog := NewCatalog(nil)
-	server := NewServer(
-		HostDesktop,
-		catalog,
-		store,
-		NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}),
-	)
-	server.SetContainerEngines(controller.engines)
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	for _, path := range []string{"/api/applications", "/api/applications/plan", "/api/applications/demo"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		response := httptest.NewRecorder()
+		server.Routes().ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("expected removed endpoint %s to return 404, got %d", path, response.Code)
+		}
+	}
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/applications/mixed-runtime-demo/up", nil)
-	res := httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK {
-		t.Fatalf("expected up status 200, got %d: %s", res.Code, res.Body.String())
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/loads", nil)
-	res = httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"running"`) {
-		t.Fatalf("expected running instances response, got %d: %s", res.Code, res.Body.String())
-	}
-	record, err := store.GetPocketRuntime("mixed-runtime-demo")
-	if err != nil || len(record.Plan.Pockets) == 0 {
-		t.Fatalf("expected application pockets after start: %v, %+v", err, record.Plan.Pockets)
-	}
-	pocketID := record.Plan.Pockets[0].PocketID
-	pocketView, ok := store.GetPocketView(pocketID)
-	if !ok || len(pocketView.Items) == 0 || len(pocketView.Loads) == 0 || len(pocketView.Items[0].LoadIDs) == 0 || pocketView.Items[0].Kind != PocketItemContainer {
-		t.Fatalf("expected application service to be represented as a container Item and Load: %+v", pocketView)
-	}
-	if pocketView.Items[0].LoadIDs[0] != pocketView.Loads[0].LoadID || pocketView.Loads[0].ItemID != pocketView.Items[0].ID {
-		t.Fatalf("expected application Item/Load linkage: %+v", pocketView)
-	}
-	if _, err := uuid.Parse(pocketView.Loads[0].LoadID); err != nil || pocketView.Loads[0].ApplicationID != "mixed-runtime-demo" {
-		t.Fatalf("expected canonical application Load identity, load=%+v err=%v", pocketView.Loads[0], err)
-	}
-	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/status", nil)
-	res = httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"applicationId":"mixed-runtime-demo"`) || !strings.Contains(res.Body.String(), `"status":"running"`) {
-		t.Fatalf("expected running application pocket status, got %d: %s", res.Code, res.Body.String())
+func TestPocketItemsEndpointReportsCanonicalPocketHealth(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	pocketID := uuid.NewString()
+	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{"id":"`+pocketID+`","items":[{"id":"worker","kind":"process","source":"worker"}]}`))
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected Pocket creation status 201, got %d: %s", response.Code, response.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/applications/mixed-runtime-demo/logs/api?tail=25", nil)
-	res = httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"logs":"docker logs"`) {
-		t.Fatalf("expected logs response, got %d: %s", res.Code, res.Body.String())
-	}
-
-	req = httptest.NewRequest(http.MethodPost, "/api/pockets/"+pocketID+"/stop", nil)
-	res = httptest.NewRecorder()
-	server.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"stopped"`) {
-		t.Fatalf("expected stopped response, got %d: %s", res.Code, res.Body.String())
+	request = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/items", nil)
+	response = httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"itemId":"worker"`) {
+		t.Fatalf("expected canonical Pocket Item health, got %d: %s", response.Code, response.Body.String())
 	}
 }
 

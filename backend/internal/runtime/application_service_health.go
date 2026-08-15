@@ -67,6 +67,41 @@ func (c *PocketController) ItemHealth(ctx context.Context, id string) ([]PocketI
 	return views, nil
 }
 
+// ItemHealthForPocket reports Item health for the canonical Pocket resource.
+// Application-level composition records use a separate observation path; this
+// adapter keeps the public Pocket API independent of that legacy record shape.
+func (c *PocketController) ItemHealthForPocket(_ context.Context, pocketID string) ([]PocketItemHealthView, error) {
+	view, ok := c.store.GetPocketView(pocketID)
+	if !ok {
+		return nil, ErrPocketNotFound
+	}
+	items := make(map[string]PocketItem, len(view.Items))
+	for _, item := range view.Items {
+		items[item.ID] = item
+	}
+	loads := append([]Load(nil), view.Loads...)
+	for index := range loads {
+		if loads[index].Status == "" {
+			loads[index].Status = loads[index].Observation.Status
+		}
+		if loads[index].ServiceID == "" {
+			loads[index].ServiceID = loads[index].ItemID
+		}
+	}
+	record := PocketRuntimeRecord{
+		ID:      pocketID,
+		Status:  PocketStatus(view.Status),
+		Desired: PocketStatus(view.DesiredStatus),
+		Spec:    PocketSpec{Items: items},
+		Loads:   loads,
+	}
+	views := buildItemHealthViews(record)
+	if len(views) == 0 {
+		views = buildPlannedItemViews(record)
+	}
+	return views, nil
+}
+
 func buildItemHealthViews(record PocketRuntimeRecord) []PocketItemHealthView {
 	grouped := make(map[string][]Load)
 	order := []string{}
