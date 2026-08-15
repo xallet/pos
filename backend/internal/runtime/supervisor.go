@@ -39,6 +39,7 @@ type Supervisor struct {
 	engines               *EngineRegistry
 	containerEngines      *ContainerEngineRegistry
 	packageAdapter        PackageAdapter
+	virtualizers          *VirtualizerAdapterRegistry
 	pocketController      *PocketController
 	endpointAdvertiseHost string
 	planner               PocketPlanner
@@ -81,6 +82,8 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 	supervisor.pocketController = NewPocketController(store, supervisor.containerEngines)
 	supervisor.pocketController.SetRoot(root)
 	supervisor.packageAdapter = HostPackageAdapter{}
+	supervisor.virtualizers = NewVirtualizerAdapterRegistry()
+	supervisor.registerConfiguredVirtualizerComponents()
 	return supervisor
 }
 
@@ -231,6 +234,9 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 		}
 		return s.startVirtualMachine(ctx, load, driver)
 	}
+	if driver.Kind == DriverDeployCommand {
+		return s.startVirtualizerLoad(ctx, load, driver)
+	}
 
 	s.store.SetStatus(load.ID, StatusStarting, "starting load")
 	out, err := s.runDriver(ctx, driver, "start")
@@ -282,6 +288,9 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 			return s.runExternalVMStop(ctx, load, driver)
 		}
 		return s.stopVirtualMachine(ctx, load.ID, driver)
+	}
+	if driver.Kind == DriverDeployCommand {
+		return s.stopVirtualizerLoad(ctx, load, driver)
 	}
 	if driver.Kind == DriverProcess {
 		return s.store.SetStatus(load.ID, StatusStopped, "one-shot process is not running"), nil

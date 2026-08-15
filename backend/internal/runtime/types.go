@@ -130,6 +130,11 @@ type Driver struct {
 	Detached        bool                         `json:"detached,omitempty"`
 	TimeoutSeconds  int                          `json:"timeoutSeconds,omitempty"`
 	Reason          string                       `json:"reason,omitempty"`
+	Provider        string                       `json:"provider,omitempty"`
+	Component       string                       `json:"component,omitempty"`
+	Project         string                       `json:"project,omitempty"`
+	RemoveCommand   string                       `json:"removeCommand,omitempty"`
+	RemoveArgs      []string                     `json:"removeArgs,omitempty"`
 	Package         string                       `json:"package,omitempty"`
 	PackageBinary   string                       `json:"packageBinary,omitempty"`
 	PackageApproval string                       `json:"packageApproval,omitempty"`

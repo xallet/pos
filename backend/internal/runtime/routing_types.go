@@ -286,6 +286,8 @@ type HostRuntimeInventory struct {
 	Objects      []HostRuntimeObject   `json:"objects"`
 	Layers       []HostRuntimeLayer    `json:"layers"`
 	Relations    []HostRuntimeRelation `json:"relations"`
+	Managers     []HostRuntimeManager  `json:"managers"`
+	Packages     []HostRuntimePackage  `json:"packages"`
 	DisplayProbe HostRuntimeDisplay    `json:"displayProbe"`
 	ObservedAt   time.Time             `json:"observedAt"`
 }
@@ -328,6 +330,29 @@ type HostRuntimeRelation struct {
 	Evidence   []string  `json:"evidence,omitempty"`
 	Confidence string    `json:"confidence,omitempty"`
 	ObservedAt time.Time `json:"observedAt"`
+}
+
+type HostRuntimeManager struct {
+	Schema       string    `json:"schema"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	ManagerType  string    `json:"managerType"`
+	Version      string    `json:"version,omitempty"`
+	Binary       string    `json:"binary,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	Ownership    string    `json:"ownership"`
+	ObservedAt   time.Time `json:"observedAt"`
+}
+
+type HostRuntimePackage struct {
+	Schema      string    `json:"schema"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Version     string    `json:"version,omitempty"`
+	ManagerID   string    `json:"managerId"`
+	InstallPath string    `json:"installPath,omitempty"`
+	Status      string    `json:"status"`
+	ObservedAt  time.Time `json:"observedAt"`
 }
 
 type HostRuntimeDisplay struct {

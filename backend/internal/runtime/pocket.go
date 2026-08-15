@@ -28,6 +28,8 @@ type PocketItem struct {
 	Name          string         `json:"name,omitempty"`
 	Source        string         `json:"source,omitempty"`
 	Runner        string         `json:"runner,omitempty"`
+	Provider      string         `json:"provider,omitempty"`
+	Component     string         `json:"component,omitempty"`
 	DesiredStatus string         `json:"desiredStatus,omitempty"`
 	LoadIDs       []string       `json:"loadIds,omitempty"`
 	Configuration map[string]any `json:"configuration,omitempty"`
@@ -70,6 +72,8 @@ type PocketItemInput struct {
 	Name          string         `json:"name,omitempty"`
 	Source        string         `json:"source,omitempty"`
 	Runner        string         `json:"runner,omitempty"`
+	Provider      string         `json:"provider,omitempty"`
+	Component     string         `json:"component,omitempty"`
 	Replicas      int            `json:"replicas,omitempty"`
 	DesiredStatus string         `json:"desiredStatus,omitempty"`
 	Configuration map[string]any `json:"configuration,omitempty"`
@@ -90,6 +94,8 @@ type LoadSpec struct {
 	Kind          PocketItemKind `json:"kind"`
 	Source        string         `json:"source,omitempty"`
 	Runner        string         `json:"runner,omitempty"`
+	Provider      string         `json:"provider,omitempty"`
+	Component     string         `json:"component,omitempty"`
 	DesiredStatus LoadStatus     `json:"desiredStatus"`
 	Configuration map[string]any `json:"configuration,omitempty"`
 }
@@ -171,7 +177,7 @@ func newLoadView(pocketID string, item PocketItem, manifest Manifest, state Stat
 		ApplicationID: manifest.ApplicationID,
 		Spec: LoadSpec{
 			LoadID: manifest.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind,
-			Source: item.Source, Runner: item.Runner, DesiredStatus: desired,
+			Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, DesiredStatus: desired,
 			Configuration: clonePocketConfiguration(item.Configuration),
 		},
 		Observation: loadObservationFromState(pocketID, item, state),
@@ -196,7 +202,7 @@ func newPocketLoad(pocketID, applicationID string, instance Load, item PocketIte
 		Kind:          PocketItemContainer,
 		ServiceID:     instance.ServiceID,
 		ApplicationID: applicationID,
-		Spec:          LoadSpec{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, Source: item.Source, Runner: item.Runner, DesiredStatus: desired, Configuration: clonePocketConfiguration(item.Configuration)},
+		Spec:          LoadSpec{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, DesiredStatus: desired, Configuration: clonePocketConfiguration(item.Configuration)},
 		Observation:   pocketLoadObservation(instance, pocketID, item, status),
 	}
 }
@@ -412,7 +418,7 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 		default:
 			return nil, errors.New("unsupported pocket item kind at index " + strconv.Itoa(index))
 		}
-		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
+		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Provider: input.Provider, Component: input.Component, Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
 	}
 	return result, nil
 }
@@ -528,6 +534,22 @@ func driverForPocketItem(item PocketItem) *Driver {
 		}
 		return ""
 	}
+	stringSliceValue := func(key string) []string {
+		value, ok := configuration[key].([]any)
+		if !ok {
+			if strings, ok := configuration[key].([]string); ok {
+				return append([]string(nil), strings...)
+			}
+			return nil
+		}
+		result := make([]string, 0, len(value))
+		for _, entry := range value {
+			if text, ok := entry.(string); ok && strings.TrimSpace(text) != "" {
+				result = append(result, text)
+			}
+		}
+		return result
+	}
 	base := &Driver{}
 	switch item.Kind {
 	case PocketItemPackage:
@@ -548,6 +570,32 @@ func driverForPocketItem(item PocketItem) *Driver {
 		base.Kind = DriverOCI
 		base.Image = stringValue("image")
 	case PocketItemVirtualizer:
+		provider := strings.TrimSpace(item.Provider)
+		if provider == "" {
+			provider = stringValue("provider")
+		}
+		if provider == "" {
+			provider = strings.TrimSpace(item.Runner)
+		}
+		provider = strings.ToLower(provider)
+		if provider == "cloudflare" || provider == "vercel" || provider == "generic" || stringValue("driver") == string(DriverDeployCommand) {
+			base.Kind = DriverDeployCommand
+			base.Provider = provider
+			base.Component = item.Component
+			if base.Component == "" {
+				base.Component = stringValue("component")
+			}
+			base.Project = stringValue("project")
+			base.Command = stringValue("command")
+			base.Args = stringSliceValue("args")
+			base.RemoveCommand = stringValue("removeCommand")
+			base.RemoveArgs = stringSliceValue("removeArgs")
+			base.CWD = stringValue("cwd")
+			if base.CWD == "" {
+				base.CWD = "."
+			}
+			break
+		}
 		base.Kind = DriverVirtualMachine
 		switch strings.ToLower(strings.TrimSpace(item.Runner)) {
 		case string(HypervisorQEMU):

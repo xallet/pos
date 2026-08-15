@@ -151,6 +151,11 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("host_runtime_inventories", "objects", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
+	for _, column := range []string{"managers", "packages"} {
+		if err := c.ensureColumn("host_runtime_inventories", column, "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+			return err
+		}
+	}
 	for _, column := range []struct{ name, definition string }{
 		{"layers", "TEXT NOT NULL DEFAULT '[]'"},
 		{"relations", "TEXT NOT NULL DEFAULT '[]'"},

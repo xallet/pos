@@ -73,6 +73,6 @@ omitted when the platform cannot provide them.
 Layers are first-class execution boundaries. Objects may reference a
 `managerId` and `layerId`; relations connect objects and layers with kinds
 `owns`, `contains`, `parent-of`, `runs-on`, `observed-through`, or
-`references`. Each relation may include evidence and a confidence value
+`references`, or `manages`. Each relation may include evidence and a confidence value
 (`low`, `medium`, or `high`) so inferred attribution remains distinguishable
 from provider-backed ownership.

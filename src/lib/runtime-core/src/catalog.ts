@@ -215,8 +215,15 @@ function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserD
     case 'deploy-command':
       return {
         kind: 'deploy-command',
+        provider:
+          runner.provider ??
+          (runner.driver === 'cloudflare-worker' ? 'cloudflare' : runner.driver === 'vercel' ? 'vercel' : undefined),
+        component: runner.component,
+        project: runner.project,
         command: commandForRunner(runner),
         cwd: runner.cwd ?? '.',
+        removeCommand: runner.removeCommand,
+        removeArgs: runner.removeArgs,
       };
     case 'remote-control':
       return {

@@ -121,8 +121,13 @@ export type BrowserDriver =
 
 export type CloudDriver = {
   kind: 'deploy-command';
+  provider?: string;
+  component?: string;
+  project?: string;
   command: string;
   cwd: string;
+  removeCommand?: string;
+  removeArgs?: string[];
 };
 
 export type XalletHostTarget = {
@@ -554,7 +559,12 @@ export type XalletRegistryRunner = {
   supported?: boolean;
   message?: string;
   action?: XalletRegistryRunnerAction;
+  provider?: string;
+  component?: string;
+  project?: string;
   command?: string;
+  removeCommand?: string;
+  removeArgs?: string[];
   cwd?: string;
   binary?: string;
   args?: string[];

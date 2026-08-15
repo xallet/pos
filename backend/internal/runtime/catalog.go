@@ -161,7 +161,12 @@ type RegistryRunner struct {
 	Supported       *bool                        `json:"supported"`
 	Message         string                       `json:"message"`
 	Action          string                       `json:"action"`
+	Provider        string                       `json:"provider"`
+	Component       string                       `json:"component"`
+	Project         string                       `json:"project"`
 	Command         string                       `json:"command"`
+	RemoveCommand   string                       `json:"removeCommand"`
+	RemoveArgs      []string                     `json:"removeArgs"`
 	CWD             string                       `json:"cwd"`
 	Binary          string                       `json:"binary"`
 	Approval        string                       `json:"approval"`
@@ -403,7 +408,7 @@ func registryRunnersToHosts(runners map[string]RegistryRunner) map[HostKind]Host
 		hosts[host] = HostTarget{
 			Enabled: runnerEnabled(runner),
 			Notes:   runner.Message,
-			Driver:  driverForRunner(runner),
+			Driver:  driverForRunnerWithProvider(key, runner),
 		}
 	}
 
@@ -459,6 +464,16 @@ func isDeployRunner(runner RegistryRunner) bool {
 }
 
 func driverForRunner(runner RegistryRunner) *Driver {
+	return driverForRunnerWithProvider("", runner)
+}
+
+func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver {
+	if provider == "" {
+		provider = runner.Provider
+	}
+	if provider == "" {
+		provider = providerForRunner(runner)
+	}
 	switch DriverKind(runner.Driver) {
 	case DriverOCI:
 		return &Driver{
@@ -522,9 +537,14 @@ func driverForRunner(runner RegistryRunner) *Driver {
 		}
 	case DriverDeployCommand:
 		return &Driver{
-			Kind:    DriverDeployCommand,
-			Command: runnerCommand(runner),
-			CWD:     runner.CWD,
+			Kind:          DriverDeployCommand,
+			Provider:      provider,
+			Component:     runner.Component,
+			Project:       runner.Project,
+			Command:       runnerCommand(runner),
+			CWD:           runner.CWD,
+			RemoveCommand: runner.RemoveCommand,
+			RemoveArgs:    append([]string(nil), runner.RemoveArgs...),
 		}
 	case DriverRemoteControl:
 		reason := runner.Message
@@ -570,12 +590,28 @@ func driverForRunner(runner RegistryRunner) *Driver {
 	default:
 		if isDeployRunner(runner) {
 			return &Driver{
-				Kind:    DriverDeployCommand,
-				Command: runnerCommand(runner),
-				CWD:     runner.CWD,
+				Kind:          DriverDeployCommand,
+				Provider:      provider,
+				Component:     runner.Component,
+				Project:       runner.Project,
+				Command:       runnerCommand(runner),
+				CWD:           runner.CWD,
+				RemoveCommand: runner.RemoveCommand,
+				RemoveArgs:    append([]string(nil), runner.RemoveArgs...),
 			}
 		}
 		return &Driver{Kind: DriverKind(runner.Driver)}
+	}
+}
+
+func providerForRunner(runner RegistryRunner) string {
+	switch strings.ToLower(strings.TrimSpace(runner.Driver)) {
+	case "cloudflare", "cloudflare-worker":
+		return "cloudflare"
+	case "vercel":
+		return "vercel"
+	default:
+		return ""
 	}
 }
 

@@ -81,6 +81,12 @@ Pocket: customer-support
     Load: container-1    state=running
   Item: node-dependency  kind=package
     Load: npm-package-1  state=installed
+
+For provider-backed virtualizers, the Item carries the execution choice. For
+example, `runner: cloudflare` (or `provider: cloudflare`) selects the
+Cloudflare virtualizer, while `component` optionally selects the installed
+provider component that implements it. The host can provide that component,
+but it does not change the Pocket's provider intent.
 ```
 
 An Item is declarative and belongs to the Pocket definition. A Load is
@@ -404,6 +410,11 @@ The completed runtime work includes:
 - replica scale-up and scale-down with stopped retired Loads; and
 - package installation reconciliation with an explicit approval gate and
   post-install verification.
+- small cloud virtualizer adapters for Cloudflare Workers and Vercel projects,
+  with a generic deploy-command fallback and explicit remove commands.
+- standalone `xallet.adapter.v1` provider components for Cloudflare and Vercel,
+  selected by Pocket provider intent, with provider defaults kept outside
+  xalletd.
 
 The remaining sequence is:
 

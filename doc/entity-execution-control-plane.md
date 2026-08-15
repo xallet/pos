@@ -75,6 +75,44 @@ Guest runtime running the Load
 The same interface can later support multiple virtualizers without changing
 entity routing, grants, Pocket identity, or audit behavior.
 
+The first cloud virtualizer components are intentionally small standalone
+provider components:
+
+- `cloudflare`: deploy/remove a Worker through Wrangler or a manifest-provided
+  project command;
+- `vercel`: deploy/remove a project through the Vercel CLI or a manifest-provided
+  project command; and
+- `generic`: execute an explicitly declared deploy/remove command for another
+  provider.
+
+Provider credentials remain in the host environment or declared secret
+bindings. The component only normalizes provider commands; Xallet retains
+desired state, approvals, Load identity, and audit responsibility.
+
+### Separate provider components
+
+Cloud adapters can run as separately installed provider components instead of
+being linked into `xalletd`. The component boundary is a versioned JSON Lines
+request over stdin/stdout (`xallet.adapter.v1`):
+
+```text
+xalletd: desired operation, Load identity, project, working directory
+        ↓  xallet.adapter.v1 request
+xallet-adapter-cloudflare / xallet-adapter-vercel
+        ↓  provider CLI or API, using inherited credentials
+provider deployment
+        ↑  normalized result and provider output
+```
+
+The component owns provider mechanics; `xalletd` still owns Pocket and Load
+state, authorization, retries, and audit. The Pocket Item selects the provider
+through its `provider` or `runner` field and may select a named `component`.
+The host only supplies an installed component executable (currently through
+`XALLET_ADAPTER_CLOUDFLARE` or `XALLET_ADAPTER_VERCEL`); those variables do not
+choose the provider. If the selected component is unavailable, the Load is
+reported as unsupported unless the Pocket explicitly supplies a generic
+deploy-command. Provider defaults are never embedded in `xalletd`.
+
 ### Package and application state
 
 Packages and processes are related but distinct. A package or installed

@@ -102,6 +102,8 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 		s.reconcileVirtualMachine(ctx, load, driver)
 	case DriverPackage:
 		s.reconcilePackage(ctx, load, driver)
+	case DriverDeployCommand:
+		s.reconcileVirtualizerLoad(ctx, load, driver, state)
 	}
 }
 

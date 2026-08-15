@@ -50,6 +50,7 @@ typedef enum xallet_runtime_relation_kind {
     XALLET_RUNTIME_RELATION_RUNS_ON = 3,
     XALLET_RUNTIME_RELATION_OBSERVED_THROUGH = 4,
     XALLET_RUNTIME_RELATION_REFERENCES = 5
+    ,XALLET_RUNTIME_RELATION_MANAGES = 6
 } xallet_runtime_relation_kind_t;
 
 typedef struct xallet_runtime xallet_runtime_t;

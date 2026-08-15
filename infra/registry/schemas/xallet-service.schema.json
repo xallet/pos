@@ -502,6 +502,15 @@
         "message": {
           "type": "string"
         },
+        "provider": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
           "action": {
             "type": "string",
             "enum": [
@@ -549,6 +558,9 @@
         "command": {
           "type": "string"
         },
+        "removeCommand": {
+          "type": "string"
+        },
         "cwd": {
           "type": "string"
         },
@@ -563,6 +575,12 @@
           "minimum": 1
         },
         "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removeArgs": {
           "type": "array",
           "items": {
             "type": "string"

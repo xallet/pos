@@ -26,20 +26,24 @@ runners:
   cloudflare:
     name: Cloudflare Worker
     driver: cloudflare-worker
+    project: xallet-telegram-webhook-bot
     cwd: workloads/telegram-webhook-bot
     binary: npm
     args:
     - run
     - deploy:cloudflare
     command: npm run deploy:cloudflare
+    removeCommand: npx wrangler delete --name xallet-telegram-webhook-bot --force
     message: Deploys the Worker using the Cloudflare Wrangler CLI.
   vercel:
     name: Vercel
     driver: vercel
+    project: xallet-telegram-webhook-bot
     cwd: workloads/telegram-webhook-bot
     binary: npm
     args:
     - run
     - deploy:vercel
     command: npm run deploy:vercel
+    removeCommand: npx vercel remove xallet-telegram-webhook-bot --yes
     message: Deploys the Vercel function project using the Vercel CLI.
