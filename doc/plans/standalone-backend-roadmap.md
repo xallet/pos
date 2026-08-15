@@ -154,7 +154,7 @@ Acceptance:
 ### Milestone 4: Complete local application runtime
 
 Implement the remaining Managed OCI Application host primitives described in
-`docs/plans/federated-compose.md`.
+`doc/plans/federated-compose.md`.
 
 Deliverables:
 

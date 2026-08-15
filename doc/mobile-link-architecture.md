@@ -236,7 +236,7 @@ behind the link engine without changing screens.
 10. Add cross-language protocol fixtures and compatibility tests.
 
 The iOS-first Browser Passport delivery sequence, privacy boundary, and future
-Android discovery work are tracked in `docs/plans/mobile-browser-passport.md`.
+Android discovery work are tracked in `doc/plans/mobile-browser-passport.md`.
 
 ## Constraints
 

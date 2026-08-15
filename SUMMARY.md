@@ -52,11 +52,11 @@ The old location-based Proof of Presence backend has been removed from the activ
 - Workloads declare desktop and browser-extension drivers from the same catalog.
 - `registry/services/*.xallet.yaml`: local registry entries loaded dynamically by the Tauri desktop host and `xalletd`.
 - `registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
-- `docs/node-runtime-architecture.md`: role and placement model for device and
+- `doc/node-runtime-architecture.md`: role and placement model for device and
   remote nodes with capability-driven behavior.
-- `docs/plans/virtual-machine-runtime-roadmap.md`: xalletd supervises process,
+- `doc/plans/virtual-machine-runtime-roadmap.md`: xalletd supervises process,
   OCI, and virtual-machine workloads; switchable qemu/vz/utm adapters.
-- `docs/plans/disk-runtime-roadmap.md`: disks as a first-class control-plane
+- `doc/plans/disk-runtime-roadmap.md`: disks as a first-class control-plane
   resource, including remote/cloud drives (NetDrive capability) mountable as
   disks for packages, containers, and virtualisers.
 

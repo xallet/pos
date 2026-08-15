@@ -104,7 +104,7 @@ Kubernetes-like.
 The next runtime abstraction is a **Pocket**: Xallet's pod-like scheduling and
 lifecycle unit. Pocket execution, networking, and storage are separated behind
 the proposed XRI, XNI, and XSI boundaries. See
-[docs/pockets-runtime-interfaces.md](docs/pockets-runtime-interfaces.md).
+[doc/pockets-runtime-interfaces.md](doc/pockets-runtime-interfaces.md).
 
 Control-plane clients update a load through
 `PUT /api/loads/{loadId}/desired` with `{"status":"running"}` or
@@ -132,28 +132,28 @@ All nodes should belong to an entity graph so device nodes and remote nodes can
 discover each other and sync through explicit grants, routes, audit events, and
 per-node cursors.
 
-See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md).
-See [docs/entity-routing-kernel.md](docs/entity-routing-kernel.md) for the
+See [doc/node-runtime-architecture.md](doc/node-runtime-architecture.md).
+See [doc/entity-routing-kernel.md](doc/entity-routing-kernel.md) for the
 working account-to-capability routing flow and control-plane API behavior.
 See
-[docs/router-current-state-and-content-identity.md](docs/router-current-state-and-content-identity.md)
+[doc/router-current-state-and-content-identity.md](doc/router-current-state-and-content-identity.md)
 for the implemented router baseline and CID-addressed identity across
 heterogeneous desktop and cloud adapters.
 See
-[docs/plans/standalone-backend-roadmap.md](docs/plans/standalone-backend-roadmap.md)
+[doc/plans/standalone-backend-roadmap.md](doc/plans/standalone-backend-roadmap.md)
 for the active plan to make `xalletd` a complete headless operator runtime.
-See [docs/managed-oci-runtime.md](docs/managed-oci-runtime.md) for the current
+See [doc/managed-oci-runtime.md](doc/managed-oci-runtime.md) for the current
 YAML manifest shape, application API, engine operations, and capability
 boundaries.
 See
-[docs/plans/jangolova-display-runtime-transfer.md](docs/plans/jangolova-display-runtime-transfer.md)
+[doc/plans/jangolova-display-runtime-transfer.md](doc/plans/jangolova-display-runtime-transfer.md)
 for the boundary between Xallet's display runtime and Jangolova's display
 interaction engines, including the target-in provider protocol.
-See [docs/display-surfaces.md](docs/display-surfaces.md) for display placement
-and [docs/plans/display-runtime-expansion.md](docs/plans/display-runtime-expansion.md)
+See [doc/display-surfaces.md](doc/display-surfaces.md) for display placement
+and [doc/plans/display-runtime-expansion.md](doc/plans/display-runtime-expansion.md)
 for the X11, Wayland, GPU, media, capture, native, and VM delivery plan. The
 tracked implementation checklist is
-[docs/plans/display-runtime-backlog.md](docs/plans/display-runtime-backlog.md).
+[doc/plans/display-runtime-backlog.md](doc/plans/display-runtime-backlog.md).
 
 ## Request A WhatsApp Pairing Code
 

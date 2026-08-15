@@ -100,7 +100,7 @@ Initial workloads include:
 - Local Script Runner
 - Local Model Runtimes
 
-See [docs/plans/federated-compose.md](docs/plans/federated-compose.md) for the
+See [doc/plans/federated-compose.md](doc/plans/federated-compose.md) for the
 proposed multi-engine workload layer that places OCI services across Docker,
 Podman, and Apple Container while keeping lifecycle and cross-engine endpoints
 under `xalletd`.
@@ -159,7 +159,7 @@ events with per-node cursors. Link nodes contribute browser/mobile capability
 events; sync nodes can store and forward sealed envelopes until a target node is
 online.
 
-See [docs/node-runtime-architecture.md](docs/node-runtime-architecture.md) for
+See [doc/node-runtime-architecture.md](doc/node-runtime-architecture.md) for
 the node role and placement model.
 
 ## Product Direction
