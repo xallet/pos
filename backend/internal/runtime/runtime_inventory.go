@@ -206,20 +206,20 @@ func (s *Server) PublishLocalRuntimeInventory(ctx context.Context) (HostRuntimeI
 	if err != nil {
 		return HostRuntimeInventory{}, err
 	}
-	if err := s.publishRemoteWorkloadEndpoint(control, value.NodeID); err != nil {
+	if err := s.publishRemoteLoadEndpoint(control, value.NodeID); err != nil {
 		return HostRuntimeInventory{}, err
 	}
 	return value, nil
 }
 
-func (s *Server) publishRemoteWorkloadEndpoint(control *ControlPlane, nodeID string) error {
+func (s *Server) publishRemoteLoadEndpoint(control *ControlPlane, nodeID string) error {
 	if s.controlAdvertiseURL == "" {
 		return nil
 	}
 	enabled := true
 	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
 		ID:         "ep-runtime-control-" + nodeID,
-		Capability: "runtime.workload.control",
+		Capability: "runtime.load.control",
 		URL:        s.controlAdvertiseURL + "/api/loads",
 		Enabled:    &enabled,
 	}); err != nil {

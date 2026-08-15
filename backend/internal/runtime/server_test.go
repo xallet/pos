@@ -40,7 +40,7 @@ func TestAllowedCORSOriginIncludesBrowserExtensions(t *testing.T) {
 	}
 }
 
-func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
+func TestServerListsCatalogAndStartsLoad(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -82,13 +82,13 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	}
 	telegram, ok := catalog.GetByServiceID("telegram-headless")
 	if !ok {
-		t.Fatal("expected telegram registry workload")
+		t.Fatal("expected telegram registry load")
 	}
 	if _, err := uuid.Parse(telegram.ID); err != nil {
-		t.Fatalf("expected generated workload UUID, got %q: %v", telegram.ID, err)
+		t.Fatalf("expected generated load UUID, got %q: %v", telegram.ID, err)
 	}
 	if telegram.ID == telegram.ServiceID {
-		t.Fatalf("workload UUID must be separate from service id %q", telegram.ServiceID)
+		t.Fatalf("load UUID must be separate from service id %q", telegram.ServiceID)
 	}
 	driver := telegram.Hosts[HostDesktop].Driver
 	if driver == nil || driver.Kind != DriverOCI || driver.Image != "ghcr.io/xallet/telegram-bot-api:latest" {
@@ -123,7 +123,7 @@ func TestServerListsCatalogAndStartsWorkload(t *testing.T) {
 	}
 }
 
-func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
+func TestServerAcceptsDeclarativeLoadDesiredState(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -138,7 +138,7 @@ func TestServerAcceptsDeclarativeWorkloadDesiredState(t *testing.T) {
 	)
 	telegram, ok := catalog.GetByServiceID("telegram-headless")
 	if !ok {
-		t.Fatal("expected telegram registry workload")
+		t.Fatal("expected telegram registry load")
 	}
 
 	req := httptest.NewRequest(
@@ -176,7 +176,7 @@ func TestUnsupportedHostStartReturnsBadGateway(t *testing.T) {
 	)
 	whatsapp, ok := catalog.GetByServiceID("whatsapp-headless")
 	if !ok {
-		t.Fatal("expected whatsapp registry workload")
+		t.Fatal("expected whatsapp registry load")
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/loads/"+whatsapp.ID+"/start", nil)
@@ -184,11 +184,11 @@ func TestUnsupportedHostStartReturnsBadGateway(t *testing.T) {
 	server.Routes().ServeHTTP(res, req)
 
 	if res.Code != http.StatusBadGateway {
-		t.Fatalf("expected unsupported workload to return 502, got %d", res.Code)
+		t.Fatalf("expected unsupported load to return 502, got %d", res.Code)
 	}
 }
 
-func TestServerResolvesWorkloadByServiceID(t *testing.T) {
+func TestServerResolvesLoadByServiceID(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -204,29 +204,29 @@ func TestServerResolvesWorkloadByServiceID(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("expected service id resolver status 200, got %d: %s", res.Code, res.Body.String())
 	}
-	var view WorkloadView
+	var view Load
 	if err := json.NewDecoder(res.Body).Decode(&view); err != nil {
-		t.Fatalf("decode workload view: %v", err)
+		t.Fatalf("decode load view: %v", err)
 	}
-	if view.Manifest.ServiceID != "telegram-headless" {
-		t.Fatalf("expected service id in response, got %+v", view.Manifest)
+	if view.ServiceID != "telegram-headless" {
+		t.Fatalf("expected service id in response, got %+v", view)
 	}
-	if _, err := uuid.Parse(view.Manifest.ID); err != nil {
-		t.Fatalf("expected generated workload UUID, got %q: %v", view.Manifest.ID, err)
+	if _, err := uuid.Parse(view.LoadID); err != nil {
+		t.Fatalf("expected generated load UUID, got %q: %v", view.LoadID, err)
 	}
-	if got := res.Header().Get("Content-Location"); got != "/api/loads/"+view.Manifest.ID {
-		t.Fatalf("expected canonical workload location, got %q", got)
+	if got := res.Header().Get("Content-Location"); got != "/api/loads/"+view.LoadID {
+		t.Fatalf("expected canonical load location, got %q", got)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/loads/telegram-headless", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
-		t.Fatalf("expected service id to be rejected as a non-UUID workload path, got %d", res.Code)
+		t.Fatalf("expected service id to be rejected as a non-UUID load path, got %d", res.Code)
 	}
 }
 
-func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
+func TestServerPocketsExposeLoadUUIDAsPocketID(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -236,7 +236,7 @@ func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
 	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 	telegram, ok := catalog.GetByServiceID("telegram-headless")
 	if !ok {
-		t.Fatal("expected telegram registry workload")
+		t.Fatal("expected telegram registry load")
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/pockets", nil)
@@ -249,18 +249,18 @@ func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&pockets); err != nil {
 		t.Fatalf("decode pockets list: %v", err)
 	}
-	found := false
+	var pocketID string
 	for _, pocket := range pockets {
-		if pocket.PocketID == telegram.ID {
-			found = true
+		if len(pocket.Loads) == 1 && pocket.Loads[0].LoadID == telegram.ID {
+			pocketID = pocket.PocketID
 			break
 		}
 	}
-	if !found {
-		t.Fatalf("expected pocket list to include telegram workload id %q", telegram.ID)
+	if pocketID == "" || pocketID == telegram.ID {
+		t.Fatalf("expected independent pocket id for telegram load %q, got %q", telegram.ID, pocketID)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+telegram.ID, nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID, nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK {
@@ -270,14 +270,14 @@ func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&view); err != nil {
 		t.Fatalf("decode pocket view: %v", err)
 	}
-	if view.PocketID != telegram.ID || view.Manifest.ID != telegram.ID {
-		t.Fatalf("expected pocket and workload id %q, got %q", telegram.ID, view.PocketID)
+	if view.PocketID != pocketID || view.Loads[0].PocketID != pocketID || view.Loads[0].LoadID != telegram.ID {
+		t.Fatalf("expected independent pocket/load ids, got %#v", view)
 	}
 	if len(view.Loads) != 1 || view.Loads[0].LoadID != telegram.ID || view.Loads[0].ServiceID != telegram.ServiceID {
 		t.Fatalf("expected singleton pocket load, got %#v", view.Loads)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+telegram.ID+"/loads", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/loads", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK {
@@ -296,6 +296,55 @@ func TestServerPocketsExposeWorkloadUUIDAsPocketID(t *testing.T) {
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("expected non-UUID pocket path to be rejected, got %d", res.Code)
+	}
+}
+
+func TestServerCreatesPocketIntentWithItems(t *testing.T) {
+	catalog := NewCatalog(nil)
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+
+	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{
+		"name":"customer-support",
+		"items":[
+			{"id":"support-runtime","kind":"virtualizer","runner":"vz","desiredStatus":"running"},
+			{"id":"telegram-adapter","kind":"container","source":"telegram-headless","desiredStatus":"running"}
+		]
+	}`))
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected pocket creation status 201, got %d: %s", response.Code, response.Body.String())
+	}
+	var view PocketView
+	if err := json.NewDecoder(response.Body).Decode(&view); err != nil {
+		t.Fatalf("decode pocket view: %v", err)
+	}
+	if _, err := uuid.Parse(view.PocketID); err != nil {
+		t.Fatalf("expected generated pocket UUID, got %q: %v", view.PocketID, err)
+	}
+	if len(view.Items) != 2 || len(view.Loads) != 2 {
+		t.Fatalf("expected two declared items and two materialized loads, got items=%+v loads=%+v", view.Items, view.Loads)
+	}
+	if view.Items[0].LoadIDs[0] != view.Loads[0].LoadID || view.Items[1].LoadIDs[0] != view.Loads[1].LoadID {
+		t.Fatalf("expected each item to reference its materialized load: items=%+v loads=%+v", view.Items, view.Loads)
+	}
+	if view.Items[0].Kind != PocketItemVirtualizer || view.Items[1].Kind != PocketItemContainer {
+		t.Fatalf("unexpected pocket item kinds: %+v", view.Items)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/pockets/"+view.PocketID, nil)
+	response = httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected pocket lookup status 200, got %d: %s", response.Code, response.Body.String())
+	}
+	var loaded PocketView
+	if err := json.NewDecoder(response.Body).Decode(&loaded); err != nil {
+		t.Fatalf("decode loaded pocket view: %v", err)
+	}
+	if loaded.PocketID != view.PocketID || len(loaded.Items) != 2 {
+		t.Fatalf("pocket intent did not persist: %+v", loaded)
 	}
 }
 
@@ -321,6 +370,15 @@ func TestServerLoadsExposeCanonicalLoadViews(t *testing.T) {
 	if len(loads) == 0 || loads[0].LoadID == "" || loads[0].ServiceID == "" {
 		t.Fatalf("expected canonical load identities, got %#v", loads)
 	}
+	if loads[0].ItemID == "" || loads[0].Kind == "" {
+		t.Fatalf("expected load to identify its Pocket item and runtime kind, got %#v", loads[0])
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/loads/"+loads[0].LoadID, nil)
+	res = httptest.NewRecorder()
+	server.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected canonical load lookup 200, got %d: %s", res.Code, res.Body.String())
+	}
 	req = httptest.NewRequest(http.MethodGet, "/api/loads/"+loads[0].LoadID+"/status", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
@@ -329,7 +387,7 @@ func TestServerLoadsExposeCanonicalLoadViews(t *testing.T) {
 	}
 }
 
-func TestServerPocketDesiredUsesWorkloadState(t *testing.T) {
+func TestServerPocketDesiredUsesLoadState(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -344,7 +402,7 @@ func TestServerPocketDesiredUsesWorkloadState(t *testing.T) {
 	)
 	whatsapp, ok := catalog.GetByServiceID("whatsapp-headless")
 	if !ok {
-		t.Fatal("expected whatsapp registry workload")
+		t.Fatal("expected whatsapp registry load")
 	}
 
 	req := httptest.NewRequest(
@@ -366,15 +424,15 @@ func TestServerPocketDesiredUsesWorkloadState(t *testing.T) {
 	}
 }
 
-func TestPersistentStoreKeepsGeneratedWorkloadIDAcrossRestart(t *testing.T) {
+func TestPersistentStoreKeepsGeneratedLoadIDAcrossRestart(t *testing.T) {
 	root := writeTestRegistry(t)
 	firstCatalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
 		t.Fatalf("load first registry catalog: %v", err)
 	}
-	firstWorkload, ok := firstCatalog.GetByServiceID("telegram-headless")
+	firstLoad, ok := firstCatalog.GetByServiceID("telegram-headless")
 	if !ok {
-		t.Fatal("expected telegram registry workload")
+		t.Fatal("expected telegram registry load")
 	}
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	firstStore, err := NewPersistentStore(HostDesktop, firstCatalog, statePath)
@@ -390,7 +448,7 @@ func TestPersistentStoreKeepsGeneratedWorkloadIDAcrossRestart(t *testing.T) {
 		t.Fatalf("reload registry catalog: %v", err)
 	}
 	beforeRestore, _ := reloadedCatalog.GetByServiceID("telegram-headless")
-	if beforeRestore.ID == firstWorkload.ID {
+	if beforeRestore.ID == firstLoad.ID {
 		t.Fatal("fresh catalog unexpectedly reused an unpersisted generated UUID")
 	}
 	restartedStore, err := NewPersistentStore(HostDesktop, reloadedCatalog, statePath)
@@ -401,14 +459,14 @@ func TestPersistentStoreKeepsGeneratedWorkloadIDAcrossRestart(t *testing.T) {
 
 	restored, ok := reloadedCatalog.GetByServiceID("telegram-headless")
 	if !ok {
-		t.Fatal("expected restored telegram registry workload")
+		t.Fatal("expected restored telegram registry load")
 	}
-	if restored.ID != firstWorkload.ID {
-		t.Fatalf("expected stable workload UUID %q, got %q", firstWorkload.ID, restored.ID)
+	if restored.ID != firstLoad.ID {
+		t.Fatalf("expected stable load UUID %q, got %q", firstLoad.ID, restored.ID)
 	}
 	state, ok := restartedStore.Get(restored.ID)
 	if !ok || state.ServiceID != restored.ServiceID {
-		t.Fatalf("expected restored workload state keyed by UUID, got %+v", state)
+		t.Fatalf("expected restored load state keyed by UUID, got %+v", state)
 	}
 }
 
@@ -1472,7 +1530,7 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 			role:         NodeRoleHost,
 			placement:    NodePlacementDevice,
 			platform:     "macos",
-			capabilities: `"core.runtime", "workload.supervision"`,
+			capabilities: `"core.runtime", "load.supervision"`,
 		},
 		{
 			name:         "link",
@@ -1648,7 +1706,7 @@ func writeTestRegistry(t *testing.T) string {
     "render": {
       "driver": "deploy-command",
       "action": "deploy",
-      "cwd": "workloads/render-webhook",
+      "cwd": "loads/render-webhook",
       "binary": "render",
       "args": ["deploy"],
       "command": "render deploy"
@@ -1722,7 +1780,7 @@ func signedPairingClaim(t *testing.T, token string, key testNodeKey, node NodeRe
 }
 
 func TestServerVMSnapshotEndpoints(t *testing.T) {
-	workload := Manifest{
+	load := Manifest{
 		ID:        "44444444-4444-4444-8444-444444444444",
 		ServiceID: "vm-snap-test",
 		Name:      "VM Snap Test",
@@ -1738,12 +1796,12 @@ func TestServerVMSnapshotEndpoints(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 	server := NewServer(HostDesktop, catalog, store, supervisor)
-	base := "/api/loads/" + workload.ID + "/vm-snapshots"
+	base := "/api/loads/" + load.ID + "/vm-snapshots"
 
 	req := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"baseline"}`))
 	res := httptest.NewRecorder()

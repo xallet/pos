@@ -43,6 +43,110 @@ type hostLoadDefinition struct {
 	Platforms    []string
 }
 
+// PackageAdapter is the host boundary for package Loads. Verification is
+// always safe; installation is only called after the caller has crossed its
+// explicit approval gate.
+type PackageAdapter interface {
+	Verify(context.Context, string, string) (bool, error)
+	Install(context.Context, string) error
+}
+
+type packageCommandRunner func(context.Context, string, []string) ([]byte, error)
+
+// HostPackageAdapter maps a package Load to the native package manager on the
+// current virtualizer/host. It never invokes a shell, so package names remain
+// arguments rather than executable command fragments.
+type HostPackageAdapter struct {
+	LookPath packageLookPath
+	Run      packageCommandRunner
+}
+
+type packageLookPath func(string) (string, error)
+
+func (a HostPackageAdapter) Verify(_ context.Context, packageName, binary string) (bool, error) {
+	binary = strings.TrimSpace(binary)
+	if binary == "" {
+		binary = strings.TrimSpace(packageName)
+	}
+	if binary == "" {
+		return false, fmt.Errorf("package verification requires a binary")
+	}
+	lookPath := a.LookPath
+	if lookPath == nil {
+		lookPath = hostLoadLookPath
+	}
+	path, err := lookPath(binary)
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return strings.TrimSpace(path) != "", nil
+}
+
+func (a HostPackageAdapter) Install(ctx context.Context, packageName string) error {
+	packageName = strings.TrimSpace(packageName)
+	if packageName == "" {
+		return fmt.Errorf("package name is required")
+	}
+	command, args, err := a.installCommand(packageName)
+	if err != nil {
+		return err
+	}
+	run := a.Run
+	if run == nil {
+		run = func(ctx context.Context, command string, args []string) ([]byte, error) {
+			return exec.CommandContext(ctx, command, args...).CombinedOutput()
+		}
+	}
+	output, err := run(ctx, command, args)
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message != "" {
+			return fmt.Errorf("install package %s: %s: %w", packageName, message, err)
+		}
+		return fmt.Errorf("install package %s: %w", packageName, err)
+	}
+	return nil
+}
+
+func (a HostPackageAdapter) installCommand(packageName string) (string, []string, error) {
+	lookPath := a.LookPath
+	if lookPath == nil {
+		lookPath = hostLoadLookPath
+	}
+	manager := func(candidate string) bool {
+		_, err := lookPath(candidate)
+		return err == nil
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if !manager("brew") {
+			return "", nil, fmt.Errorf("Homebrew is required to install package %s", packageName)
+		}
+		return "brew", []string{"install", packageName}, nil
+	case "linux":
+		if manager("apt-get") {
+			return "sudo", []string{"apt-get", "install", "-y", packageName}, nil
+		}
+		if manager("dnf") {
+			return "sudo", []string{"dnf", "install", "-y", packageName}, nil
+		}
+		if manager("pacman") {
+			return "sudo", []string{"pacman", "-S", "--noconfirm", packageName}, nil
+		}
+		return "", nil, fmt.Errorf("no supported Linux package manager is available")
+	case "windows":
+		if !manager("winget") {
+			return "", nil, fmt.Errorf("winget is required to install package %s", packageName)
+		}
+		return "winget", []string{"install", "--id", packageName, "--exact", "--accept-source-agreements", "--accept-package-agreements"}, nil
+	default:
+		return "", nil, fmt.Errorf("package installation is unsupported on %s", runtime.GOOS)
+	}
+}
+
 var hostLoadDefinitions = map[string]hostLoadDefinition{
 	"ffmpeg": {
 		ID: "ffmpeg", Name: "FFmpeg", Package: "ffmpeg", Binary: "ffmpeg",
@@ -83,11 +187,13 @@ func inspectHostLoad(_ context.Context, id string, now time.Time) (HostLoad, err
 	return load, nil
 }
 
-type hostLoadTaskAdapter struct{}
+type hostLoadTaskAdapter struct {
+	Package PackageAdapter
+}
 
 var hostPermissionOpener = openHostPermissionSettings
 
-func (hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTaskResult, error) {
+func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTaskResult, error) {
 	switch task.Action {
 	case LoadTaskDetectBinary:
 		if strings.TrimSpace(task.Binary) == "" {
@@ -104,12 +210,24 @@ func (hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTask
 		if task.Package == "" {
 			return LoadTaskResult{Status: LoadTaskFailed, Message: "package is required"}, nil
 		}
-		if binary := task.Binary; binary != "" {
-			if _, err := hostLoadLookPath(binary); err == nil {
-				return LoadTaskResult{Status: LoadTaskReady, Message: "package is already installed"}, nil
-			}
+		adapter := h.Package
+		if adapter == nil {
+			adapter = HostPackageAdapter{}
 		}
-		return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "package installation requires explicit approval"}, nil
+		installed, err := adapter.Verify(ctx, task.Package, task.Binary)
+		if err != nil {
+			return LoadTaskResult{}, err
+		}
+		if installed {
+			return LoadTaskResult{Status: LoadTaskReady, Message: "package is already installed"}, nil
+		}
+		if task.Approval != "approved" {
+			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "package installation requires explicit approval"}, nil
+		}
+		if err := adapter.Install(ctx, task.Package); err != nil {
+			return LoadTaskResult{Status: LoadTaskFailed, Message: err.Error()}, nil
+		}
+		return LoadTaskResult{Status: LoadTaskReady, Message: "package installed"}, nil
 	case LoadTaskRequestPermission:
 		if task.Approval == "required" {
 			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "permission onboarding requires explicit approval"}, nil

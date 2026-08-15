@@ -91,7 +91,7 @@ func (s *Server) publishRuntimeInventory(inventories []EngineInventory) {
 	if control := s.store.ControlPlane(); control != nil {
 		value, err := control.PublishLocalRuntimeInventory(inventories)
 		if err == nil {
-			_ = s.publishRemoteWorkloadEndpoint(control, value.NodeID)
+			_ = s.publishRemoteLoadEndpoint(control, value.NodeID)
 		}
 	}
 }

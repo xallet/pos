@@ -46,15 +46,15 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 	case "HOST_RUNTIME_INVENTORY_UPDATED":
 		resourceID = stringValue(payload["nodeId"])
 		value, err = c.GetHostRuntimeInventory(resourceID)
-	case "WORKLOAD_PLACEMENT_UPDATED":
-		resourceID = stringValue(payload["workloadId"])
-		value, err = c.GetWorkloadPlacement(resourceID)
-	case "WORKLOAD_GRANT_UPDATED":
+	case "LOAD_PLACEMENT_UPDATED":
+		resourceID = stringValue(payload["loadId"])
+		value, err = c.GetLoadPlacement(resourceID)
+	case "LOAD_GRANT_UPDATED":
 		resourceID = stringValue(payload["grantId"])
-		value, err = c.GetWorkloadGrant(resourceID)
-	case "WORKLOAD_APPROVAL_UPDATED":
+		value, err = c.GetLoadGrant(resourceID)
+	case "LOAD_APPROVAL_UPDATED":
 		resourceID = stringValue(payload["approvalId"])
-		value, err = c.GetWorkloadApproval(resourceID)
+		value, err = c.GetLoadApproval(resourceID)
 	case "GRANT_UPDATED":
 		resourceID = stringValue(payload["grantId"])
 		value, err = scanGrant(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants WHERE id=?`, resourceID))
@@ -358,36 +358,36 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 			return err
 		}
 		return c.applyHostRuntimeInventory(value)
-	case "WORKLOAD_PLACEMENT_UPDATED":
-		var value WorkloadPlacement
+	case "LOAD_PLACEMENT_UPDATED":
+		var value LoadPlacement
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyWorkloadPlacement(value)
-	case "WORKLOAD_GRANT_UPDATED":
-		var value WorkloadGrant
+		return c.applyLoadPlacement(value)
+	case "LOAD_GRANT_UPDATED":
+		var value LoadGrant
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyWorkloadGrant(value)
-	case "WORKLOAD_APPROVAL_UPDATED":
-		var value WorkloadApproval
+		return c.applyLoadGrant(value)
+	case "LOAD_APPROVAL_UPDATED":
+		var value LoadApproval
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyWorkloadApproval(value)
-	case "WORKLOAD_OBSERVATION_UPDATED":
-		var value WorkloadObservation
+		return c.applyLoadApproval(value)
+	case "LOAD_OBSERVATION_UPDATED":
+		var value LoadObservation
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyWorkloadObservation(value)
-	case "WORKLOAD_REPLICA_SET_UPDATED":
-		var value WorkloadReplicaSet
+		return c.applyLoadObservation(value)
+	case "LOAD_REPLICA_SET_UPDATED":
+		var value LoadReplicaSet
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyWorkloadReplicaSet(value)
+		return c.applyLoadReplicaSet(value)
 	case "ENTITY_INGRESS_UPDATED":
 		var value EntityIngress
 		if err := json.Unmarshal(event.Body, &value); err != nil {

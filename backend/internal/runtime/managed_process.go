@@ -143,15 +143,15 @@ func mergedEnvironment(overrides map[string]string) []string {
 }
 
 type processLogWriter struct {
-	mu         sync.Mutex
-	store      *Store
-	workloadID string
-	stream     string
-	pending    []byte
+	mu      sync.Mutex
+	store   *Store
+	loadID  string
+	stream  string
+	pending []byte
 }
 
-func newProcessLogWriter(store *Store, workloadID, stream string) *processLogWriter {
-	return &processLogWriter{store: store, workloadID: workloadID, stream: stream}
+func newProcessLogWriter(store *Store, loadID, stream string) *processLogWriter {
+	return &processLogWriter{store: store, loadID: loadID, stream: stream}
 }
 
 func (w *processLogWriter) Write(payload []byte) (int, error) {
@@ -185,7 +185,7 @@ func (w *processLogWriter) Flush() {
 func (w *processLogWriter) append(line []byte) {
 	text := strings.TrimSuffix(string(line), "\r")
 	if text != "" {
-		w.store.AppendLog(w.workloadID, "[%s] %s", w.stream, text)
+		w.store.AppendLog(w.loadID, "[%s] %s", w.stream, text)
 	}
 }
 

@@ -52,7 +52,7 @@ func TestDisplaySurfaceRuntimeNativeUsesAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handle.Surface.Handles["native.capture"] == "" || handle.Surface.WorkloadID != "" {
+	if handle.Surface.Handles["native.capture"] == "" || handle.Surface.LoadID != "" {
 		t.Fatalf("native surface = %#v", handle.Surface)
 	}
 	if got, err := handle.Capture(context.Background()); err != nil || string(got) != "png" {

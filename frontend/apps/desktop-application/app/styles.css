@@ -161,13 +161,13 @@ nav button:hover {
   font-weight: 700;
 }
 
-.workload-grid {
+.pocket-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 16px;
 }
 
-.workload-card {
+.pocket-card {
   background: #ffffff;
   border: 1px solid #e1e6ee;
   border-radius: 8px;
@@ -178,12 +178,12 @@ nav button:hover {
   cursor: pointer;
 }
 
-.workload-card.selected {
+.pocket-card.selected {
   border-color: #17202c;
   box-shadow: 0 0 0 2px rgb(23 32 44 / 8%);
 }
 
-.workload-header {
+.pocket-header {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -197,7 +197,7 @@ nav button:hover {
   text-transform: uppercase;
 }
 
-.workload-card h3 {
+.pocket-card h3 {
   margin: 0;
   font-size: 18px;
 }

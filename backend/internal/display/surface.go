@@ -150,7 +150,7 @@ type Surface struct {
 	ID                    string                  `json:"id"`
 	Placement             SurfacePlacement        `json:"placement"`
 	Backend               SurfaceBackend          `json:"backend"`
-	WorkloadID            string                  `json:"workloadId,omitempty"`
+	LoadID                string                  `json:"loadId,omitempty"`
 	Environment           map[string]string       `json:"environment,omitempty"`
 	Endpoints             []Endpoint              `json:"endpoints,omitempty"`
 	Handles               map[string]string       `json:"handles,omitempty"`

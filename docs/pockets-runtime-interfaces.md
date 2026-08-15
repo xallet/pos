@@ -1,6 +1,6 @@
 # Xallet Pockets and Runtime Interfaces
 
-Status: architecture proposal for the next backend implementation
+Status: active runtime contract
 
 ## Purpose
 
@@ -57,10 +57,10 @@ The rules are:
 7. An application is a desired-state group of Pockets, networks, volumes,
    routes, and policies. It is not itself the scheduling unit.
 
-This preserves the existing user-facing service model. Initially, `xalletd`
-can compile every application service replica or registry definition into an
-internal Pocket. An explicit multi-item `pockets:` YAML surface can be added
-later without changing the runtime resource model.
+Application services use the same model: each planned service becomes a
+container Item in its application Pocket, and each running replica becomes a
+container Load linked through that Item. Registry definitions and direct Pocket
+requests therefore share one runtime path.
 
 ### Pocket, Item, and Load
 
@@ -95,7 +95,6 @@ generated UUIDs:
 
 ```text
 service definition id     example-api             portable authoring identity
-workload id               UUID                    legacy desired identity
 pocket id                 UUID                    user-defined execution intent
 item id                   stable ID               declared Pocket component
 load id                   UUID                    live runtime realization
@@ -114,19 +113,16 @@ A durable Pocket record should contain at least:
 
 ```yaml
 pocketId: 018f4f85-7f55-7d8e-b6f4-1a3cd40d2b93
-workloadId: 018f4f82-4018-7bc8-a062-07de8e33d932
 applicationId: mixed-runtime-demo
-serviceId: api
-replica: 1
-revision: 3
-nodeId: 018f4e28-3ac4-7e72-a187-c59444fe0e37
-runtimeClass: podman
-desiredPhase: running
-observedPhase: running
-containers: []
-networkAttachments: []
-volumeAttachments: []
-conditions: []
+items:
+  - id: api
+    kind: container
+    loadIds: [018f4f82-4018-7bc8-a062-07de8e33d932]
+loads:
+  - loadId: 018f4f82-4018-7bc8-a062-07de8e33d932
+    serviceId: api
+    desiredStatus: running
+    status: running
 createdAt: 2026-08-02T12:00:00Z
 updatedAt: 2026-08-02T12:00:04Z
 ```
@@ -157,6 +153,11 @@ Preparation is ordered:
 
 Rollback runs in reverse order. Desired state is idempotent: retrying the same
 revision must converge on the same Pocket rather than create another one.
+
+When an Item changes kind, source, runner, or configuration, Xallet retires its
+old Loads by setting them to `stopped`, materializes replacement Loads, and
+lets the reconciler perform provider cleanup. Removing an Item follows the same
+stop-and-clean-up path while removing it from the user-facing Pocket view.
 
 ## XRI — Xallet Runtime Interface
 
@@ -257,7 +258,7 @@ The existing logical-volume planner, UUID records, attachment inventory, usage
 reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
 form the first XSI implementation.
 
-## Workload Compilation
+## Pocket Compilation
 
 The canonical authoring format remains service-oriented YAML:
 
@@ -321,17 +322,17 @@ The first Pocket API should be read and desired-state oriented:
 - `GET /api/pockets/{pocketId}/containers/{containerId}/logs`
 - `POST /api/pockets/{pocketId}/containers/{containerId}/exec`
 
-Application and workload operations remain the normal user entry points. The
+Application and Pocket operations remain the normal user entry points. The
 Pocket API exposes the compiled runtime and gives controllers a stable
 reconciliation boundary; clients should not construct engine-native container,
 network, or volume IDs.
 
 ## Security and Distributed Placement
 
-A Pocket inherits entity and workload authority but receives only the minimum
+A Pocket inherits entity authority but receives only the minimum
 resources required by its spec:
 
-- remote placement requires a compatible trusted host and workload grant;
+- remote placement requires a compatible trusted host and Pocket grant;
 - resolved secrets remain on the target host;
 - XNI endpoint visibility and route use remain policy-controlled;
 - XSI attachments validate ownership and access mode before XRI creation;
@@ -367,33 +368,33 @@ Important differences remain:
 - Xallet owns digital-account identity, grants, approvals, peer routing, and
   local-first execution in addition to container lifecycle.
 - Kubernetes can later be an XRI deployment target: Xallet would retain
-  workload identity and authorization while an adapter creates Kubernetes
+  Pocket identity and authorization while an adapter creates Kubernetes
   Pods, Deployments, Services, Ingresses, and PVCs.
 
 ## Current State and Implementation Sequence
 
-The Pocket resource and XRI/XNI/XSI boundaries are not yet first-class backend
-APIs. Current behavior is distributed across application plans, application
-instances, container-engine adapters, the application gateway, and logical
-volume records.
+The first Pocket runtime boundary is now active in `xalletd`:
 
-Implement in this order:
+- `POST /api/pockets` persists Pocket Items and materializes provider-neutral
+  Load records with independent UUIDs;
+- each Load exposes a `LoadSpec` and `LoadObservation`, while provider
+  manifests remain internal adapter definitions;
+- the reconciler discovers materialized Items and routes them to process,
+  OCI, virtualizer, or package observation adapters; and
+- Item `loadIds` and runtime observations survive persistence and restart.
 
-1. Add durable `PocketSpec`, `PocketRecord`, container observation, condition,
-   and attachment types with generated UUIDs.
-2. Compile each existing service replica and registry workload instance into a
-   Pocket while keeping current application/workload APIs compatible.
-3. Reframe the existing container-engine registry as XRI Pocket prepare,
+The remaining sequence is:
+
+1. Move application services onto the same Item materialization path instead
+   of creating parallel application-only runtime records.
+2. Reframe the existing container-engine registry as XRI Pocket prepare,
    lifecycle, and observe operations.
-4. Move existing network plans and gateway allocations behind XNI attachment
-   records and Pocket endpoint publication.
-5. Move existing logical volumes behind XSI attachment records and enforce
-   access reservations against Pocket UUIDs.
-6. Make the reconciler converge Pocket desired/observed phases and recover
-   attachments after daemon restart.
-7. Replicate Pocket placement and observation across host peers; add cross-node
+3. Move network plans and gateway allocations behind XNI attachment records and
+   Pocket endpoint publication.
+4. Move logical volumes behind XSI attachment records and enforce access
+   reservations against Pocket UUIDs.
+5. Add desired-state removal, replacement, and replica reconciliation for
+   changed or deleted Items.
+6. Replicate Pocket placement and observation across host peers; add cross-node
    XNI/XSI drivers only when their security and consistency contracts are
    explicit.
-
-This sequence turns current capabilities into stable interfaces without
-discarding the working OCI, gateway, volume, workload, or peer systems.

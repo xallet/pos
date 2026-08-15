@@ -14,11 +14,11 @@ import (
 )
 
 type Catalog struct {
-	workloads []Manifest
+	loads []Manifest
 }
 
-func NewCatalog(workloads []Manifest) Catalog {
-	cloned := append([]Manifest(nil), workloads...)
+func NewCatalog(loads []Manifest) Catalog {
+	cloned := append([]Manifest(nil), loads...)
 	for index := range cloned {
 		if cloned[index].ServiceID == "" {
 			cloned[index].ServiceID = cloned[index].ID
@@ -27,43 +27,43 @@ func NewCatalog(workloads []Manifest) Catalog {
 			cloned[index].ID = uuid.NewString()
 		}
 	}
-	return Catalog{workloads: cloned}
+	return Catalog{loads: cloned}
 }
 
 func NewCatalogFromRegistry(root string) (Catalog, error) {
-	workloads, err := LoadRegistryManifests(root)
+	loads, err := LoadRegistryManifests(root)
 	if err != nil {
 		return Catalog{}, err
 	}
-	return NewCatalog(workloads), nil
+	return NewCatalog(loads), nil
 }
 
 func (c Catalog) List() []Manifest {
-	return append([]Manifest(nil), c.workloads...)
+	return append([]Manifest(nil), c.loads...)
 }
 
 func (c Catalog) Get(id string) (Manifest, bool) {
-	for _, workload := range c.workloads {
-		if workload.ID == id {
-			return workload, true
+	for _, load := range c.loads {
+		if load.ID == id {
+			return load, true
 		}
 	}
 	return Manifest{}, false
 }
 
 func (c Catalog) GetByServiceID(serviceID string) (Manifest, bool) {
-	for _, workload := range c.workloads {
-		if workload.ServiceID == serviceID {
-			return workload, true
+	for _, load := range c.loads {
+		if load.ServiceID == serviceID {
+			return load, true
 		}
 	}
 	return Manifest{}, false
 }
 
-func (c Catalog) SetWorkloadID(serviceID, workloadID string) bool {
-	for index := range c.workloads {
-		if c.workloads[index].ServiceID == serviceID {
-			c.workloads[index].ID = workloadID
+func (c Catalog) SetLoadID(serviceID, loadID string) bool {
+	for index := range c.loads {
+		if c.loads[index].ServiceID == serviceID {
+			c.loads[index].ID = loadID
 			return true
 		}
 	}
@@ -71,13 +71,13 @@ func (c Catalog) SetWorkloadID(serviceID, workloadID string) bool {
 }
 
 func (c Catalog) ForHost(host HostKind) []Manifest {
-	var workloads []Manifest
-	for _, workload := range c.workloads {
-		if target, ok := workload.Hosts[host]; ok && target.Enabled {
-			workloads = append(workloads, workload)
+	var loads []Manifest
+	for _, load := range c.loads {
+		if target, ok := load.Hosts[host]; ok && target.Enabled {
+			loads = append(loads, load)
 		}
 	}
-	return workloads
+	return loads
 }
 
 func (c Catalog) Hosts(active HostKind) []HostKind {
@@ -88,8 +88,8 @@ func (c Catalog) Hosts(active HostKind) []HostKind {
 	for _, host := range []HostKind{HostDesktop, HostWebExtension, HostMobile} {
 		seen[host] = true
 	}
-	for _, workload := range c.workloads {
-		for host := range workload.Hosts {
+	for _, load := range c.loads {
+		for host := range load.Hosts {
 			seen[host] = true
 		}
 	}
@@ -192,7 +192,7 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 		return nil, fmt.Errorf("no Xallet registry manifests found under %s", filepath.Join(root, "registry", "services"))
 	}
 
-	workloads := make([]Manifest, 0, len(matches))
+	loads := make([]Manifest, 0, len(matches))
 	serviceIDs := make(map[string]string, len(matches))
 	for _, path := range matches {
 		payload, err := os.ReadFile(path)
@@ -222,10 +222,10 @@ func LoadRegistryManifests(root string) ([]Manifest, error) {
 			return nil, fmt.Errorf("%s: duplicate service id %q (already declared by %s)", path, manifest.ServiceID, previous)
 		}
 		serviceIDs[manifest.ServiceID] = path
-		workloads = append(workloads, manifest)
+		loads = append(loads, manifest)
 	}
 
-	return workloads, nil
+	return loads, nil
 }
 
 func registryToManifest(registry registryManifest) (Manifest, error) {

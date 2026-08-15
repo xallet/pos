@@ -174,7 +174,7 @@ export type XalletServiceStatus =
 
 export type XalletServiceRuntimeState = {
   serviceId: string;
-  workloadId?: string;
+  loadId?: string;
   desiredStatus?: XalletServiceStatus;
   status: XalletServiceStatus;
   host: XalletHostKind;

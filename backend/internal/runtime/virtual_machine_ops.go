@@ -11,19 +11,19 @@ import (
 	"time"
 )
 
-// A VMDisk names a concrete qcow2 backing file for a workload. The manifest
-// `disk` field is a size (e.g. "40G"); the runtime provisions a per-workload
+// A VMDisk names a concrete qcow2 backing file for a load. The manifest
+// `disk` field is a size (e.g. "40G"); the runtime provisions a per-load
 // qcow2 file of that size once and reuses it across restarts.
 type VMDisk struct {
 	Path string
 	Size string
 }
 
-// vmDiskPath returns the per-workload disk image path. The name is neutral
+// vmDiskPath returns the per-load disk image path. The name is neutral
 // (.img) because the on-disk format depends on the hypervisor (qcow2 for QEMU,
 // raw for Virtualization.framework); qemu-img writes either format to it.
-func vmDiskPath(root, workloadID string) string {
-	return filepath.Join(qemuRuntimeDir(root, workloadID), "vm-disk.img")
+func vmDiskPath(root, loadID string) string {
+	return filepath.Join(qemuRuntimeDir(root, loadID), "vm-disk.img")
 }
 
 // vmDiskFormat maps a hypervisor to the disk image format it can attach.
@@ -40,11 +40,11 @@ func vmDiskFormat(hypervisor VMHypervisor) string {
 // prepareVirtualMachineDisk provisions a fresh disk image of the requested size
 // when one does not already exist, using the format the selected hypervisor can
 // read. Existing disks are reused regardless of format.
-func prepareVirtualMachineDisk(ctx context.Context, root, workloadID, size, format string, runner Runner) (string, bool, error) {
+func prepareVirtualMachineDisk(ctx context.Context, root, loadID, size, format string, runner Runner) (string, bool, error) {
 	if strings.TrimSpace(size) == "" {
 		return "", false, nil
 	}
-	path := vmDiskPath(root, workloadID)
+	path := vmDiskPath(root, loadID)
 	if _, err := os.Stat(path); err == nil {
 		return path, false, nil
 	}
@@ -94,7 +94,7 @@ func listVMSnapshots(ctx context.Context, disk string, runner Runner) ([]string,
 }
 
 // restoreVMSnapshot applies a named snapshot to the disk. It fails when the
-// workload is running because qemu-img cannot mutate a live-backing file.
+// load is running because qemu-img cannot mutate a live-backing file.
 func restoreVMSnapshot(ctx context.Context, disk, name string, runner Runner) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("snapshot name is required")

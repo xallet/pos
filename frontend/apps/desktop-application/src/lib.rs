@@ -694,12 +694,15 @@ fn update_service(
     Ok(service.clone())
 }
 
-fn sync_gateway_workload(
+fn sync_gateway_load(
     state: &DesktopState,
     config: &ServiceConfig,
     payload: &Value,
 ) -> Result<DesktopService, String> {
-    let runtime = payload.get("state").unwrap_or(payload);
+    let runtime = payload
+        .get("observation")
+        .or_else(|| payload.get("state"))
+        .unwrap_or(payload);
     let status = runtime
         .get("status")
         .and_then(Value::as_str)
@@ -735,7 +738,7 @@ fn refresh_one(state: &DesktopState, config: &ServiceConfig) -> Result<DesktopSe
                 &format!("/api/loads/by-service-id/{}", config.id),
                 None,
             )
-            .and_then(|payload| sync_gateway_workload(state, config, &payload));
+            .and_then(|payload| sync_gateway_load(state, config, &payload));
         }
     }
     if !config.health.url.is_empty()
@@ -880,13 +883,13 @@ fn run_target(
         None,
     )?;
     if target_id == "local" && target.driver == "oci" {
-        let workload_id = workload_id_for_service_id(&service_id)?;
+        let load_id = load_id_for_service_id(&service_id)?;
         return gateway_request(
             reqwest::Method::PUT,
-            &format!("/api/loads/{workload_id}/desired"),
+            &format!("/api/loads/{load_id}/desired"),
             Some(json!({ "status": "running" })),
         )
-        .and_then(|payload| sync_gateway_workload(&state, &config, &payload));
+        .and_then(|payload| sync_gateway_load(&state, &config, &payload));
     }
     match run_target_process(&state.root, &target) {
         Ok(output) => {
@@ -919,13 +922,13 @@ fn stop_local(
     if target.driver != "oci" {
         return Err(format!("{} has no managed OCI runner to stop", config.name));
     }
-    let workload_id = workload_id_for_service_id(&service_id)?;
+    let load_id = load_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::PUT,
-        &format!("/api/loads/{workload_id}/desired"),
+        &format!("/api/loads/{load_id}/desired"),
         Some(json!({ "status": "stopped" })),
     ) {
-        Ok(payload) => sync_gateway_workload(&state, &config, &payload),
+        Ok(payload) => sync_gateway_load(&state, &config, &payload),
         Err(error) => {
             let _ = update_service(&state, &config, "failed", &error, Some(&error));
             Err(error)
@@ -954,10 +957,10 @@ fn refresh_logs(
     if target.driver != "oci" {
         return update_service(&state, &config, "stopped", "no managed OCI logs", None);
     }
-    let workload_id = workload_id_for_service_id(&service_id)?;
+    let load_id = load_id_for_service_id(&service_id)?;
     match gateway_request(
         reqwest::Method::GET,
-        &format!("/api/loads/{workload_id}/logs"),
+        &format!("/api/loads/{load_id}/logs"),
         None,
     ) {
         Ok(payload) => {
@@ -994,19 +997,18 @@ fn refresh_logs(
     }
 }
 
-fn workload_id_for_service_id(service_id: &str) -> Result<String, String> {
+fn load_id_for_service_id(service_id: &str) -> Result<String, String> {
     let payload = gateway_request(
         reqwest::Method::GET,
         &format!("/api/loads/by-service-id/{service_id}"),
         None,
     )?;
     payload
-        .get("manifest")
-        .and_then(|manifest| manifest.get("workloadId"))
+        .get("loadId")
         .and_then(Value::as_str)
-        .filter(|workload_id| !workload_id.is_empty())
+        .filter(|load_id| !load_id.is_empty())
         .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("xalletd returned no workloadId for service id {service_id}"))
+        .ok_or_else(|| format!("xalletd returned no loadId for service id {service_id}"))
 }
 
 #[tauri::command]

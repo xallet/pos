@@ -34,7 +34,7 @@ const (
 type DiskPlacement string
 
 const (
-	// DiskVM places a disk image usable by a virtual-machine workload.
+	// DiskVM places a disk image usable by a virtual-machine load.
 	DiskVM DiskPlacement = "vm"
 	// DiskOCI and DiskHost are added in later milestones; the enum is reserved
 	// so the control-plane contract stays stable.
@@ -64,20 +64,20 @@ type DiskRecord struct {
 }
 
 type DiskAttachment struct {
-	WorkloadID string    `json:"workloadId"`
+	LoadID     string    `json:"loadId"`
 	Placement  string    `json:"placement"`
 	Target     string    `json:"target,omitempty"`
 	ReadOnly   bool      `json:"readOnly,omitempty"`
 	AttachedAt time.Time `json:"attachedAt"`
 }
 
-// diskBaseDir is the per-disk backing directory under the workloads tree.
+// diskBaseDir is the per-disk backing directory under the loads tree.
 func diskBaseDir(root, diskID string) string {
 	cleaned := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "..", "_").Replace(diskID)
 	if cleaned == "" {
 		cleaned = "disk"
 	}
-	return filepath.Join(root, "workloads", "disks", cleaned)
+	return filepath.Join(root, "loads", "disks", cleaned)
 }
 
 // diskPath is the backing image path for a managed vm disk.
@@ -262,7 +262,7 @@ func (s *Supervisor) ListDisks() []DiskRecord {
 	return s.store.ListDisks()
 }
 
-// DeleteDisk removes a managed disk, refusing when it is attached to a workload
+// DeleteDisk removes a managed disk, refusing when it is attached to a load
 // or still mounted for a drive-backed disk.
 func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	if s.store.diskAttached(id) {
@@ -283,12 +283,12 @@ func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	return s.store.RemoveDisk(id)
 }
 
-// attachedDiskForWorkload returns the managed disk attached to a workload, if
-// any. A workload may attach at most one disk for now.
-func (s *Supervisor) attachedDiskForWorkload(workloadID string) (DiskRecord, bool) {
+// attachedDiskForLoad returns the managed disk attached to a load, if
+// any. A load may attach at most one disk for now.
+func (s *Supervisor) attachedDiskForLoad(loadID string) (DiskRecord, bool) {
 	for _, disk := range s.store.ListDisks() {
 		for _, attachment := range disk.Attachments {
-			if attachment.WorkloadID == workloadID {
+			if attachment.LoadID == loadID {
 				return disk, true
 			}
 		}
@@ -296,17 +296,17 @@ func (s *Supervisor) attachedDiskForWorkload(workloadID string) (DiskRecord, boo
 	return DiskRecord{}, false
 }
 
-// AttachDisk records that a disk backs a workload and describes how it is
+// AttachDisk records that a disk backs a load and describes how it is
 // surfaced: a vm disk boots the guest image, a host disk is injected into a
-// process workload's environment, and an oci disk is bind-mounted into a
-// container at target (defaulting to /data). The workload must not be running
+// process load's environment, and an oci disk is bind-mounted into a
+// container at target (defaulting to /data). The load must not be running
 // at attach time.
-func (s *Supervisor) AttachDisk(ctx context.Context, id, workloadID, target string) error {
+func (s *Supervisor) AttachDisk(ctx context.Context, id, loadID, target string) error {
 	disk, err := s.store.GetDisk(id)
 	if err != nil {
 		return err
 	}
-	if err := s.validateDiskAttachment(disk, workloadID); err != nil {
+	if err := s.validateDiskAttachment(disk, loadID); err != nil {
 		return err
 	}
 	target = strings.TrimSpace(target)
@@ -314,12 +314,12 @@ func (s *Supervisor) AttachDisk(ctx context.Context, id, workloadID, target stri
 		target = "/data"
 	}
 	for _, attachment := range disk.Attachments {
-		if attachment.WorkloadID == workloadID {
+		if attachment.LoadID == loadID {
 			return nil // already attached
 		}
 	}
 	disk.Attachments = append(disk.Attachments, DiskAttachment{
-		WorkloadID: workloadID,
+		LoadID:     loadID,
 		Placement:  string(disk.Placement),
 		Target:     target,
 		AttachedAt: time.Now().UTC(),
@@ -330,66 +330,66 @@ func (s *Supervisor) AttachDisk(ctx context.Context, id, workloadID, target stri
 }
 
 // validateDiskAttachment enforces that the disk's placement matches the
-// workload kind and that neither side is running.
-func (s *Supervisor) validateDiskAttachment(disk DiskRecord, workloadID string) error {
+// load kind and that neither side is running.
+func (s *Supervisor) validateDiskAttachment(disk DiskRecord, loadID string) error {
 	driverKind := DriverKind("")
-	if workload, ok := s.store.catalog.Get(workloadID); ok {
-		if target, hasHost := workload.Hosts[s.host]; hasHost && target.Driver != nil {
+	if load, ok := s.store.catalog.Get(loadID); ok {
+		if target, hasHost := load.Hosts[s.host]; hasHost && target.Driver != nil {
 			driverKind = target.Driver.Kind
 		}
 	}
 	switch disk.Placement {
 	case DiskVM:
 		if driverKind != "" && driverKind != DriverVirtualMachine {
-			return fmt.Errorf("%w: vm disk requires a virtual-machine workload", ErrDiskUnsupported)
+			return fmt.Errorf("%w: vm disk requires a virtual-machine load", ErrDiskUnsupported)
 		}
 	case DiskHost:
 		if driverKind != "" && driverKind != DriverProcess {
-			return fmt.Errorf("%w: host disk requires a process workload", ErrDiskUnsupported)
+			return fmt.Errorf("%w: host disk requires a process load", ErrDiskUnsupported)
 		}
 	case DiskOCI:
 		if driverKind != "" && driverKind != DriverOCI {
-			return fmt.Errorf("%w: oci disk requires a container workload", ErrDiskUnsupported)
+			return fmt.Errorf("%w: oci disk requires a container load", ErrDiskUnsupported)
 		}
 	case DiskDrive:
 		// A drive-backed disk is a local mount point once mounted, so it can
-		// back process, container, or virtual-machine workloads. The disk must
+		// back process, container, or virtual-machine loads. The disk must
 		// be mounted first; a bare drive reference is never attached silently.
 		if !s.store.driveMountActive(disk.ID) {
-			return fmt.Errorf("%w: mount the drive disk before attaching it to a workload", ErrDriveNotMounted)
+			return fmt.Errorf("%w: mount the drive disk before attaching it to a load", ErrDriveNotMounted)
 		}
 		switch driverKind {
 		case DriverProcess, DriverOCI, DriverVirtualMachine, "":
 		default:
-			return fmt.Errorf("%w: drive disk cannot attach to a %s workload", ErrDiskUnsupported, driverKind)
+			return fmt.Errorf("%w: drive disk cannot attach to a %s load", ErrDiskUnsupported, driverKind)
 		}
 	default:
 		return fmt.Errorf("%w: unsupported placement %s", ErrDiskUnsupported, disk.Placement)
 	}
 	for _, attachment := range disk.Attachments {
-		if state, ok := s.store.Get(attachment.WorkloadID); ok && state.Status == StatusRunning {
+		if state, ok := s.store.Get(attachment.LoadID); ok && state.Status == StatusRunning {
 			return ErrDiskInUse
 		}
 	}
-	if state, ok := s.store.Get(workloadID); ok && state.Status == StatusRunning {
+	if state, ok := s.store.Get(loadID); ok && state.Status == StatusRunning {
 		return ErrDiskInUse
 	}
 	return nil
 }
 
-// DetachDisk removes a vm disk from a workload, refusing while it runs.
-func (s *Supervisor) DetachDisk(ctx context.Context, id, workloadID string) error {
+// DetachDisk removes a vm disk from a load, refusing while it runs.
+func (s *Supervisor) DetachDisk(ctx context.Context, id, loadID string) error {
 	disk, err := s.store.GetDisk(id)
 	if err != nil {
 		return err
 	}
-	if state, ok := s.store.Get(workloadID); ok && state.Status == StatusRunning {
+	if state, ok := s.store.Get(loadID); ok && state.Status == StatusRunning {
 		return ErrDiskInUse
 	}
 	kept := disk.Attachments[:0]
 	found := false
 	for _, attachment := range disk.Attachments {
-		if attachment.WorkloadID == workloadID {
+		if attachment.LoadID == loadID {
 			found = true
 			continue
 		}

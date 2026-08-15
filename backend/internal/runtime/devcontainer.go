@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-func ResolveDevContainerApplicationSpec(workload Manifest, driver *Driver) (ApplicationSpec, error) {
+func ResolveDevContainerApplicationSpec(load Manifest, driver *Driver) (ApplicationSpec, error) {
 	dc := driver.DevContainer
 	if dc == nil {
 		return ApplicationSpec{}, errors.New("devcontainer spec is nil")
@@ -44,7 +44,7 @@ func ResolveDevContainerApplicationSpec(workload Manifest, driver *Driver) (Appl
 		if build.Args == nil {
 			build.Args = map[string]string{}
 		}
-		image = workload.ID + "-devcontainer:latest"
+		image = load.ID + "-devcontainer:latest"
 	}
 
 	environment := maps.Clone(dc.ContainerEnv)
@@ -59,7 +59,7 @@ func ResolveDevContainerApplicationSpec(workload Manifest, driver *Driver) (Appl
 
 	workingDir := dc.WorkspaceFolder
 	if workingDir == "" {
-		workingDir = "/workspaces/" + workload.ID
+		workingDir = "/workspaces/" + load.ID
 	}
 
 	volumes := []VolumeSpec{}
@@ -198,7 +198,7 @@ func ResolveDevContainerApplicationSpec(workload Manifest, driver *Driver) (Appl
 	}
 
 	return ApplicationSpec{
-		Name:     workload.ID,
+		Name:     load.ID,
 		Services: map[string]ApplicationService{"main": service},
 	}, nil
 }
@@ -337,10 +337,10 @@ func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevC
 }
 
 type featureMetadata struct {
-	ID             string
-	Version        string
-	Name           string
-	DependsOn      []string
+	ID               string
+	Version          string
+	Name             string
+	DependsOn        []string
 	DependsOnVersion map[string]string
 }
 
@@ -473,7 +473,7 @@ func devcontainerVolumesEqual(left, right []VolumeSpec) bool {
 // into an xallet ApplicationSpec. When engines/runner are provided, OCI
 // devcontainer features (ghcr.io/devcontainers/features/*) are pulled and
 // executed; without them only local .devcontainer/ features are resolved.
-func ResolveDevContainerApplicationSpecWithRunner(workload Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (ApplicationSpec, error) {
+func ResolveDevContainerApplicationSpecWithRunner(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (ApplicationSpec, error) {
 	if driver == nil || driver.DevContainer == nil {
 		return ApplicationSpec{}, errors.New("devcontainer spec is nil")
 	}
@@ -505,7 +505,7 @@ func ResolveDevContainerApplicationSpecWithRunner(workload Manifest, driver *Dri
 		if build.Args == nil {
 			build.Args = map[string]string{}
 		}
-		image = workload.ID + "-devcontainer:latest"
+		image = load.ID + "-devcontainer:latest"
 	}
 
 	environment := maps.Clone(dc.ContainerEnv)
@@ -520,7 +520,7 @@ func ResolveDevContainerApplicationSpecWithRunner(workload Manifest, driver *Dri
 
 	workingDir := dc.WorkspaceFolder
 	if workingDir == "" {
-		workingDir = "/workspaces/" + workload.ID
+		workingDir = "/workspaces/" + load.ID
 	}
 
 	volumes := []VolumeSpec{}
@@ -670,7 +670,7 @@ func ResolveDevContainerApplicationSpecWithRunner(workload Manifest, driver *Dri
 	}
 
 	return ApplicationSpec{
-		Name:     workload.ID,
+		Name:     load.ID,
 		Services: map[string]ApplicationService{"main": service},
 	}, nil
 }

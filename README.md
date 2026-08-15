@@ -106,10 +106,10 @@ lifecycle unit. Pocket execution, networking, and storage are separated behind
 the proposed XRI, XNI, and XSI boundaries. See
 [docs/pockets-runtime-interfaces.md](docs/pockets-runtime-interfaces.md).
 
-Control-plane clients update a workload through
-`PUT /api/workloads/{workloadId}/desired` with `{"status":"running"}` or
+Control-plane clients update a load through
+`PUT /api/loads/{loadId}/desired` with `{"status":"running"}` or
 `{"status":"stopped"}`. The API persists the request, wakes the controller,
-and returns `202 Accepted`; convergence is reported through workload status.
+and returns `202 Accepted`; convergence is reported through load status.
 
 ## Node Model
 

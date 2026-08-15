@@ -103,7 +103,7 @@ func (s *Supervisor) DeleteDrive(ctx context.Context, id string) error {
 }
 
 // CreateDiskFromDrive picks a drive as the backing for a managed disk. The disk
-// is linked now; mounting it for a workload requires the drive mount adapter.
+// is linked now; mounting it for a load requires the drive mount adapter.
 func (s *Supervisor) CreateDiskFromDrive(ctx context.Context, name, driveID string) (DiskRecord, error) {
 	drive, err := s.store.GetDrive(driveID)
 	if err != nil {

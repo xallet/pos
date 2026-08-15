@@ -100,7 +100,7 @@ type ContainerResourceLister interface {
 // ApplicationContainerLister lists containers belonging to a specific Xallet
 // application (labelled co.xallet.application=<id>). Engines that implement
 // this let the controller sweep residual containers that hold ports or leave
-// the engine in a bad state before starting a workload.
+// the engine in a bad state before starting a load.
 type ApplicationContainerLister interface {
 	ListApplicationContainers(context.Context, string) ([]string, error)
 }

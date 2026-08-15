@@ -11,7 +11,7 @@ import (
 )
 
 // TestDockerPodmanInteroperabilitySmoke exercises Xallet's real CLI adapters.
-// It proves that workload lifecycle is portable, named volumes remain isolated
+// It proves that load lifecycle is portable, named volumes remain isolated
 // per engine, and a host bind path can bridge engines on the same Xallet host.
 func TestDockerPodmanInteroperabilitySmoke(t *testing.T) {
 	if os.Getenv("XALLET_DOCKER_PODMAN_SMOKE") != "1" {

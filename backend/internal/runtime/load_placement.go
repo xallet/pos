@@ -9,18 +9,18 @@ import (
 
 const runtimeInventoryFreshness = 2 * time.Minute
 
-func (c *ControlPlane) PlanWorkloadPlacement(
-	workload Manifest,
+func (c *ControlPlane) PlanLoadPlacement(
+	load Manifest,
 	driver *Driver,
-	input WorkloadPlacementInput,
-) (WorkloadPlacement, error) {
+	input LoadPlacementInput,
+) (LoadPlacement, error) {
 	entity, err := c.GetEntity()
 	if err != nil {
-		return WorkloadPlacement{}, err
+		return LoadPlacement{}, err
 	}
 	inventories, err := c.ListHostRuntimeInventories()
 	if err != nil {
-		return WorkloadPlacement{}, err
+		return LoadPlacement{}, err
 	}
 	type candidate struct {
 		node   NodeRecord
@@ -40,7 +40,7 @@ func (c *ControlPlane) PlanWorkloadPlacement(
 		if input.PreferredNodeID != "" && node.NodeID != input.PreferredNodeID {
 			continue
 		}
-		if workloadPlacementNodeExcluded(node.NodeID, input) {
+		if loadPlacementNodeExcluded(node.NodeID, input) {
 			continue
 		}
 		available := map[EngineID]EngineInventory{}
@@ -60,7 +60,7 @@ func (c *ControlPlane) PlanWorkloadPlacement(
 		}
 	}
 	if len(candidates) == 0 {
-		return WorkloadPlacement{}, errors.New("no trusted host has a fresh compatible runtime inventory")
+		return LoadPlacement{}, errors.New("no trusted host has a fresh compatible runtime inventory")
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		left, right := candidates[i].node, candidates[j].node
@@ -74,37 +74,36 @@ func (c *ControlPlane) PlanWorkloadPlacement(
 	})
 	selected := candidates[0]
 	now := time.Now().UTC()
-	placement := WorkloadPlacement{
-		WorkloadID:   workload.ID,
-		LoadID:       workload.ID,
-		PocketID:     workload.ID,
-		ServiceID:    workload.ServiceID,
+	placement := LoadPlacement{
+		LoadID:       load.ID,
+		PocketID:     c.store.PocketIDForLoad(load.ID),
+		ServiceID:    load.ServiceID,
 		EntityID:     entity.ID,
 		TargetNodeID: selected.node.NodeID,
 		EngineID:     selected.engine.EngineID,
 		Revision:     1,
-		Status:       WorkloadPlacementPlanned,
+		Status:       LoadPlacementPlanned,
 		Reason:       selected.reason,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if existing, getErr := c.GetWorkloadPlacement(workload.ID); getErr == nil {
+	if existing, getErr := c.GetLoadPlacement(load.ID); getErr == nil {
 		placement.Revision = existing.Revision + 1
 		placement.CreatedAt = existing.CreatedAt
 	}
-	if err := c.applyWorkloadPlacement(placement); err != nil {
-		return WorkloadPlacement{}, err
+	if err := c.applyLoadPlacement(placement); err != nil {
+		return LoadPlacement{}, err
 	}
-	c.audit(entity.ID, "WORKLOAD_PLACEMENT_UPDATED", workload.ID, map[string]any{
+	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
 		"targetNodeId": placement.TargetNodeID,
 		"engineId":     placement.EngineID,
 		"revision":     placement.Revision,
 	})
-	c.control("WORKLOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"workloadId": workload.ID})
+	c.control("LOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"loadId": load.ID})
 	return placement, nil
 }
 
-func workloadPlacementNodeExcluded(nodeID string, input WorkloadPlacementInput) bool {
+func loadPlacementNodeExcluded(nodeID string, input LoadPlacementInput) bool {
 	if input.ExcludeNodeID == nodeID {
 		return true
 	}
@@ -116,23 +115,23 @@ func workloadPlacementNodeExcluded(nodeID string, input WorkloadPlacementInput) 
 	return false
 }
 
-func (c *ControlPlane) applyWorkloadPlacement(value WorkloadPlacement) error {
+func (c *ControlPlane) applyLoadPlacement(value LoadPlacement) error {
 	if value.LoadID == "" {
-		value.LoadID = value.WorkloadID
+		value.LoadID = value.LoadID
 	}
 	if value.PocketID == "" {
-		value.PocketID = value.WorkloadID
+		value.PocketID = c.store.PocketIDForLoad(value.LoadID)
 	}
 	node, ok := c.store.GetNode(value.TargetNodeID)
 	if !ok {
 		return ErrNodeNotFound
 	}
 	if value.EntityID == "" || node.EntityID != value.EntityID || !nodeHasRole(node, NodeRoleHost) {
-		return errors.New("workload placement target must be a host node in the entity")
+		return errors.New("load placement target must be a host node in the entity")
 	}
 	_, err := c.db.Exec(
-		`INSERT INTO workload_placements(workload_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workload_id) DO UPDATE SET service_id=excluded.service_id,entity_id=excluded.entity_id,target_node_id=excluded.target_node_id,engine_id=excluded.engine_id,revision=excluded.revision,status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`,
-		value.WorkloadID,
+		`INSERT INTO load_placements(load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id) DO UPDATE SET service_id=excluded.service_id,entity_id=excluded.entity_id,target_node_id=excluded.target_node_id,engine_id=excluded.engine_id,revision=excluded.revision,status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`,
+		value.LoadID,
 		value.ServiceID,
 		value.EntityID,
 		value.TargetNodeID,
@@ -146,14 +145,14 @@ func (c *ControlPlane) applyWorkloadPlacement(value WorkloadPlacement) error {
 	return err
 }
 
-func (c *ControlPlane) GetWorkloadPlacement(workloadID string) (WorkloadPlacement, error) {
-	var value WorkloadPlacement
+func (c *ControlPlane) GetLoadPlacement(loadID string) (LoadPlacement, error) {
+	var value LoadPlacement
 	var created, updated string
 	err := c.db.QueryRow(
-		`SELECT workload_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM workload_placements WHERE workload_id=?`,
-		workloadID,
+		`SELECT load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements WHERE load_id=?`,
+		loadID,
 	).Scan(
-		&value.WorkloadID,
+		&value.LoadID,
 		&value.ServiceID,
 		&value.EntityID,
 		&value.TargetNodeID,
@@ -168,33 +167,31 @@ func (c *ControlPlane) GetWorkloadPlacement(workloadID string) (WorkloadPlacemen
 		return value, err
 	}
 	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-	value.LoadID = value.WorkloadID
-	value.PocketID = value.WorkloadID
+	value.PocketID = c.store.PocketIDForLoad(value.LoadID)
 	return value, nil
 }
 
-func (c *ControlPlane) ListWorkloadPlacements() ([]WorkloadPlacement, error) {
-	rows, err := c.db.Query(`SELECT workload_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM workload_placements ORDER BY created_at`)
+func (c *ControlPlane) ListLoadPlacements() ([]LoadPlacement, error) {
+	rows, err := c.db.Query(`SELECT load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	values := []WorkloadPlacement{}
+	values := []LoadPlacement{}
 	for rows.Next() {
-		var value WorkloadPlacement
+		var value LoadPlacement
 		var created, updated string
-		if err := rows.Scan(&value.WorkloadID, &value.ServiceID, &value.EntityID, &value.TargetNodeID, &value.EngineID, &value.Revision, &value.Status, &value.Reason, &created, &updated); err != nil {
+		if err := rows.Scan(&value.LoadID, &value.ServiceID, &value.EntityID, &value.TargetNodeID, &value.EngineID, &value.Revision, &value.Status, &value.Reason, &created, &updated); err != nil {
 			return nil, err
 		}
 		value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-		value.LoadID = value.WorkloadID
-		value.PocketID = value.WorkloadID
+		value.PocketID = c.store.PocketIDForLoad(value.LoadID)
 		values = append(values, value)
 	}
 	return values, rows.Err()
 }
 
-func (s *Server) handleWorkloadPlacement(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLoadPlacement(w http.ResponseWriter, r *http.Request, load Manifest) {
 	control, ok := s.routing()
 	if !ok {
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
@@ -202,23 +199,23 @@ func (s *Server) handleWorkloadPlacement(w http.ResponseWriter, r *http.Request,
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, err := control.GetWorkloadPlacement(workload.ID)
+		value, err := control.GetLoadPlacement(load.ID)
 		if err != nil {
 			routingError(w, err)
 			return
 		}
 		writeJSON(w, value, http.StatusOK)
 	case http.MethodPut:
-		var input WorkloadPlacementInput
+		var input LoadPlacementInput
 		if !decodeBody(w, r, &input) {
 			return
 		}
-		driver, err := s.supervisor.driverFor(workload)
+		driver, err := s.supervisor.driverFor(load)
 		if err != nil || driver.Kind != DriverOCI {
-			http.Error(w, "workload does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+			http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
 			return
 		}
-		value, err := control.PlanWorkloadPlacement(workload, driver, input)
+		value, err := control.PlanLoadPlacement(load, driver, input)
 		if err != nil {
 			routingError(w, err)
 			return
@@ -229,7 +226,7 @@ func (s *Server) handleWorkloadPlacement(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (s *Server) handleWorkloadObservations(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLoadObservations(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -239,7 +236,7 @@ func (s *Server) handleWorkloadObservations(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	values, err := control.ListWorkloadObservations(workload.ID)
+	values, err := control.ListLoadObservations(load.ID)
 	if err != nil {
 		routingError(w, err)
 		return
@@ -247,7 +244,7 @@ func (s *Server) handleWorkloadObservations(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, map[string]any{"observations": values}, http.StatusOK)
 }
 
-func (s *Server) handleWorkloadFailover(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLoadFailover(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -257,28 +254,28 @@ func (s *Server) handleWorkloadFailover(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	current, err := control.GetWorkloadPlacement(workload.ID)
+	current, err := control.GetLoadPlacement(load.ID)
 	if err != nil {
 		routingError(w, err)
 		return
 	}
-	if err := control.ValidateWorkloadFailover(current); err != nil {
+	if err := control.ValidateLoadFailover(current); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	driver, err := s.supervisor.driverFor(workload)
+	driver, err := s.supervisor.driverFor(load)
 	if err != nil || driver.Kind != DriverOCI {
-		http.Error(w, "workload does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+		http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
 		return
 	}
-	replacement, err := control.PlanWorkloadPlacement(
-		workload, driver, WorkloadPlacementInput{ExcludeNodeID: current.TargetNodeID},
+	replacement, err := control.PlanLoadPlacement(
+		load, driver, LoadPlacementInput{ExcludeNodeID: current.TargetNodeID},
 	)
 	if err != nil {
 		routingError(w, err)
 		return
 	}
-	control.audit(current.EntityID, "WORKLOAD_FAILOVER_PLANNED", workload.ID, map[string]any{
+	control.audit(current.EntityID, "LOAD_FAILOVER_PLANNED", load.ID, map[string]any{
 		"previousNodeId": current.TargetNodeID,
 		"targetNodeId":   replacement.TargetNodeID,
 		"revision":       replacement.Revision,

@@ -7,10 +7,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -53,9 +56,9 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 	states := make(map[string]State)
 	manifests := make(map[string]Manifest)
 	now := time.Now().UTC()
-	for _, workload := range catalog.List() {
-		states[workload.ID] = newWorkloadState(host, workload, now)
-		manifests[workload.ID] = workload
+	for _, load := range catalog.List() {
+		states[load.ID] = newLoadState(host, load, now)
+		manifests[load.ID] = load
 	}
 	store := &Store{
 		host:          host,
@@ -72,40 +75,40 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		driveMounts:   map[string]DriveMountRecord{},
 		pairingTokens: map[string]PairingToken{},
 	}
-	for _, workload := range catalog.List() {
-		store.ensurePocketLocked(workload.ID, "", workload.ServiceID)
+	for _, load := range catalog.List() {
+		store.ensureManifestPocketLocked(load)
 	}
 	return store
 }
 
-func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
-	if workload.ID == "" || workload.ServiceID == "" {
-		return State{}, errors.New("runtime manifest requires workloadId and service id")
+func (s *Store) RegisterRuntimeManifest(load Manifest) (State, error) {
+	if load.ID == "" || load.ServiceID == "" {
+		return State{}, errors.New("runtime manifest requires loadId and service id")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	previous, hadPrevious := s.manifests[workload.ID]
-	s.manifests[workload.ID] = workload
-	s.ensurePocketLocked(workload.ID, "", workload.ServiceID)
-	if existing, ok := s.states[workload.ID]; ok {
+	previous, hadPrevious := s.manifests[load.ID]
+	s.manifests[load.ID] = load
+	s.ensureManifestPocketLocked(load)
+	if existing, ok := s.states[load.ID]; ok {
 		if err := s.persistLocked(); err != nil {
 			if hadPrevious {
-				s.manifests[workload.ID] = previous
+				s.manifests[load.ID] = previous
 			} else {
-				delete(s.manifests, workload.ID)
+				delete(s.manifests, load.ID)
 			}
 			return State{}, err
 		}
 		return cloneState(existing), nil
 	}
-	state := newWorkloadState(s.host, workload, time.Now().UTC())
-	s.states[workload.ID] = state
+	state := newLoadState(s.host, load, time.Now().UTC())
+	s.states[load.ID] = state
 	if err := s.persistLocked(); err != nil {
-		delete(s.states, workload.ID)
+		delete(s.states, load.ID)
 		if hadPrevious {
-			s.manifests[workload.ID] = previous
+			s.manifests[load.ID] = previous
 		} else {
-			delete(s.manifests, workload.ID)
+			delete(s.manifests, load.ID)
 		}
 		return State{}, err
 	}
@@ -115,7 +118,7 @@ func (s *Store) RegisterRuntimeManifest(workload Manifest) (State, error) {
 func (s *Store) ensurePocketLocked(pocketID, applicationID, name string) PocketRecord {
 	pocket := s.pockets[pocketID]
 	if pocket.PocketID == "" {
-		pocket = PocketRecord{PocketID: pocketID, LoadIDs: []string{}}
+		pocket = PocketRecord{PocketID: pocketID, Items: []PocketItem{}, LoadIDs: []string{}}
 	}
 	if applicationID != "" {
 		pocket.ApplicationID = applicationID
@@ -125,6 +128,168 @@ func (s *Store) ensurePocketLocked(pocketID, applicationID, name string) PocketR
 	}
 	s.pockets[pocketID] = pocket
 	return pocket
+}
+
+func (s *Store) ensureManifestPocketLocked(manifest Manifest) PocketRecord {
+	for _, existing := range s.pockets {
+		if containsPocketString(existing.LoadIDs, manifest.ID) {
+			return existing
+		}
+		for _, item := range existing.Items {
+			if containsPocketString(item.LoadIDs, manifest.ID) {
+				return existing
+			}
+		}
+	}
+	pocket := s.ensurePocketLocked(uuid.NewString(), "", manifest.ServiceID)
+	item := itemForManifest(manifest, manifest.ID)
+	for index := range pocket.Items {
+		if pocket.Items[index].ID == item.ID {
+			if !containsPocketString(pocket.Items[index].LoadIDs, manifest.ID) {
+				pocket.Items[index].LoadIDs = append(pocket.Items[index].LoadIDs, manifest.ID)
+			}
+			s.pockets[pocket.PocketID] = pocket
+			return pocket
+		}
+	}
+	pocket.Items = append(pocket.Items, item)
+	if !containsPocketString(pocket.LoadIDs, manifest.ID) {
+		pocket.LoadIDs = append(pocket.LoadIDs, manifest.ID)
+	}
+	s.pockets[pocket.PocketID] = pocket
+	return pocket
+}
+
+func (s *Store) PocketIDForLoad(loadID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for pocketID, pocket := range s.pockets {
+		if containsPocketString(pocket.LoadIDs, loadID) {
+			return pocketID
+		}
+		for _, item := range pocket.Items {
+			if containsPocketString(item.LoadIDs, loadID) {
+				return pocketID
+			}
+		}
+	}
+	return ""
+}
+
+func containsPocketString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
+	items, err := normalizePocketItems(input.Items)
+	if err != nil {
+		return PocketRecord{}, err
+	}
+	pocketID := strings.TrimSpace(input.ID)
+	if pocketID == "" {
+		pocketID = uuid.NewString()
+	}
+	if _, err := uuid.Parse(pocketID); err != nil {
+		return PocketRecord{}, errors.New("pocket id must be a UUID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket := s.ensurePocketLocked(pocketID, strings.TrimSpace(input.ApplicationID), strings.TrimSpace(input.Name))
+	if input.Items != nil {
+		previousItems := make(map[string]PocketItem, len(pocket.Items))
+		for _, previous := range pocket.Items {
+			previousItems[previous.ID] = previous
+		}
+		retired := map[string]bool{}
+		for index := range items {
+			if previous, ok := previousItems[items[index].ID]; ok {
+				if pocketItemsEquivalent(previous, items[index]) {
+					items[index].LoadIDs = append([]string(nil), previous.LoadIDs...)
+					for _, loadID := range previous.LoadIDs {
+						if state, exists := s.states[loadID]; exists {
+							state.DesiredStatus = itemDesiredStatus(items[index])
+							state.Message = "desired state follows pocket item"
+							state.UpdatedAt = time.Now().UTC()
+							s.states[loadID] = state
+						}
+					}
+				} else {
+					for _, loadID := range previous.LoadIDs {
+						s.retireLoadLocked(loadID, "pocket item changed; load is being replaced")
+						retired[loadID] = true
+					}
+				}
+			}
+		}
+		for _, previous := range pocket.Items {
+			found := false
+			for _, next := range items {
+				if next.ID == previous.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				for _, loadID := range previous.LoadIDs {
+					s.retireLoadLocked(loadID, "pocket item removed; load is being stopped")
+					retired[loadID] = true
+				}
+			}
+		}
+		filteredLoadIDs := pocket.LoadIDs[:0]
+		for _, loadID := range pocket.LoadIDs {
+			if !retired[loadID] {
+				filteredLoadIDs = append(filteredLoadIDs, loadID)
+			}
+		}
+		pocket.LoadIDs = filteredLoadIDs
+		pocket.Items = items
+	}
+	for index := range pocket.Items {
+		pocket.Items[index].LoadIDs = append([]string(nil), pocket.Items[index].LoadIDs...)
+	}
+	if err := s.materializePocketItemsLocked(&pocket); err != nil {
+		return PocketRecord{}, err
+	}
+	s.pockets[pocketID] = pocket
+	if err := s.persistLocked(); err != nil {
+		return PocketRecord{}, err
+	}
+	pocket.Items = clonePocketItems(pocket.Items)
+	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	return pocket, nil
+}
+
+func pocketItemsEquivalent(previous, next PocketItem) bool {
+	return previous.ID == next.ID && previous.Kind == next.Kind &&
+		previous.Source == next.Source && previous.Runner == next.Runner &&
+		reflect.DeepEqual(previous.Configuration, next.Configuration)
+}
+
+func (s *Store) retireLoadLocked(loadID, message string) {
+	if state, ok := s.states[loadID]; ok {
+		state.DesiredStatus = StatusStopped
+		state.Message = message
+		state.UpdatedAt = time.Now().UTC()
+		s.states[loadID] = state
+	}
+}
+
+func (s *Store) MaterializePocketItems() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for pocketID, pocket := range s.pockets {
+		if err := s.materializePocketItemsLocked(&pocket); err != nil {
+			return err
+		}
+		s.pockets[pocketID] = pocket
+	}
+	return s.persistLocked()
 }
 
 func (s *Store) EnsureApplicationPockets(applicationID, name string, pockets []PlannedPocket) error {
@@ -149,6 +314,15 @@ func (s *Store) AttachLoadToPocket(pocketID, loadID string) error {
 		}
 	}
 	pocket.LoadIDs = append(pocket.LoadIDs, loadID)
+	for index := range pocket.Items {
+		if containsPocketString(pocket.Items[index].LoadIDs, loadID) {
+			break
+		}
+		if pocket.Items[index].ID == loadID {
+			pocket.Items[index].LoadIDs = append(pocket.Items[index].LoadIDs, loadID)
+			break
+		}
+	}
 	s.pockets[pocketID] = pocket
 	return s.persistLocked()
 }
@@ -157,14 +331,36 @@ func (s *Store) ReplaceApplicationPocketLoads(applicationID string, instances []
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	loadsByPocket := map[string][]string{}
+	loadsByService := map[string][]string{}
 	for _, instance := range instances {
 		loadsByPocket[instance.PocketID] = append(loadsByPocket[instance.PocketID], instance.ID)
+		loadsByService[instance.ServiceID] = append(loadsByService[instance.ServiceID], instance.ID)
 	}
+	application, applicationExists := s.applications[applicationID]
 	for pocketID, pocket := range s.pockets {
 		if pocket.ApplicationID != applicationID {
 			continue
 		}
 		pocket.LoadIDs = append([]string(nil), loadsByPocket[pocketID]...)
+		items := []PocketItem{}
+		if applicationExists {
+			for _, service := range application.Plan.Services {
+				if service.PocketID != pocketID {
+					continue
+				}
+				item := PocketItem{
+					ID: service.ServiceID, Kind: PocketItemContainer, Name: service.ServiceID,
+					Source: service.ServiceID, Runner: string(service.EngineID),
+					DesiredStatus: string(StatusStopped),
+					LoadIDs:       append([]string(nil), loadsByService[service.ServiceID]...),
+				}
+				if application.Desired == ApplicationRunning {
+					item.DesiredStatus = string(StatusRunning)
+				}
+				items = append(items, item)
+			}
+		}
+		pocket.Items = items
 		s.pockets[pocketID] = pocket
 	}
 	return s.persistLocked()
@@ -182,18 +378,18 @@ func (s *Store) ListPocketRecords() []PocketRecord {
 	return values
 }
 
-func newWorkloadState(host HostKind, workload Manifest, now time.Time) State {
+func newLoadState(host HostKind, load Manifest, now time.Time) State {
 	status := StatusStopped
 	healthStatus := HealthNotConfigured
-	if workload.Health != nil && (workload.Health.URL != "" || workload.Health.Command != "") {
+	if load.Health != nil && (load.Health.URL != "" || load.Health.Command != "") {
 		healthStatus = HealthUnknown
 	}
-	if target, ok := workload.Hosts[host]; !ok || !target.Enabled {
+	if target, ok := load.Hosts[host]; !ok || !target.Enabled {
 		status = StatusUnsupported
 	}
 	return State{
-		WorkloadID:    workload.ID,
-		ServiceID:     workload.ServiceID,
+		LoadID:        load.ID,
+		ServiceID:     load.ServiceID,
 		Host:          host,
 		DesiredStatus: StatusStopped,
 		Status:        status,
@@ -203,10 +399,10 @@ func newWorkloadState(host HostKind, workload Manifest, now time.Time) State {
 	}
 }
 
-func (s *Store) GetRuntimeManifest(workloadID string) (Manifest, bool) {
+func (s *Store) GetRuntimeManifest(loadID string) (Manifest, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	value, ok := s.manifests[workloadID]
+	value, ok := s.manifests[loadID]
 	return value, ok
 }
 
@@ -214,11 +410,11 @@ func (s *Store) GetRuntimeManifestByServiceID(serviceID string) (Manifest, bool)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var fallback Manifest
-	for workloadID, manifest := range s.manifests {
+	for loadID, manifest := range s.manifests {
 		if manifest.ServiceID != serviceID {
 			continue
 		}
-		state := s.states[workloadID]
+		state := s.states[loadID]
 		if state.DesiredStatus == StatusRunning || state.Status == StatusRunning || state.Status == StatusStarting {
 			return manifest, true
 		}
@@ -267,45 +463,45 @@ func (s *Store) List() []State {
 	return states
 }
 
-func (s *Store) Get(workloadID string) (State, bool) {
+func (s *Store) Get(loadID string) (State, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	state, ok := s.states[workloadID]
+	state, ok := s.states[loadID]
 	return cloneState(state), ok
 }
 
-func (s *Store) SetStatus(workloadID string, status WorkloadStatus, message string) State {
+func (s *Store) SetStatus(loadID string, status LoadStatus, message string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = status
 	state.Message = message
 	state.UpdatedAt = time.Now().UTC()
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) SetDesiredStatus(workloadID string, status WorkloadStatus) State {
+func (s *Store) SetDesiredStatus(loadID string, status LoadStatus) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.DesiredStatus = status
 	state.UpdatedAt = time.Now().UTC()
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) RecordHealth(workloadID string, status HealthStatus, message string) State {
+func (s *Store) RecordHealth(loadID string, status HealthStatus, message string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Health.Status = status
 	state.Health.Message = message
 	state.Health.CheckedAt = &now
@@ -322,47 +518,47 @@ func (s *Store) RecordHealth(workloadID string, status HealthStatus, message str
 	}
 	state.Reconcile.LastObservedAt = &now
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) ScheduleRestart(workloadID string, message string, next time.Time) State {
+func (s *Store) ScheduleRestart(loadID string, message string, next time.Time) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = StatusFailed
 	state.Message = message
 	state.Reconcile.RestartAttempts++
 	state.Reconcile.NextRestartAt = &next
 	state.Reconcile.LastObservedAt = &now
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) ResetRestart(workloadID string) State {
+func (s *Store) ResetRestart(loadID string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Reconcile.RestartAttempts = 0
 	state.Reconcile.NextRestartAt = nil
 	state.UpdatedAt = time.Now().UTC()
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) SetProcessStarted(workloadID string, pid int, identity string, command []string) State {
+func (s *Store) SetProcessStarted(loadID string, pid int, identity string, command []string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = StatusRunning
 	state.Message = "managed process running"
 	state.Process = &ProcessState{
@@ -372,17 +568,17 @@ func (s *Store) SetProcessStarted(workloadID string, pid int, identity string, c
 		StartedAt: now,
 	}
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) SetProcessExited(workloadID string, status WorkloadStatus, message string, exitCode *int) State {
+func (s *Store) SetProcessExited(loadID string, status LoadStatus, message string, exitCode *int) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = status
 	state.Message = message
 	if state.Process != nil {
@@ -393,27 +589,27 @@ func (s *Store) SetProcessExited(workloadID string, status WorkloadStatus, messa
 		}
 	}
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) AppendLog(workloadID string, format string, args ...any) State {
+func (s *Store) AppendLog(loadID string, format string, args ...any) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Logs = append(state.Logs, fmt.Sprintf(format, args...))
 	if len(state.Logs) > 500 {
 		state.Logs = state.Logs[len(state.Logs)-500:]
 	}
 	state.UpdatedAt = time.Now().UTC()
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	return cloneState(state)
 }
 
 func (s *Store) SetVirtualMachineStarted(
-	workloadID string,
+	loadID string,
 	pid int,
 	identity string,
 	command []string,
@@ -424,7 +620,7 @@ func (s *Store) SetVirtualMachineStarted(
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = StatusRunning
 	state.Message = "virtual machine running"
 	state.VirtualMachine = &VirtualMachineState{
@@ -439,17 +635,17 @@ func (s *Store) SetVirtualMachineStarted(
 		Disk:       disk,
 	}
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
 
-func (s *Store) SetVirtualMachineExited(workloadID string, status WorkloadStatus, message string, exitCode *int) State {
+func (s *Store) SetVirtualMachineExited(loadID string, status LoadStatus, message string, exitCode *int) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	state := s.ensure(workloadID)
+	state := s.ensure(loadID)
 	state.Status = status
 	state.Message = message
 	if state.VirtualMachine != nil && state.VirtualMachine.Process != nil {
@@ -460,7 +656,7 @@ func (s *Store) SetVirtualMachineExited(workloadID string, status WorkloadStatus
 		}
 	}
 	state.UpdatedAt = now
-	s.states[workloadID] = state
+	s.states[loadID] = state
 	_ = s.persistLocked()
 	return cloneState(state)
 }
@@ -960,15 +1156,15 @@ func nodeRolesAllowed(roles, allowed []NodeRole) bool {
 	return len(roles) > 0
 }
 
-func (s *Store) ensure(workloadID string) State {
-	state, ok := s.states[workloadID]
+func (s *Store) ensure(loadID string) State {
+	state, ok := s.states[loadID]
 	if !ok {
 		serviceID := ""
-		if workload, found := s.catalog.Get(workloadID); found {
-			serviceID = workload.ServiceID
+		if load, found := s.catalog.Get(loadID); found {
+			serviceID = load.ServiceID
 		}
 		state = State{
-			WorkloadID:    workloadID,
+			LoadID:        loadID,
 			ServiceID:     serviceID,
 			Host:          s.host,
 			DesiredStatus: StatusStopped,

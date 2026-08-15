@@ -13,18 +13,18 @@ import (
 
 var displaySurfaceIDPattern = regexp.MustCompile(`[^a-z0-9.-]+`)
 
-type displayWorkloadRuntime interface {
+type displayLoadRuntime interface {
 	Start(context.Context, Manifest) (State, error)
 	Stop(context.Context, Manifest) (State, error)
 }
 
 type DisplaySurfaceRuntime struct {
-	store     *Store
-	workloads displayWorkloadRuntime
+	store *Store
+	loads displayLoadRuntime
 }
 
-func NewDisplaySurfaceRuntime(store *Store, workloads displayWorkloadRuntime) *DisplaySurfaceRuntime {
-	return &DisplaySurfaceRuntime{store: store, workloads: workloads}
+func NewDisplaySurfaceRuntime(store *Store, loads displayLoadRuntime) *DisplaySurfaceRuntime {
+	return &DisplaySurfaceRuntime{store: store, loads: loads}
 }
 
 type DisplaySurfaceHandle struct {
@@ -91,33 +91,33 @@ func (r *DisplaySurfaceRuntime) Open(
 			close:   session.Close, capture: session.Capture, input: session.Input, record: session.Record,
 		}, nil
 	}
-	if r == nil || r.store == nil || r.workloads == nil {
-		return nil, fmt.Errorf("display surface workload runtime is unavailable")
+	if r == nil || r.store == nil || r.loads == nil {
+		return nil, fmt.Errorf("display surface load runtime is unavailable")
 	}
 
 	manifest, surface := displaySurfaceManifest(spec)
 	if _, err := r.store.RegisterRuntimeManifest(manifest); err != nil {
-		return nil, fmt.Errorf("register display surface workload: %w", err)
+		return nil, fmt.Errorf("register display surface load: %w", err)
 	}
-	if _, err := r.workloads.Start(ctx, manifest); err != nil {
-		return nil, fmt.Errorf("start display surface workload: %w", err)
+	if _, err := r.loads.Start(ctx, manifest); err != nil {
+		return nil, fmt.Errorf("start display surface load: %w", err)
 	}
 	return &DisplaySurfaceHandle{
 		Surface: surface,
 		close: func(closeCtx context.Context) error {
-			_, err := r.workloads.Stop(closeCtx, manifest)
+			_, err := r.loads.Stop(closeCtx, manifest)
 			return err
 		},
 	}, nil
 }
 
 func displaySurfaceManifest(spec display.SurfaceSpec) (Manifest, display.Surface) {
-	id := displaySurfaceWorkloadID(spec.ID)
+	id := displaySurfaceLoadID(spec.ID)
 	displayValue := ":" + strconv.Itoa(spec.DisplayNumber)
 	geometry := fmt.Sprintf("%dx%dx%d", spec.Width, spec.Height, spec.Depth)
 	driver := &Driver{}
 	surface := display.Surface{
-		ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(), WorkloadID: id,
+		ID: spec.ID, Placement: spec.Placement, Backend: spec.Backend(), LoadID: id,
 		Environment:           map[string]string{"DISPLAY": displayValue},
 		RequestedMonitors:     append([]display.Monitor(nil), spec.Monitors...),
 		Monitors:              append([]display.Monitor(nil), spec.Monitors...),
@@ -253,7 +253,7 @@ func displayMonitorLayout(monitors []display.Monitor) string {
 	return strings.Join(lines, "\n")
 }
 
-func displaySurfaceWorkloadID(id string) string {
+func displaySurfaceLoadID(id string) string {
 	id = strings.ToLower(strings.TrimSpace(id))
 	id = strings.Trim(displaySurfaceIDPattern.ReplaceAllString(id, "-"), "-.")
 	return "display-surface-" + id

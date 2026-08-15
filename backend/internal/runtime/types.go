@@ -57,6 +57,7 @@ const (
 	DriverVirtualMachine DriverKind = "virtual-machine"
 	DriverDevContainer   DriverKind = "devcontainer"
 	DriverScriptedLoad   DriverKind = "scripted-load"
+	DriverPackage        DriverKind = "package"
 )
 
 type VMHypervisor string
@@ -69,16 +70,17 @@ const (
 	HypervisorDeployCommand  VMHypervisor = "deploy-command"
 )
 
-type WorkloadStatus string
+type LoadStatus string
 type HealthStatus string
 
 const (
-	StatusStopped     WorkloadStatus = "stopped"
-	StatusStarting    WorkloadStatus = "starting"
-	StatusRunning     WorkloadStatus = "running"
-	StatusStopping    WorkloadStatus = "stopping"
-	StatusFailed      WorkloadStatus = "failed"
-	StatusUnsupported WorkloadStatus = "unsupported"
+	StatusStopped     LoadStatus = "stopped"
+	StatusStarting    LoadStatus = "starting"
+	StatusRunning     LoadStatus = "running"
+	StatusStopping    LoadStatus = "stopping"
+	StatusFailed      LoadStatus = "failed"
+	StatusUnsupported LoadStatus = "unsupported"
+	StatusInstalled   LoadStatus = "installed"
 
 	HealthUnknown       HealthStatus = "unknown"
 	HealthStarting      HealthStatus = "starting"
@@ -254,7 +256,7 @@ type HostTarget struct {
 }
 
 type Manifest struct {
-	ID           string                  `json:"workloadId"`
+	ID           string                  `json:"loadId"`
 	ServiceID    string                  `json:"id"`
 	Name         string                  `json:"name"`
 	Version      string                  `json:"version"`
@@ -270,11 +272,11 @@ type Manifest struct {
 }
 
 type State struct {
-	WorkloadID     string               `json:"workloadId"`
+	LoadID         string               `json:"loadId"`
 	ServiceID      string               `json:"serviceId"`
 	Host           HostKind             `json:"host"`
-	DesiredStatus  WorkloadStatus       `json:"desiredStatus"`
-	Status         WorkloadStatus       `json:"status"`
+	DesiredStatus  LoadStatus           `json:"desiredStatus"`
+	Status         LoadStatus           `json:"status"`
 	Message        string               `json:"message,omitempty"`
 	Logs           []string             `json:"logs"`
 	Process        *ProcessState        `json:"process,omitempty"`
@@ -312,11 +314,6 @@ type VirtualMachineState struct {
 	Hypervisor VMHypervisor  `json:"hypervisor"`
 	Image      string        `json:"image,omitempty"`
 	Disk       string        `json:"disk,omitempty"`
-}
-
-type WorkloadView struct {
-	Manifest Manifest `json:"manifest"`
-	State    State    `json:"state"`
 }
 
 type ChannelEvent struct {

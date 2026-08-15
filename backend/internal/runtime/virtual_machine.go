@@ -17,7 +17,7 @@ import (
 var ErrHypervisorUnavailable = errors.New("no adapter available for the requested hypervisor")
 
 type VMSpec struct {
-	WorkloadID     string
+	LoadID         string
 	Image          string
 	Disk           string
 	Hypervisor     VMHypervisor
@@ -176,7 +176,7 @@ func qemuQMPSocket(dir string) string {
 }
 
 // qemuRuntimeArgs builds the supervised QEMU argument vector. The guest boots
-// a per-workload qcow2 disk, or directly from the base image in snapshot mode
+// a per-load qcow2 disk, or directly from the base image in snapshot mode
 // when no disk is declared. Graphics map to headless, VNC, or virtio output.
 func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 	memory := strings.TrimSpace(spec.Memory)
@@ -189,7 +189,7 @@ func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 	}
 
 	args := []string{
-		"-name", spec.WorkloadID,
+		"-name", spec.LoadID,
 		"-machine", qemuMachineType(normalizeArchitecture(arch)),
 		"-m", memory,
 		"-smp", cpus,
@@ -262,17 +262,17 @@ func qemuSystemBinary(arch string) string {
 	return "qemu-system-" + normalizeArchitecture(arch)
 }
 
-// qemuRuntimeDir returns the per-workload runtime directory that hosts the
+// qemuRuntimeDir returns the per-load runtime directory that hosts the
 // guest disk and any side artifacts.
-func qemuRuntimeDir(root, workloadID string) string {
-	path := filepath.Join(root, "workloads", "virtual-machines", normalizeWorkloadID(workloadID))
+func qemuRuntimeDir(root, loadID string) string {
+	path := filepath.Join(root, "loads", "virtual-machines", normalizeLoadID(loadID))
 	return path
 }
 
-func normalizeWorkloadID(id string) string {
+func normalizeLoadID(id string) string {
 	cleaned := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "..", "_").Replace(id)
 	if cleaned == "" {
-		return "workload"
+		return "load"
 	}
 	return cleaned
 }

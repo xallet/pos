@@ -18,8 +18,8 @@ func (r *failingRunner) Run(_ context.Context, _ string, _ map[string]string, na
 	return []byte("boom"), errors.New("command failed")
 }
 
-func devContainerLifecycleWorkload() (Manifest, *Driver) {
-	workload := Manifest{ID: "dc-lifecycle", ServiceID: "dc-lifecycle"}
+func devContainerLifecycleLoad() (Manifest, *Driver) {
+	load := Manifest{ID: "dc-lifecycle", ServiceID: "dc-lifecycle"}
 	driver := &Driver{
 		Kind: DriverDevContainer,
 		DevContainer: &DevContainerSpec{
@@ -30,7 +30,7 @@ func devContainerLifecycleWorkload() (Manifest, *Driver) {
 			PostStartCommand:  DevContainerCommand{"echo post-start"},
 		},
 	}
-	return workload, driver
+	return load, driver
 }
 
 func TestDevContainerInitializeCommandsRunOnHost(t *testing.T) {
@@ -38,8 +38,8 @@ func TestDevContainerInitializeCommandsRunOnHost(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	workload, driver := devContainerLifecycleWorkload()
-	if err := su.runInitializeCommands(context.Background(), workload, driver); err != nil {
+	load, driver := devContainerLifecycleLoad()
+	if err := su.runInitializeCommands(context.Background(), load, driver); err != nil {
 		t.Fatalf("run initialize commands: %v", err)
 	}
 	calls := runner.callsCopy()
@@ -56,8 +56,8 @@ func TestDevContainerInitializeCommandFailureAbortsStartup(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	workload, driver := devContainerLifecycleWorkload()
-	err := su.runInitializeCommands(context.Background(), workload, driver)
+	load, driver := devContainerLifecycleLoad()
+	err := su.runInitializeCommands(context.Background(), load, driver)
 	if err == nil {
 		t.Fatal("expected initialize failure to propagate")
 	}
@@ -74,8 +74,8 @@ func TestDevContainerShutdownCommandsRunOnHost(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	workload, driver := devContainerLifecycleWorkload()
-	su.runShutdownCommands(context.Background(), workload, driver)
+	load, driver := devContainerLifecycleLoad()
+	su.runShutdownCommands(context.Background(), load, driver)
 	calls := runner.callsCopy()
 	if len(calls) != 1 || calls[0] != "sh -c echo shutdown-1" {
 		t.Fatalf("unexpected shutdown calls: %v", calls)
@@ -87,8 +87,8 @@ func TestDevContainerShutdownCommandFailureIsNonFatal(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	workload, driver := devContainerLifecycleWorkload()
-	su.runShutdownCommands(context.Background(), workload, driver) // must not panic or error-return
+	load, driver := devContainerLifecycleLoad()
+	su.runShutdownCommands(context.Background(), load, driver) // must not panic or error-return
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected one shutdown call, got %d", len(runner.calls))
 	}
@@ -99,14 +99,14 @@ func TestDevContainerLifecycleNotDrivenForNonDevContainer(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	// Plain OCI workload must not invoke lifecycle commands.
+	// Plain OCI load must not invoke lifecycle commands.
 	driver := &Driver{Kind: DriverOCI, Image: "example/api:1"}
-	workload := Manifest{ID: "oci-1", ServiceID: "oci-1"}
-	if err := su.runInitializeCommands(context.Background(), workload, driver); err != nil {
+	load := Manifest{ID: "oci-1", ServiceID: "oci-1"}
+	if err := su.runInitializeCommands(context.Background(), load, driver); err != nil {
 		t.Fatalf("run initialize on oci driver: %v", err)
 	}
-	su.runShutdownCommands(context.Background(), workload, driver)
+	su.runShutdownCommands(context.Background(), load, driver)
 	if len(runner.callsCopy()) != 0 {
-		t.Fatalf("oci workload should not run devcontainer lifecycle commands, got %v", runner.callsCopy())
+		t.Fatalf("oci load should not run devcontainer lifecycle commands, got %v", runner.callsCopy())
 	}
 }

@@ -25,7 +25,7 @@ export default defineBackground(() => {
     services,
     selectedServiceId: services[0]?.id ?? '',
     runningServiceId: undefined as string | undefined,
-    output: ['Nodepod runtime ready. Select a workload to start.'],
+    output: ['Nodepod runtime ready. Select a load to start.'],
     port: undefined as number | undefined,
   };
 

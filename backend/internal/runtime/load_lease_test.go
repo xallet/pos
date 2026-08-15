@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *testing.T) {
+func TestLoadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *te
 		Placement: NodePlacementRemote, Platform: "linux",
 		TrustLevel: NodeTrustTrusted, LastSeen: time.Now().UTC(),
 	})
-	workload := Manifest{
+	load := Manifest{
 		ID: "99999999-9999-4999-8999-999999999999", ServiceID: "lease-api",
 		Hosts: map[HostKind]HostTarget{
 			HostDesktop: {
@@ -38,30 +38,30 @@ func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *te
 		},
 	}
 	now := time.Now().UTC()
-	current := WorkloadPlacement{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	current := LoadPlacement{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-1", TargetNodeID: identity.NodeID,
 		EngineID: EngineDocker, Revision: 1,
-		Status: WorkloadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
+		Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := control.applyWorkloadPlacement(current); err != nil {
+	if err := control.applyLoadPlacement(current); err != nil {
 		t.Fatal(err)
 	}
-	lease, acquired, err := control.AcquireWorkloadLease(workload.ID)
+	lease, acquired, err := control.AcquireLoadLease(load.ID)
 	if err != nil || !acquired || lease.HolderNodeID != identity.NodeID {
-		t.Fatalf("acquire workload lease: lease=%+v acquired=%v err=%v", lease, acquired, err)
+		t.Fatalf("acquire load lease: lease=%+v acquired=%v err=%v", lease, acquired, err)
 	}
-	if lease.LoadID != workload.ID || lease.PocketID != workload.ID {
+	if lease.LoadID != load.ID || lease.PocketID != "" {
 		t.Fatalf("expected canonical lease identity: %+v", lease)
 	}
-	if err := control.ValidateWorkloadFailover(current); err == nil ||
+	if err := control.ValidateLoadFailover(current); err == nil ||
 		!strings.Contains(err.Error(), "lease") {
 		t.Fatalf("expected active lease to block failover, got %v", err)
 	}
 	past := now.Add(-3 * time.Minute)
 	if _, err := control.db.Exec(
 		`UPDATE execution_leases SET expires_at=?,updated_at=? WHERE action_key=?`,
-		timeText(past), timeText(past), workloadLeaseActionKey(workload.ID),
+		timeText(past), timeText(past), loadLeaseActionKey(load.ID),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -79,8 +79,8 @@ func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := control.applyWorkloadObservation(WorkloadObservation{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	if err := control.applyLoadObservation(LoadObservation{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-1", NodeID: identity.NodeID,
 		PlacementRevision: current.Revision,
 		DesiredStatus:     StatusRunning, Status: StatusRunning,
@@ -88,12 +88,12 @@ func TestWorkloadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := control.ValidateWorkloadFailover(current); err != nil {
+	if err := control.ValidateLoadFailover(current); err != nil {
 		t.Fatalf("expected stale host to permit failover: %v", err)
 	}
-	replacement, err := control.PlanWorkloadPlacement(
-		workload, workload.Hosts[HostDesktop].Driver,
-		WorkloadPlacementInput{ExcludeNodeID: current.TargetNodeID},
+	replacement, err := control.PlanLoadPlacement(
+		load, load.Hosts[HostDesktop].Driver,
+		LoadPlacementInput{ExcludeNodeID: current.TargetNodeID},
 	)
 	if err != nil {
 		t.Fatalf("plan replacement: %v", err)

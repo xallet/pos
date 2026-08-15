@@ -1,74 +1,171 @@
 package runtime
 
-import "sort"
+import (
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
 
-// Load is the canonical runtime view of an executable unit. The workload
-// terminology remains inside the compatibility manifest and state types, but
-// callers should reason about a load belonging to a pocket.
+	"github.com/google/uuid"
+)
+
+type PocketItemKind string
+
+const (
+	PocketItemPackage     PocketItemKind = "package"
+	PocketItemProcess     PocketItemKind = "process"
+	PocketItemContainer   PocketItemKind = "container"
+	PocketItemVirtualizer PocketItemKind = "virtualizer"
+	PocketItemCapability  PocketItemKind = "capability"
+)
+
+type PocketItem struct {
+	ID            string         `json:"id"`
+	Kind          PocketItemKind `json:"kind"`
+	Name          string         `json:"name,omitempty"`
+	Source        string         `json:"source,omitempty"`
+	Runner        string         `json:"runner,omitempty"`
+	DesiredStatus string         `json:"desiredStatus,omitempty"`
+	LoadIDs       []string       `json:"loadIds,omitempty"`
+	Configuration map[string]any `json:"configuration,omitempty"`
+}
+
+type PocketItemInput struct {
+	ID            string         `json:"id,omitempty"`
+	Kind          PocketItemKind `json:"kind"`
+	Name          string         `json:"name,omitempty"`
+	Source        string         `json:"source,omitempty"`
+	Runner        string         `json:"runner,omitempty"`
+	DesiredStatus string         `json:"desiredStatus,omitempty"`
+	Configuration map[string]any `json:"configuration,omitempty"`
+}
+
+type PocketInput struct {
+	ID            string            `json:"id,omitempty"`
+	ApplicationID string            `json:"applicationId,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	Items         []PocketItemInput `json:"items"`
+}
+
+// LoadSpec is the provider-neutral desired description of a live Load.
+type LoadSpec struct {
+	LoadID        string         `json:"loadId"`
+	PocketID      string         `json:"pocketId"`
+	ItemID        string         `json:"itemId"`
+	Kind          PocketItemKind `json:"kind"`
+	Source        string         `json:"source,omitempty"`
+	Runner        string         `json:"runner,omitempty"`
+	DesiredStatus LoadStatus     `json:"desiredStatus"`
+	Configuration map[string]any `json:"configuration,omitempty"`
+}
+
+// Load is the live runtime realization of a Pocket Item. It exposes a
+// provider-neutral spec and observation rather than a Manifest/State wrapper.
 type Load struct {
-	LoadID        string               `json:"loadId"`
-	ServiceID     string               `json:"serviceId"`
-	ApplicationID string               `json:"applicationId,omitempty"`
-	Manifest      Manifest             `json:"manifest"`
-	State         State                `json:"state"`
-	Instance      *ApplicationInstance `json:"instance,omitempty"`
+	LoadID        string          `json:"loadId"`
+	PocketID      string          `json:"pocketId"`
+	ItemID        string          `json:"itemId"`
+	Kind          PocketItemKind  `json:"kind"`
+	ServiceID     string          `json:"serviceId,omitempty"`
+	ApplicationID string          `json:"applicationId,omitempty"`
+	Spec          LoadSpec        `json:"spec"`
+	Observation   LoadObservation `json:"observation"`
 }
 
 type PocketRecord struct {
-	PocketID      string   `json:"pocketId"`
-	ApplicationID string   `json:"applicationId,omitempty"`
-	Name          string   `json:"name,omitempty"`
-	LoadIDs       []string `json:"loadIds"`
+	PocketID      string       `json:"pocketId"`
+	ApplicationID string       `json:"applicationId,omitempty"`
+	Name          string       `json:"name,omitempty"`
+	Items         []PocketItem `json:"items,omitempty"`
+	LoadIDs       []string     `json:"loadIds"`
 }
 
-// Pocket is the canonical runtime aggregate. A pocket may contain one or
-// more loads; legacy runtime manifests currently materialize as singleton
-// pockets until application-level grouping is persisted in the store.
+// Pocket is the canonical user-defined execution intent. It may contain
+// declared Items and the live Loads materialized from those Items.
 type Pocket struct {
-	PocketID string `json:"pocketId"`
-	Loads    []Load `json:"loads"`
+	PocketID      string       `json:"pocketId"`
+	ApplicationID string       `json:"applicationId,omitempty"`
+	Name          string       `json:"name,omitempty"`
+	Items         []PocketItem `json:"items"`
+	Loads         []Load       `json:"loads"`
 }
 
 type PocketView struct {
-	PocketID      string   `json:"pocketId"`
-	ApplicationID string   `json:"applicationId,omitempty"`
-	Status        string   `json:"status,omitempty"`
-	DesiredStatus string   `json:"desiredStatus,omitempty"`
-	Message       string   `json:"message,omitempty"`
-	Loads         []Load   `json:"loads"`
-	Manifest      Manifest `json:"manifest"`
-	State         State    `json:"state"`
+	PocketID      string       `json:"pocketId"`
+	ApplicationID string       `json:"applicationId,omitempty"`
+	Name          string       `json:"name,omitempty"`
+	Items         []PocketItem `json:"items"`
+	Status        string       `json:"status,omitempty"`
+	DesiredStatus string       `json:"desiredStatus,omitempty"`
+	Message       string       `json:"message,omitempty"`
+	Loads         []Load       `json:"loads"`
 }
 
-func newPocketView(workload Manifest, state State) PocketView {
-	load := newLoadView(workload, state)
+func newPocketView(record PocketRecord, loads []Load) PocketView {
 	return PocketView{
-		PocketID:      workload.ID,
-		Status:        string(state.Status),
-		DesiredStatus: string(state.DesiredStatus),
-		Message:       state.Message,
-		Loads:         []Load{load},
-		Manifest:      workload,
-		State:         state,
+		PocketID:      record.PocketID,
+		ApplicationID: record.ApplicationID,
+		Name:          record.Name,
+		Items:         clonePocketItems(record.Items),
+		Loads:         loads,
 	}
 }
 
-func newLoadView(workload Manifest, state State) Load {
+func newLoadView(pocketID string, item PocketItem, manifest Manifest, state State) Load {
+	desired := state.DesiredStatus
+	if desired == "" {
+		desired = StatusStopped
+	}
 	return Load{
-		LoadID:    workload.ID,
-		ServiceID: workload.ServiceID,
-		Manifest:  workload,
-		State:     state,
+		LoadID:    manifest.ID,
+		PocketID:  pocketID,
+		ItemID:    item.ID,
+		Kind:      item.Kind,
+		ServiceID: manifest.ServiceID,
+		Spec: LoadSpec{
+			LoadID: manifest.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind,
+			Source: item.Source, Runner: item.Runner, DesiredStatus: desired,
+			Configuration: clonePocketConfiguration(item.Configuration),
+		},
+		Observation: loadObservationFromState(pocketID, item, state),
 	}
 }
 
-func newApplicationLoad(applicationID string, instance ApplicationInstance) Load {
+func newApplicationLoad(pocketID, applicationID string, instance ApplicationInstance, item PocketItem) Load {
+	status := StatusStopped
+	if instance.Status == InstanceRunning {
+		status = StatusRunning
+	} else if instance.Status == InstanceFailed {
+		status = StatusFailed
+	}
+	if item.ID == "" {
+		item = PocketItem{ID: instance.ServiceID, Kind: PocketItemContainer, Name: instance.ServiceID, Source: instance.ServiceID}
+	}
+	desired := itemDesiredStatus(item)
 	return Load{
 		LoadID:        instance.ID,
+		PocketID:      pocketID,
+		ItemID:        instance.ServiceID,
+		Kind:          PocketItemContainer,
 		ServiceID:     instance.ServiceID,
 		ApplicationID: applicationID,
-		Instance:      &instance,
+		Spec:          LoadSpec{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, Source: item.Source, Runner: item.Runner, DesiredStatus: desired, Configuration: clonePocketConfiguration(item.Configuration)},
+		Observation:   applicationLoadObservation(instance, pocketID, item, status),
 	}
+}
+
+func applicationLoadObservation(instance ApplicationInstance, pocketID string, item PocketItem, status LoadStatus) LoadObservation {
+	health := HealthState{Status: HealthUnknown}
+	if instance.Health != "" {
+		health.Message = instance.Health
+		if instance.Healthy {
+			health.Status = HealthHealthy
+		} else {
+			health.Status = HealthUnhealthy
+		}
+	}
+	return LoadObservation{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, ServiceID: instance.ServiceID, Status: status, DesiredStatus: itemDesiredStatus(item), InstanceCount: 1, Health: health, Message: instance.LastError, ObservedAt: instance.UpdatedAt}
 }
 
 func (s *Store) ListPocketViews(serviceID string) []PocketView {
@@ -76,7 +173,7 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 	defer s.mu.RUnlock()
 	views := make([]PocketView, 0, len(s.pockets))
 	for _, record := range s.pockets {
-		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Loads: []Load{}}
+		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Items: clonePocketItems(record.Items), Loads: []Load{}}
 		if record.ApplicationID != "" {
 			if application, ok := s.applications[record.ApplicationID]; ok {
 				view.Status = string(application.Status)
@@ -89,7 +186,14 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 				if serviceID != "" && manifest.ServiceID != serviceID {
 					continue
 				}
-				view.Loads = append(view.Loads, newLoadView(manifest, s.states[loadID]))
+				item := itemForManifest(manifest, loadID)
+				for _, candidate := range record.Items {
+					if containsPocketString(candidate.LoadIDs, loadID) {
+						item = candidate
+						break
+					}
+				}
+				view.Loads = append(view.Loads, newLoadView(record.PocketID, item, manifest, s.states[loadID]))
 				continue
 			}
 			for applicationID, application := range s.applications {
@@ -97,26 +201,239 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 					if instance.ID != loadID || (serviceID != "" && instance.ServiceID != serviceID) {
 						continue
 					}
-					view.Loads = append(view.Loads, newApplicationLoad(applicationID, instance))
+					item := PocketItem{}
+					for _, candidate := range record.Items {
+						if candidate.ID == instance.ServiceID {
+							item = candidate
+							break
+						}
+					}
+					view.Loads = append(view.Loads, newApplicationLoad(record.PocketID, applicationID, instance, item))
 				}
 			}
 		}
 		if serviceID != "" && len(view.Loads) == 0 {
 			continue
 		}
-		if len(view.Loads) > 0 {
-			view.Manifest = view.Loads[0].Manifest
-			view.State = view.Loads[0].State
-			if view.Status == "" {
-				view.Status = string(view.State.Status)
-				view.DesiredStatus = string(view.State.DesiredStatus)
-				view.Message = view.State.Message
+		if len(view.Loads) > 0 && view.Status == "" {
+			view.Status = string(view.Loads[0].Observation.Status)
+			view.DesiredStatus = string(view.Loads[0].Observation.DesiredStatus)
+			view.Message = view.Loads[0].Observation.Message
+		}
+		if len(view.Items) == 0 {
+			for _, load := range view.Loads {
+				view.Items = append(view.Items, PocketItem{ID: load.ItemID, Kind: load.Kind, Name: load.ServiceID, LoadIDs: []string{load.LoadID}})
 			}
 		}
 		views = append(views, view)
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].PocketID < views[j].PocketID })
 	return views
+}
+
+func clonePocketItems(items []PocketItem) []PocketItem {
+	if items == nil {
+		return []PocketItem{}
+	}
+	cloned := make([]PocketItem, len(items))
+	for index, item := range items {
+		cloned[index] = item
+		cloned[index].LoadIDs = append([]string(nil), item.LoadIDs...)
+		if item.Configuration != nil {
+			cloned[index].Configuration = map[string]any{}
+			for key, value := range item.Configuration {
+				cloned[index].Configuration[key] = value
+			}
+		}
+	}
+	return cloned
+}
+
+func clonePocketConfiguration(configuration map[string]any) map[string]any {
+	if configuration == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(configuration))
+	for key, value := range configuration {
+		cloned[key] = value
+	}
+	return cloned
+}
+
+func loadObservationFromState(pocketID string, item PocketItem, state State) LoadObservation {
+	return LoadObservation{
+		LoadID:         state.LoadID,
+		PocketID:       pocketID,
+		ItemID:         item.ID,
+		Kind:           item.Kind,
+		ServiceID:      state.ServiceID,
+		NodeID:         string(state.Host),
+		DesiredStatus:  state.DesiredStatus,
+		Status:         state.Status,
+		Message:        state.Message,
+		Health:         state.Health,
+		InstanceCount:  loadInstanceCount(state),
+		Process:        state.Process,
+		VirtualMachine: state.VirtualMachine,
+		ObservedAt:     state.UpdatedAt,
+	}
+}
+
+func loadInstanceCount(state State) int {
+	if state.Process != nil || state.VirtualMachine != nil {
+		if state.Status == StatusRunning || state.Status == StatusStarting {
+			return 1
+		}
+	}
+	return 0
+}
+
+func itemForManifest(manifest Manifest, loadID string) PocketItem {
+	kind := PocketItemProcess
+	for _, target := range manifest.Hosts {
+		if target.Driver == nil {
+			continue
+		}
+		switch target.Driver.Kind {
+		case DriverPackage:
+			kind = PocketItemPackage
+		case DriverOCI, DriverDevContainer:
+			kind = PocketItemContainer
+		case DriverVirtualMachine:
+			kind = PocketItemVirtualizer
+		case DriverProcess, DriverScriptedLoad:
+			kind = PocketItemProcess
+		}
+		break
+	}
+	return PocketItem{ID: manifest.ServiceID, Kind: kind, Name: manifest.Name, Source: manifest.ServiceID, LoadIDs: []string{loadID}, DesiredStatus: string(StatusStopped)}
+}
+
+func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
+	result := make([]PocketItem, 0, len(items))
+	seen := map[string]bool{}
+	for index, input := range items {
+		id := strings.TrimSpace(input.ID)
+		if id == "" {
+			id = "item-" + uuid.NewString()
+		}
+		if seen[id] {
+			return nil, errors.New("pocket item ids must be unique")
+		}
+		seen[id] = true
+		if input.Kind == "" {
+			return nil, errors.New("pocket item kind is required")
+		}
+		switch input.Kind {
+		case PocketItemPackage, PocketItemProcess, PocketItemContainer, PocketItemVirtualizer, PocketItemCapability:
+		default:
+			return nil, errors.New("unsupported pocket item kind at index " + strconv.Itoa(index))
+		}
+		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
+	}
+	return result, nil
+}
+
+func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
+	for index := range pocket.Items {
+		item := &pocket.Items[index]
+		if item.Kind == PocketItemCapability || len(item.LoadIDs) > 0 {
+			continue
+		}
+		loadID := uuid.NewString()
+		manifest := s.manifestForPocketItem(*item, loadID)
+		state := newLoadState(s.host, manifest, time.Now().UTC())
+		state.DesiredStatus = itemDesiredStatus(*item)
+		state.Message = "materialized from pocket item"
+		s.manifests[loadID] = manifest
+		s.states[loadID] = state
+		item.LoadIDs = []string{loadID}
+		pocket.LoadIDs = append(pocket.LoadIDs, loadID)
+	}
+	return nil
+}
+
+func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
+	source := strings.TrimSpace(item.Source)
+	if source == "" {
+		source = strings.TrimSpace(item.Name)
+	}
+	manifest, found := s.catalog.GetByServiceID(source)
+	if !found {
+		manifest = Manifest{ServiceID: source}
+	}
+	manifest.ID = loadID
+	if manifest.ServiceID == "" {
+		manifest.ServiceID = item.ID
+	}
+	if item.Name != "" {
+		manifest.Name = item.Name
+	}
+	if manifest.Name == "" {
+		manifest.Name = item.ID
+	}
+	if manifest.Category == "" {
+		manifest.Category = string(item.Kind)
+	}
+	if manifest.Hosts == nil {
+		manifest.Hosts = map[HostKind]HostTarget{}
+	}
+	if _, ok := manifest.Hosts[s.host]; !ok {
+		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: driverForPocketItem(item)}
+	}
+	return manifest
+}
+
+func itemDesiredStatus(item PocketItem) LoadStatus {
+	switch LoadStatus(strings.ToLower(strings.TrimSpace(item.DesiredStatus))) {
+	case StatusRunning:
+		return StatusRunning
+	case StatusInstalled:
+		return StatusInstalled
+	default:
+		return StatusStopped
+	}
+}
+
+func driverForPocketItem(item PocketItem) *Driver {
+	configuration := item.Configuration
+	stringValue := func(key string) string {
+		if value, ok := configuration[key].(string); ok {
+			return strings.TrimSpace(value)
+		}
+		return ""
+	}
+	base := &Driver{}
+	switch item.Kind {
+	case PocketItemPackage:
+		base.Kind = DriverPackage
+		base.Package = stringValue("package")
+		if base.Package == "" {
+			base.Package = item.Source
+		}
+	case PocketItemContainer:
+		base.Kind = DriverOCI
+		base.Image = stringValue("image")
+	case PocketItemVirtualizer:
+		base.Kind = DriverVirtualMachine
+		switch strings.ToLower(strings.TrimSpace(item.Runner)) {
+		case string(HypervisorQEMU):
+			base.Hypervisor = HypervisorQEMU
+		case string(HypervisorLima):
+			base.Hypervisor = HypervisorLima
+		case string(HypervisorUTM):
+			base.Hypervisor = HypervisorUTM
+		default:
+			base.Hypervisor = HypervisorVirtualization
+		}
+	case PocketItemProcess:
+		base.Kind = DriverProcess
+		base.Command = stringValue("command")
+		base.Detached = true
+	default:
+		base.Kind = DriverScriptedLoad
+	}
+	return base
 }
 
 func (s *Store) GetPocketView(pocketID string) (PocketView, bool) {
@@ -126,4 +443,21 @@ func (s *Store) GetPocketView(pocketID string) (PocketView, bool) {
 		}
 	}
 	return PocketView{}, false
+}
+
+func (s *Store) loadPocketContext(loadID string) (string, PocketItem, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for pocketID, record := range s.pockets {
+		if !containsPocketString(record.LoadIDs, loadID) {
+			continue
+		}
+		for _, item := range record.Items {
+			if containsPocketString(item.LoadIDs, loadID) {
+				return pocketID, item, true
+			}
+		}
+		return pocketID, PocketItem{ID: loadID, Kind: PocketItemProcess, LoadIDs: []string{loadID}}, true
+	}
+	return "", PocketItem{}, false
 }

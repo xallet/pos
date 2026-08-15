@@ -202,14 +202,14 @@ func (s *Server) handleEntityIngressProxy(w http.ResponseWriter, r *http.Request
 	}
 	targets := s.healthyIngressTargets(control, ingress.TargetCapability)
 	if len(targets) == 0 {
-		http.Error(w, "no healthy workload endpoint is available", http.StatusServiceUnavailable)
+		http.Error(w, "no healthy load endpoint is available", http.StatusServiceUnavailable)
 		return
 	}
 	index := int(atomic.AddUint64(&s.ingressCounter, 1)-1) % len(targets)
 	selected := targets[index]
 	targetURL, err := url.Parse(selected.endpoint.URL)
 	if err != nil {
-		http.Error(w, "invalid workload endpoint", http.StatusBadGateway)
+		http.Error(w, "invalid load endpoint", http.StatusBadGateway)
 		return
 	}
 	suffix := "/"
@@ -247,13 +247,13 @@ func (s *Server) healthyIngressTargets(control *ControlPlane, capability string)
 			if !endpoint.Enabled || endpoint.Capability != capability {
 				continue
 			}
-			workloadID, ok := workloadIDFromEndpoint(endpoint.ID)
+			loadID, ok := loadIDFromEndpoint(endpoint.ID)
 			if !ok {
 				continue
 			}
-			observation, err := control.GetWorkloadObservation(workloadID, node.NodeID)
+			observation, err := control.GetLoadObservation(loadID, node.NodeID)
 			if err != nil || observation.Status != StatusRunning ||
-				!workloadObservationFresh(observation, now, workloadObservationFailover) ||
+				!loadObservationFresh(observation, now, loadObservationFailover) ||
 				observation.Health.Status == HealthUnhealthy {
 				continue
 			}
@@ -269,8 +269,8 @@ func (s *Server) healthyIngressTargets(control *ControlPlane, capability string)
 	return targets
 }
 
-func workloadIDFromEndpoint(endpointID string) (string, bool) {
-	const prefix = "ep-workload-"
+func loadIDFromEndpoint(endpointID string) (string, bool) {
+	const prefix = "ep-load-"
 	if !strings.HasPrefix(endpointID, prefix) {
 		return "", false
 	}
@@ -297,6 +297,6 @@ func joinIngressPath(values ...string) string {
 	return result
 }
 
-func ingressTargetFresh(observation WorkloadObservation, now time.Time) bool {
-	return workloadObservationFresh(observation, now, workloadObservationFailover)
+func ingressTargetFresh(observation LoadObservation, now time.Time) bool {
+	return loadObservationFresh(observation, now, loadObservationFailover)
 }

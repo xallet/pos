@@ -25,9 +25,9 @@ func (p *fakeHealthProber) Probe(context.Context, string, Manifest, *Driver) Hea
 }
 
 func TestReconcilerMarksHealthyManagedProcessRunning(t *testing.T) {
-	workload := managedProcessTestWorkload()
-	workload.Health = &HealthCheck{URL: "http://localhost/health"}
-	catalog := NewCatalog([]Manifest{workload})
+	load := managedProcessTestLoad()
+	load.Health = &HealthCheck{URL: "http://localhost/health"}
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeProcessManager()
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
@@ -36,7 +36,7 @@ func TestReconcilerMarksHealthyManagedProcessRunning(t *testing.T) {
 		{Configured: true, Healthy: true, Message: "ready"},
 	}})
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("start managed process: %v", err)
 	}
@@ -45,23 +45,23 @@ func TestReconcilerMarksHealthyManagedProcessRunning(t *testing.T) {
 	}
 
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ = store.Get(workload.ID)
+	state, _ = store.Get(load.ID)
 	if state.Status != StatusRunning || state.Health.Status != HealthHealthy {
 		t.Fatalf("expected healthy running state, got %+v", state)
 	}
 }
 
 func TestReconcilerRestartsAfterHealthFailureThreshold(t *testing.T) {
-	workload := managedProcessTestWorkload()
-	workload.Health = &HealthCheck{URL: "http://localhost/health"}
-	workload.Restart = RestartPolicy{
+	load := managedProcessTestLoad()
+	load.Health = &HealthCheck{URL: "http://localhost/health"}
+	load.Restart = RestartPolicy{
 		Mode:               "on-failure",
 		MaxAttempts:        3,
 		BaseDelaySeconds:   1,
 		MaxDelaySeconds:    4,
 		UnhealthyThreshold: 2,
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeProcessManager()
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
@@ -74,17 +74,17 @@ func TestReconcilerRestartsAfterHealthFailureThreshold(t *testing.T) {
 		{Configured: true, Healthy: true, Message: "ready"},
 	}})
 
-	if _, err := supervisor.Start(context.Background(), workload); err != nil {
+	if _, err := supervisor.Start(context.Background(), load); err != nil {
 		t.Fatalf("start managed process: %v", err)
 	}
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ := store.Get(workload.ID)
+	state, _ := store.Get(load.ID)
 	if state.Health.ConsecutiveFailures != 1 || state.Status != StatusStarting {
 		t.Fatalf("expected first health failure to remain starting, got %+v", state)
 	}
 
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ = store.Get(workload.ID)
+	state, _ = store.Get(load.ID)
 	if state.Status != StatusFailed || state.Reconcile.RestartAttempts != 1 || state.Reconcile.NextRestartAt == nil {
 		t.Fatalf("expected scheduled restart after health threshold, got %+v", state)
 	}
@@ -98,14 +98,14 @@ func TestReconcilerRestartsAfterHealthFailureThreshold(t *testing.T) {
 		t.Fatalf("expected managed process restart after backoff, got %d starts", len(manager.starts))
 	}
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ = store.Get(workload.ID)
+	state, _ = store.Get(load.ID)
 	if state.Status != StatusRunning || state.Health.Status != HealthHealthy || state.Reconcile.RestartAttempts != 0 {
 		t.Fatalf("expected healthy restart with reset backoff, got %+v", state)
 	}
 }
 
-func TestReconcilerRestartsMissingManagedOCIWorkload(t *testing.T) {
-	workload := Manifest{
+func TestReconcilerRestartsMissingManagedOCILoad(t *testing.T) {
+	load := Manifest{
 		ID:   "oci-test",
 		Name: "OCI Test",
 		Hosts: map[HostKind]HostTarget{
@@ -121,10 +121,10 @@ func TestReconcilerRestartsMissingManagedOCIWorkload(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
-	store.SetDesiredStatus(workload.ID, StatusRunning)
-	store.SetStatus(workload.ID, StatusFailed, "service disappeared")
+	store.SetDesiredStatus(load.ID, StatusRunning)
+	store.SetStatus(load.ID, StatusFailed, "service disappeared")
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	operations := &[]string{}
 	mu := &sync.Mutex{}
@@ -143,19 +143,19 @@ func TestReconcilerRestartsMissingManagedOCIWorkload(t *testing.T) {
 	}})
 
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ := store.Get(workload.ID)
+	state, _ := store.Get(load.ID)
 	if state.Status != StatusStarting {
-		t.Fatalf("expected missing managed OCI workload to restart, state=%+v operations=%v", state, *operations)
+		t.Fatalf("expected missing managed OCI load to restart, state=%+v operations=%v", state, *operations)
 	}
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, _ = store.Get(workload.ID)
+	state, _ = store.Get(load.ID)
 	if state.Status != StatusRunning || state.Health.Status != HealthNotConfigured {
-		t.Fatalf("expected observed managed OCI workload running, got %+v", state)
+		t.Fatalf("expected observed managed OCI load running, got %+v", state)
 	}
 }
 
 func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
-	workload := Manifest{
+	load := Manifest{
 		ID:   "desired-oci-test",
 		Name: "Desired OCI Test",
 		Hosts: map[HostKind]HostTarget{
@@ -171,7 +171,7 @@ func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	operations := &[]string{}
@@ -192,19 +192,19 @@ func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	supervisor.StartReconciler(ctx, catalog, time.Hour)
-	if _, err := supervisor.SetDesired(workload, StatusRunning); err != nil {
+	if _, err := supervisor.SetDesired(load, StatusRunning); err != nil {
 		t.Fatalf("set desired state: %v", err)
 	}
 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		state, _ := store.Get(workload.ID)
+		state, _ := store.Get(load.ID)
 		if state.Status == StatusRunning {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	state, _ := store.Get(workload.ID)
+	state, _ := store.Get(load.ID)
 	t.Fatalf("expected wake-driven OCI convergence, got %+v operations=%v", state, *operations)
 }
 

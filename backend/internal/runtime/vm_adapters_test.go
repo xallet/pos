@@ -95,8 +95,8 @@ func TestRunExternalVMCommandUTM(t *testing.T) {
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
 	driver := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorUTM, Image: "xallet-vm/ubuntu"}
-	workload := Manifest{ID: "vm-1", ServiceID: "vm-1"}
-	state, err := su.runExternalVMCommand(context.Background(), workload, driver)
+	load := Manifest{ID: "vm-1", ServiceID: "vm-1"}
+	state, err := su.runExternalVMCommand(context.Background(), load, driver)
 	if err != nil {
 		t.Fatalf("run utm command: %v", err)
 	}
@@ -115,8 +115,8 @@ func TestRunExternalVMStopUTM(t *testing.T) {
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
 	driver := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorUTM, Image: "xallet-vm/ubuntu"}
-	workload := Manifest{ID: "vm-1", ServiceID: "vm-1"}
-	if _, err := su.runExternalVMStop(context.Background(), workload, driver); err != nil {
+	load := Manifest{ID: "vm-1", ServiceID: "vm-1"}
+	if _, err := su.runExternalVMStop(context.Background(), load, driver); err != nil {
 		t.Fatalf("run utm stop: %v", err)
 	}
 	calls := runner.callsCopy()
@@ -126,7 +126,7 @@ func TestRunExternalVMStopUTM(t *testing.T) {
 
 	// deploy-command has no stop verb and must not invoke anything.
 	deploy := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorDeployCommand, Command: "limactl x"}
-	if _, err := su.runExternalVMStop(context.Background(), workload, deploy); err != nil {
+	if _, err := su.runExternalVMStop(context.Background(), load, deploy); err != nil {
 		t.Fatalf("deploy stop: %v", err)
 	}
 	if len(runner.callsCopy()) != 1 {

@@ -21,15 +21,15 @@ import (
 // TestOCIDisplaySessionSmoke exercises the real Xallet application planner,
 // Docker runtime, registry-selected interaction provider, Chromium target,
 // X11/Wayland surfaces, and authenticated X11 VNC gateway. It is opt-in because
-// it builds and starts local OCI workloads.
+// it builds and starts local OCI loads.
 func TestOCIDisplaySessionSmoke(t *testing.T) {
 	if os.Getenv("XALLET_OCI_DISPLAY_SMOKE") != "1" {
 		t.Skip("set XALLET_OCI_DISPLAY_SMOKE=1 to run the Docker-backed display session smoke test")
 	}
 
-	targetWorkload := strings.TrimSpace(os.Getenv("XALLET_OCI_DISPLAY_TARGET_WORKLOAD"))
-	if targetWorkload == "" {
-		targetWorkload = "xallet.chromium-target.oci"
+	targetLoad := strings.TrimSpace(os.Getenv("XALLET_OCI_DISPLAY_TARGET_LOAD"))
+	if targetLoad == "" {
+		targetLoad = "xallet.chromium-target.oci"
 	}
 	t.Setenv("XALLET_DISPLAY_PROVIDER_TOKEN", "xallet-smoke-provider-token")
 	t.Setenv(defaultVNCGatewayTokenEnv, "xallet-smoke-viewer-token")
@@ -58,7 +58,7 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 		display.SurfaceOCIWayland,
 	} {
 		t.Run(string(placement), func(t *testing.T) {
-			runOCIDisplaySessionSmoke(t, api, server, targetWorkload, placement, audioGrants)
+			runOCIDisplaySessionSmoke(t, api, server, targetLoad, placement, audioGrants)
 		})
 	}
 }
@@ -67,7 +67,7 @@ func runOCIDisplaySessionSmoke(
 	t *testing.T,
 	api *httptest.Server,
 	server *Server,
-	targetWorkload string,
+	targetLoad string,
 	placement display.SurfacePlacement,
 	audioGrants display.AudioGrantReferences,
 ) {
@@ -77,7 +77,7 @@ func runOCIDisplaySessionSmoke(
 	if placement == display.SurfaceOCIX11 {
 		gatewayPort = availableLoopbackPort(t)
 	}
-	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetWorkload)
+	t.Logf("smoke ports: provider=%d gateway=%d target=%s", providerPort, gatewayPort, targetLoad)
 	id := fmt.Sprintf("oci-smoke-%s-%d", strings.TrimPrefix(string(placement), "oci-"), time.Now().UnixNano())
 	spec := OCIDisplaySessionSpec{
 		ID: id,
@@ -93,11 +93,11 @@ func runOCIDisplaySessionSmoke(
 				Grants: audioGrants,
 			},
 		},
-		ProviderPort:     providerPort,
-		GatewayPort:      gatewayPort,
-		ProviderWorkload: "jangolova.engine-provider.oci",
-		TargetWorkload:   targetWorkload,
-		Engine:           DisplayEngineSpec{Adapter: "playwright"},
+		ProviderPort: providerPort,
+		GatewayPort:  gatewayPort,
+		ProviderLoad: "jangolova.engine-provider.oci",
+		TargetLoad:   targetLoad,
+		Engine:       DisplayEngineSpec{Adapter: "playwright"},
 		Target: DisplayInteractionTarget{
 			Kind: "browser",
 			Endpoints: []DisplayInteractionTargetEndpoint{{

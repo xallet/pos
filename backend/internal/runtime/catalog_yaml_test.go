@@ -207,7 +207,7 @@ func TestOCIRegistryRunnerRequiresExplicitEngineAndContainerfile(t *testing.T) {
 				Driver: "oci",
 				Image:  "example/api:1",
 				Engine: EnginePlacement{Pin: EngineDocker},
-				Build:  &ImageBuildSpec{Context: "workloads/api"},
+				Build:  &ImageBuildSpec{Context: "loads/api"},
 			},
 			want: "build.file",
 		},

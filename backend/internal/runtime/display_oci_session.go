@@ -36,16 +36,16 @@ const (
 type OCIDisplaySessionSpec struct {
 	ID                 string                   `json:"id"`
 	Surface            display.SurfaceSpec      `json:"surface"`
-	ProviderWorkload   string                   `json:"providerWorkload,omitempty"`
+	ProviderLoad       string                   `json:"providerLoad,omitempty"`
 	ProviderCapability string                   `json:"providerCapability,omitempty"`
-	TargetWorkload     string                   `json:"targetWorkload,omitempty"`
+	TargetLoad         string                   `json:"targetLoad,omitempty"`
 	TargetCapability   string                   `json:"targetCapability,omitempty"`
 	Engine             DisplayEngineSpec        `json:"engine"`
 	Target             DisplayInteractionTarget `json:"target"`
 	TargetVolumes      []VolumeSpec             `json:"targetVolumes,omitempty"`
 	// Deprecated: interaction providers do not own target endpoints or volumes.
 	EngineEndpoints map[string]EndpointSpec `json:"engineEndpoints,omitempty"`
-	// Deprecated: use targetVolumes on the Xallet-owned target workload.
+	// Deprecated: use targetVolumes on the Xallet-owned target load.
 	EngineVolumes           []VolumeSpec `json:"engineVolumes,omitempty"`
 	ProviderPort            int          `json:"providerPort,omitempty"`
 	GatewayPort             int          `json:"gatewayPort,omitempty"`
@@ -54,22 +54,22 @@ type OCIDisplaySessionSpec struct {
 }
 
 type OCIDisplaySession struct {
-	ID               string                               `json:"id"`
-	ApplicationID    string                               `json:"applicationId"`
-	Status           ApplicationStatus                    `json:"status"`
-	ProviderWorkload string                               `json:"providerWorkload"`
-	TargetWorkload   string                               `json:"targetWorkload"`
-	ProviderBaseURL  string                               `json:"providerBaseUrl"`
-	Surface          display.Surface                      `json:"surface"`
-	Target           DisplayInteractionTarget             `json:"target"`
-	Interaction      *DisplayEngineInstance               `json:"interaction,omitempty"`
-	Observations     map[string]DisplaySessionObservation `json:"observations,omitempty"`
+	ID              string                               `json:"id"`
+	ApplicationID   string                               `json:"applicationId"`
+	Status          ApplicationStatus                    `json:"status"`
+	ProviderLoad    string                               `json:"providerLoad"`
+	TargetLoad      string                               `json:"targetLoad"`
+	ProviderBaseURL string                               `json:"providerBaseUrl"`
+	Surface         display.Surface                      `json:"surface"`
+	Target          DisplayInteractionTarget             `json:"target"`
+	Interaction     *DisplayEngineInstance               `json:"interaction,omitempty"`
+	Observations    map[string]DisplaySessionObservation `json:"observations,omitempty"`
 }
 
 type OCIDisplaySessionRuntime struct {
 	Spec                     OCIDisplaySessionSpec `json:"spec"`
-	ProviderWorkload         string                `json:"providerWorkload"`
-	TargetWorkload           string                `json:"targetWorkload"`
+	ProviderLoad             string                `json:"providerLoad"`
+	TargetLoad               string                `json:"targetLoad"`
 	ProviderBaseURL          string                `json:"providerBaseUrl"`
 	ProviderTokenEnvironment string                `json:"providerTokenEnvironment"`
 	InteractionInstanceID    string                `json:"interactionInstanceId"`
@@ -118,9 +118,9 @@ func (s OCIDisplaySessionSpec) validate() error {
 		s.Surface.Placement != display.SurfaceOCIWayland {
 		return errors.New("OCI display sessions require oci-x11 or oci-wayland surface placement")
 	}
-	if strings.TrimSpace(s.ProviderWorkload) == "" &&
+	if strings.TrimSpace(s.ProviderLoad) == "" &&
 		strings.TrimSpace(s.ProviderCapability) == "" {
-		return errors.New("display engine provider workload or capability is required")
+		return errors.New("display engine provider load or capability is required")
 	}
 	if strings.TrimSpace(s.Engine.Adapter) == "" {
 		return errors.New("display engine adapter is required")
@@ -128,12 +128,12 @@ func (s OCIDisplaySessionSpec) validate() error {
 	if strings.TrimSpace(s.Target.Kind) == "" {
 		return errors.New("display interaction target kind is required")
 	}
-	if strings.TrimSpace(s.TargetWorkload) == "" &&
+	if strings.TrimSpace(s.TargetLoad) == "" &&
 		strings.TrimSpace(s.TargetCapability) == "" {
-		return errors.New("display target workload or capability is required")
+		return errors.New("display target load or capability is required")
 	}
 	if len(s.EngineEndpoints) > 0 {
-		return errors.New("engineEndpoints is obsolete; declare endpoints on target and its workload")
+		return errors.New("engineEndpoints is obsolete; declare endpoints on target and its load")
 	}
 	if len(s.EngineVolumes) > 0 {
 		return errors.New("engineVolumes is obsolete; use targetVolumes")
@@ -170,7 +170,7 @@ func (s OCIDisplaySessionSpec) validate() error {
 	return nil
 }
 
-type displayEngineProviderWorkload struct {
+type displayEngineProviderLoad struct {
 	Manifest              Manifest
 	Driver                Driver
 	EndpointName          string
@@ -178,24 +178,24 @@ type displayEngineProviderWorkload struct {
 	CredentialEnvironment string
 }
 
-type displayTargetWorkload struct {
+type displayTargetLoad struct {
 	Manifest Manifest
 	Driver   Driver
 }
 
-func resolveDisplayEngineProviderWorkload(
+func resolveDisplayEngineProviderLoad(
 	catalog Catalog,
 	spec OCIDisplaySessionSpec,
-) (displayEngineProviderWorkload, error) {
-	if serviceID := strings.TrimSpace(spec.ProviderWorkload); serviceID != "" {
+) (displayEngineProviderLoad, error) {
+	if serviceID := strings.TrimSpace(spec.ProviderLoad); serviceID != "" {
 		manifest, ok := catalog.GetByServiceID(serviceID)
 		if !ok {
-			return displayEngineProviderWorkload{}, fmt.Errorf(
-				"display engine provider workload %q was not found",
+			return displayEngineProviderLoad{}, fmt.Errorf(
+				"display engine provider load %q was not found",
 				serviceID,
 			)
 		}
-		return describeDisplayEngineProviderWorkload(manifest)
+		return describeDisplayEngineProviderLoad(manifest)
 	}
 	capability := strings.TrimSpace(spec.withDefaults().ProviderCapability)
 	matches := []Manifest{}
@@ -205,27 +205,27 @@ func resolveDisplayEngineProviderWorkload(
 		}
 	}
 	if len(matches) == 0 {
-		return displayEngineProviderWorkload{}, fmt.Errorf(
-			"no display engine provider workload advertises capability %q",
+		return displayEngineProviderLoad{}, fmt.Errorf(
+			"no display engine provider load advertises capability %q",
 			capability,
 		)
 	}
 	if len(matches) > 1 {
-		return displayEngineProviderWorkload{}, fmt.Errorf(
-			"multiple display engine provider workloads advertise capability %q; select providerWorkload",
+		return displayEngineProviderLoad{}, fmt.Errorf(
+			"multiple display engine provider loads advertise capability %q; select providerLoad",
 			capability,
 		)
 	}
-	return describeDisplayEngineProviderWorkload(matches[0])
+	return describeDisplayEngineProviderLoad(matches[0])
 }
 
-func describeDisplayEngineProviderWorkload(
+func describeDisplayEngineProviderLoad(
 	manifest Manifest,
-) (displayEngineProviderWorkload, error) {
+) (displayEngineProviderLoad, error) {
 	target, ok := manifest.Hosts[HostDesktop]
 	if !ok || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
-		return displayEngineProviderWorkload{}, fmt.Errorf(
-			"display engine provider workload %q does not define an enabled desktop OCI runner",
+		return displayEngineProviderLoad{}, fmt.Errorf(
+			"display engine provider load %q does not define an enabled desktop OCI runner",
 			manifest.ServiceID,
 		)
 	}
@@ -237,16 +237,16 @@ func describeDisplayEngineProviderWorkload(
 			continue
 		}
 		if endpointName != "" {
-			return displayEngineProviderWorkload{}, fmt.Errorf(
-				"display engine provider workload %q declares multiple provider endpoints",
+			return displayEngineProviderLoad{}, fmt.Errorf(
+				"display engine provider load %q declares multiple provider endpoints",
 				manifest.ServiceID,
 			)
 		}
 		endpointName, endpoint = name, candidate
 	}
 	if endpointName == "" || endpoint.Protocol != "http" {
-		return displayEngineProviderWorkload{}, fmt.Errorf(
-			"display engine provider workload %q requires one HTTP endpoint with capability %q",
+		return displayEngineProviderLoad{}, fmt.Errorf(
+			"display engine provider load %q requires one HTTP endpoint with capability %q",
 			manifest.ServiceID,
 			engineProviderEndpointCapability,
 		)
@@ -257,40 +257,40 @@ func describeDisplayEngineProviderWorkload(
 			continue
 		}
 		if credentialEnvironment != "" {
-			return displayEngineProviderWorkload{}, fmt.Errorf(
-				"display engine provider workload %q declares multiple bearer credentials",
+			return displayEngineProviderLoad{}, fmt.Errorf(
+				"display engine provider load %q declares multiple bearer credentials",
 				manifest.ServiceID,
 			)
 		}
 		credentialEnvironment = reference.Environment
 	}
 	if strings.TrimSpace(credentialEnvironment) == "" {
-		return displayEngineProviderWorkload{}, fmt.Errorf(
-			"display engine provider workload %q requires an environment-backed secret with purpose %q",
+		return displayEngineProviderLoad{}, fmt.Errorf(
+			"display engine provider load %q requires an environment-backed secret with purpose %q",
 			manifest.ServiceID,
 			engineProviderBearerPurpose,
 		)
 	}
-	return displayEngineProviderWorkload{
+	return displayEngineProviderLoad{
 		Manifest: manifest, Driver: driver,
 		EndpointName: endpointName, Endpoint: endpoint,
 		CredentialEnvironment: credentialEnvironment,
 	}, nil
 }
 
-func resolveDisplayTargetWorkload(
+func resolveDisplayTargetLoad(
 	catalog Catalog,
 	spec OCIDisplaySessionSpec,
-) (displayTargetWorkload, error) {
-	if serviceID := strings.TrimSpace(spec.TargetWorkload); serviceID != "" {
+) (displayTargetLoad, error) {
+	if serviceID := strings.TrimSpace(spec.TargetLoad); serviceID != "" {
 		manifest, ok := catalog.GetByServiceID(serviceID)
 		if !ok {
-			return displayTargetWorkload{}, fmt.Errorf(
-				"display target workload %q was not found",
+			return displayTargetLoad{}, fmt.Errorf(
+				"display target load %q was not found",
 				serviceID,
 			)
 		}
-		return describeDisplayTargetWorkload(manifest)
+		return describeDisplayTargetLoad(manifest)
 	}
 	capability := strings.TrimSpace(spec.withDefaults().TargetCapability)
 	matches := []Manifest{}
@@ -300,29 +300,29 @@ func resolveDisplayTargetWorkload(
 		}
 	}
 	if len(matches) == 0 {
-		return displayTargetWorkload{}, fmt.Errorf(
-			"no display target workload advertises capability %q",
+		return displayTargetLoad{}, fmt.Errorf(
+			"no display target load advertises capability %q",
 			capability,
 		)
 	}
 	if len(matches) > 1 {
-		return displayTargetWorkload{}, fmt.Errorf(
-			"multiple display target workloads advertise capability %q; select targetWorkload",
+		return displayTargetLoad{}, fmt.Errorf(
+			"multiple display target loads advertise capability %q; select targetLoad",
 			capability,
 		)
 	}
-	return describeDisplayTargetWorkload(matches[0])
+	return describeDisplayTargetLoad(matches[0])
 }
 
-func describeDisplayTargetWorkload(manifest Manifest) (displayTargetWorkload, error) {
+func describeDisplayTargetLoad(manifest Manifest) (displayTargetLoad, error) {
 	target, ok := manifest.Hosts[HostDesktop]
 	if !ok || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
-		return displayTargetWorkload{}, fmt.Errorf(
-			"display target workload %q does not define an enabled desktop OCI runner",
+		return displayTargetLoad{}, fmt.Errorf(
+			"display target load %q does not define an enabled desktop OCI runner",
 			manifest.ServiceID,
 		)
 	}
-	return displayTargetWorkload{Manifest: manifest, Driver: *target.Driver}, nil
+	return displayTargetLoad{Manifest: manifest, Driver: *target.Driver}, nil
 }
 
 func BuildOCIDisplaySessionApplication(
@@ -334,14 +334,14 @@ func BuildOCIDisplaySessionApplication(
 	if err := spec.validate(); err != nil {
 		return ApplicationSpec{}, err
 	}
-	provider, err := describeDisplayEngineProviderWorkload(providerManifest)
+	provider, err := describeDisplayEngineProviderLoad(providerManifest)
 	if err != nil {
 		return ApplicationSpec{}, err
 	}
 	if len(targetManifests) != 1 {
-		return ApplicationSpec{}, errors.New("display session application requires exactly one target workload")
+		return ApplicationSpec{}, errors.New("display session application requires exactly one target load")
 	}
-	target, err := describeDisplayTargetWorkload(targetManifests[0])
+	target, err := describeDisplayTargetLoad(targetManifests[0])
 	if err != nil {
 		return ApplicationSpec{}, err
 	}
@@ -350,8 +350,8 @@ func BuildOCIDisplaySessionApplication(
 
 func buildOCIDisplaySessionApplication(
 	spec OCIDisplaySessionSpec,
-	provider displayEngineProviderWorkload,
-	target displayTargetWorkload,
+	provider displayEngineProviderLoad,
+	target displayTargetLoad,
 ) (ApplicationSpec, error) {
 	if err := validateDisplayTargetSurfaceCapability(
 		target.Manifest,
@@ -365,7 +365,7 @@ func buildOCIDisplaySessionApplication(
 		targetEngine := target.Driver.Engine.Pin
 		if providerEngine != "" && targetEngine != "" && providerEngine != targetEngine {
 			return ApplicationSpec{}, fmt.Errorf(
-				"display provider engine %s conflicts with target engine %s; select compatible workloads",
+				"display provider engine %s conflicts with target engine %s; select compatible loads",
 				providerEngine,
 				targetEngine,
 			)
@@ -377,7 +377,7 @@ func buildOCIDisplaySessionApplication(
 	}
 	if sessionEngine == "" {
 		return ApplicationSpec{}, errors.New(
-			"display session requires containerEngine or a provider or target workload pinned to one OCI engine",
+			"display session requires containerEngine or a provider or target load pinned to one OCI engine",
 		)
 	}
 	placement := EnginePlacement{Pin: sessionEngine}
@@ -466,7 +466,7 @@ func validateDisplayTargetSurfaceCapability(
 		}
 	}
 	return fmt.Errorf(
-		"display target workload %q does not advertise capability %q",
+		"display target load %q does not advertise capability %q",
 		manifest.ServiceID,
 		required,
 	)
@@ -474,13 +474,13 @@ func validateDisplayTargetSurfaceCapability(
 
 func buildOCIDisplaySessionTarget(
 	spec OCIDisplaySessionSpec,
-	target displayTargetWorkload,
+	target displayTargetLoad,
 	surfaceService ApplicationService,
 	surface display.Surface,
 	sessionEngine EngineID,
 ) (ApplicationService, error) {
 	if target.Driver.Replicas > 1 {
-		return ApplicationService{}, errors.New("display target workload must use exactly one replica")
+		return ApplicationService{}, errors.New("display target load must use exactly one replica")
 	}
 	endpoints := cloneEndpointSpecs(target.Driver.Endpoints)
 	for name, endpoint := range endpoints {
@@ -574,7 +574,7 @@ func validateDisplayInteractionTarget(
 		declaration, ok := declared[endpoint.Name]
 		if !ok {
 			return fmt.Errorf(
-				"display target endpoint %q is not declared by the target workload",
+				"display target endpoint %q is not declared by the target load",
 				endpoint.Name,
 			)
 		}
@@ -605,7 +605,7 @@ func validateDisplayInteractionTarget(
 		value, err := strconv.Atoi(port)
 		if err != nil || value != declaration.Target {
 			return fmt.Errorf(
-				"display target endpoint %q URL port must match workload target port %d",
+				"display target endpoint %q URL port must match load target port %d",
 				endpoint.Name,
 				declaration.Target,
 			)
@@ -626,7 +626,7 @@ func buildOCIDisplaySessionSurface(
 ) (ApplicationService, display.Surface) {
 	surface := display.Surface{
 		ID: spec.Surface.ID, Placement: spec.Surface.Placement,
-		Backend: spec.Surface.Backend(), WorkloadID: "display-session-" + spec.ID,
+		Backend: spec.Surface.Backend(), LoadID: "display-session-" + spec.ID,
 		RequestedMonitors:     append([]display.Monitor(nil), spec.Surface.Monitors...),
 		Monitors:              append([]display.Monitor(nil), spec.Surface.Monitors...),
 		RequestedAcceleration: spec.Surface.Acceleration,
@@ -637,7 +637,7 @@ func buildOCIDisplaySessionSurface(
 		accelerationCapability = "display.acceleration.gpu.requested"
 	}
 	if spec.Surface.Placement == display.SurfaceOCIWayland {
-		runtimeVolume := displaySurfaceWorkloadID(spec.Surface.ID) + "-wayland-runtime"
+		runtimeVolume := displaySurfaceLoadID(spec.Surface.ID) + "-wayland-runtime"
 		runtimeMount := VolumeSpec{
 			Source: runtimeVolume, Target: spec.Surface.RuntimeDirectory,
 			Type: "named", Lifecycle: "application",
@@ -726,7 +726,7 @@ func buildOCIDisplaySessionSurface(
 
 func displayAudioRuntimeMount(spec OCIDisplaySessionSpec) VolumeSpec {
 	return VolumeSpec{
-		Source: displaySurfaceWorkloadID(spec.Surface.ID) + "-audio-runtime",
+		Source: displaySurfaceLoadID(spec.Surface.ID) + "-audio-runtime",
 		Target: displayAudioRuntimeDirectory, Type: "named", Lifecycle: "application",
 	}
 }
@@ -843,11 +843,11 @@ func (s *Server) startOCIDisplaySession(
 	spec OCIDisplaySessionSpec,
 ) (OCIDisplaySession, error) {
 	spec = spec.withDefaults()
-	provider, err := resolveDisplayEngineProviderWorkload(s.catalog, spec)
+	provider, err := resolveDisplayEngineProviderLoad(s.catalog, spec)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	target, err := resolveDisplayTargetWorkload(s.catalog, spec)
+	target, err := resolveDisplayTargetLoad(s.catalog, spec)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -903,8 +903,8 @@ func (s *Server) startOCIDisplaySession(
 	}
 	if _, err := s.store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
 		Spec:                     spec,
-		ProviderWorkload:         provider.Manifest.ServiceID,
-		TargetWorkload:           target.Manifest.ServiceID,
+		ProviderLoad:             provider.Manifest.ServiceID,
+		TargetLoad:               target.Manifest.ServiceID,
 		ProviderBaseURL:          fmt.Sprintf("http://127.0.0.1:%d", providerPort),
 		ProviderTokenEnvironment: provider.CredentialEnvironment,
 		InteractionInstanceID:    displayInteractionInstanceID(spec.ID),
@@ -921,11 +921,11 @@ func (s *Server) startOCIDisplaySession(
 	_, sessionSurface := buildOCIDisplaySessionSurface(spec, EnginePlacement{})
 	session := OCIDisplaySession{
 		ID: spec.ID, ApplicationID: application.Name, Status: record.Status,
-		ProviderWorkload: provider.Manifest.ServiceID,
-		TargetWorkload:   target.Manifest.ServiceID,
-		ProviderBaseURL:  fmt.Sprintf("http://127.0.0.1:%d", providerPort),
-		Surface:          sessionSurface,
-		Target:           spec.Target,
+		ProviderLoad:    provider.Manifest.ServiceID,
+		TargetLoad:      target.Manifest.ServiceID,
+		ProviderBaseURL: fmt.Sprintf("http://127.0.0.1:%d", providerPort),
+		Surface:         sessionSurface,
+		Target:          spec.Target,
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -1037,10 +1037,10 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 	_, surface := buildOCIDisplaySessionSurface(effectiveSpec, EnginePlacement{})
 	session := OCIDisplaySession{
 		ID: id, ApplicationID: record.ID, Status: record.Status,
-		ProviderWorkload: runtimeSpec.ProviderWorkload,
-		TargetWorkload:   runtimeSpec.TargetWorkload,
-		ProviderBaseURL:  runtimeSpec.ProviderBaseURL,
-		Surface:          surface, Target: runtimeSpec.Spec.Target,
+		ProviderLoad:    runtimeSpec.ProviderLoad,
+		TargetLoad:      runtimeSpec.TargetLoad,
+		ProviderBaseURL: runtimeSpec.ProviderBaseURL,
+		Surface:         surface, Target: runtimeSpec.Spec.Target,
 	}
 	if record.Status == ApplicationRunning {
 		if monitors, monitorErr := observeOCIDisplaySessionMonitors(ctx, s.applicationController, record, session.Surface); monitorErr == nil {

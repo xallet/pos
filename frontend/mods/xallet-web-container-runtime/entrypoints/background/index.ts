@@ -19,7 +19,7 @@ export default defineBackground(() => {
     selectedServiceId: services[0]?.id ?? '',
     runningServiceId: undefined as string | undefined,
     previewUrl: undefined as string | undefined,
-    output: ['WebContainer host ready. Select a workload to start.'],
+    output: ['WebContainer host ready. Select a load to start.'],
   };
 
   const sdk = new XalletSpokeSDK(

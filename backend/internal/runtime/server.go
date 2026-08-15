@@ -170,6 +170,14 @@ func (s *Server) Routes() http.Handler {
 
 func (s *Server) withControlAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Remote load commands are authenticated by their signed payload and
+		// placement revision in handleRemoteLoadCommand. They must remain
+		// reachable by a paired host even when the local gateway requires an
+		// admin token for ordinary control-plane mutations.
+		if r.Method == http.MethodPost && r.URL.Path == "/api/loads" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if s.requireAdmin && isControlPlanePath(r.URL.Path) && r.Header.Get("Authorization") != "Bearer "+s.adminToken {
 			http.Error(w, "admin authorization required", http.StatusUnauthorized)
 			return
@@ -210,7 +218,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		s.handleRemoteWorkloadCommand(w, r)
+		s.handleRemoteLoadCommand(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -253,24 +261,6 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.catalog.ForHost(host), http.StatusOK)
 }
 
-func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/workloads" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	views := make([]WorkloadView, 0)
-	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
-		state, _ := s.store.Get(workload.ID)
-		views = append(views, WorkloadView{Manifest: workload, State: state})
-	}
-	writeJSON(w, views, http.StatusOK)
-}
-
 // handleLoads is the canonical load collection and remote-command endpoint.
 func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/loads" {
@@ -278,7 +268,7 @@ func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		s.handleRemoteWorkloadCommand(w, r)
+		s.handleRemoteLoadCommand(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -295,48 +285,98 @@ func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/loads/"), "/"), "/")
-	if len(parts) < 2 || parts[0] == "" {
+	if len(parts) == 0 || parts[0] == "" {
 		http.NotFound(w, r)
 		return
 	}
 	if parts[0] == "by-service-id" && len(parts) == 2 && r.Method == http.MethodGet {
-		workload, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
+		load, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
 		if !ok {
 			http.Error(w, "load not found", http.StatusNotFound)
 			return
 		}
-		state, _ := s.store.Get(workload.ID)
-		writeJSON(w, newLoadView(workload, state), http.StatusOK)
+		state, _ := s.store.Get(load.ID)
+		w.Header().Set("Content-Location", "/api/loads/"+load.ID)
+		pocketID, item, _ := s.store.loadPocketContext(load.ID)
+		writeJSON(w, newLoadView(pocketID, item, load, state), http.StatusOK)
+		return
+	}
+	if len(parts) < 2 {
+		if _, err := uuid.Parse(parts[0]); err != nil {
+			http.Error(w, "load id must be a UUID", http.StatusBadRequest)
+			return
+		}
+		if r.Method == http.MethodGet {
+			load, ok := s.store.GetRuntimeManifest(parts[0])
+			if !ok {
+				http.Error(w, "load not found", http.StatusNotFound)
+				return
+			}
+			state, _ := s.store.Get(load.ID)
+			w.Header().Set("Content-Location", "/api/loads/"+load.ID)
+			pocketID, item, _ := s.store.loadPocketContext(load.ID)
+			writeJSON(w, newLoadView(pocketID, item, load, state), http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
 		return
 	}
 	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
 		s.handleScopedAuthorization(w, r, "load", parts[0], parts[1:])
 		return
 	}
-	workload, ok := s.store.GetRuntimeManifest(parts[0])
+	if _, err := uuid.Parse(parts[0]); err != nil {
+		http.Error(w, "load id must be a UUID", http.StatusBadRequest)
+		return
+	}
+	load, ok := s.store.GetRuntimeManifest(parts[0])
 	if !ok {
 		http.Error(w, "load not found", http.StatusNotFound)
 		return
 	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "dispatch" {
+		s.handleLoadPlacementDispatch(w, r, load)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "logs" {
+		s.handleLoadPlacementLogs(w, r, load)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
+		s.handleLoadFailover(w, r, load)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "vm-snapshots" {
+		s.handleVMSnapshotRestore(w, r, load, parts[2])
+		return
+	}
 	switch parts[1] {
 	case "status":
-		s.handleStatus(w, r, workload)
+		s.handleStatus(w, r, load)
 	case "logs":
 		if r.Method == http.MethodPost && r.URL.Query().Get("source") == "remote" {
-			s.handleRemoteWorkloadLogs(w, r)
+			s.handleRemoteLoadLogs(w, r)
 		} else if r.Method == http.MethodPost {
-			s.handleWorkloadPlacementLogs(w, r, workload)
+			s.handleLoadPlacementLogs(w, r, load)
 		} else {
-			s.handleLogs(w, r, workload)
+			s.handleLogs(w, r, load)
 		}
 	case "desired":
 		if r.Method == http.MethodPut {
-			s.handleDesired(w, r, workload)
+			s.handleDesired(w, r, load)
 		} else {
-			s.handleWorkloadPlacementDispatch(w, r, workload)
+			s.handleLoadPlacementDispatch(w, r, load)
 		}
 	case "start", "stop", "restart":
-		s.handleAction(w, r, workload, parts[1])
+		s.handleAction(w, r, load, parts[1])
+	case "placement":
+		s.handleLoadPlacement(w, r, load)
+	case "observations":
+		s.handleLoadObservations(w, r, load)
+	case "replicas":
+		s.handleLoadReplicas(w, r, load)
+	case "vm-snapshots":
+		s.handleVMSnapshots(w, r, load)
 	default:
 		http.NotFound(w, r)
 	}
@@ -345,6 +385,21 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/pockets" {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input PocketInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		pocket, err := s.store.UpsertPocket(input)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.supervisor.WakeReconciler()
+		view, _ := s.store.GetPocketView(pocket.PocketID)
+		writeJSON(w, view, http.StatusCreated)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -636,106 +691,15 @@ func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result, http.StatusCreated)
 }
 
-func (s *Server) handleWorkload(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/workloads/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
-
-	if parts[0] == "by-service-id" {
-		if len(parts) != 2 || parts[1] == "" || r.Method != http.MethodGet {
-			http.NotFound(w, r)
-			return
-		}
-		workload, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
-		if !ok {
-			http.Error(w, "workload not found", http.StatusNotFound)
-			return
-		}
-		state, _ := s.store.Get(workload.ID)
-		w.Header().Set("Content-Location", "/api/workloads/"+workload.ID)
-		writeJSON(w, WorkloadView{Manifest: workload, State: state}, http.StatusOK)
-		return
-	}
-
-	if _, err := uuid.Parse(parts[0]); err != nil {
-		http.Error(w, "workload id must be a UUID", http.StatusBadRequest)
-		return
-	}
-	workload, ok := s.store.GetRuntimeManifest(parts[0])
-	if !ok {
-		http.Error(w, "workload not found", http.StatusNotFound)
-		return
-	}
-
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		state, _ := s.store.Get(workload.ID)
-		writeJSON(w, WorkloadView{Manifest: workload, State: state}, http.StatusOK)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "dispatch" {
-		s.handleWorkloadPlacementDispatch(w, r, workload)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "logs" {
-		s.handleWorkloadPlacementLogs(w, r, workload)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
-		s.handleWorkloadFailover(w, r, workload)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "observations" {
-		s.handleWorkloadObservations(w, r, workload)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "replicas" {
-		s.handleWorkloadReplicas(w, r, workload)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "vm-snapshots" {
-		s.handleVMSnapshots(w, r, workload)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "vm-snapshots" {
-		s.handleVMSnapshotRestore(w, r, workload, parts[2])
-		return
-	}
-	if len(parts) != 2 {
-		http.NotFound(w, r)
-		return
-	}
-
-	switch parts[1] {
-	case "status":
-		s.handleStatus(w, r, workload)
-	case "logs":
-		s.handleLogs(w, r, workload)
-	case "desired":
-		s.handleDesired(w, r, workload)
-	case "placement":
-		s.handleWorkloadPlacement(w, r, workload)
-	case "start":
-		s.handleAction(w, r, workload, "start")
-	case "stop":
-		s.handleAction(w, r, workload, "stop")
-	case "restart":
-		s.handleAction(w, r, workload, "restart")
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, load Manifest) {
 	switch r.Method {
 	case http.MethodGet:
-		names, err := s.supervisor.VMSnapshotList(r.Context(), workload)
+		names, err := s.supervisor.VMSnapshotList(r.Context(), load)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, map[string]any{"workloadId": workload.ID, "snapshots": names}, http.StatusOK)
+		writeJSON(w, map[string]any{"loadId": load.ID, "snapshots": names}, http.StatusOK)
 	case http.MethodPost:
 		var input struct {
 			Name string `json:"name"`
@@ -744,7 +708,7 @@ func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, workl
 			http.Error(w, "invalid snapshot payload", http.StatusBadRequest)
 			return
 		}
-		if err := s.supervisor.VMCreateSnapshot(r.Context(), workload, input.Name); err != nil {
+		if err := s.supervisor.VMCreateSnapshot(r.Context(), load, input.Name); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -754,12 +718,12 @@ func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, workl
 	}
 }
 
-func (s *Server) handleVMSnapshotRestore(w http.ResponseWriter, r *http.Request, workload Manifest, name string) {
+func (s *Server) handleVMSnapshotRestore(w http.ResponseWriter, r *http.Request, load Manifest, name string) {
 	if r.Method != http.MethodPost && r.Method != http.MethodPut {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if err := s.supervisor.VMRestoreSnapshot(r.Context(), workload, name); err != nil {
+	if err := s.supervisor.VMRestoreSnapshot(r.Context(), load, name); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -780,37 +744,43 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		s.handleScopedAuthorization(w, r, "pocket", parts[0], parts[1:])
 		return
 	}
-	workload, hasWorkload := s.store.GetRuntimeManifest(parts[0])
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		if !hasWorkload {
-			view, ok := s.store.GetPocketView(parts[0])
-			if !ok {
-				http.Error(w, "pocket not found", http.StatusNotFound)
-				return
-			}
-			writeJSON(w, view, http.StatusOK)
+	if len(parts) == 1 && r.Method == http.MethodPut {
+		var input PocketInput
+		if !decodeBody(w, r, &input) {
 			return
 		}
-		state, _ := s.store.Get(workload.ID)
-		w.Header().Set("Content-Location", "/api/pockets/"+workload.ID)
-		writeJSON(w, newPocketView(workload, state), http.StatusOK)
+		input.ID = parts[0]
+		pocket, err := s.store.UpsertPocket(input)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.supervisor.WakeReconciler()
+		view, _ := s.store.GetPocketView(pocket.PocketID)
+		writeJSON(w, view, http.StatusOK)
+		return
+	}
+	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		view, ok := s.store.GetPocketView(parts[0])
+		if !ok {
+			http.Error(w, "pocket not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Location", "/api/pockets/"+parts[0])
+		writeJSON(w, view, http.StatusOK)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "loads" && r.Method == http.MethodGet {
-		if !hasWorkload {
-			view, ok := s.store.GetPocketView(parts[0])
-			if !ok {
-				http.Error(w, "pocket not found", http.StatusNotFound)
-				return
-			}
-			writeJSON(w, view.Loads, http.StatusOK)
+		view, ok := s.store.GetPocketView(parts[0])
+		if !ok {
+			http.Error(w, "pocket not found", http.StatusNotFound)
 			return
 		}
-		state, _ := s.store.Get(workload.ID)
-		writeJSON(w, []Load{newLoadView(workload, state)}, http.StatusOK)
+		writeJSON(w, view.Loads, http.StatusOK)
 		return
 	}
-	if !hasWorkload {
+	if !hasLoad {
 		view, ok := s.store.GetPocketView(parts[0])
 		if !ok {
 			http.Error(w, "pocket not found", http.StatusNotFound)
@@ -824,19 +794,19 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "status" {
-		s.handleStatus(w, r, workload)
+		s.handleStatus(w, r, load)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "logs" {
-		s.handleLogs(w, r, workload)
+		s.handleLogs(w, r, load)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "desired" {
-		s.handleDesired(w, r, workload)
+		s.handleDesired(w, r, load)
 		return
 	}
 	if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
-		s.handleAction(w, r, workload, parts[1])
+		s.handleAction(w, r, load, parts[1])
 		return
 	}
 	http.NotFound(w, r)
@@ -918,19 +888,19 @@ func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodPut {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	var input struct {
-		Status WorkloadStatus `json:"status"`
+		Status LoadStatus `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
 		return
 	}
-	state, err := s.supervisor.SetDesired(workload, input.Status)
+	state, err := s.supervisor.SetDesired(load, input.Status)
 	if err != nil {
 		writeJSON(w, map[string]any{"state": state, "error": err.Error()}, http.StatusBadRequest)
 		return
@@ -938,31 +908,31 @@ func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, workload 
 	writeJSON(w, state, http.StatusAccepted)
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	state, _ := s.store.Get(workload.ID)
+	state, _ := s.store.Get(load.ID)
 	writeJSON(w, state, http.StatusOK)
 }
 
-func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	state, _ := s.store.Get(workload.ID)
+	state, _ := s.store.Get(load.ID)
 	logs := append([]string(nil), state.Logs...)
-	if driver, err := s.supervisor.driverFor(workload); err == nil && driver.Kind == DriverOCI {
-		if output, err := s.supervisor.ociLogs(r.Context(), workload.ID, 200); err == nil && strings.TrimSpace(output) != "" {
+	if driver, err := s.supervisor.driverFor(load); err == nil && driver.Kind == DriverOCI {
+		if output, err := s.supervisor.ociLogs(r.Context(), load.ID, 200); err == nil && strings.TrimSpace(output) != "" {
 			logs = append(logs, output)
 		}
 	}
-	writeJSON(w, map[string]any{"workloadId": workload.ID, "logs": logs}, http.StatusOK)
+	writeJSON(w, map[string]any{"loadId": load.ID, "logs": logs}, http.StatusOK)
 }
 
-func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, workload Manifest, action string) {
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, load Manifest, action string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -977,11 +947,11 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, workload M
 	)
 	switch action {
 	case "start":
-		state, err = s.supervisor.Start(ctx, workload)
+		state, err = s.supervisor.Start(ctx, load)
 	case "stop":
-		state, err = s.supervisor.Stop(ctx, workload)
+		state, err = s.supervisor.Stop(ctx, load)
 	case "restart":
-		state, err = s.supervisor.Restart(ctx, workload)
+		state, err = s.supervisor.Restart(ctx, load)
 	}
 	if err != nil {
 		writeJSON(w, map[string]any{"state": state, "error": err.Error()}, http.StatusBadGateway)
@@ -1098,10 +1068,10 @@ func (s *Server) discovery() NodeDiscovery {
 		Placements: []NodePlacement{NodePlacementDevice, NodePlacementRemote},
 		Capabilities: []string{
 			"core.runtime",
-			"workload.supervision",
-			"workload.remoteControl",
-			"workload.replication",
-			"workload.failover",
+			"load.supervision",
+			"load.remoteControl",
+			"load.replication",
+			"load.failover",
 			"entity.ingress",
 			"local.secrets",
 			"approval.authority",

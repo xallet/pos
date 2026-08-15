@@ -542,6 +542,13 @@ func TestApplicationLifecycleAPI(t *testing.T) {
 		t.Fatalf("expected application pockets after start: %v, %+v", err, record.Plan.Pockets)
 	}
 	pocketID := record.Plan.Pockets[0].PocketID
+	pocketView, ok := store.GetPocketView(pocketID)
+	if !ok || len(pocketView.Items) == 0 || len(pocketView.Loads) == 0 || len(pocketView.Items[0].LoadIDs) == 0 || pocketView.Items[0].Kind != PocketItemContainer {
+		t.Fatalf("expected application service to be represented as a container Item and Load: %+v", pocketView)
+	}
+	if pocketView.Items[0].LoadIDs[0] != pocketView.Loads[0].LoadID || pocketView.Loads[0].ItemID != pocketView.Items[0].ID {
+		t.Fatalf("expected application Item/Load linkage: %+v", pocketView)
+	}
 	req = httptest.NewRequest(http.MethodGet, "/api/pockets/"+pocketID+"/status", nil)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)

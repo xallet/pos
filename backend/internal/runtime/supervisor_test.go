@@ -89,14 +89,14 @@ func (p *fakeManagedProcess) complete(err error) {
 }
 
 func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
-	workload := managedProcessTestWorkload()
-	catalog := NewCatalog([]Manifest{workload})
+	load := managedProcessTestLoad()
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeProcessManager()
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetProcessManager(manager)
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("start managed process: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 	}
 	_, _ = io.WriteString(spec.Stdout, "ready\n")
 
-	state, err = supervisor.Start(context.Background(), workload)
+	state, err = supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("repeat start managed process: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 		t.Fatalf("repeat start created a duplicate process: state=%+v starts=%d", state, len(manager.starts))
 	}
 
-	state, err = supervisor.Stop(context.Background(), workload)
+	state, err = supervisor.Stop(context.Background(), load)
 	if err != nil {
 		t.Fatalf("stop managed process: %v", err)
 	}
@@ -143,35 +143,35 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 }
 
 func TestSupervisorMarksUnexpectedProcessExitFailed(t *testing.T) {
-	workload := managedProcessTestWorkload()
-	catalog := NewCatalog([]Manifest{workload})
+	load := managedProcessTestLoad()
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeProcessManager()
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetProcessManager(manager)
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("start managed process: %v", err)
 	}
 	manager.processes[state.Process.PID].complete(errors.New("exit status 7"))
 
-	waitForWorkloadStatus(t, store, workload.ID, StatusFailed)
-	failed, _ := store.Get(workload.ID)
+	waitForLoadStatus(t, store, load.ID, StatusFailed)
+	failed, _ := store.Get(load.ID)
 	if failed.Process == nil || failed.Process.ExitedAt == nil {
 		t.Fatalf("expected persisted exit metadata, got %+v", failed)
 	}
 }
 
 func TestSupervisorReconcilesPersistedManagedProcess(t *testing.T) {
-	workload := managedProcessTestWorkload()
-	catalog := NewCatalog([]Manifest{workload})
+	load := managedProcessTestLoad()
+	catalog := NewCatalog([]Manifest{load})
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
 	if err != nil {
 		t.Fatalf("create persistent store: %v", err)
 	}
-	store.SetProcessStarted(workload.ID, 4101, "fake-process", []string{"example-server", "--serve"})
+	store.SetProcessStarted(load.ID, 4101, "fake-process", []string{"example-server", "--serve"})
 	if err := store.ControlPlane().Close(); err != nil {
 		t.Fatalf("close first control plane: %v", err)
 	}
@@ -187,13 +187,13 @@ func TestSupervisorReconcilesPersistedManagedProcess(t *testing.T) {
 	supervisor.SetProcessManager(manager)
 	supervisor.ReconcileProcesses()
 
-	state, _ := restored.Get(workload.ID)
+	state, _ := restored.Get(load.ID)
 	if state.Status != StatusRunning || state.Process == nil || state.Process.PID != 4101 {
 		t.Fatalf("expected reconciled running process, got %+v", state)
 	}
 }
 
-func managedProcessTestWorkload() Manifest {
+func managedProcessTestLoad() Manifest {
 	return Manifest{
 		ID:        "11111111-1111-4111-8111-111111111111",
 		ServiceID: "managed-test",
@@ -213,16 +213,16 @@ func managedProcessTestWorkload() Manifest {
 	}
 }
 
-func waitForWorkloadStatus(t *testing.T, store *Store, workloadID string, expected WorkloadStatus) {
+func waitForLoadStatus(t *testing.T, store *Store, loadID string, expected LoadStatus) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		state, _ := store.Get(workloadID)
+		state, _ := store.Get(loadID)
 		if state.Status == expected {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	state, _ := store.Get(workloadID)
+	state, _ := store.Get(loadID)
 	t.Fatalf("timed out waiting for %s, got %+v", expected, state)
 }

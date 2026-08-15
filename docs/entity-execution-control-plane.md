@@ -8,7 +8,7 @@ virtualizers and containers through packages and live Loads, provider sessions,
 permissions, and authorized actions.
 
 An entity may be a person, company, team, household, agent, or organization.
-The entity owns the policy, identities, accounts, grants, routes, workloads,
+The entity owns the policy, identities, accounts, grants, routes, Pockets,
 and audit history. Nodes and runtimes are execution resources that serve the
 entity.
 
@@ -19,14 +19,14 @@ but applies them to an entity's complete digital environment:
 
 | Layer | Reference philosophy | Xallet responsibility |
 | --- | --- | --- |
-| Desired state | Terraform | Declare the entity, nodes, accounts, workloads, routes, grants, and target runtime state |
+| Desired state | Terraform | Declare the entity, nodes, accounts, Pockets, routes, grants, and target runtime state |
 | Configuration and actions | Ansible | Perform explicit setup, pairing, installation, repair, and migration tasks |
-| Reconciliation | Puppet | Detect and correct drift in policy, capabilities, sessions, routes, and workload state |
-| Runtime orchestration | Kubernetes | Place, start, stop, restart, route, health-check, and recover workloads and containers |
-| Entity control plane | Xallet-specific | Own identity, provider account links, grants, approvals, routing, audit, sync, and workload intent |
+| Reconciliation | Puppet | Detect and correct drift in policy, capabilities, sessions, routes, and Load state |
+| Runtime orchestration | Kubernetes | Place, start, stop, restart, route, health-check, and recover Loads and their providers |
+| Entity control plane | Xallet-specific | Own identity, provider account links, grants, approvals, routing, audit, sync, and Pocket intent |
 
 The analogy is useful, but Xallet is not simply a Kubernetes replacement. It
-coordinates the layers above and below the workload runtime around an entity.
+coordinates the layers above and below the Load runtime around an entity.
 
 ```text
 Entity intent and policy
@@ -57,23 +57,23 @@ replaceable execution adapters beneath `xalletd`. Examples include:
 ### Virtualizer adapters
 
 A virtualizer adapter is the Xallet integration for a system that creates and
-controls an isolated machine environment. It translates Xallet workload intent
+controls an isolated machine environment. It translates Xallet Item intent
 into the API or CLI of a specific virtualizer, reports inventory and health, and
 returns a stable runtime identity. The adapter is not the VM itself and does
 not own entity policy.
 
 ```text
-Xallet workload intent
+Xallet Item intent
         ↓
 Virtualizer adapter
         ↓
 Apple Virtualization / local VM provider / cloud instance API
         ↓
-Guest runtime running the workload
+Guest runtime running the Load
 ```
 
 The same interface can later support multiple virtualizers without changing
-entity routing, grants, workload identity, or audit behavior.
+entity routing, grants, Pocket identity, or audit behavior.
 
 ### Package and application state
 
@@ -103,20 +103,26 @@ This lets future packagers report an active installed application running on a
 host computer while keeping the Item definition separate from each live Load
 and its process observations.
 
-Xallet should expose one workload lifecycle regardless of the substrate:
+Xallet should expose one Load lifecycle regardless of the substrate:
 
 ```text
 resolve intent
 → select eligible node
 → select compatible runner
 → resolve packages, applications, and storage
-→ launch workload
+→ materialize Load
 → expose capabilities
 → monitor health
 → restart, retry, migrate, or quarantine
 ```
 
-Registry manifests describe workload requirements and runner targets. Runtime
+For package Items, verification is always observable and installation is an
+explicit approved task. The host package adapter translates that approved task
+to the local package manager (Homebrew, apt/dnf/pacman, or winget) without
+passing package names through a shell. A package Load reports `installed` or
+`unsupported`; it is not treated as a long-running process.
+
+Registry manifests describe Item requirements and runner targets. Runtime
 code should prefer manifest runner keys and capability requirements over
 hard-coded provider hostnames or infrastructure assumptions.
 
@@ -131,7 +137,7 @@ Entity
 ├── device and cloud nodes
 ├── browser and mobile links
 ├── account sessions and bindings
-├── capabilities and workloads
+├── capabilities, Pockets, Items, and Loads
 ├── grants and approvals
 ├── routes and delivery state
 └── sync cursors and audit history
@@ -139,7 +145,7 @@ Entity
 
 Every runtime decision should answer:
 
-1. Which entity owns this workload, account, or action?
+1. Which entity owns this Pocket, account, or action?
 2. Which node and runner can execute it?
 3. Which provider session or account binding is used?
 4. Which capability and grant authorize it?
@@ -156,16 +162,16 @@ Every runtime decision should answer:
   files, and local models; use remote execution for durable APIs, webhooks, and
   always-on integrations.
 - Make placement, capabilities, trust, and role explicit on every node.
-- Model workload state declaratively, but preserve explicit actions for repair,
+- Model Pocket and Item intent declaratively, but preserve explicit actions for repair,
   pairing, migration, and other operational workflows.
 - Make health, retry, quarantine, approval, and audit first-class runtime
   behavior rather than incidental logging.
 - Do not reintroduce old infrastructure services unless they become explicit
-  registry workloads with a clear entity-facing purpose.
+  registry Items with a clear entity-facing purpose.
 
 ## Product definition
 
 > Xallet is an entity-centered orchestration platform that combines desired
-> state, runtime configuration, continuous reconciliation, workload
+> state, runtime configuration, continuous reconciliation, Pocket and Load
 > orchestration, and permissioned digital action execution across local and
 > remote environments.

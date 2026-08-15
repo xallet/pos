@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func TestEntityIngressRoutesOnlyToFreshHealthyWorkloadEndpoint(t *testing.T) {
-	workload := Manifest{
+func TestEntityIngressRoutesOnlyToFreshHealthyLoadEndpoint(t *testing.T) {
+	load := Manifest{
 		ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", ServiceID: "ingress-api",
 		Hosts: map[HostKind]HostTarget{
 			HostDesktop: {
@@ -20,7 +20,7 @@ func TestEntityIngressRoutesOnlyToFreshHealthyWorkloadEndpoint(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store, err := NewPersistentStore(
 		HostDesktop, catalog,
 		filepath.Join(t.TempDir(), ".xallet", "state.json"),
@@ -41,17 +41,17 @@ func TestEntityIngressRoutesOnlyToFreshHealthyWorkloadEndpoint(t *testing.T) {
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 	})
 	now := time.Now().UTC()
-	placement := WorkloadPlacement{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	placement := LoadPlacement{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-1", TargetNodeID: identity.NodeID,
 		EngineID: EngineDocker, Revision: 1,
-		Status: WorkloadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
+		Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := control.applyWorkloadPlacement(placement); err != nil {
+	if err := control.applyLoadPlacement(placement); err != nil {
 		t.Fatal(err)
 	}
-	if err := control.applyWorkloadObservation(WorkloadObservation{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	if err := control.applyLoadObservation(LoadObservation{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-1", NodeID: identity.NodeID,
 		PlacementRevision: 1, DesiredStatus: StatusRunning, Status: StatusRunning,
 		Health: HealthState{Status: HealthHealthy}, ObservedAt: now,
@@ -60,7 +60,7 @@ func TestEntityIngressRoutesOnlyToFreshHealthyWorkloadEndpoint(t *testing.T) {
 	}
 	enabled := true
 	if _, err := control.UpsertEndpoint(identity.NodeID, NodeEndpointInput{
-		ID:         workloadEndpointID(workload.ID, "http"),
+		ID:         loadEndpointID(load.ID, "http"),
 		Capability: "example.request", URL: "http://127.0.0.1:18080",
 		Enabled: &enabled,
 	}); err != nil {

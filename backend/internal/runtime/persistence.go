@@ -19,7 +19,7 @@ type persistedRuntimeState struct {
 	LocalIdentity    *LocalNodeIdentity  `json:"localIdentity,omitempty"`
 	Nodes            []NodeRecord        `json:"nodes"`
 	ControlEvents    []ControlEvent      `json:"controlEvents"`
-	Workloads        []State             `json:"workloads,omitempty"`
+	Loads            []State             `json:"loads,omitempty"`
 	RuntimeManifests []Manifest          `json:"runtimeManifests,omitempty"`
 	Applications     []ApplicationRecord `json:"applications,omitempty"`
 	Pockets          []PocketRecord      `json:"pockets,omitempty"`
@@ -97,10 +97,10 @@ func (s *Store) loadPersistedState() error {
 			persistedIDs[manifest.ID] = true
 			persistedServices[manifest.ServiceID] = true
 		}
-		for workloadID, existing := range s.manifests {
-			if persistedServices[existing.ServiceID] && !persistedIDs[workloadID] {
-				delete(s.manifests, workloadID)
-				delete(s.states, workloadID)
+		for loadID, existing := range s.manifests {
+			if persistedServices[existing.ServiceID] && !persistedIDs[loadID] {
+				delete(s.manifests, loadID)
+				delete(s.states, loadID)
 			}
 		}
 		catalogBound := map[string]bool{}
@@ -110,34 +110,34 @@ func (s *Store) loadPersistedState() error {
 			}
 			s.manifests[manifest.ID] = manifest
 			s.ensurePocketLocked(manifest.ID, "", manifest.ServiceID)
-			s.states[manifest.ID] = newWorkloadState(s.host, manifest, time.Now().UTC())
+			s.states[manifest.ID] = newLoadState(s.host, manifest, time.Now().UTC())
 			if !catalogBound[manifest.ServiceID] {
-				s.catalog.SetWorkloadID(manifest.ServiceID, manifest.ID)
+				s.catalog.SetLoadID(manifest.ServiceID, manifest.ID)
 				catalogBound[manifest.ServiceID] = true
 			}
 		}
 	}
 	if persisted.Version >= 2 {
-		for _, workload := range persisted.Workloads {
-			if workload.ServiceID == "" {
+		for _, load := range persisted.Loads {
+			if load.ServiceID == "" {
 				continue
 			}
-			if _, err := uuid.Parse(workload.WorkloadID); err != nil {
+			if _, err := uuid.Parse(load.LoadID); err != nil {
 				continue
 			}
-			manifest, ok := s.manifests[workload.WorkloadID]
+			manifest, ok := s.manifests[load.LoadID]
 			if !ok {
-				manifest, ok = s.catalog.GetByServiceID(workload.ServiceID)
+				manifest, ok = s.catalog.GetByServiceID(load.ServiceID)
 			}
 			if !ok {
 				continue
 			}
 			current, ok := s.states[manifest.ID]
 			if !ok {
-				for workloadID, candidate := range s.states {
-					if candidate.ServiceID == workload.ServiceID {
+				for loadID, candidate := range s.states {
+					if candidate.ServiceID == load.ServiceID {
 						current = candidate
-						delete(s.states, workloadID)
+						delete(s.states, loadID)
 						ok = true
 						break
 					}
@@ -147,35 +147,35 @@ func (s *Store) loadPersistedState() error {
 				continue
 			}
 			delete(s.states, manifest.ID)
-			if manifest.ID != workload.WorkloadID {
+			if manifest.ID != load.LoadID {
 				delete(s.manifests, manifest.ID)
 			}
 			if persisted.Version < 4 {
-				s.catalog.SetWorkloadID(workload.ServiceID, workload.WorkloadID)
+				s.catalog.SetLoadID(load.ServiceID, load.LoadID)
 			}
-			manifest.ID = workload.WorkloadID
-			s.manifests[workload.WorkloadID] = manifest
-			workload.Host = s.host
-			if workload.DesiredStatus == "" {
-				switch workload.Status {
+			manifest.ID = load.LoadID
+			s.manifests[load.LoadID] = manifest
+			load.Host = s.host
+			if load.DesiredStatus == "" {
+				switch load.Status {
 				case StatusStarting, StatusRunning, StatusStopping:
-					workload.DesiredStatus = StatusRunning
+					load.DesiredStatus = StatusRunning
 				default:
-					workload.DesiredStatus = StatusStopped
+					load.DesiredStatus = StatusStopped
 				}
 			}
-			if workload.Health.Status == "" {
-				workload.Health = current.Health
+			if load.Health.Status == "" {
+				load.Health = current.Health
 			}
 			if current.Status == StatusUnsupported {
-				workload.Status = StatusUnsupported
-				workload.DesiredStatus = StatusStopped
-				workload.Process = nil
+				load.Status = StatusUnsupported
+				load.DesiredStatus = StatusStopped
+				load.Process = nil
 			}
-			if workload.Logs == nil {
-				workload.Logs = []string{}
+			if load.Logs == nil {
+				load.Logs = []string{}
 			}
-			s.states[workload.WorkloadID] = cloneState(workload)
+			s.states[load.LoadID] = cloneState(load)
 		}
 		s.applications = make(map[string]ApplicationRecord, len(persisted.Applications))
 		for _, application := range persisted.Applications {
@@ -226,6 +226,7 @@ func (s *Store) loadPersistedState() error {
 				continue
 			}
 			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+			pocket.Items = clonePocketItems(pocket.Items)
 			s.pockets[pocket.PocketID] = pocket
 		}
 	} else {
@@ -248,7 +249,7 @@ func (s *Store) persistLocked() error {
 		LocalIdentity:    s.localIdentity,
 		Nodes:            []NodeRecord{},
 		ControlEvents:    []ControlEvent{},
-		Workloads:        []State{},
+		Loads:            []State{},
 		RuntimeManifests: []Manifest{},
 		Applications:     []ApplicationRecord{},
 		Pockets:          []PocketRecord{},
@@ -271,6 +272,7 @@ func (s *Store) persistLocked() error {
 	}
 	for _, pocket := range s.pockets {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		pocket.Items = clonePocketItems(pocket.Items)
 		state.Pockets = append(state.Pockets, pocket)
 	}
 	for _, disk := range s.disks {
@@ -288,11 +290,11 @@ func (s *Store) persistLocked() error {
 	for _, manifest := range s.manifests {
 		state.RuntimeManifests = append(state.RuntimeManifests, manifest)
 	}
-	for _, workload := range s.states {
-		state.Workloads = append(state.Workloads, cloneState(workload))
+	for _, load := range s.states {
+		state.Loads = append(state.Loads, cloneState(load))
 	}
-	sort.Slice(state.Workloads, func(i, j int) bool {
-		return state.Workloads[i].WorkloadID < state.Workloads[j].WorkloadID
+	sort.Slice(state.Loads, func(i, j int) bool {
+		return state.Loads[i].LoadID < state.Loads[j].LoadID
 	})
 	sort.Slice(state.Applications, func(i, j int) bool {
 		return state.Applications[i].ID < state.Applications[j].ID
@@ -413,7 +415,7 @@ func inferNodeRole(capabilities []string) NodeRole {
 	}
 	for _, capability := range capabilities {
 		switch capability {
-		case "core.runtime", "workload.supervision", "local.secrets", "approval.authority", "route.execution":
+		case "core.runtime", "load.supervision", "local.secrets", "approval.authority", "route.execution":
 			return NodeRoleHost
 		}
 	}

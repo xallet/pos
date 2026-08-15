@@ -200,7 +200,7 @@ func (s *Server) handleDisplaySurface(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	manifest, ok := s.store.GetRuntimeManifest(displaySurfaceWorkloadID(id))
+	manifest, ok := s.store.GetRuntimeManifest(displaySurfaceLoadID(id))
 	if !ok || manifest.Category != "display-surface" {
 		http.Error(w, "display surface not found", http.StatusNotFound)
 		return

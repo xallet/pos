@@ -38,10 +38,10 @@ func NewDefaultHealthProber(runner Runner) *DefaultHealthProber {
 func (p *DefaultHealthProber) Probe(
 	ctx context.Context,
 	root string,
-	workload Manifest,
+	load Manifest,
 	driver *Driver,
 ) HealthProbeResult {
-	health := workload.Health
+	health := load.Health
 	if health == nil || (strings.TrimSpace(health.URL) == "" && strings.TrimSpace(health.Command) == "") {
 		return HealthProbeResult{Configured: false, Healthy: true, Message: "no health probe configured"}
 	}

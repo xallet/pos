@@ -9,16 +9,16 @@ import (
 
 func TestResolveDevContainerApplicationSpec(t *testing.T) {
 	tests := []struct {
-		name     string
-		workload Manifest
-		driver   *Driver
-		want     ApplicationSpec
-		wantErr  bool
-		errMsg   string
+		name    string
+		load    Manifest
+		driver  *Driver
+		want    ApplicationSpec
+		wantErr bool
+		errMsg  string
 	}{
 		{
-			name:     "image only",
-			workload: Manifest{ID: "test-image", ServiceID: "svc"},
+			name: "image only",
+			load: Manifest{ID: "test-image", ServiceID: "svc"},
 			driver: &Driver{
 				Kind: DriverDevContainer,
 				DevContainer: &DevContainerSpec{
@@ -69,8 +69,8 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 			},
 		},
 		{
-			name:     "build only",
-			workload: Manifest{ID: "test-build", ServiceID: "svc"},
+			name: "build only",
+			load: Manifest{ID: "test-build", ServiceID: "svc"},
 			driver: &Driver{
 				Kind: DriverDevContainer,
 				DevContainer: &DevContainerSpec{
@@ -111,17 +111,17 @@ func TestResolveDevContainerApplicationSpec(t *testing.T) {
 			},
 		},
 		{
-			name:     "nil spec",
-			workload: Manifest{ID: "test-nil", ServiceID: "svc"},
-			driver:   &Driver{Kind: DriverDevContainer},
-			wantErr:  true,
-			errMsg:   "devcontainer spec is nil",
+			name:    "nil spec",
+			load:    Manifest{ID: "test-nil", ServiceID: "svc"},
+			driver:  &Driver{Kind: DriverDevContainer},
+			wantErr: true,
+			errMsg:  "devcontainer spec is nil",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ResolveDevContainerApplicationSpec(tt.workload, tt.driver)
+			got, err := ResolveDevContainerApplicationSpec(tt.load, tt.driver)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("ResolveDevContainerApplicationSpec() expected error, got nil")
@@ -201,11 +201,11 @@ func TestParseFeatureJSON(t *testing.T) {
 			wantDependsOn: []string{"ghcr.io/devcontainers/features/python:1"},
 		},
 		{
-			name: "object dependsOn",
-			input: `{"id":"java","dependsOn":{"ghcr.io/devcontainers/features/git:1":{"version":"1"}}}`,
-			wantID:          "java",
-			wantDependsOn:   []string{"ghcr.io/devcontainers/features/git:1"},
-			wantDepVer:      map[string]string{"ghcr.io/devcontainers/features/git:1": "1"},
+			name:          "object dependsOn",
+			input:         `{"id":"java","dependsOn":{"ghcr.io/devcontainers/features/git:1":{"version":"1"}}}`,
+			wantID:        "java",
+			wantDependsOn: []string{"ghcr.io/devcontainers/features/git:1"},
+			wantDepVer:    map[string]string{"ghcr.io/devcontainers/features/git:1": "1"},
 		},
 	}
 	for _, tt := range tests {
@@ -238,17 +238,17 @@ func TestParseFeatureJSON(t *testing.T) {
 }
 
 func TestResolveDevContainerApplicationSpecWithRunnerFallback(t *testing.T) {
-	workload := Manifest{ID: "test", ServiceID: "svc"}
+	load := Manifest{ID: "test", ServiceID: "svc"}
 	driver := &Driver{
 		Kind: DriverDevContainer,
 		DevContainer: &DevContainerSpec{
-			Image:      "mcr.microsoft.com/devcontainers/javascript-node:20",
-			Features:   map[string]DevContainerFeatureRef{"nonexistent-feature-does-not-exist": {}},
+			Image:    "mcr.microsoft.com/devcontainers/javascript-node:20",
+			Features: map[string]DevContainerFeatureRef{"nonexistent-feature-does-not-exist": {}},
 		},
 	}
 	// Without engines/runner, OCI features fall back to local resolution and
-		// fail because no .devcontainer/git/install.sh exists.
-	_, err := ResolveDevContainerApplicationSpecWithRunner(workload, driver, nil, nil)
+	// fail because no .devcontainer/git/install.sh exists.
+	_, err := ResolveDevContainerApplicationSpecWithRunner(load, driver, nil, nil)
 	if err == nil {
 		t.Fatal("expected error for missing local feature, got nil")
 	}

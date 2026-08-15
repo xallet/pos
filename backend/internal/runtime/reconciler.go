@@ -35,25 +35,26 @@ func (s *Supervisor) StartReconciler(ctx context.Context, catalog Catalog, inter
 func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	_ = s.store.MaterializePocketItems()
 
-	for _, workload := range s.store.ListRuntimeManifestsForHost(s.host) {
+	for _, load := range s.store.ListRuntimeManifestsForHost(s.host) {
 		if ctx.Err() != nil {
 			return
 		}
-		driver, err := s.driverFor(workload)
+		driver, err := s.driverFor(load)
 		if err != nil {
 			continue
 		}
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-		s.reconcileWorkload(probeContext, workload, driver)
+		s.reconcileLoad(probeContext, load, driver)
 		cancel()
 		if control := s.store.ControlPlane(); control != nil {
-			if state, ok := s.store.Get(workload.ID); ok {
-				_, _, _ = control.PublishLocalWorkloadObservation(state)
+			if state, ok := s.store.Get(load.ID); ok {
+				_, _, _ = control.PublishLocalLoadObservation(state)
 				if state.DesiredStatus == StatusRunning {
-					_, _, _ = control.AcquireWorkloadLease(workload.ID)
+					_, _, _ = control.AcquireLoadLease(load.ID)
 				} else if state.Status == StatusStopped {
-					_ = control.ReleaseWorkloadLease(workload.ID)
+					_ = control.ReleaseLoadLease(load.ID)
 				}
 			}
 		}
@@ -103,8 +104,8 @@ func (s *Supervisor) reconcileApplications(ctx context.Context) {
 	}
 }
 
-func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, driver *Driver) {
-	state, ok := s.store.Get(workload.ID)
+func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *Driver) {
+	state, ok := s.store.Get(load.ID)
 	if !ok {
 		return
 	}
@@ -117,172 +118,203 @@ func (s *Supervisor) reconcileWorkload(ctx context.Context, workload Manifest, d
 		if !managesLongRunningProcess(driver) {
 			return
 		}
-		s.reconcileManagedProcess(ctx, workload, driver, state)
+		s.reconcileManagedProcess(ctx, load, driver, state)
 	case DriverOCI, DriverDevContainer:
-		s.reconcileOCI(ctx, workload, driver, state)
+		s.reconcileOCI(ctx, load, driver, state)
 	case DriverVirtualMachine:
-		s.reconcileVirtualMachine(ctx, workload, driver)
+		s.reconcileVirtualMachine(ctx, load, driver)
+	case DriverPackage:
+		s.reconcilePackage(ctx, load, driver)
 	}
 }
 
-func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, workload Manifest, driver *Driver) {
-	machine := s.lookupVirtualMachine(workload.ID)
+func (s *Supervisor) reconcilePackage(ctx context.Context, load Manifest, driver *Driver) {
+	state, ok := s.store.Get(load.ID)
+	if !ok {
+		return
+	}
+	if state.DesiredStatus == StatusStopped {
+		s.store.SetStatus(load.ID, StatusStopped, "package load is stopped")
+		return
+	}
+	packageName := driver.Package
+	if packageName == "" {
+		packageName = load.ServiceID
+	}
+	if packageName == "" {
+		s.store.SetStatus(load.ID, StatusUnsupported, "package runner requires a package name")
+		return
+	}
+	installed, err := (HostPackageAdapter{}).Verify(ctx, packageName, packageName)
+	if err != nil {
+		s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("verify package %s: %v", packageName, err))
+		return
+	}
+	if !installed {
+		s.store.SetStatus(load.ID, StatusUnsupported, fmt.Sprintf("package %s is not installed", packageName))
+		return
+	}
+	s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s is installed", packageName))
+}
+
+func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, load Manifest, driver *Driver) {
+	machine := s.lookupVirtualMachine(load.ID)
 	alive := machine != nil && machine.Alive()
-	state, _ := s.store.Get(workload.ID)
+	state, _ := s.store.Get(load.ID)
 	if state.DesiredStatus == StatusStopped {
 		if alive {
-			_, _ = s.stopVirtualMachine(ctx, workload.ID, driver)
+			_, _ = s.stopVirtualMachine(ctx, load.ID, driver)
 		}
 		return
 	}
 	if isExternalVMHypervisor(driver.Hypervisor) {
 		// External hypervisors deploy one-shot and record their own desired
 		// state; there is nothing to keep supervised or restart.
-		s.store.SetDesiredStatus(workload.ID, StatusStopped)
+		s.store.SetDesiredStatus(load.ID, StatusStopped)
 		return
 	}
 	if manager, ok := s.vmManagerFor(driver.Hypervisor); !ok {
-		s.store.SetStatus(workload.ID, StatusUnsupported,
+		s.store.SetStatus(load.ID, StatusUnsupported,
 			fmt.Sprintf("hypervisor %s has no adapter on this host", driver.Hypervisor))
 		return
 	} else if !manager.Available() {
-		s.store.SetStatus(workload.ID, StatusUnsupported,
+		s.store.SetStatus(load.ID, StatusUnsupported,
 			fmt.Sprintf("hypervisor %s is not available on this host", driver.Hypervisor))
 		return
 	}
 	if alive {
-		s.observeVMGuestHealth(ctx, workload.ID, driver)
+		s.observeVMGuestHealth(ctx, load.ID, driver)
 		return
 	}
-	if !s.restartAllowed(workload, state) || !s.restartDue(state) {
+	if !s.restartAllowed(load, state) || !s.restartDue(state) {
 		return
 	}
-	if _, startErr := s.startVirtualMachine(ctx, workload, driver); startErr != nil {
-		s.scheduleRestart(workload, "restart virtual machine: "+startErr.Error())
+	if _, startErr := s.startVirtualMachine(ctx, load, driver); startErr != nil {
+		s.scheduleRestart(load, "restart virtual machine: "+startErr.Error())
 		return
 	}
-	s.store.SetStatus(workload.ID, StatusStarting, "virtual machine restarted")
+	s.store.SetStatus(load.ID, StatusStarting, "virtual machine restarted")
 }
 
 func (s *Supervisor) reconcileManagedProcess(
 	ctx context.Context,
-	workload Manifest,
+	load Manifest,
 	driver *Driver,
 	state State,
 ) {
-	process := s.lookupManagedProcess(workload.ID)
+	process := s.lookupManagedProcess(load.ID)
 	alive := process != nil && process.Alive()
 	if state.DesiredStatus == StatusStopped {
 		if alive {
-			_, _ = s.stopManagedProcess(ctx, workload.ID, driver)
+			_, _ = s.stopManagedProcess(ctx, load.ID, driver)
 		}
 		return
 	}
 	if !alive {
-		if !s.restartAllowed(workload, state) || !s.restartDue(state) {
+		if !s.restartAllowed(load, state) || !s.restartDue(state) {
 			return
 		}
-		if _, err := s.startManagedProcess(workload, driver); err != nil {
-			s.scheduleRestart(workload, "restart managed process: "+err.Error())
+		if _, err := s.startManagedProcess(load, driver); err != nil {
+			s.scheduleRestart(load, "restart managed process: "+err.Error())
 		}
 		return
 	}
-	s.observeHealth(ctx, workload, driver, state, func() {
-		_, _ = s.stopManagedProcess(ctx, workload.ID, driver)
+	s.observeHealth(ctx, load, driver, state, func() {
+		_, _ = s.stopManagedProcess(ctx, load.ID, driver)
 	})
 }
 
 func (s *Supervisor) reconcileOCI(
 	ctx context.Context,
-	workload Manifest,
+	load Manifest,
 	driver *Driver,
 	state State,
 ) {
 	if state.DesiredStatus == StatusStopped {
 		if state.Status == StatusRunning || state.Status == StatusStarting || state.Status == StatusFailed {
-			_, _ = s.stopOCIWorkload(ctx, workload)
+			_, _ = s.stopOCILoad(ctx, load)
 		}
 		return
 	}
 
-	record, err := s.applicationController.Observe(ctx, workload.ID)
+	record, err := s.applicationController.Observe(ctx, load.ID)
 	if err == nil && record.Status == ApplicationRunning {
-		s.observeHealth(ctx, workload, driver, state, func() {
-			if _, downErr := s.applicationController.Down(ctx, workload.ID); downErr != nil {
-				s.store.AppendLog(workload.ID, "stop unhealthy managed OCI workload: %v", downErr)
+		s.observeHealth(ctx, load, driver, state, func() {
+			if _, downErr := s.applicationController.Down(ctx, load.ID); downErr != nil {
+				s.store.AppendLog(load.ID, "stop unhealthy managed OCI load: %v", downErr)
 			}
 		})
 		return
 	}
 	if err != nil {
 		if !errors.Is(err, ErrApplicationNotFound) {
-			s.store.AppendLog(workload.ID, "observe managed OCI workload: %v", err)
+			s.store.AppendLog(load.ID, "observe managed OCI load: %v", err)
 		}
 	}
-	if !s.restartAllowed(workload, state) || !s.restartDue(state) {
+	if !s.restartAllowed(load, state) || !s.restartDue(state) {
 		return
 	}
-	if _, startErr := s.startOCIWorkload(ctx, workload, driver); startErr != nil {
-		s.scheduleRestart(workload, "restart managed OCI workload: "+startErr.Error())
+	if _, startErr := s.startOCILoad(ctx, load, driver); startErr != nil {
+		s.scheduleRestart(load, "restart managed OCI load: "+startErr.Error())
 		return
 	}
-	s.store.SetStatus(workload.ID, StatusStarting, "managed OCI workload restarted")
+	s.store.SetStatus(load.ID, StatusStarting, "managed OCI load restarted")
 }
 
 func (s *Supervisor) observeHealth(
 	ctx context.Context,
-	workload Manifest,
+	load Manifest,
 	driver *Driver,
 	state State,
 	stop func(),
 ) {
-	result := s.healthProber.Probe(ctx, s.root, workload, driver)
+	result := s.healthProber.Probe(ctx, s.root, load, driver)
 	if !result.Configured {
-		s.store.RecordHealth(workload.ID, HealthNotConfigured, result.Message)
-		s.store.SetStatus(workload.ID, StatusRunning, "workload running")
+		s.store.RecordHealth(load.ID, HealthNotConfigured, result.Message)
+		s.store.SetStatus(load.ID, StatusRunning, "load running")
 		if state.Reconcile.RestartAttempts > 0 && processStableFor(state, s.now(), 10*time.Second) {
-			s.store.ResetRestart(workload.ID)
+			s.store.ResetRestart(load.ID)
 		}
 		return
 	}
 	if result.Healthy {
-		s.store.RecordHealth(workload.ID, HealthHealthy, result.Message)
-		s.store.SetStatus(workload.ID, StatusRunning, "workload healthy")
+		s.store.RecordHealth(load.ID, HealthHealthy, result.Message)
+		s.store.SetStatus(load.ID, StatusRunning, "load healthy")
 		if state.Reconcile.RestartAttempts > 0 {
-			s.store.ResetRestart(workload.ID)
+			s.store.ResetRestart(load.ID)
 		}
 		return
 	}
 
-	updated := s.store.RecordHealth(workload.ID, HealthUnhealthy, result.Message)
-	policy := effectiveRestartPolicy(workload)
+	updated := s.store.RecordHealth(load.ID, HealthUnhealthy, result.Message)
+	policy := effectiveRestartPolicy(load)
 	if updated.Health.ConsecutiveFailures < policy.UnhealthyThreshold {
 		s.store.SetStatus(
-			workload.ID,
+			load.ID,
 			StatusStarting,
 			fmt.Sprintf("health probe failing (%d/%d)", updated.Health.ConsecutiveFailures, policy.UnhealthyThreshold),
 		)
 		return
 	}
-	s.store.AppendLog(workload.ID, "health failure threshold reached: %s", result.Message)
+	s.store.AppendLog(load.ID, "health failure threshold reached: %s", result.Message)
 	stop()
 	if policy.Mode == "never" {
-		s.store.SetStatus(workload.ID, StatusFailed, "workload unhealthy; automatic restart disabled")
+		s.store.SetStatus(load.ID, StatusFailed, "load unhealthy; automatic restart disabled")
 		return
 	}
-	if !s.restartAllowed(workload, updated) {
+	if !s.restartAllowed(load, updated) {
 		return
 	}
-	s.scheduleRestart(workload, "workload unhealthy: "+result.Message)
+	s.scheduleRestart(load, "load unhealthy: "+result.Message)
 }
 
-func (s *Supervisor) restartAllowed(workload Manifest, state State) bool {
-	policy := effectiveRestartPolicy(workload)
+func (s *Supervisor) restartAllowed(load Manifest, state State) bool {
+	policy := effectiveRestartPolicy(load)
 	if policy.Mode == "never" && state.Status == StatusFailed {
 		return false
 	}
 	if policy.MaxAttempts > 0 && state.Reconcile.RestartAttempts >= policy.MaxAttempts {
-		s.store.SetStatus(workload.ID, StatusFailed, "automatic restart limit reached")
+		s.store.SetStatus(load.ID, StatusFailed, "automatic restart limit reached")
 		return false
 	}
 	return true

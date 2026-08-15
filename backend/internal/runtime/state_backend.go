@@ -9,7 +9,7 @@ import (
 )
 
 // StateBackend selects where xalletd persists its durable state: the runtime
-// snapshot (workloads, applications, node graph, pairing tokens) and the
+// snapshot (loads, applications, node graph, pairing tokens) and the
 // relational control plane (entities, account links, grants, routes, audit).
 //
 //   - fs:      runtime snapshot in <statePath> (state.json); control plane in

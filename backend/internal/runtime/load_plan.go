@@ -13,7 +13,7 @@ import (
 
 // LoadKind describes what a load reconciles. It is intentionally broader than
 // a service process: a load may install prerequisites, request permissions,
-// configure a host, or supervise a long-running workload.
+// configure a host, or supervise a long-running load.
 type LoadKind string
 
 const (

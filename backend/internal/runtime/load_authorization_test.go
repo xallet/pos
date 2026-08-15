@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func TestOffDeviceWorkloadActionRequiresGrantAndApproval(t *testing.T) {
+func TestOffDeviceLoadActionRequiresGrantAndApproval(t *testing.T) {
 	store, err := NewPersistentStore(
 		HostDesktop,
 		NewCatalog(nil),
@@ -47,63 +47,63 @@ func TestOffDeviceWorkloadActionRequiresGrantAndApproval(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register remote node: %v", err)
 	}
-	workload := Manifest{
+	load := Manifest{
 		ID:        "66666666-6666-4666-8666-666666666666",
 		ServiceID: "remote-service",
 	}
-	placement := WorkloadPlacement{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
-		LoadID: "load-remote", PocketID: "pocket-remote",
+	placement := LoadPlacement{
+		LoadID: load.ID, ServiceID: load.ServiceID,
+		PocketID: "pocket-remote",
 		EntityID: "entity-main", TargetNodeID: "remote-host",
 		EngineID: EngineDocker, Revision: 3,
-		Status:    WorkloadPlacementPlanned,
+		Status:    LoadPlacementPlanned,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
-	if _, _, err := control.AuthorizeWorkloadAction(workload, placement, "start", "", ""); err == nil {
+	if _, _, err := control.AuthorizeLoadAction(load, placement, "start", "", ""); err == nil {
 		t.Fatal("expected off-device action without grant to fail")
 	}
-	grant, err := control.UpsertWorkloadGrant(WorkloadGrantInput{
-		Name: "Start remote service", ServiceID: workload.ServiceID,
+	grant, err := control.UpsertLoadGrant(LoadGrantInput{
+		Name: "Start remote service", ServiceID: load.ServiceID,
 		PocketID:     placement.PocketID,
 		TargetNodeID: placement.TargetNodeID, Actions: []string{"start", "stop"},
 		Approval: ApprovalEveryTime,
 	})
 	if err != nil {
-		t.Fatalf("create workload grant: %v", err)
+		t.Fatalf("create load grant: %v", err)
 	}
-	approval, authorized, err := control.AuthorizeWorkloadAction(
-		workload, placement, "start", grant.ID, "",
+	approval, authorized, err := control.AuthorizeLoadAction(
+		load, placement, "start", grant.ID, "",
 	)
 	if err != nil {
-		t.Fatalf("request workload approval: %v", err)
+		t.Fatalf("request load approval: %v", err)
 	}
 	if approval.LoadID != placement.LoadID || approval.PocketID != placement.PocketID {
 		t.Fatalf("expected canonical approval identity, got %+v", approval)
 	}
-	if authorized || approval.Status != WorkloadApprovalPending {
+	if authorized || approval.Status != LoadApprovalPending {
 		t.Fatalf("expected pending approval, got authorized=%v approval=%+v", authorized, approval)
 	}
-	approved, err := control.DecideWorkloadApproval(approval.ID, true)
+	approved, err := control.DecideLoadApproval(approval.ID, true)
 	if err != nil {
-		t.Fatalf("approve workload action: %v", err)
+		t.Fatalf("approve load action: %v", err)
 	}
-	if approved.Status != WorkloadApprovalApproved {
-		t.Fatalf("expected approved workload action, got %+v", approved)
+	if approved.Status != LoadApprovalApproved {
+		t.Fatalf("expected approved load action, got %+v", approved)
 	}
-	reused, authorized, err := control.AuthorizeWorkloadAction(
-		workload, placement, "start", "", approval.ID,
+	reused, authorized, err := control.AuthorizeLoadAction(
+		load, placement, "start", "", approval.ID,
 	)
 	if err != nil || !authorized || reused.ID != approval.ID {
 		t.Fatalf("reuse approved action: value=%+v authorized=%v err=%v", reused, authorized, err)
 	}
-	if _, _, err := control.AuthorizeWorkloadAction(
-		workload, placement, "stop", "", approval.ID,
+	if _, _, err := control.AuthorizeLoadAction(
+		load, placement, "stop", "", approval.ID,
 	); err == nil {
 		t.Fatal("expected approval to be bound to one action")
 	}
 }
 
-func TestAutomaticWorkloadGrantAuthorizesMatchingPlacement(t *testing.T) {
+func TestAutomaticLoadGrantAuthorizesMatchingPlacement(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
 		t.Fatal(err)
@@ -121,27 +121,27 @@ func TestAutomaticWorkloadGrantAuthorizesMatchingPlacement(t *testing.T) {
 		Placement: NodePlacementRemote, Platform: "cloud",
 		TrustLevel: NodeTrustTrusted,
 	})
-	grant, err := control.UpsertWorkloadGrant(WorkloadGrantInput{
+	grant, err := control.UpsertLoadGrant(LoadGrantInput{
 		Name: "Automatic stop", ServiceID: "service-a",
 		Actions: []string{"stop"}, Approval: ApprovalAutomatic,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload := Manifest{ID: "77777777-7777-4777-8777-777777777777", ServiceID: "service-a"}
-	placement := WorkloadPlacement{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	load := Manifest{ID: "77777777-7777-4777-8777-777777777777", ServiceID: "service-a"}
+	placement := LoadPlacement{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-1", TargetNodeID: "cloud",
 		EngineID: EngineDocker, Revision: 1,
 	}
-	approval, authorized, err := control.AuthorizeWorkloadAction(workload, placement, "stop", grant.ID, "")
-	if err != nil || !authorized || approval.Status != WorkloadApprovalApproved {
-		t.Fatalf("automatic workload grant: approval=%+v authorized=%v err=%v", approval, authorized, err)
+	approval, authorized, err := control.AuthorizeLoadAction(load, placement, "stop", grant.ID, "")
+	if err != nil || !authorized || approval.Status != LoadApprovalApproved {
+		t.Fatalf("automatic load grant: approval=%+v authorized=%v err=%v", approval, authorized, err)
 	}
 }
 
-func TestRemoteWorkloadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
-	workload := Manifest{
+func TestRemoteLoadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
+	load := Manifest{
 		ID:        "88888888-8888-4888-8888-888888888888",
 		ServiceID: "remote-logs",
 		Hosts: map[HostKind]HostTarget{
@@ -154,7 +154,7 @@ func TestRemoteWorkloadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store, err := NewPersistentStore(
 		HostDesktop, catalog,
 		filepath.Join(t.TempDir(), ".xallet", "state.json"),
@@ -188,54 +188,54 @@ func TestRemoteWorkloadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	placement := WorkloadPlacement{
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+	placement := LoadPlacement{
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		EntityID: "entity-main", TargetNodeID: identity.NodeID,
 		EngineID: EngineDocker, Revision: 4,
-		Status: WorkloadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
+		Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := control.applyWorkloadPlacement(placement); err != nil {
+	if err := control.applyLoadPlacement(placement); err != nil {
 		t.Fatal(err)
 	}
-	approval := WorkloadApproval{
+	approval := LoadApproval{
 		ID: "wapproval-logs", EntityID: "entity-main", GrantID: "wgrant-logs",
-		WorkloadID: workload.ID, ServiceID: workload.ServiceID,
+		LoadID: load.ID, ServiceID: load.ServiceID,
 		TargetNodeID: identity.NodeID, PlacementRevision: placement.Revision,
-		Action: "logs", Status: WorkloadApprovalApproved,
+		Action: "logs", Status: LoadApprovalApproved,
 		RequestedByNodeID: "coordinator", ApprovedByNodeID: "coordinator",
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := control.applyWorkloadApproval(approval); err != nil {
+	if err := control.applyLoadApproval(approval); err != nil {
 		t.Fatal(err)
 	}
-	store.AppendLog(workload.ID, "remote log line")
+	store.AppendLog(load.ID, "remote log line")
 	server := NewServer(
 		HostDesktop, catalog, store,
 		NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}),
 	)
-	input := RemoteWorkloadLogInput{
-		SourceNodeID: "coordinator", WorkloadID: workload.ID,
+	input := RemoteLoadLogInput{
+		SourceNodeID: "coordinator", LoadID: load.ID,
 		PlacementRevision: placement.Revision, ApprovalID: approval.ID,
 		Tail: 50, Nonce: "single-use-log-request",
 	}
 	input.Signature = base64.RawStdEncoding.EncodeToString(
-		ed25519.Sign(sourcePrivate, []byte(remoteWorkloadLogSigningPayload(input))),
+		ed25519.Sign(sourcePrivate, []byte(remoteLoadLogSigningPayload(input))),
 	)
 	payload, _ := json.Marshal(input)
-	request := httptest.NewRequest(http.MethodPost, "/api/loads/"+workload.ID+"/logs?source=remote", bytes.NewReader(payload))
+	request := httptest.NewRequest(http.MethodPost, "/api/loads/"+load.ID+"/logs?source=remote", bytes.NewReader(payload))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected authorized remote logs, got %d: %s", response.Code, response.Body.String())
 	}
-	var result RemoteWorkloadLogResult
+	var result RemoteLoadLogResult
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Logs) == 0 || result.Logs[0] != "remote log line" {
 		t.Fatalf("unexpected remote logs: %+v", result)
 	}
-	request = httptest.NewRequest(http.MethodPost, "/api/loads/"+workload.ID+"/logs?source=remote", bytes.NewReader(payload))
+	request = httptest.NewRequest(http.MethodPost, "/api/loads/"+load.ID+"/logs?source=remote", bytes.NewReader(payload))
 	response = httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusConflict {

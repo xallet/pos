@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestPublishWorkloadEndpointsRegistersLocalHostCapability(t *testing.T) {
+func TestPublishLoadEndpointsRegistersLocalHostCapability(t *testing.T) {
 	store, err := NewPersistentStore(
 		HostDesktop,
 		NewCatalog(nil),
@@ -18,7 +18,7 @@ func TestPublishWorkloadEndpointsRegistersLocalHostCapability(t *testing.T) {
 	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
 		t.Fatalf("configure entity: %v", err)
 	}
-	workload := Manifest{
+	load := Manifest{
 		ID:        "11111111-1111-4111-8111-111111111111",
 		ServiceID: "example-api",
 	}
@@ -38,9 +38,9 @@ func TestPublishWorkloadEndpointsRegistersLocalHostCapability(t *testing.T) {
 		},
 	}
 
-	published, err := store.PublishWorkloadEndpoints(workload, endpoints, "127.0.0.1", true)
+	published, err := store.PublishLoadEndpoints(load, endpoints, "127.0.0.1", true)
 	if err != nil {
-		t.Fatalf("publish workload endpoints: %v", err)
+		t.Fatalf("publish load endpoints: %v", err)
 	}
 	if len(published) != 1 {
 		t.Fatalf("expected only the explicitly capable endpoint, got %+v", published)
@@ -57,16 +57,16 @@ func TestPublishWorkloadEndpointsRegistersLocalHostCapability(t *testing.T) {
 		t.Fatalf("expected trusted local host capability, got %+v", node)
 	}
 
-	disabled, err := store.PublishWorkloadEndpoints(workload, endpoints, "127.0.0.1", false)
+	disabled, err := store.PublishLoadEndpoints(load, endpoints, "127.0.0.1", false)
 	if err != nil {
-		t.Fatalf("disable workload endpoints: %v", err)
+		t.Fatalf("disable load endpoints: %v", err)
 	}
 	if len(disabled) != 1 || disabled[0].Enabled {
-		t.Fatalf("expected disabled workload endpoint, got %+v", disabled)
+		t.Fatalf("expected disabled load endpoint, got %+v", disabled)
 	}
 }
 
-func TestPublishEntityWorkloadEndpointRequiresAdvertisedHost(t *testing.T) {
+func TestPublishEntityLoadEndpointRequiresAdvertisedHost(t *testing.T) {
 	store, err := NewPersistentStore(
 		HostDesktop,
 		NewCatalog(nil),
@@ -79,7 +79,7 @@ func TestPublishEntityWorkloadEndpointRequiresAdvertisedHost(t *testing.T) {
 	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
 		t.Fatalf("configure entity: %v", err)
 	}
-	_, err = store.PublishWorkloadEndpoints(
+	_, err = store.PublishLoadEndpoints(
 		Manifest{ID: "22222222-2222-4222-8222-222222222222", ServiceID: "example-api"},
 		map[string]EndpointSpec{
 			"api": {

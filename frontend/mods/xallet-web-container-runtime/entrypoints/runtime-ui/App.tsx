@@ -67,7 +67,7 @@ const App: React.FC = () => {
       <div className="status-header">
         <div>
           <strong>WebContainer Host</strong>
-          <span>{selectedService?.name ?? 'No workload selected'}</span>
+          <span>{selectedService?.name ?? 'No load selected'}</span>
         </div>
         <span className="status-badge">{state.status}</span>
       </div>

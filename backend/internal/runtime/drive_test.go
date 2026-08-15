@@ -163,7 +163,7 @@ func TestDriveMountLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrDriveMountActive, got %v", err)
 	}
 
-	// A mounted drive disk can be attached to a container workload, and the
+	// A mounted drive disk can be attached to a container load, and the
 	// mounted host path is surfaced as a bind volume.
 	oci := Manifest{
 		ID: "oci-app", ServiceID: "app",
@@ -173,7 +173,7 @@ func TestDriveMountLifecycle(t *testing.T) {
 	if err := supervisor.AttachDisk(context.Background(), disk.ID, oci.ID, "/data"); err != nil {
 		t.Fatalf("attach mounted drive disk: %v", err)
 	}
-	volumes := supervisor.diskVolumesForWorkload(oci.ID)
+	volumes := supervisor.diskVolumesForLoad(oci.ID)
 	if len(volumes) != 1 || volumes[0].Source != disk.HostPath || volumes[0].Target != "/data" {
 		t.Fatalf("unexpected drive disk volume %v", volumes)
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestScaleWorkloadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testing.T) {
+func TestScaleLoadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testing.T) {
 	parent := Manifest{
 		ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ServiceID: "replicated-api",
 		Hosts: map[HostKind]HostTarget{
@@ -56,27 +56,27 @@ func TestScaleWorkloadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testin
 			t.Fatal(err)
 		}
 	}
-	replicaSet, err := control.ScaleWorkloadAcrossHosts(
+	replicaSet, err := control.ScaleLoadAcrossHosts(
 		parent, parent.Hosts[HostDesktop].Driver, 3,
 	)
 	if err != nil {
-		t.Fatalf("scale workload: %v", err)
+		t.Fatalf("scale load: %v", err)
 	}
 	if len(replicaSet.Members) != 3 {
 		t.Fatalf("expected three replica members, got %+v", replicaSet)
 	}
 	targets := map[string]bool{}
 	for _, member := range replicaSet.Members {
-		if _, err := uuid.Parse(member.WorkloadID); err != nil {
-			t.Fatalf("replica workload id is not UUID: %s", member.WorkloadID)
+		if _, err := uuid.Parse(member.LoadID); err != nil {
+			t.Fatalf("replica load id is not UUID: %s", member.LoadID)
 		}
 		if targets[member.Placement.TargetNodeID] {
 			t.Fatalf("replicas were placed on the same host: %+v", replicaSet.Members)
 		}
 		targets[member.Placement.TargetNodeID] = true
-		manifest, ok := store.GetRuntimeManifest(member.WorkloadID)
+		manifest, ok := store.GetRuntimeManifest(member.LoadID)
 		if !ok {
-			t.Fatalf("replica runtime manifest missing: %s", member.WorkloadID)
+			t.Fatalf("replica runtime manifest missing: %s", member.LoadID)
 		}
 		if manifest.Hosts[HostDesktop].Driver.Replicas != 1 {
 			t.Fatalf("cross-host member must run one local replica: %+v", manifest)
@@ -91,8 +91,8 @@ func TestScaleWorkloadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testin
 	}
 	defer restarted.ControlPlane().Close()
 	for _, member := range replicaSet.Members {
-		if _, ok := restarted.GetRuntimeManifest(member.WorkloadID); !ok {
-			t.Fatalf("replica manifest did not survive restart: %s", member.WorkloadID)
+		if _, ok := restarted.GetRuntimeManifest(member.LoadID); !ok {
+			t.Fatalf("replica manifest did not survive restart: %s", member.LoadID)
 		}
 	}
 }

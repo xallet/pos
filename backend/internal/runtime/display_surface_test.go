@@ -13,19 +13,19 @@ import (
 	"github.com/akive/xallet/backend/internal/display"
 )
 
-type fakeDisplayWorkloads struct {
+type fakeDisplayLoads struct {
 	started []Manifest
 	stopped []Manifest
 }
 
-func (f *fakeDisplayWorkloads) Start(_ context.Context, manifest Manifest) (State, error) {
+func (f *fakeDisplayLoads) Start(_ context.Context, manifest Manifest) (State, error) {
 	f.started = append(f.started, manifest)
-	return State{WorkloadID: manifest.ID, Status: StatusRunning}, nil
+	return State{LoadID: manifest.ID, Status: StatusRunning}, nil
 }
 
-func (f *fakeDisplayWorkloads) Stop(_ context.Context, manifest Manifest) (State, error) {
+func (f *fakeDisplayLoads) Stop(_ context.Context, manifest Manifest) (State, error) {
 	f.stopped = append(f.stopped, manifest)
-	return State{WorkloadID: manifest.ID, Status: StatusStopped}, nil
+	return State{LoadID: manifest.ID, Status: StatusStopped}, nil
 }
 
 func TestDisplaySurfaceRuntimeHostNative(t *testing.T) {
@@ -38,7 +38,7 @@ func TestDisplaySurfaceRuntimeHostNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handle.Surface.WorkloadID != "" || len(handle.Surface.Environment) != 0 {
+	if handle.Surface.LoadID != "" || len(handle.Surface.Environment) != 0 {
 		t.Fatalf("native surface = %#v", handle.Surface)
 	}
 }
@@ -46,10 +46,10 @@ func TestDisplaySurfaceRuntimeHostNative(t *testing.T) {
 func TestDisplaySurfaceRuntimeHostX11(t *testing.T) {
 	t.Parallel()
 
-	workloads := &fakeDisplayWorkloads{}
+	loads := &fakeDisplayLoads{}
 	runtime := NewDisplaySurfaceRuntime(
 		NewStore(HostDesktop, NewCatalog(nil)),
-		workloads,
+		loads,
 	)
 	handle, err := runtime.Open(context.Background(), display.SurfaceSpec{
 		ID: "browser-desk", Placement: display.SurfaceHostX11,
@@ -61,7 +61,7 @@ func TestDisplaySurfaceRuntimeHostX11(t *testing.T) {
 	if handle.Surface.Environment["DISPLAY"] != ":42" {
 		t.Fatalf("surface = %#v", handle.Surface)
 	}
-	driver := workloads.started[0].Hosts[HostDesktop].Driver
+	driver := loads.started[0].Hosts[HostDesktop].Driver
 	if driver.Kind != DriverProcess || driver.Command != "sh" ||
 		!strings.Contains(strings.Join(driver.Args, " "), "infra/display/x11/host-entrypoint.sh") ||
 		driver.Environment["GEOMETRY"] != "1280x720x24" {
@@ -73,18 +73,18 @@ func TestDisplaySurfaceRuntimeHostX11(t *testing.T) {
 	if err := handle.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(workloads.stopped) != 1 {
-		t.Fatalf("stop calls = %d", len(workloads.stopped))
+	if len(loads.stopped) != 1 {
+		t.Fatalf("stop calls = %d", len(loads.stopped))
 	}
 }
 
 func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 	t.Parallel()
 
-	workloads := &fakeDisplayWorkloads{}
+	loads := &fakeDisplayLoads{}
 	runtime := NewDisplaySurfaceRuntime(
 		NewStore(HostDesktop, NewCatalog(nil)),
-		workloads,
+		loads,
 	)
 	handle, err := runtime.Open(context.Background(), display.SurfaceSpec{
 		ID: "container-browser", Placement: display.SurfaceOCIX11,
@@ -93,7 +93,7 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	driver := workloads.started[0].Hosts[HostDesktop].Driver
+	driver := loads.started[0].Hosts[HostDesktop].Driver
 	if driver.Kind != DriverOCI || driver.Build == nil ||
 		driver.Build.Context != "infra/display/x11" ||
 		driver.Endpoints["x11"].Published != 6099 ||
@@ -103,7 +103,7 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 	if got := handle.Surface.Environment["DISPLAY"]; got != "host.docker.internal:99" {
 		t.Fatalf("DISPLAY = %q", got)
 	}
-	application := ociApplicationSpec(workloads.started[0], driver)
+	application := ociApplicationSpec(loads.started[0], driver)
 	if err := validateApplicationSpec(application); err != nil {
 		t.Fatalf("generated OCI surface application is invalid: %v", err)
 	}
@@ -118,10 +118,10 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 func TestDisplaySurfaceRuntimeOCIWayland(t *testing.T) {
 	t.Parallel()
 
-	workloads := &fakeDisplayWorkloads{}
+	loads := &fakeDisplayLoads{}
 	runtime := NewDisplaySurfaceRuntime(
 		NewStore(HostDesktop, NewCatalog(nil)),
-		workloads,
+		loads,
 	)
 	handle, err := runtime.Open(context.Background(), display.SurfaceSpec{
 		ID: "wayland-scene", Placement: display.SurfaceOCIWayland,
@@ -130,7 +130,7 @@ func TestDisplaySurfaceRuntimeOCIWayland(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := workloads.started[0]
+	manifest := loads.started[0]
 	driver := manifest.Hosts[HostDesktop].Driver
 	if driver.Kind != DriverOCI || driver.Build == nil ||
 		driver.Build.Context != "infra/display/wayland" ||

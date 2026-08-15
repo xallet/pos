@@ -96,14 +96,14 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS resource_versions(kind TEXT NOT NULL, resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, origin_node_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))`,
 		`CREATE TABLE IF NOT EXISTS replication_peers(node_id TEXT PRIMARY KEY, pull_cursor INTEGER NOT NULL DEFAULT 0, push_cursor INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_sync_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, engines TEXT NOT NULL, observed_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS workload_placements(workload_id TEXT PRIMARY KEY, service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS workload_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS workload_approvals(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, grant_id TEXT NOT NULL, workload_id TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, requested_by_node_id TEXT NOT NULL, approved_by_node_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS workload_observations(workload_id TEXT NOT NULL, node_id TEXT NOT NULL, service_id TEXT NOT NULL, entity_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', health TEXT NOT NULL, observed_at TEXT NOT NULL, PRIMARY KEY(workload_id,node_id))`,
-		`CREATE TABLE IF NOT EXISTS workload_replica_members(parent_workload_id TEXT NOT NULL, ordinal INTEGER NOT NULL, workload_id TEXT NOT NULL UNIQUE, service_id TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(parent_workload_id,ordinal))`,
+		`CREATE TABLE IF NOT EXISTS load_placements(load_id TEXT PRIMARY KEY, service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS load_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS load_approvals(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, grant_id TEXT NOT NULL, load_id TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, requested_by_node_id TEXT NOT NULL, approved_by_node_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS load_observations(load_id TEXT NOT NULL, node_id TEXT NOT NULL, item_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', health TEXT NOT NULL, instance_count INTEGER NOT NULL DEFAULT 0, process TEXT NOT NULL DEFAULT '{}', virtual_machine TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL, PRIMARY KEY(load_id,node_id))`,
+		`CREATE TABLE IF NOT EXISTS load_replica_members(parent_load_id TEXT NOT NULL, ordinal INTEGER NOT NULL, load_id TEXT NOT NULL UNIQUE, service_id TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(parent_load_id,ordinal))`,
 		`CREATE TABLE IF NOT EXISTS entity_ingresses(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '', path_prefix TEXT NOT NULL, target_capability TEXT NOT NULL, tls_mode TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS remote_workload_commands(id TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, workload_id TEXT NOT NULL, service_id TEXT NOT NULL, engine_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, approval_id TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS remote_workload_log_nonces(nonce TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, workload_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS remote_load_commands(id TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, load_id TEXT NOT NULL, service_id TEXT NOT NULL, engine_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, approval_id TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS remote_load_log_nonces(nonce TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, load_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS audit_entries(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, resource_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '{}', occurred_at TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS idx_accounts_lookup ON account_links(adapter_id,provider,provider_account_id,status)`,
 		`CREATE INDEX IF NOT EXISTS idx_bindings_account ON account_bindings(account_link_id,status)`,
@@ -148,18 +148,18 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("host_runtime_inventories", "display", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return err
 	}
-	if err := c.ensureColumn("remote_workload_commands", "approval_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := c.ensureColumn("remote_load_commands", "approval_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	for _, column := range []struct{ name, definition string }{
 		{"load_id", "TEXT NOT NULL DEFAULT ''"},
 		{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := c.ensureColumn("remote_workload_commands", column.name, column.definition); err != nil {
+		if err := c.ensureColumn("remote_load_commands", column.name, column.definition); err != nil {
 			return err
 		}
 	}
-	for _, table := range []string{"workload_grants", "workload_approvals"} {
+	for _, table := range []string{"load_grants", "load_approvals"} {
 		for _, column := range []struct{ name, definition string }{
 			{"load_id", "TEXT NOT NULL DEFAULT ''"},
 			{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
@@ -167,6 +167,17 @@ func (c *ControlPlane) migrate() error {
 			if err := c.ensureColumn(table, column.name, column.definition); err != nil {
 				return err
 			}
+		}
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"item_id", "TEXT NOT NULL DEFAULT ''"},
+		{"kind", "TEXT NOT NULL DEFAULT ''"},
+		{"instance_count", "INTEGER NOT NULL DEFAULT 0"},
+		{"process", "TEXT NOT NULL DEFAULT '{}'"},
+		{"virtual_machine", "TEXT NOT NULL DEFAULT '{}'"},
+	} {
+		if err := c.ensureColumn("load_observations", column.name, column.definition); err != nil {
+			return err
 		}
 	}
 	_, _ = c.db.Exec(`UPDATE channel_events SET logical_key=id WHERE logical_key=''`)

@@ -68,7 +68,7 @@ func TestDiskViewsIncludeApplicationVolumesAcrossRestart(t *testing.T) {
 	if view == nil {
 		t.Fatalf("expected ApplicationVolume %s to appear among disk views, got %v", volumeID, body.Disks)
 	}
-	if view.Format != "application" || view.Source != "workload" {
+	if view.Format != "application" || view.Source != "load" {
 		t.Fatalf("unexpected volume view %+v", view)
 	}
 

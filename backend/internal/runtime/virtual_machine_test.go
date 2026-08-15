@@ -95,7 +95,7 @@ func (m *fakeVirtualMachineManager) Start(_ context.Context, spec VMSpec, stdout
 	return machine, nil
 }
 
-func virtualMachineTestWorkload(hypervisor VMHypervisor) Manifest {
+func virtualMachineTestLoad(hypervisor VMHypervisor) Manifest {
 	return Manifest{
 		ID:        "22222222-2222-4222-8222-222222222222",
 		ServiceID: "vm-test",
@@ -116,8 +116,8 @@ func virtualMachineTestWorkload(hypervisor VMHypervisor) Manifest {
 }
 
 func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
-	workload := virtualMachineTestWorkload(HypervisorQEMU)
-	catalog := NewCatalog([]Manifest{workload})
+	load := virtualMachineTestLoad(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
@@ -125,7 +125,7 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 		HypervisorQEMU: manager,
 	})
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("start virtual machine: %v", err)
 	}
@@ -141,11 +141,11 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 		t.Fatalf("expected one VM start, got %d", len(manager.starts))
 	}
 	spec := manager.starts[0]
-	if spec.Hypervisor != HypervisorQEMU || spec.WorkloadID != workload.ID || spec.Graphics != "headless" {
+	if spec.Hypervisor != HypervisorQEMU || spec.LoadID != load.ID || spec.Graphics != "headless" {
 		t.Fatalf("unexpected VM spec: %+v", spec)
 	}
 
-	state, err = supervisor.Start(context.Background(), workload)
+	state, err = supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("repeat start virtual machine: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 		t.Fatalf("repeat start created a duplicate VM: state=%+v starts=%d", state, len(manager.starts))
 	}
 
-	state, err = supervisor.Stop(context.Background(), workload)
+	state, err = supervisor.Stop(context.Background(), load)
 	if err != nil {
 		t.Fatalf("stop virtual machine: %v", err)
 	}
@@ -167,8 +167,8 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 }
 
 func TestSupervisorRejectsUnsupportedHypervisor(t *testing.T) {
-	workload := virtualMachineTestWorkload(HypervisorVirtualization)
-	catalog := NewCatalog([]Manifest{workload})
+	load := virtualMachineTestLoad(HypervisorVirtualization)
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
@@ -176,7 +176,7 @@ func TestSupervisorRejectsUnsupportedHypervisor(t *testing.T) {
 		HypervisorQEMU: manager,
 	})
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err == nil {
 		t.Fatalf("expected unsupported hypervisor error, got %+v", state)
 	}
@@ -186,8 +186,8 @@ func TestSupervisorRejectsUnsupportedHypervisor(t *testing.T) {
 }
 
 func TestSupervisorMarksUnavailableHypervisorUnsupported(t *testing.T) {
-	workload := virtualMachineTestWorkload(HypervisorQEMU)
-	catalog := NewCatalog([]Manifest{workload})
+	load := virtualMachineTestLoad(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	manager.available = false
@@ -195,25 +195,25 @@ func TestSupervisorMarksUnavailableHypervisorUnsupported(t *testing.T) {
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: manager,
 	})
-	store.SetDesiredStatus(workload.ID, StatusRunning)
+	store.SetDesiredStatus(load.ID, StatusRunning)
 
-	supervisor.reconcileVirtualMachine(context.Background(), workload, workload.Hosts[HostDesktop].Driver)
+	supervisor.reconcileVirtualMachine(context.Background(), load, load.Hosts[HostDesktop].Driver)
 
-	state, _ := store.Get(workload.ID)
+	state, _ := store.Get(load.ID)
 	if state.Status != StatusUnsupported {
 		t.Fatalf("expected unsupported status for unavailable hypervisor, got %+v", state)
 	}
 }
 
 func TestSupervisorReconciledPersistedVirtualMachine(t *testing.T) {
-	workload := virtualMachineTestWorkload(HypervisorQEMU)
-	catalog := NewCatalog([]Manifest{workload})
+	load := virtualMachineTestLoad(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{load})
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
 	if err != nil {
 		t.Fatalf("create persistent store: %v", err)
 	}
-	store.SetVirtualMachineStarted(workload.ID, 5101, "fake-process", []string{"qemu-system-x86_64"}, HypervisorQEMU, "xallet-vm/ubuntu:24.04", "40G")
+	store.SetVirtualMachineStarted(load.ID, 5101, "fake-process", []string{"qemu-system-x86_64"}, HypervisorQEMU, "xallet-vm/ubuntu:24.04", "40G")
 	if err := store.ControlPlane().Close(); err != nil {
 		t.Fatalf("close first control plane: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestSupervisorReconciledPersistedVirtualMachine(t *testing.T) {
 	supervisor.SetProcessManager(processManager)
 	supervisor.ReconcileVirtualMachines()
 
-	state, _ := restored.Get(workload.ID)
+	state, _ := restored.Get(load.ID)
 	if state.Status != StatusRunning || state.VirtualMachine == nil || state.VirtualMachine.Process.PID != 5101 {
 		t.Fatalf("expected reconciled running VM, got %+v", state)
 	}
@@ -237,12 +237,12 @@ func TestSupervisorReconciledPersistedVirtualMachine(t *testing.T) {
 
 func TestQEMURuntimeArgs(t *testing.T) {
 	spec := VMSpec{
-		WorkloadID: "vm-1",
-		Image:      "xallet-vm/ubuntu:24.04",
-		Disk:       "/data/vm-1.qcow2",
-		Graphics:   "headless",
-		Cpus:       "4",
-		Memory:     "8G",
+		LoadID:   "vm-1",
+		Image:    "xallet-vm/ubuntu:24.04",
+		Disk:     "/data/vm-1.qcow2",
+		Graphics: "headless",
+		Cpus:     "4",
+		Memory:   "8G",
 	}
 	args, err := qemuRuntimeArgs(spec, "amd64")
 	if err != nil {
@@ -255,7 +255,7 @@ func TestQEMURuntimeArgs(t *testing.T) {
 		}
 	}
 
-	byImage, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-2", Image: "xallet-vm/debian", Graphics: "vnc"}, "arm64")
+	byImage, err := qemuRuntimeArgs(VMSpec{LoadID: "vm-2", Image: "xallet-vm/debian", Graphics: "vnc"}, "arm64")
 	if err != nil {
 		t.Fatalf("qemu args by image: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestQEMURuntimeArgs(t *testing.T) {
 		t.Fatalf("image-only boot should be snapshot: %v", byImage)
 	}
 
-	if _, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-3"}, "amd64"); err == nil {
+	if _, err := qemuRuntimeArgs(VMSpec{LoadID: "vm-3"}, "amd64"); err == nil {
 		t.Fatal("expected error when no image or disk")
 	}
 }
@@ -434,7 +434,7 @@ func TestProbeVMGuestReachability(t *testing.T) {
 }
 
 func TestSupervisorRunsVMDeployCommand(t *testing.T) {
-	workload := Manifest{
+	load := Manifest{
 		ID:        "33333333-3333-4333-8333-333333333333",
 		ServiceID: "vm-deploy",
 		Name:      "VM Deploy",
@@ -450,12 +450,12 @@ func TestSupervisorRunsVMDeployCommand(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
 
-	state, err := supervisor.Start(context.Background(), workload)
+	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
 		t.Fatalf("deploy virtual machine: %v", err)
 	}
@@ -484,8 +484,8 @@ func TestSupervisorObservesGuestHealth(t *testing.T) {
 	}()
 	defer listener.Close()
 
-	workload := virtualMachineTestWorkload(HypervisorQEMU)
-	catalog := NewCatalog([]Manifest{workload})
+	load := virtualMachineTestLoad(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	driver := &Driver{
@@ -495,14 +495,14 @@ func TestSupervisorObservesGuestHealth(t *testing.T) {
 		GuestHealth: &GuestHealthSpec{Kind: "tcp", Port: port},
 	}
 
-	supervisor.observeVMGuestHealth(context.Background(), workload.ID, driver)
-	healthy, _ := store.Get(workload.ID)
+	supervisor.observeVMGuestHealth(context.Background(), load.ID, driver)
+	healthy, _ := store.Get(load.ID)
 	if healthy.Health.Status != HealthHealthy {
 		t.Fatalf("expected healthy guest, got %+v", healthy.Health)
 	}
 
-	supervisor.observeVMGuestHealth(context.Background(), workload.ID, &Driver{GuestHealth: &GuestHealthSpec{Kind: "tcp", Port: 1}})
-	unhealthy, _ := store.Get(workload.ID)
+	supervisor.observeVMGuestHealth(context.Background(), load.ID, &Driver{GuestHealth: &GuestHealthSpec{Kind: "tcp", Port: 1}})
+	unhealthy, _ := store.Get(load.ID)
 	if unhealthy.Health.Status != HealthUnhealthy {
 		t.Fatalf("expected unhealthy guest, got %+v", unhealthy.Health)
 	}
@@ -510,9 +510,9 @@ func TestSupervisorObservesGuestHealth(t *testing.T) {
 
 func TestQEMURuntimeArgsEnableQMPWithDirectory(t *testing.T) {
 	args, err := qemuRuntimeArgs(VMSpec{
-		WorkloadID: "vm-qmp",
-		Image:      "xallet-vm/ubuntu:24.04",
-		Directory:  "/tmp/vm-qmp",
+		LoadID:    "vm-qmp",
+		Image:     "xallet-vm/ubuntu:24.04",
+		Directory: "/tmp/vm-qmp",
 	}, "amd64")
 	if err != nil {
 		t.Fatalf("build qemu args: %v", err)
@@ -524,7 +524,7 @@ func TestQEMURuntimeArgsEnableQMPWithDirectory(t *testing.T) {
 }
 
 func TestQEMURuntimeArgsNoQMPWithoutDirectory(t *testing.T) {
-	args, err := qemuRuntimeArgs(VMSpec{WorkloadID: "vm-x", Image: "img"}, "amd64")
+	args, err := qemuRuntimeArgs(VMSpec{LoadID: "vm-x", Image: "img"}, "amd64")
 	if err != nil {
 		t.Fatalf("build qemu args: %v", err)
 	}

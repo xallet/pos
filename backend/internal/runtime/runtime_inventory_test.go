@@ -69,8 +69,8 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	}
 }
 
-func TestPlanWorkloadPlacementUsesTrustedCompatibleHost(t *testing.T) {
-	workload := Manifest{
+func TestPlanLoadPlacementUsesTrustedCompatibleHost(t *testing.T) {
+	load := Manifest{
 		ID:        "33333333-3333-4333-8333-333333333333",
 		ServiceID: "example-api",
 		Hosts: map[HostKind]HostTarget{
@@ -87,7 +87,7 @@ func TestPlanWorkloadPlacementUsesTrustedCompatibleHost(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store, err := NewPersistentStore(
 		HostDesktop,
 		catalog,
@@ -109,27 +109,27 @@ func TestPlanWorkloadPlacementUsesTrustedCompatibleHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish runtime inventory: %v", err)
 	}
-	driver := workload.Hosts[HostDesktop].Driver
-	placement, err := store.ControlPlane().PlanWorkloadPlacement(
-		workload,
+	driver := load.Hosts[HostDesktop].Driver
+	placement, err := store.ControlPlane().PlanLoadPlacement(
+		load,
 		driver,
-		WorkloadPlacementInput{PreferredNodeID: inventory.NodeID},
+		LoadPlacementInput{PreferredNodeID: inventory.NodeID},
 	)
 	if err != nil {
-		t.Fatalf("plan workload placement: %v", err)
+		t.Fatalf("plan load placement: %v", err)
 	}
 	if placement.TargetNodeID != inventory.NodeID || placement.EngineID != EngineDocker {
-		t.Fatalf("unexpected workload placement: %+v", placement)
+		t.Fatalf("unexpected load placement: %+v", placement)
 	}
-	if placement.Status != WorkloadPlacementPlanned || placement.Revision != 1 {
+	if placement.Status != LoadPlacementPlanned || placement.Revision != 1 {
 		t.Fatalf("unexpected placement state: %+v", placement)
 	}
-	if placement.LoadID != workload.ID || placement.PocketID != workload.ID {
+	if placement.LoadID != load.ID || placement.PocketID == "" || placement.PocketID == load.ID {
 		t.Fatalf("expected canonical load/pocket identity: %+v", placement)
 	}
-	saved, err := store.ControlPlane().GetWorkloadPlacement(workload.ID)
+	saved, err := store.ControlPlane().GetLoadPlacement(load.ID)
 	if err != nil || saved.TargetNodeID != inventory.NodeID {
-		t.Fatalf("load saved workload placement: value=%+v err=%v", saved, err)
+		t.Fatalf("load saved load placement: value=%+v err=%v", saved, err)
 	}
 	events, _, err := store.ControlPlane().ListReplicationEvents(0, 100)
 	if err != nil {
@@ -137,17 +137,17 @@ func TestPlanWorkloadPlacementUsesTrustedCompatibleHost(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Kind == "WORKLOAD_PLACEMENT_UPDATED" && event.ResourceID == workload.ID {
+		if event.Kind == "LOAD_PLACEMENT_UPDATED" && event.ResourceID == load.ID {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("expected workload placement replication event")
+		t.Fatal("expected load placement replication event")
 	}
 }
 
-func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
-	workload := Manifest{
+func TestRemoteLoadCommandRequiresSignedCurrentPlacement(t *testing.T) {
+	load := Manifest{
 		ID:        "44444444-4444-4444-8444-444444444444",
 		ServiceID: "remote-api",
 		Hosts: map[HostKind]HostTarget{
@@ -161,7 +161,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 			},
 		},
 	}
-	catalog := NewCatalog([]Manifest{workload})
+	catalog := NewCatalog([]Manifest{load})
 	store, err := NewPersistentStore(
 		HostDesktop,
 		catalog,
@@ -183,13 +183,13 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if _, err := store.ControlPlane().PublishLocalRuntimeInventory([]EngineInventory{runtimeInventory}); err != nil {
 		t.Fatalf("publish runtime inventory: %v", err)
 	}
-	placement, err := store.ControlPlane().PlanWorkloadPlacement(
-		workload,
-		workload.Hosts[HostDesktop].Driver,
-		WorkloadPlacementInput{},
+	placement, err := store.ControlPlane().PlanLoadPlacement(
+		load,
+		load.Hosts[HostDesktop].Driver,
+		LoadPlacementInput{},
 	)
 	if err != nil {
-		t.Fatalf("plan workload placement: %v", err)
+		t.Fatalf("plan load placement: %v", err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	var operationsMu sync.Mutex
@@ -212,7 +212,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 		return response.Result(), nil
 	})}
 	server.SetControlAdvertiseURL("http://127.0.0.1:19090")
-	if err := server.publishRemoteWorkloadEndpoint(store.ControlPlane(), placement.TargetNodeID); err != nil {
+	if err := server.publishRemoteLoadEndpoint(store.ControlPlane(), placement.TargetNodeID); err != nil {
 		t.Fatalf("publish control endpoints: %v", err)
 	}
 	endpoints, err := store.ControlPlane().ListEndpoints(placement.TargetNodeID)
@@ -223,8 +223,8 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	for _, endpoint := range endpoints {
 		capabilities[endpoint.Capability] = endpoint.Enabled
 	}
-	if !capabilities["runtime.workload.control"] || !capabilities["sync.control"] {
-		t.Fatalf("expected workload and replication endpoints, got %+v", endpoints)
+	if !capabilities["runtime.load.control"] || !capabilities["sync.control"] {
+		t.Fatalf("expected load and replication endpoints, got %+v", endpoints)
 	}
 	identity, err := store.localIdentityForSigning()
 	if err != nil {
@@ -234,15 +234,15 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode private key: %v", err)
 	}
-	input := RemoteWorkloadCommandInput{
+	input := RemoteLoadCommandInput{
 		SourceNodeID:      identity.NodeID,
-		WorkloadID:        workload.ID,
+		LoadID:            load.ID,
 		PlacementRevision: placement.Revision,
 		DesiredStatus:     StatusRunning,
 		IdempotencyKey:    "remote-command-1",
 	}
 	input.Signature = base64.RawStdEncoding.EncodeToString(
-		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteWorkloadCommandSigningPayload(input))),
+		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadCommandSigningPayload(input))),
 	)
 	body, _ := json.Marshal(input)
 	request := httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
@@ -280,7 +280,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	dispatchBody := bytes.NewReader([]byte(`{"desiredStatus":"running"}`))
 	request = httptest.NewRequest(
 		http.MethodPost,
-		"/api/loads/"+workload.ID+"/desired",
+		"/api/loads/"+load.ID+"/desired",
 		dispatchBody,
 	)
 	request.Header.Set("Authorization", "Bearer admin-secret")
@@ -289,7 +289,7 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("expected remote dispatch status 202, got %d: %s", response.Code, response.Body.String())
 	}
-	var dispatched RemoteWorkloadCommandRecord
+	var dispatched RemoteLoadCommandRecord
 	if err := json.NewDecoder(response.Body).Decode(&dispatched); err != nil {
 		t.Fatalf("decode dispatched command: %v", err)
 	}
@@ -299,15 +299,15 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if dispatched.LoadID != placement.LoadID || dispatched.PocketID != placement.PocketID {
 		t.Fatalf("expected canonical remote command identity: %+v", dispatched)
 	}
-	state, ok := store.Get(workload.ID)
+	state, ok := store.Get(load.ID)
 	if !ok || state.DesiredStatus != StatusRunning {
 		t.Fatalf("expected remote command to enter desired-state reconciliation, got %+v", state)
 	}
 	supervisor.ReconcileOnce(context.Background(), catalog)
 	supervisor.ReconcileOnce(context.Background(), catalog)
-	state, ok = store.Get(workload.ID)
+	state, ok = store.Get(load.ID)
 	if !ok || state.Status != StatusRunning {
-		t.Fatalf("expected normal OCI reconciliation to start remote workload, got %+v", state)
+		t.Fatalf("expected normal OCI reconciliation to start remote load, got %+v", state)
 	}
 	operationsMu.Lock()
 	operationCount := len(operations)
@@ -315,9 +315,9 @@ func TestRemoteWorkloadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if operationCount == 0 {
 		t.Fatal("expected remote desired state to reach the selected OCI engine")
 	}
-	observations, err := store.ControlPlane().ListWorkloadObservations(workload.ID)
+	observations, err := store.ControlPlane().ListLoadObservations(load.ID)
 	if err != nil {
-		t.Fatalf("list workload observations: %v", err)
+		t.Fatalf("list load observations: %v", err)
 	}
 	if len(observations) != 1 || observations[0].Status != StatusRunning ||
 		observations[0].PlacementRevision != placement.Revision {
@@ -379,6 +379,6 @@ func TestPersistentStoreRestoresPlacedRuntimeManifest(t *testing.T) {
 	}
 	state, ok := restarted.Get(placed.ID)
 	if !ok || state.DesiredStatus != StatusRunning {
-		t.Fatalf("expected restored placed workload desired state, got %+v", state)
+		t.Fatalf("expected restored placed load desired state, got %+v", state)
 	}
 }

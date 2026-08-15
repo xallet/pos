@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-func (s *Store) PublishWorkloadEndpoints(
-	workload Manifest,
+func (s *Store) PublishLoadEndpoints(
+	load Manifest,
 	endpoints map[string]EndpointSpec,
 	advertiseHost string,
 	enabled bool,
@@ -35,7 +35,7 @@ func (s *Store) PublishWorkloadEndpoints(
 	sort.Strings(names)
 
 	inputs := make([]NodeEndpointInput, 0, len(names))
-	capabilities := []string{"workload.runtime"}
+	capabilities := []string{"load.runtime"}
 	for _, name := range names {
 		endpoint := endpoints[name]
 		if endpoint.Published <= 0 || endpoint.Protocol != "http" ||
@@ -51,7 +51,7 @@ func (s *Store) PublishWorkloadEndpoints(
 		}
 		value := enabled
 		inputs = append(inputs, NodeEndpointInput{
-			ID:         workloadEndpointID(workload.ID, name),
+			ID:         loadEndpointID(load.ID, name),
 			Capability: capability,
 			URL:        fmt.Sprintf("http://%s:%d", advertiseHost, endpoint.Published),
 			Enabled:    &value,
@@ -106,9 +106,9 @@ func (s *Store) PublishWorkloadEndpoints(
 	return published, nil
 }
 
-func workloadEndpointID(workloadID, name string) string {
+func loadEndpointID(loadID, name string) string {
 	replacer := strings.NewReplacer(".", "-", "_", "-", "/", "-")
-	return "ep-workload-" + replacer.Replace(workloadID) + "-" + replacer.Replace(name)
+	return "ep-load-" + replacer.Replace(loadID) + "-" + replacer.Replace(name)
 }
 
 func isLoopbackAdvertiseHost(host string) bool {

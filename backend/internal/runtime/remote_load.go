@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLoadPlacementDispatch(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -28,9 +28,9 @@ func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.
 		return
 	}
 	var input struct {
-		DesiredStatus WorkloadStatus `json:"desiredStatus"`
-		GrantID       string         `json:"grantId,omitempty"`
-		ApprovalID    string         `json:"approvalId,omitempty"`
+		DesiredStatus LoadStatus `json:"desiredStatus"`
+		GrantID       string     `json:"grantId,omitempty"`
+		ApprovalID    string     `json:"approvalId,omitempty"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
@@ -39,14 +39,14 @@ func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.
 		http.Error(w, "desiredStatus must be running or stopped", http.StatusBadRequest)
 		return
 	}
-	placement, err := control.GetWorkloadPlacement(workload.ID)
+	placement, err := control.GetLoadPlacement(load.ID)
 	if err != nil {
 		routingError(w, err)
 		return
 	}
-	action := remoteWorkloadAction(input.DesiredStatus)
+	action := remoteLoadAction(input.DesiredStatus)
 	approval, authorized, err := control.AuthorizePocketAction(
-		workload, placement, action, input.GrantID, input.ApprovalID,
+		load, placement, action, input.GrantID, input.ApprovalID,
 	)
 	if err != nil {
 		routingError(w, err)
@@ -56,8 +56,8 @@ func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.
 		writeJSON(w, approval, http.StatusAccepted)
 		return
 	}
-	record, err := s.dispatchRemoteWorkloadCommand(
-		r.Context(), control, workload.ID, input.DesiredStatus, approval.ID,
+	record, err := s.dispatchRemoteLoadCommand(
+		r.Context(), control, load.ID, input.DesiredStatus, approval.ID,
 	)
 	if err != nil {
 		routingError(w, err)
@@ -66,78 +66,77 @@ func (s *Server) handleWorkloadPlacementDispatch(w http.ResponseWriter, r *http.
 	writeJSON(w, record, http.StatusAccepted)
 }
 
-func (s *Server) dispatchRemoteWorkloadCommand(
+func (s *Server) dispatchRemoteLoadCommand(
 	ctx context.Context,
 	control *ControlPlane,
-	workloadID string,
-	desired WorkloadStatus,
+	loadID string,
+	desired LoadStatus,
 	approvalID string,
-) (RemoteWorkloadCommandRecord, error) {
-	placement, err := control.GetWorkloadPlacement(workloadID)
+) (RemoteLoadCommandRecord, error) {
+	placement, err := control.GetLoadPlacement(loadID)
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	endpoints, err := control.ListEndpoints(placement.TargetNodeID)
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	endpointURL := ""
 	for _, endpoint := range endpoints {
-		if endpoint.Enabled && endpoint.Capability == "runtime.workload.control" {
+		if endpoint.Enabled && endpoint.Capability == "runtime.load.control" {
 			endpointURL = endpoint.URL
 			break
 		}
 	}
 	if endpointURL == "" {
-		return RemoteWorkloadCommandRecord{}, errors.New("target host has no enabled runtime.workload.control endpoint")
+		return RemoteLoadCommandRecord{}, errors.New("target host has no enabled runtime.load.control endpoint")
 	}
 	identity, err := s.store.localIdentityForSigning()
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
 	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
-		return RemoteWorkloadCommandRecord{}, errors.New("local node has no valid signing key")
+		return RemoteLoadCommandRecord{}, errors.New("local node has no valid signing key")
 	}
-	command := RemoteWorkloadCommandInput{
+	command := RemoteLoadCommandInput{
 		SourceNodeID:      identity.NodeID,
-		WorkloadID:        workloadID,
 		LoadID:            placement.LoadID,
 		PocketID:          placement.PocketID,
 		PlacementRevision: placement.Revision,
 		DesiredStatus:     desired,
 		ApprovalID:        approvalID,
-		IdempotencyKey:    remoteWorkloadIdempotencyKey(workloadID, placement.Revision, desired, approvalID),
+		IdempotencyKey:    remoteLoadIdempotencyKey(loadID, placement.Revision, desired, approvalID),
 	}
 	command.Signature = base64.RawStdEncoding.EncodeToString(
-		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteWorkloadCommandSigningPayload(command))),
+		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadCommandSigningPayload(command))),
 	)
 	payload, err := json.Marshal(command)
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(payload))
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := control.client.Do(request)
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return RemoteWorkloadCommandRecord{}, errors.New(strings.TrimSpace(string(body)))
+		return RemoteLoadCommandRecord{}, errors.New(strings.TrimSpace(string(body)))
 	}
-	var record RemoteWorkloadCommandRecord
+	var record RemoteLoadCommandRecord
 	if err := json.Unmarshal(body, &record); err != nil {
-		return RemoteWorkloadCommandRecord{}, err
+		return RemoteLoadCommandRecord{}, err
 	}
 	return record, nil
 }
 
-func (s *Server) handleRemoteWorkloadCommand(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRemoteLoadCommand(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/loads" {
 		http.NotFound(w, r)
 		return
@@ -151,11 +150,11 @@ func (s *Server) handleRemoteWorkloadCommand(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var input RemoteWorkloadCommandInput
+	var input RemoteLoadCommandInput
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	record, duplicate, err := s.acceptRemoteWorkloadCommand(r.Context(), control, input)
+	record, duplicate, err := s.acceptRemoteLoadCommand(r.Context(), control, input)
 	if err != nil {
 		routingError(w, err)
 		return
@@ -167,7 +166,7 @@ func (s *Server) handleRemoteWorkloadCommand(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, record, status)
 }
 
-func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Request, workload Manifest) {
+func (s *Server) handleLoadPlacementLogs(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -185,7 +184,7 @@ func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Requ
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	placement, err := control.GetWorkloadPlacement(workload.ID)
+	placement, err := control.GetLoadPlacement(load.ID)
 	if err != nil {
 		routingError(w, err)
 		return
@@ -203,18 +202,17 @@ func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Requ
 		if tail > 1000 {
 			tail = 1000
 		}
-		writeJSON(w, RemoteWorkloadLogResult{
-			WorkloadID: workload.ID,
+		writeJSON(w, RemoteLoadLogResult{
 			LoadID:     placement.LoadID,
 			PocketID:   placement.PocketID,
 			NodeID:     identity.NodeID,
-			Logs:       s.collectWorkloadLogs(r.Context(), workload, tail),
+			Logs:       s.collectLoadLogs(r.Context(), load, tail),
 			ObservedAt: control.now(),
 		}, http.StatusOK)
 		return
 	}
 	approval, authorized, err := control.AuthorizePocketAction(
-		workload, placement, "logs", input.GrantID, input.ApprovalID,
+		load, placement, "logs", input.GrantID, input.ApprovalID,
 	)
 	if err != nil {
 		routingError(w, err)
@@ -224,7 +222,7 @@ func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, approval, http.StatusAccepted)
 		return
 	}
-	result, err := s.fetchRemoteWorkloadLogs(
+	result, err := s.fetchRemoteLoadLogs(
 		r.Context(), control, placement, approval.ID, input.Tail,
 	)
 	if err != nil {
@@ -234,26 +232,26 @@ func (s *Server) handleWorkloadPlacementLogs(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, result, http.StatusOK)
 }
 
-func (s *Server) fetchRemoteWorkloadLogs(
+func (s *Server) fetchRemoteLoadLogs(
 	ctx context.Context,
 	control *ControlPlane,
-	placement WorkloadPlacement,
+	placement LoadPlacement,
 	approvalID string,
 	tail int,
-) (RemoteWorkloadLogResult, error) {
+) (RemoteLoadLogResult, error) {
 	endpoints, err := control.ListEndpoints(placement.TargetNodeID)
 	if err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	endpointURL := ""
 	for _, endpoint := range endpoints {
-		if endpoint.Enabled && endpoint.Capability == "runtime.workload.control" {
+		if endpoint.Enabled && endpoint.Capability == "runtime.load.control" {
 			endpointURL = strings.TrimRight(endpoint.URL, "/") + "/logs"
 			break
 		}
 	}
 	if endpointURL == "" {
-		return RemoteWorkloadLogResult{}, errors.New("target host has no enabled runtime.workload.control endpoint")
+		return RemoteLoadLogResult{}, errors.New("target host has no enabled runtime.load.control endpoint")
 	}
 	if tail <= 0 {
 		tail = 200
@@ -263,49 +261,49 @@ func (s *Server) fetchRemoteWorkloadLogs(
 	}
 	identity, err := s.store.localIdentityForSigning()
 	if err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
 	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
-		return RemoteWorkloadLogResult{}, errors.New("local node has no valid signing key")
+		return RemoteLoadLogResult{}, errors.New("local node has no valid signing key")
 	}
-	input := RemoteWorkloadLogInput{
+	input := RemoteLoadLogInput{
 		SourceNodeID:      identity.NodeID,
-		WorkloadID:        placement.WorkloadID,
+		LoadID:            placement.LoadID,
 		PlacementRevision: placement.Revision,
 		ApprovalID:        approvalID,
 		Tail:              tail,
 		Nonce:             uuid.NewString(),
 	}
 	input.Signature = base64.RawStdEncoding.EncodeToString(
-		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteWorkloadLogSigningPayload(input))),
+		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadLogSigningPayload(input))),
 	)
 	payload, err := json.Marshal(input)
 	if err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(payload))
 	if err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := control.client.Do(request)
 	if err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 2<<20))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return RemoteWorkloadLogResult{}, errors.New(strings.TrimSpace(string(body)))
+		return RemoteLoadLogResult{}, errors.New(strings.TrimSpace(string(body)))
 	}
-	var result RemoteWorkloadLogResult
+	var result RemoteLoadLogResult
 	if err := json.Unmarshal(body, &result); err != nil {
-		return RemoteWorkloadLogResult{}, err
+		return RemoteLoadLogResult{}, err
 	}
 	return result, nil
 }
 
-func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRemoteLoadLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -315,29 +313,29 @@ func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request
 		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var input RemoteWorkloadLogInput
+	var input RemoteLoadLogInput
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	if input.SourceNodeID == "" || input.WorkloadID == "" || input.PlacementRevision <= 0 ||
+	if input.SourceNodeID == "" || input.LoadID == "" || input.PlacementRevision <= 0 ||
 		input.ApprovalID == "" || input.Nonce == "" || input.Signature == "" {
-		http.Error(w, "sourceNodeId, workloadId, placementRevision, approvalId, nonce, and signature are required", http.StatusBadRequest)
+		http.Error(w, "sourceNodeId, loadId, placementRevision, approvalId, nonce, and signature are required", http.StatusBadRequest)
 		return
 	}
 	if input.Tail <= 0 || input.Tail > 1000 {
 		http.Error(w, "tail must be between 1 and 1000", http.StatusBadRequest)
 		return
 	}
-	source, entity, identity, err := s.validateRemoteWorkloadSource(control, input.SourceNodeID)
+	source, entity, identity, err := s.validateRemoteLoadSource(control, input.SourceNodeID)
 	if err != nil {
 		routingError(w, err)
 		return
 	}
-	if err := verifyRemoteWorkloadLogSignature(source, input); err != nil {
+	if err := verifyRemoteLoadLogSignature(source, input); err != nil {
 		routingError(w, err)
 		return
 	}
-	placement, err := control.GetWorkloadPlacement(input.WorkloadID)
+	placement, err := control.GetLoadPlacement(input.LoadID)
 	if err != nil {
 		routingError(w, err)
 		return
@@ -346,43 +344,42 @@ func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request
 		placement.Revision != input.PlacementRevision ||
 		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
 		(input.PocketID != "" && input.PocketID != placement.PocketID) {
-		http.Error(w, "remote workload log request does not match the current local placement", http.StatusBadRequest)
+		http.Error(w, "remote load log request does not match the current local placement", http.StatusBadRequest)
 		return
 	}
-	workload, ok := s.store.GetRuntimeManifest(input.WorkloadID)
+	load, ok := s.store.GetRuntimeManifest(input.LoadID)
 	if !ok {
-		http.Error(w, "workload not found", http.StatusNotFound)
+		http.Error(w, "load not found", http.StatusNotFound)
 		return
 	}
-	approval, err := control.GetWorkloadApproval(input.ApprovalID)
+	approval, err := control.GetLoadApproval(input.ApprovalID)
 	if err != nil {
 		routingError(w, err)
 		return
 	}
-	if err := validateWorkloadApproval(approval, workload, placement, "logs"); err != nil ||
-		approval.Status != WorkloadApprovalApproved {
-		http.Error(w, "workload log access is not approved", http.StatusForbidden)
+	if err := validateLoadApproval(approval, load, placement, "logs"); err != nil ||
+		approval.Status != LoadApprovalApproved {
+		http.Error(w, "load log access is not approved", http.StatusForbidden)
 		return
 	}
 	_, _ = control.db.Exec(
-		`DELETE FROM remote_workload_log_nonces WHERE created_at<?`,
+		`DELETE FROM remote_load_log_nonces WHERE created_at<?`,
 		timeText(control.now().Add(-24*time.Hour)),
 	)
 	if _, err := control.db.Exec(
-		`INSERT INTO remote_workload_log_nonces(nonce,source_node_id,workload_id,created_at) VALUES(?,?,?,?)`,
-		input.Nonce, source.NodeID, workload.ID, timeText(control.now()),
+		`INSERT INTO remote_load_log_nonces(nonce,source_node_id,load_id,created_at) VALUES(?,?,?,?)`,
+		input.Nonce, source.NodeID, load.ID, timeText(control.now()),
 	); err != nil {
-		http.Error(w, "remote workload log request was already used", http.StatusConflict)
+		http.Error(w, "remote load log request was already used", http.StatusConflict)
 		return
 	}
-	logs := s.collectWorkloadLogs(r.Context(), workload, input.Tail)
-	control.audit(entity.ID, "REMOTE_WORKLOAD_LOGS_READ", workload.ID, map[string]any{
+	logs := s.collectLoadLogs(r.Context(), load, input.Tail)
+	control.audit(entity.ID, "REMOTE_LOAD_LOGS_READ", load.ID, map[string]any{
 		"sourceNodeId": source.NodeID,
 		"approvalId":   approval.ID,
 		"tail":         input.Tail,
 	})
-	writeJSON(w, RemoteWorkloadLogResult{
-		WorkloadID: workload.ID,
+	writeJSON(w, RemoteLoadLogResult{
 		LoadID:     placement.LoadID,
 		PocketID:   placement.PocketID,
 		NodeID:     identity.NodeID,
@@ -391,7 +388,7 @@ func (s *Server) handleRemoteWorkloadLogs(w http.ResponseWriter, r *http.Request
 	}, http.StatusOK)
 }
 
-func (s *Server) validateRemoteWorkloadSource(
+func (s *Server) validateRemoteLoadSource(
 	control *ControlPlane,
 	sourceNodeID string,
 ) (NodeRecord, Entity, LocalNodeIdentityView, error) {
@@ -409,16 +406,16 @@ func (s *Server) validateRemoteWorkloadSource(
 	}
 	if entity.CoordinatorNodeID != "" {
 		if entity.CoordinatorNodeID != source.NodeID {
-			return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, errors.New("remote workload request must be signed by the entity coordinator")
+			return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, errors.New("remote load request must be signed by the entity coordinator")
 		}
 	} else if trustedHostCount(s.store.ListNodes(), entity.ID) > 1 {
-		return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, errors.New("entity coordinator is required before remote workload requests can execute")
+		return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, errors.New("entity coordinator is required before remote load requests can execute")
 	}
 	identity, err := s.store.LocalIdentity()
 	return source, entity, identity, err
 }
 
-func verifyRemoteWorkloadLogSignature(source NodeRecord, input RemoteWorkloadLogInput) error {
+func verifyRemoteLoadLogSignature(source NodeRecord, input RemoteLoadLogInput) error {
 	publicKey, err := base64.RawStdEncoding.DecodeString(source.PublicKey)
 	if err != nil || len(publicKey) != ed25519.PublicKeySize {
 		return errors.New("remote log source has no valid public key")
@@ -426,19 +423,19 @@ func verifyRemoteWorkloadLogSignature(source NodeRecord, input RemoteWorkloadLog
 	signature, err := base64.RawStdEncoding.DecodeString(input.Signature)
 	if err != nil || !ed25519.Verify(
 		ed25519.PublicKey(publicKey),
-		[]byte(remoteWorkloadLogSigningPayload(input)),
+		[]byte(remoteLoadLogSigningPayload(input)),
 		signature,
 	) {
-		return errors.New("invalid remote workload log signature")
+		return errors.New("invalid remote load log signature")
 	}
 	return nil
 }
 
-func remoteWorkloadLogSigningPayload(input RemoteWorkloadLogInput) string {
+func remoteLoadLogSigningPayload(input RemoteLoadLogInput) string {
 	parts := []string{
-		"xallet-remote-workload-logs-v1",
+		"xallet-remote-load-logs-v1",
 		input.SourceNodeID,
-		input.WorkloadID,
+		input.LoadID,
 	}
 	if input.LoadID != "" || input.PocketID != "" {
 		parts = append(parts, input.LoadID, input.PocketID)
@@ -452,113 +449,113 @@ func remoteWorkloadLogSigningPayload(input RemoteWorkloadLogInput) string {
 	return strings.Join(parts, "\n")
 }
 
-func (s *Server) collectWorkloadLogs(ctx context.Context, workload Manifest, tail int) []string {
-	state, _ := s.store.Get(workload.ID)
+func (s *Server) collectLoadLogs(ctx context.Context, load Manifest, tail int) []string {
+	state, _ := s.store.Get(load.ID)
 	logs := append([]string(nil), state.Logs...)
 	if len(logs) > tail {
 		logs = logs[len(logs)-tail:]
 	}
-	if driver, err := s.supervisor.driverFor(workload); err == nil && driver.Kind == DriverOCI {
-		if output, err := s.supervisor.ociLogs(ctx, workload.ID, tail); err == nil && strings.TrimSpace(output) != "" {
+	if driver, err := s.supervisor.driverFor(load); err == nil && driver.Kind == DriverOCI {
+		if output, err := s.supervisor.ociLogs(ctx, load.ID, tail); err == nil && strings.TrimSpace(output) != "" {
 			logs = append(logs, output)
 		}
 	}
 	return logs
 }
 
-func (s *Server) acceptRemoteWorkloadCommand(
+func (s *Server) acceptRemoteLoadCommand(
 	ctx context.Context,
 	control *ControlPlane,
-	input RemoteWorkloadCommandInput,
-) (RemoteWorkloadCommandRecord, bool, error) {
-	if input.SourceNodeID == "" || input.WorkloadID == "" || input.PlacementRevision <= 0 ||
+	input RemoteLoadCommandInput,
+) (RemoteLoadCommandRecord, bool, error) {
+	if input.SourceNodeID == "" || input.LoadID == "" || input.PlacementRevision <= 0 ||
 		input.IdempotencyKey == "" || input.Signature == "" {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("sourceNodeId, workloadId, placementRevision, idempotencyKey, and signature are required")
+		return RemoteLoadCommandRecord{}, false, errors.New("sourceNodeId, loadId, placementRevision, idempotencyKey, and signature are required")
 	}
-	if _, err := uuid.Parse(input.WorkloadID); err != nil {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("workloadId must be a UUID")
+	if _, err := uuid.Parse(input.LoadID); err != nil {
+		return RemoteLoadCommandRecord{}, false, errors.New("loadId must be a UUID")
 	}
 	if input.DesiredStatus != StatusRunning && input.DesiredStatus != StatusStopped {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("desiredStatus must be running or stopped")
+		return RemoteLoadCommandRecord{}, false, errors.New("desiredStatus must be running or stopped")
 	}
 	entity, err := control.GetEntity()
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+		return RemoteLoadCommandRecord{}, false, err
 	}
 	source, ok := s.store.GetNode(input.SourceNodeID)
 	if !ok {
-		return RemoteWorkloadCommandRecord{}, false, ErrNodeNotFound
+		return RemoteLoadCommandRecord{}, false, ErrNodeNotFound
 	}
 	if source.EntityID != entity.ID || !nodeHasRole(source, NodeRoleHost) ||
 		(source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted) {
-		return RemoteWorkloadCommandRecord{}, false, ErrNodeNotTrusted
+		return RemoteLoadCommandRecord{}, false, ErrNodeNotTrusted
 	}
 	if entity.CoordinatorNodeID != "" {
 		if entity.CoordinatorNodeID != source.NodeID {
-			return RemoteWorkloadCommandRecord{}, false, errors.New("remote workload command must be signed by the entity coordinator")
+			return RemoteLoadCommandRecord{}, false, errors.New("remote load command must be signed by the entity coordinator")
 		}
 	} else if trustedHostCount(s.store.ListNodes(), entity.ID) > 1 {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("entity coordinator is required before remote workload commands can execute")
+		return RemoteLoadCommandRecord{}, false, errors.New("entity coordinator is required before remote load commands can execute")
 	}
-	if err := verifyRemoteWorkloadCommandSignature(source, input); err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+	if err := verifyRemoteLoadCommandSignature(source, input); err != nil {
+		return RemoteLoadCommandRecord{}, false, err
 	}
-	if existing, err := control.GetRemoteWorkloadCommand(input.IdempotencyKey); err == nil {
+	if existing, err := control.GetRemoteLoadCommand(input.IdempotencyKey); err == nil {
 		if existing.SourceNodeID != input.SourceNodeID ||
-			existing.WorkloadID != input.WorkloadID ||
+			existing.LoadID != input.LoadID ||
 			existing.PlacementRevision != input.PlacementRevision ||
 			existing.DesiredStatus != input.DesiredStatus ||
 			existing.ApprovalID != input.ApprovalID {
-			return RemoteWorkloadCommandRecord{}, false, errors.New("idempotency key was already used for another command")
+			return RemoteLoadCommandRecord{}, false, errors.New("idempotency key was already used for another command")
 		}
 		if existing.Status == "accepted" {
-			if err := s.activateRemoteWorkloadCommand(control, &existing); err != nil {
-				return RemoteWorkloadCommandRecord{}, false, err
+			if err := s.activateRemoteLoadCommand(control, &existing); err != nil {
+				return RemoteLoadCommandRecord{}, false, err
 			}
 		}
 		return existing, true, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return RemoteWorkloadCommandRecord{}, false, err
+		return RemoteLoadCommandRecord{}, false, err
 	}
 
-	placement, err := control.GetWorkloadPlacement(input.WorkloadID)
+	placement, err := control.GetLoadPlacement(input.LoadID)
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+		return RemoteLoadCommandRecord{}, false, err
 	}
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+		return RemoteLoadCommandRecord{}, false, err
 	}
 	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
 		placement.Revision != input.PlacementRevision ||
 		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
 		(input.PocketID != "" && input.PocketID != placement.PocketID) {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("remote workload command does not match the current local placement")
+		return RemoteLoadCommandRecord{}, false, errors.New("remote load command does not match the current local placement")
 	}
 	manifest, ok := s.catalog.GetByServiceID(placement.ServiceID)
 	if !ok {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("target host does not have the service definition")
+		return RemoteLoadCommandRecord{}, false, errors.New("target host does not have the service definition")
 	}
 	driver, err := s.supervisor.driverFor(manifest)
 	if err != nil || driver.Kind != DriverOCI {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("target service definition is not an OCI workload")
+		return RemoteLoadCommandRecord{}, false, errors.New("target service definition is not an OCI load")
 	}
 	if source.NodeID != identity.NodeID {
 		if input.ApprovalID == "" {
-			return RemoteWorkloadCommandRecord{}, false, errors.New("off-device remote workload command requires approvalId")
+			return RemoteLoadCommandRecord{}, false, errors.New("off-device remote load command requires approvalId")
 		}
-		approval, err := control.GetWorkloadApproval(input.ApprovalID)
+		approval, err := control.GetLoadApproval(input.ApprovalID)
 		if err != nil {
-			return RemoteWorkloadCommandRecord{}, false, err
+			return RemoteLoadCommandRecord{}, false, err
 		}
-		if err := validateWorkloadApproval(
-			approval, manifestWithID(manifest, placement.WorkloadID), placement,
-			remoteWorkloadAction(input.DesiredStatus),
+		if err := validateLoadApproval(
+			approval, manifestWithID(manifest, placement.LoadID), placement,
+			remoteLoadAction(input.DesiredStatus),
 		); err != nil {
-			return RemoteWorkloadCommandRecord{}, false, err
+			return RemoteLoadCommandRecord{}, false, err
 		}
-		if approval.Status != WorkloadApprovalApproved {
-			return RemoteWorkloadCommandRecord{}, false, errors.New("workload approval is not approved")
+		if approval.Status != LoadApprovalApproved {
+			return RemoteLoadCommandRecord{}, false, errors.New("load approval is not approved")
 		}
 	}
 	inventories := s.engines.List()
@@ -566,15 +563,14 @@ func (s *Server) acceptRemoteWorkloadCommand(
 		inventories = s.engines.ProbeAll(ctx)
 	}
 	if !engineAvailable(inventories, placement.EngineID) {
-		return RemoteWorkloadCommandRecord{}, false, errors.New("placed engine is not available on the target host")
+		return RemoteLoadCommandRecord{}, false, errors.New("placed engine is not available on the target host")
 	}
 
 	now := time.Now().UTC()
-	record := RemoteWorkloadCommandRecord{
+	record := RemoteLoadCommandRecord{
 		ID:                routingID("remote"),
 		SourceNodeID:      source.NodeID,
 		TargetNodeID:      identity.NodeID,
-		WorkloadID:        placement.WorkloadID,
 		LoadID:            placement.LoadID,
 		PocketID:          placement.PocketID,
 		ServiceID:         placement.ServiceID,
@@ -586,11 +582,10 @@ func (s *Server) acceptRemoteWorkloadCommand(
 		Status:            "accepted",
 		AcceptedAt:        now,
 	}
-	if err := control.SaveRemoteWorkloadCommand(record); err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+	if err := control.SaveRemoteLoadCommand(record); err != nil {
+		return RemoteLoadCommandRecord{}, false, err
 	}
-	control.audit(entity.ID, "REMOTE_WORKLOAD_COMMAND_ACCEPTED", record.ID, map[string]any{
-		"workloadId":        record.WorkloadID,
+	control.audit(entity.ID, "REMOTE_LOAD_COMMAND_ACCEPTED", record.ID, map[string]any{
 		"loadId":            record.LoadID,
 		"pocketId":          record.PocketID,
 		"sourceNodeId":      record.SourceNodeID,
@@ -599,17 +594,17 @@ func (s *Server) acceptRemoteWorkloadCommand(
 		"desiredStatus":     record.DesiredStatus,
 		"approvalId":        record.ApprovalID,
 	})
-	if err := s.activateRemoteWorkloadCommand(control, &record); err != nil {
-		return RemoteWorkloadCommandRecord{}, false, err
+	if err := s.activateRemoteLoadCommand(control, &record); err != nil {
+		return RemoteLoadCommandRecord{}, false, err
 	}
 	return record, false, nil
 }
 
-func (s *Server) activateRemoteWorkloadCommand(
+func (s *Server) activateRemoteLoadCommand(
 	control *ControlPlane,
-	record *RemoteWorkloadCommandRecord,
+	record *RemoteLoadCommandRecord,
 ) error {
-	placement, err := control.GetWorkloadPlacement(record.WorkloadID)
+	placement, err := control.GetLoadPlacement(record.LoadID)
 	if err != nil {
 		return err
 	}
@@ -617,31 +612,31 @@ func (s *Server) activateRemoteWorkloadCommand(
 	if !ok {
 		return errors.New("target host does not have the service definition")
 	}
-	workload, err := runtimeManifestForPlacement(definition, placement, s.host)
+	load, err := runtimeManifestForPlacement(definition, placement, s.host)
 	if err != nil {
 		return err
 	}
-	if _, err := s.store.RegisterRuntimeManifest(workload); err != nil {
+	if _, err := s.store.RegisterRuntimeManifest(load); err != nil {
 		return err
 	}
-	if _, acquired, err := control.AcquireWorkloadLease(workload.ID); err != nil {
+	if _, acquired, err := control.AcquireLoadLease(load.ID); err != nil {
 		return err
 	} else if !acquired {
-		return errors.New("workload execution lease is held by another host")
+		return errors.New("load execution lease is held by another host")
 	}
-	if _, err := s.supervisor.SetDesired(workload, record.DesiredStatus); err != nil {
+	if _, err := s.supervisor.SetDesired(load, record.DesiredStatus); err != nil {
 		return err
 	}
-	if state, ok := s.store.Get(workload.ID); ok {
-		_, _, _ = control.PublishLocalWorkloadObservation(state)
+	if state, ok := s.store.Get(load.ID); ok {
+		_, _, _ = control.PublishLocalLoadObservation(state)
 	}
 	record.Status = "desired-recorded"
-	return control.UpdateRemoteWorkloadCommandStatus(record.ID, record.Status)
+	return control.UpdateRemoteLoadCommandStatus(record.ID, record.Status)
 }
 
 func runtimeManifestForPlacement(
 	definition Manifest,
-	placement WorkloadPlacement,
+	placement LoadPlacement,
 	host HostKind,
 ) (Manifest, error) {
 	target, ok := definition.Hosts[host]
@@ -659,7 +654,7 @@ func runtimeManifestForPlacement(
 		hosts[hostID] = hostTarget
 	}
 	hosts[host] = target
-	definition.ID = placement.WorkloadID
+	definition.ID = placement.LoadID
 	definition.Hosts = hosts
 	return definition, nil
 }
@@ -684,23 +679,23 @@ func trustedHostCount(nodes []NodeRecord, entityID string) int {
 	return count
 }
 
-func verifyRemoteWorkloadCommandSignature(source NodeRecord, input RemoteWorkloadCommandInput) error {
+func verifyRemoteLoadCommandSignature(source NodeRecord, input RemoteLoadCommandInput) error {
 	publicKey, err := base64.RawStdEncoding.DecodeString(source.PublicKey)
 	if err != nil || len(publicKey) != ed25519.PublicKeySize {
 		return errors.New("remote command source has no valid public key")
 	}
 	signature, err := base64.RawStdEncoding.DecodeString(input.Signature)
-	if err != nil || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(remoteWorkloadCommandSigningPayload(input)), signature) {
-		return errors.New("invalid remote workload command signature")
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(remoteLoadCommandSigningPayload(input)), signature) {
+		return errors.New("invalid remote load command signature")
 	}
 	return nil
 }
 
-func remoteWorkloadCommandSigningPayload(input RemoteWorkloadCommandInput) string {
+func remoteLoadCommandSigningPayload(input RemoteLoadCommandInput) string {
 	parts := []string{
-		"xallet-remote-workload-v1",
+		"xallet-remote-load-v1",
 		input.SourceNodeID,
-		input.WorkloadID,
+		input.LoadID,
 	}
 	if input.LoadID != "" || input.PocketID != "" {
 		parts = append(parts, input.LoadID, input.PocketID)
@@ -714,29 +709,28 @@ func remoteWorkloadCommandSigningPayload(input RemoteWorkloadCommandInput) strin
 	return strings.Join(parts, "\n")
 }
 
-func remoteWorkloadIdempotencyKey(workloadID string, revision int, desired WorkloadStatus, approvalID string) string {
-	return "remote-workload:" + workloadID + ":" + strconv.Itoa(revision) + ":" + string(desired) + ":" + approvalID
+func remoteLoadIdempotencyKey(loadID string, revision int, desired LoadStatus, approvalID string) string {
+	return "remote-load:" + loadID + ":" + strconv.Itoa(revision) + ":" + string(desired) + ":" + approvalID
 }
 
-func remoteWorkloadAction(desired WorkloadStatus) string {
+func remoteLoadAction(desired LoadStatus) string {
 	if desired == StatusStopped {
 		return "stop"
 	}
 	return "start"
 }
 
-func manifestWithID(value Manifest, workloadID string) Manifest {
-	value.ID = workloadID
+func manifestWithID(value Manifest, loadID string) Manifest {
+	value.ID = loadID
 	return value
 }
 
-func (c *ControlPlane) SaveRemoteWorkloadCommand(value RemoteWorkloadCommandRecord) error {
+func (c *ControlPlane) SaveRemoteLoadCommand(value RemoteLoadCommandRecord) error {
 	_, err := c.db.Exec(
-		`INSERT INTO remote_workload_commands(id,source_node_id,target_node_id,workload_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO remote_load_commands(id,source_node_id,target_node_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		value.ID,
 		value.SourceNodeID,
 		value.TargetNodeID,
-		value.WorkloadID,
 		value.LoadID,
 		value.PocketID,
 		value.ServiceID,
@@ -751,17 +745,16 @@ func (c *ControlPlane) SaveRemoteWorkloadCommand(value RemoteWorkloadCommandReco
 	return err
 }
 
-func (c *ControlPlane) GetRemoteWorkloadCommand(idempotencyKey string) (RemoteWorkloadCommandRecord, error) {
-	var value RemoteWorkloadCommandRecord
+func (c *ControlPlane) GetRemoteLoadCommand(idempotencyKey string) (RemoteLoadCommandRecord, error) {
+	var value RemoteLoadCommandRecord
 	var accepted string
 	err := c.db.QueryRow(
-		`SELECT id,source_node_id,target_node_id,workload_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_workload_commands WHERE idempotency_key=?`,
+		`SELECT id,source_node_id,target_node_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_load_commands WHERE idempotency_key=?`,
 		idempotencyKey,
 	).Scan(
 		&value.ID,
 		&value.SourceNodeID,
 		&value.TargetNodeID,
-		&value.WorkloadID,
 		&value.LoadID,
 		&value.PocketID,
 		&value.ServiceID,
@@ -780,7 +773,7 @@ func (c *ControlPlane) GetRemoteWorkloadCommand(idempotencyKey string) (RemoteWo
 	return value, nil
 }
 
-func (c *ControlPlane) UpdateRemoteWorkloadCommandStatus(id, status string) error {
-	_, err := c.db.Exec(`UPDATE remote_workload_commands SET status=? WHERE id=?`, status, id)
+func (c *ControlPlane) UpdateRemoteLoadCommandStatus(id, status string) error {
+	_, err := c.db.Exec(`UPDATE remote_load_commands SET status=? WHERE id=?`, status, id)
 	return err
 }

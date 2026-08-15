@@ -316,46 +316,44 @@ func (probe HostRuntimeDisplay) NodeCapabilities() []string {
 	return uniqueSortedStrings(append([]string{}, probe.Capabilities...))
 }
 
-type WorkloadPlacementStatus string
+type LoadPlacementStatus string
 
 const (
-	WorkloadPlacementPlanned WorkloadPlacementStatus = "planned"
+	LoadPlacementPlanned LoadPlacementStatus = "planned"
 )
 
-type WorkloadPlacement struct {
-	WorkloadID   string                  `json:"workloadId"`
-	LoadID       string                  `json:"loadId,omitempty"`
-	PocketID     string                  `json:"pocketId,omitempty"`
-	ServiceID    string                  `json:"serviceId"`
-	EntityID     string                  `json:"entityId"`
-	TargetNodeID string                  `json:"targetNodeId"`
-	EngineID     EngineID                `json:"engineId"`
-	Revision     int                     `json:"revision"`
-	Status       WorkloadPlacementStatus `json:"status"`
-	Reason       string                  `json:"reason"`
-	CreatedAt    time.Time               `json:"createdAt"`
-	UpdatedAt    time.Time               `json:"updatedAt"`
+type LoadPlacement struct {
+	LoadID       string              `json:"loadId"`
+	PocketID     string              `json:"pocketId,omitempty"`
+	ServiceID    string              `json:"serviceId"`
+	EntityID     string              `json:"entityId"`
+	TargetNodeID string              `json:"targetNodeId"`
+	EngineID     EngineID            `json:"engineId"`
+	Revision     int                 `json:"revision"`
+	Status       LoadPlacementStatus `json:"status"`
+	Reason       string              `json:"reason"`
+	CreatedAt    time.Time           `json:"createdAt"`
+	UpdatedAt    time.Time           `json:"updatedAt"`
 }
 
-type WorkloadPlacementInput struct {
+type LoadPlacementInput struct {
 	PreferredNodeID string   `json:"preferredNodeId,omitempty"`
 	ExcludeNodeID   string   `json:"-"`
 	ExcludeNodeIDs  []string `json:"-"`
 }
 
-type WorkloadReplicaMember struct {
-	Ordinal    int               `json:"ordinal"`
-	WorkloadID string            `json:"workloadId"`
-	LoadID     string            `json:"loadId,omitempty"`
-	Placement  WorkloadPlacement `json:"placement"`
+type LoadReplicaMember struct {
+	Ordinal   int           `json:"ordinal"`
+	LoadID    string        `json:"loadId"`
+	Placement LoadPlacement `json:"placement"`
 }
 
-type WorkloadReplicaSet struct {
-	ParentWorkloadID string                  `json:"parentWorkloadId"`
-	ServiceID        string                  `json:"serviceId"`
-	DesiredReplicas  int                     `json:"desiredReplicas"`
-	Members          []WorkloadReplicaMember `json:"members"`
-	UpdatedAt        time.Time               `json:"updatedAt"`
+type LoadReplicaSet struct {
+	ParentLoadID    string              `json:"parentLoadId"`
+	ServiceID       string              `json:"serviceId"`
+	DesiredReplicas int                 `json:"desiredReplicas"`
+	Members         []LoadReplicaMember `json:"members"`
+	UpdatedAt       time.Time           `json:"updatedAt"`
 }
 
 type EntityIngressTLSMode string
@@ -388,7 +386,7 @@ type EntityIngressInput struct {
 	Enabled          *bool                `json:"enabled,omitempty"`
 }
 
-type WorkloadGrant struct {
+type LoadGrant struct {
 	ID           string         `json:"id"`
 	EntityID     string         `json:"entityId"`
 	Name         string         `json:"name"`
@@ -403,7 +401,7 @@ type WorkloadGrant struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 }
 
-type WorkloadGrantInput struct {
+type LoadGrantInput struct {
 	ID           string         `json:"id,omitempty"`
 	Name         string         `json:"name"`
 	ServiceID    string         `json:"serviceId"`
@@ -415,58 +413,60 @@ type WorkloadGrantInput struct {
 	Enabled      *bool          `json:"enabled,omitempty"`
 }
 
-// Pocket grants are the canonical names. Workload grant names remain as
+// Pocket grants are the canonical names. Load grant names remain as
 // compatibility aliases for existing clients and persisted control-plane
 // records.
-type PocketGrant = WorkloadGrant
-type PocketGrantInput = WorkloadGrantInput
+type PocketGrant = LoadGrant
+type PocketGrantInput = LoadGrantInput
 
-type WorkloadApprovalStatus string
+type LoadApprovalStatus string
 
 const (
-	WorkloadApprovalPending  WorkloadApprovalStatus = "pending"
-	WorkloadApprovalApproved WorkloadApprovalStatus = "approved"
-	WorkloadApprovalRejected WorkloadApprovalStatus = "rejected"
+	LoadApprovalPending  LoadApprovalStatus = "pending"
+	LoadApprovalApproved LoadApprovalStatus = "approved"
+	LoadApprovalRejected LoadApprovalStatus = "rejected"
 )
 
-type WorkloadApproval struct {
-	ID                string                 `json:"id"`
-	EntityID          string                 `json:"entityId"`
-	GrantID           string                 `json:"grantId"`
-	WorkloadID        string                 `json:"workloadId"`
-	LoadID            string                 `json:"loadId,omitempty"`
-	PocketID          string                 `json:"pocketId,omitempty"`
-	ServiceID         string                 `json:"serviceId"`
-	TargetNodeID      string                 `json:"targetNodeId"`
-	PlacementRevision int                    `json:"placementRevision"`
-	Action            string                 `json:"action"`
-	Status            WorkloadApprovalStatus `json:"status"`
-	RequestedByNodeID string                 `json:"requestedByNodeId"`
-	ApprovedByNodeID  string                 `json:"approvedByNodeId,omitempty"`
-	CreatedAt         time.Time              `json:"createdAt"`
-	UpdatedAt         time.Time              `json:"updatedAt"`
+type LoadApproval struct {
+	ID                string             `json:"id"`
+	EntityID          string             `json:"entityId"`
+	GrantID           string             `json:"grantId"`
+	LoadID            string             `json:"loadId"`
+	PocketID          string             `json:"pocketId,omitempty"`
+	ServiceID         string             `json:"serviceId"`
+	TargetNodeID      string             `json:"targetNodeId"`
+	PlacementRevision int                `json:"placementRevision"`
+	Action            string             `json:"action"`
+	Status            LoadApprovalStatus `json:"status"`
+	RequestedByNodeID string             `json:"requestedByNodeId"`
+	ApprovedByNodeID  string             `json:"approvedByNodeId,omitempty"`
+	CreatedAt         time.Time          `json:"createdAt"`
+	UpdatedAt         time.Time          `json:"updatedAt"`
 }
 
-type PocketApproval = WorkloadApproval
+type PocketApproval = LoadApproval
 
-type WorkloadObservation struct {
-	WorkloadID        string         `json:"workloadId"`
-	LoadID            string         `json:"loadId,omitempty"`
-	PocketID          string         `json:"pocketId,omitempty"`
-	ServiceID         string         `json:"serviceId"`
-	EntityID          string         `json:"entityId"`
-	NodeID            string         `json:"nodeId"`
-	PlacementRevision int            `json:"placementRevision"`
-	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
-	Status            WorkloadStatus `json:"status"`
-	Message           string         `json:"message,omitempty"`
-	Health            HealthState    `json:"health"`
-	ObservedAt        time.Time      `json:"observedAt"`
+type LoadObservation struct {
+	LoadID            string               `json:"loadId"`
+	PocketID          string               `json:"pocketId,omitempty"`
+	ItemID            string               `json:"itemId,omitempty"`
+	Kind              PocketItemKind       `json:"kind,omitempty"`
+	ServiceID         string               `json:"serviceId"`
+	EntityID          string               `json:"entityId"`
+	NodeID            string               `json:"nodeId"`
+	PlacementRevision int                  `json:"placementRevision"`
+	DesiredStatus     LoadStatus           `json:"desiredStatus"`
+	Status            LoadStatus           `json:"status"`
+	Message           string               `json:"message,omitempty"`
+	Health            HealthState          `json:"health"`
+	InstanceCount     int                  `json:"instanceCount,omitempty"`
+	Process           *ProcessState        `json:"process,omitempty"`
+	VirtualMachine    *VirtualMachineState `json:"virtualMachine,omitempty"`
+	ObservedAt        time.Time            `json:"observedAt"`
 }
 
-type WorkloadLease struct {
-	WorkloadID   string    `json:"workloadId"`
-	LoadID       string    `json:"loadId,omitempty"`
+type LoadLease struct {
+	LoadID       string    `json:"loadId"`
 	PocketID     string    `json:"pocketId,omitempty"`
 	EntityID     string    `json:"entityId"`
 	HolderNodeID string    `json:"holderNodeId"`
@@ -475,39 +475,36 @@ type WorkloadLease struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
-type RemoteWorkloadCommandInput struct {
-	SourceNodeID      string         `json:"sourceNodeId"`
-	WorkloadID        string         `json:"workloadId"`
-	LoadID            string         `json:"loadId,omitempty"`
-	PocketID          string         `json:"pocketId,omitempty"`
-	PlacementRevision int            `json:"placementRevision"`
-	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
-	ApprovalID        string         `json:"approvalId,omitempty"`
-	IdempotencyKey    string         `json:"idempotencyKey"`
-	Signature         string         `json:"signature"`
+type RemoteLoadCommandInput struct {
+	SourceNodeID      string     `json:"sourceNodeId"`
+	LoadID            string     `json:"loadId"`
+	PocketID          string     `json:"pocketId,omitempty"`
+	PlacementRevision int        `json:"placementRevision"`
+	DesiredStatus     LoadStatus `json:"desiredStatus"`
+	ApprovalID        string     `json:"approvalId,omitempty"`
+	IdempotencyKey    string     `json:"idempotencyKey"`
+	Signature         string     `json:"signature"`
 }
 
-type RemoteWorkloadCommandRecord struct {
-	ID                string         `json:"id"`
-	SourceNodeID      string         `json:"sourceNodeId"`
-	TargetNodeID      string         `json:"targetNodeId"`
-	WorkloadID        string         `json:"workloadId"`
-	LoadID            string         `json:"loadId,omitempty"`
-	PocketID          string         `json:"pocketId,omitempty"`
-	ServiceID         string         `json:"serviceId"`
-	EngineID          EngineID       `json:"engineId"`
-	PlacementRevision int            `json:"placementRevision"`
-	DesiredStatus     WorkloadStatus `json:"desiredStatus"`
-	ApprovalID        string         `json:"approvalId,omitempty"`
-	IdempotencyKey    string         `json:"idempotencyKey"`
-	Status            string         `json:"status"`
-	AcceptedAt        time.Time      `json:"acceptedAt"`
+type RemoteLoadCommandRecord struct {
+	ID                string     `json:"id"`
+	SourceNodeID      string     `json:"sourceNodeId"`
+	TargetNodeID      string     `json:"targetNodeId"`
+	LoadID            string     `json:"loadId"`
+	PocketID          string     `json:"pocketId,omitempty"`
+	ServiceID         string     `json:"serviceId"`
+	EngineID          EngineID   `json:"engineId"`
+	PlacementRevision int        `json:"placementRevision"`
+	DesiredStatus     LoadStatus `json:"desiredStatus"`
+	ApprovalID        string     `json:"approvalId,omitempty"`
+	IdempotencyKey    string     `json:"idempotencyKey"`
+	Status            string     `json:"status"`
+	AcceptedAt        time.Time  `json:"acceptedAt"`
 }
 
-type RemoteWorkloadLogInput struct {
+type RemoteLoadLogInput struct {
 	SourceNodeID      string `json:"sourceNodeId"`
-	WorkloadID        string `json:"workloadId"`
-	LoadID            string `json:"loadId,omitempty"`
+	LoadID            string `json:"loadId"`
 	PocketID          string `json:"pocketId,omitempty"`
 	PlacementRevision int    `json:"placementRevision"`
 	ApprovalID        string `json:"approvalId"`
@@ -516,9 +513,8 @@ type RemoteWorkloadLogInput struct {
 	Signature         string `json:"signature"`
 }
 
-type RemoteWorkloadLogResult struct {
-	WorkloadID string    `json:"workloadId"`
-	LoadID     string    `json:"loadId,omitempty"`
+type RemoteLoadLogResult struct {
+	LoadID     string    `json:"loadId"`
 	PocketID   string    `json:"pocketId,omitempty"`
 	NodeID     string    `json:"nodeId"`
 	Logs       []string  `json:"logs"`

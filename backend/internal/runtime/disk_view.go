@@ -15,14 +15,14 @@ func mergedEnvironmentOverrides(base, overrides map[string]string) map[string]st
 	return out
 }
 
-// diskEnvironmentForWorkload returns environment overrides injected into a
-// workload from its attached disks: XALLET_DISK_<NAME> -> host path. Disk env
+// diskEnvironmentForLoad returns environment overrides injected into a
+// load from its attached disks: XALLET_DISK_<NAME> -> host path. Disk env
 // wins over the driver's own environment.
-func (s *Supervisor) diskEnvironmentForWorkload(workloadID string) map[string]string {
+func (s *Supervisor) diskEnvironmentForLoad(loadID string) map[string]string {
 	overrides := map[string]string{}
 	for _, disk := range s.store.ListDisks() {
 		for _, attachment := range disk.Attachments {
-			if attachment.WorkloadID != workloadID {
+			if attachment.LoadID != loadID {
 				continue
 			}
 			key := diskEnvironmentKey(disk.Name)
@@ -32,15 +32,15 @@ func (s *Supervisor) diskEnvironmentForWorkload(workloadID string) map[string]st
 	return overrides
 }
 
-// diskVolumesForWorkload returns bind-mount volumes for attached oci disks so a
+// diskVolumesForLoad returns bind-mount volumes for attached oci disks so a
 // container mounts the disk's backing directory at its attachment target.
 // Drive-backed disks surface their mounted host path the same way for container
-// workloads.
-func (s *Supervisor) diskVolumesForWorkload(workloadID string) []VolumeSpec {
+// loads.
+func (s *Supervisor) diskVolumesForLoad(loadID string) []VolumeSpec {
 	volumes := []VolumeSpec{}
 	for _, disk := range s.store.ListDisks() {
 		for _, attachment := range disk.Attachments {
-			if attachment.WorkloadID != workloadID {
+			if attachment.LoadID != loadID {
 				continue
 			}
 			switch disk.Placement {
@@ -69,7 +69,7 @@ func diskEnvironmentKey(name string) string {
 }
 
 // ListDiskViews returns all managed disks plus read-only projections of the
-// workloads and application volumes that already own storage, so the whole
+// loads and application volumes that already own storage, so the whole
 // host's disks are observable through the unified Disk control plane without
 // disturbing the mature ApplicationVolume/VM-supervision paths.
 func (s *Supervisor) ListDiskViews() []DiskRecord {
@@ -77,7 +77,7 @@ func (s *Supervisor) ListDiskViews() []DiskRecord {
 	for _, disk := range s.store.ListDisks() {
 		byID[disk.ID] = disk
 	}
-	for _, view := range s.vmWorkloadDiskViews() {
+	for _, view := range s.vmLoadDiskViews() {
 		byID[view.ID] = view
 	}
 	for _, view := range s.applicationVolumeViews() {
@@ -91,13 +91,13 @@ func (s *Supervisor) ListDiskViews() []DiskRecord {
 	return disks
 }
 
-// GetDiskView resolves a managed disk first, then a projected workload or
+// GetDiskView resolves a managed disk first, then a projected load or
 // application-volume view, so the read-only views are reachable by id.
 func (s *Supervisor) GetDiskView(id string) (DiskRecord, error) {
 	if disk, err := s.store.GetDisk(id); err == nil {
 		return disk, nil
 	}
-	for _, view := range s.vmWorkloadDiskViews() {
+	for _, view := range s.vmLoadDiskViews() {
 		if view.ID == id {
 			return view, nil
 		}
@@ -110,25 +110,25 @@ func (s *Supervisor) GetDiskView(id string) (DiskRecord, error) {
 	return DiskRecord{}, ErrDiskNotFound
 }
 
-// vmWorkloadDiskViews projects the declared disk of each supervised
-// virtual-machine workload into a Disk record, sourced from the catalog driver
+// vmLoadDiskViews projects the declared disk of each supervised
+// virtual-machine load into a Disk record, sourced from the catalog driver
 // so an unstarted VM's disk is still observable.
-func (s *Supervisor) vmWorkloadDiskViews() []DiskRecord {
+func (s *Supervisor) vmLoadDiskViews() []DiskRecord {
 	views := []DiskRecord{}
-	for _, workload := range s.store.catalog.List() {
-		target, ok := workload.Hosts[s.host]
+	for _, load := range s.store.catalog.List() {
+		target, ok := load.Hosts[s.host]
 		if !ok || target.Driver == nil || target.Driver.Kind != DriverVirtualMachine || target.Driver.Disk == "" {
 			continue
 		}
 		driver := target.Driver
-		hostPath := vmDiskPath(s.root, workload.ID)
+		hostPath := vmDiskPath(s.root, load.ID)
 		status := DiskReady
 		attachments := []DiskAttachment{}
-		if state, ok := s.store.Get(workload.ID); ok {
+		if state, ok := s.store.Get(load.ID); ok {
 			if state.Status == StatusRunning || state.Status == StatusStarting {
 				status = DiskAttached
 				attachments = []DiskAttachment{{
-					WorkloadID: workload.ID,
+					LoadID:     load.ID,
 					Placement:  string(DiskVM),
 					AttachedAt: state.UpdatedAt,
 				}}
@@ -138,12 +138,12 @@ func (s *Supervisor) vmWorkloadDiskViews() []DiskRecord {
 			}
 		}
 		views = append(views, DiskRecord{
-			ID:          "vm-disk-" + workload.ID,
-			Name:        workload.ServiceID + "-vm-disk",
+			ID:          "vm-disk-" + load.ID,
+			Name:        load.ServiceID + "-vm-disk",
 			Size:        driver.Disk,
 			Format:      vmDiskFormat(driver.Hypervisor),
 			Placement:   DiskVM,
-			Source:      "workload",
+			Source:      "load",
 			Status:      status,
 			HostPath:    hostPath,
 			Attachments: attachments,
@@ -164,7 +164,7 @@ func (s *Supervisor) applicationVolumeViews() []DiskRecord {
 		attachments := make([]DiskAttachment, 0, len(record.Attachments))
 		for _, attachment := range record.Attachments {
 			attachments = append(attachments, DiskAttachment{
-				WorkloadID: attachment.InstanceID,
+				LoadID:     attachment.InstanceID,
 				Placement:  string(record.EngineID),
 				Target:     attachment.Target,
 				ReadOnly:   attachment.ReadOnly,
@@ -176,7 +176,7 @@ func (s *Supervisor) applicationVolumeViews() []DiskRecord {
 			Name:        record.ManifestID,
 			Format:      "application",
 			Placement:   placement,
-			Source:      "workload",
+			Source:      "load",
 			Status:      DiskStatus(record.Status),
 			HostPath:    record.HostPath,
 			Attachments: attachments,

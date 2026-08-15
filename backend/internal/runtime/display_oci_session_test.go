@@ -252,8 +252,8 @@ func setTestDisplaySessionRuntime(t *testing.T, store *Store, application Applic
 	t.Helper()
 	if _, err := store.SetApplicationDisplaySession(application.Name, OCIDisplaySessionRuntime{
 		Spec:                     spec,
-		ProviderWorkload:         "example.interaction-provider",
-		TargetWorkload:           "example.browser-target",
+		ProviderLoad:             "example.interaction-provider",
+		TargetLoad:               "example.browser-target",
 		ProviderBaseURL:          providerBaseURL,
 		ProviderTokenEnvironment: "TEST_PROVIDER_TOKEN",
 		InteractionInstanceID:    "session-browser-one",
@@ -758,7 +758,7 @@ func TestOCIDisplaySessionRejectsObsoleteEnginePackaging(t *testing.T) {
 	}
 }
 
-func TestOCIDisplaySessionValidatesTargetEndpointAgainstWorkload(t *testing.T) {
+func TestOCIDisplaySessionValidatesTargetEndpointAgainstLoad(t *testing.T) {
 	t.Parallel()
 
 	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
@@ -768,21 +768,21 @@ func TestOCIDisplaySessionValidatesTargetEndpointAgainstWorkload(t *testing.T) {
 		testOCIProviderManifest(),
 		testOCITargetManifest(),
 	)
-	if err == nil || !strings.Contains(err.Error(), "must match workload target port 9222") {
+	if err == nil || !strings.Contains(err.Error(), "must match load target port 9222") {
 		t.Fatalf("target endpoint validation error = %v", err)
 	}
 }
 
-func TestResolveDisplayWorkloadsByCapability(t *testing.T) {
+func TestResolveDisplayLoadsByCapability(t *testing.T) {
 	t.Parallel()
 	providerManifest := testOCIProviderManifest()
 	targetManifest := testOCITargetManifest()
 	catalog := NewCatalog([]Manifest{providerManifest, targetManifest})
-	provider, err := resolveDisplayEngineProviderWorkload(catalog, OCIDisplaySessionSpec{})
+	provider, err := resolveDisplayEngineProviderLoad(catalog, OCIDisplaySessionSpec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := resolveDisplayTargetWorkload(catalog, OCIDisplaySessionSpec{})
+	target, err := resolveDisplayTargetLoad(catalog, OCIDisplaySessionSpec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +813,7 @@ func testOCIDisplaySessionSpec(placement display.SurfacePlacement) OCIDisplaySes
 
 func testOCIProviderManifest() Manifest {
 	return Manifest{
-		ID: "provider-workload", ServiceID: "example.interaction-provider",
+		ID: "provider-load", ServiceID: "example.interaction-provider",
 		Name:         "Example interaction provider",
 		Capabilities: []string{defaultEngineProviderCapability},
 		Hosts: map[HostKind]HostTarget{
@@ -849,7 +849,7 @@ func testOCIProviderManifest() Manifest {
 
 func testOCITargetManifest() Manifest {
 	return Manifest{
-		ID: "target-workload", ServiceID: "example.browser-target",
+		ID: "target-load", ServiceID: "example.browser-target",
 		Name: "Example browser target",
 		Capabilities: []string{
 			defaultDisplayTargetCapability,

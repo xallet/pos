@@ -20,8 +20,8 @@ type diskSnapshotRequest struct {
 }
 
 type diskAttachRequest struct {
-	WorkloadID string `json:"workloadId"`
-	Target     string `json:"target,omitempty"`
+	LoadID string `json:"loadId"`
+	Target string `json:"target,omitempty"`
 }
 
 type diskResizeRequest struct {
@@ -167,11 +167,11 @@ func (s *Server) handleDiskAttach(w http.ResponseWriter, r *http.Request, id str
 		http.Error(w, "invalid attach request: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(body.WorkloadID) == "" {
-		http.Error(w, "workloadId is required", http.StatusBadRequest)
+	if strings.TrimSpace(body.LoadID) == "" {
+		http.Error(w, "loadId is required", http.StatusBadRequest)
 		return
 	}
-	if err := s.supervisor.AttachDisk(r.Context(), id, body.WorkloadID, body.Target); err != nil {
+	if err := s.supervisor.AttachDisk(r.Context(), id, body.LoadID, body.Target); err != nil {
 		s.diskError(w, err)
 		return
 	}
@@ -193,7 +193,7 @@ func (s *Server) handleDiskDetach(w http.ResponseWriter, r *http.Request, id str
 		http.Error(w, "invalid detach request: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.supervisor.DetachDisk(r.Context(), id, body.WorkloadID); err != nil {
+	if err := s.supervisor.DetachDisk(r.Context(), id, body.LoadID); err != nil {
 		s.diskError(w, err)
 		return
 	}

@@ -69,9 +69,9 @@ func (m *VZManager) Start(ctx context.Context, spec VMSpec, stdout, stderr io.Wr
 
 // vzConfigurationFor builds a virtualization configuration from a VMSpec. The
 // Linux kernel, initrd, and kernel command line are supplied through the
-// workload environment (VZ_KERNEL, VZ_INITRD, VZ_CMDLINE) because the vz
+// load environment (VZ_KERNEL, VZ_INITRD, VZ_CMDLINE) because the vz
 // adapter boots a kernel, not a whole appliance disk. The declared raw image or
-// per-workload disk is attached as a virtio block device.
+// per-load disk is attached as a virtio block device.
 func vzConfigurationFor(spec VMSpec, stdout, stderr io.Writer) (*vz.VirtualMachineConfiguration, error) {
 	kernel := strings.TrimSpace(spec.Environment["VZ_KERNEL"])
 	if _, err := os.Stat(kernel); err != nil {
@@ -178,7 +178,7 @@ func vzConsolePipes(stdout io.Writer) (consolePipe, error) {
 }
 
 // vzDiskAttachment resolves the raw disk image(s) for the guest. vz only
-// supports raw disk images, so a declared per-workload disk must be raw; the
+// supports raw disk images, so a declared per-load disk must be raw; the
 // base image, when raw, is attached read-only.
 func vzDiskAttachment(spec VMSpec) (_write, _readOnly vz.StorageDeviceAttachment, err error) {
 	if spec.Disk != "" {

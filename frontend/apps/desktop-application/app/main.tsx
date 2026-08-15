@@ -405,14 +405,14 @@ function App() {
         {notice && <div className="notice">{notice}</div>}
 
         {activeView === 'adapters' && (
-          <section className="workload-grid" aria-label="Adapters and runtimes">
+          <section className="pocket-grid" aria-label="Adapters and runtimes">
             {services.map((service) => (
               <article
-                className={`workload-card ${service.id === selected?.id ? 'selected' : ''}`}
+                className={`pocket-card ${service.id === selected?.id ? 'selected' : ''}`}
                 key={service.id}
                 onClick={() => setSelectedId(service.id)}
               >
-                <div className="workload-header">
+                <div className="pocket-header">
                   <div>
                     <p className="category">{service.category}</p>
                     <h3>{service.name}</h3>
