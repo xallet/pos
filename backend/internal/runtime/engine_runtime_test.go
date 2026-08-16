@@ -15,6 +15,32 @@ type fixedOutputCommandRunner struct {
 	output string
 }
 
+type capabilityTestEngine struct {
+	ContainerEngine
+	caps []XRIOperation
+}
+
+func (e capabilityTestEngine) XRICapabilities() []XRIOperation {
+	return append([]XRIOperation(nil), e.caps...)
+}
+
+func TestXRICapabilityValidationPreservesLegacyProviders(t *testing.T) {
+	base := NewCLIContainerEngine(EngineDocker, &recordingCommandRunner{})
+	limited := capabilityTestEngine{
+		ContainerEngine: base,
+		caps:            []XRIOperation{XRIOperationCreate, XRIOperationObserve},
+	}
+	if err := requireXRIOperation(limited, XRIOperationCreate); err != nil {
+		t.Fatalf("expected supported XRI operation: %v", err)
+	}
+	if err := requireXRIOperation(limited, XRIOperationStart); err == nil {
+		t.Fatal("expected unsupported XRI operation to be rejected")
+	}
+	if err := requireXRIOperation(base, XRIOperationStart); err != nil {
+		t.Fatalf("legacy provider without capability metadata should remain usable: %v", err)
+	}
+}
+
 func (r fixedOutputCommandRunner) Run(context.Context, string, ...string) ([]byte, error) {
 	return []byte(r.output), nil
 }

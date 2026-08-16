@@ -26,6 +26,12 @@ controller through replicated engine inventories, durable placement records,
 signed remote desired-state commands, and capability-backed workload
 endpoints. The OCI engine itself remains private to the selected host.
 
+Runtime inventories now describe provider health and the XRI/XNI/XSI
+interfaces exposed by each engine. Pocket gateway routes also publish durable
+route leases with source/target node identity, revision, ports, expiry, and
+replication events. These leases are the handoff point for future cross-host
+route drivers; they do not grant peers direct access to a provider engine.
+
 ## Principles
 
 1. The YAML service `id` identifies a definition; `workloadId` identifies a

@@ -39,6 +39,9 @@ func TestDockerProbeParsesInventory(t *testing.T) {
 	if !inventory.Available {
 		t.Fatalf("expected docker available, got error %q", inventory.Error)
 	}
+	if inventory.Health != "healthy" || len(inventory.Interfaces) != 3 {
+		t.Fatalf("expected healthy XRI/XNI/XSI provider descriptor, got health=%q interfaces=%v", inventory.Health, inventory.Interfaces)
+	}
 	if inventory.Version != "28.3.0" {
 		t.Fatalf("expected docker version 28.3.0, got %q", inventory.Version)
 	}
@@ -110,6 +113,9 @@ func TestFailedProbeReturnsUnavailableInventory(t *testing.T) {
 	inventory := NewCLIEngineProbe(EngineDocker, runner).Probe(context.Background())
 	if inventory.Available {
 		t.Fatal("expected docker unavailable")
+	}
+	if inventory.Health != "unavailable" || len(inventory.Interfaces) != 3 {
+		t.Fatalf("expected unavailable provider descriptor, got health=%q interfaces=%v", inventory.Health, inventory.Interfaces)
 	}
 	if !strings.Contains(inventory.Error, "cannot connect") {
 		t.Fatalf("expected actionable probe error, got %q", inventory.Error)

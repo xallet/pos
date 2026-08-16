@@ -439,8 +439,8 @@ func TestApplicationsEndpointIsRemoved(t *testing.T) {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		response := httptest.NewRecorder()
 		server.Routes().ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound {
-			t.Fatalf("expected removed endpoint %s to return 404, got %d", path, response.Code)
+		if response.Code != http.StatusGone {
+			t.Fatalf("expected retired endpoint %s to return 410, got %d", path, response.Code)
 		}
 	}
 }

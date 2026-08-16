@@ -551,6 +551,40 @@ type LoadLease struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// RouteLease is the entity-visible reservation for a Pocket route. The
+// selected host owns the provider listener and renews this record while the
+// route is live; peers use it to distinguish a current endpoint publication
+// from a stale route observation.
+type RouteLeaseStatus string
+
+const (
+	RouteLeaseActive   RouteLeaseStatus = "active"
+	RouteLeaseReleased RouteLeaseStatus = "released"
+	RouteLeaseExpired  RouteLeaseStatus = "expired"
+)
+
+type RouteLease struct {
+	ID           string           `json:"id"`
+	EntityID     string           `json:"entityId"`
+	PocketID     string           `json:"pocketId"`
+	RouteKey     string           `json:"routeKey"`
+	SourceNodeID string           `json:"sourceNodeId"`
+	TargetNodeID string           `json:"targetNodeId"`
+	Network      string           `json:"network,omitempty"`
+	FromService  string           `json:"fromService"`
+	ToService    string           `json:"toService"`
+	Endpoint     string           `json:"endpoint"`
+	Protocol     string           `json:"protocol"`
+	Visibility   string           `json:"visibility,omitempty"`
+	GatewayPort  int              `json:"gatewayPort,omitempty"`
+	BackendPorts []int            `json:"backendPorts,omitempty"`
+	Revision     int              `json:"revision"`
+	Status       RouteLeaseStatus `json:"status"`
+	ExpiresAt    time.Time        `json:"expiresAt"`
+	CreatedAt    time.Time        `json:"createdAt"`
+	UpdatedAt    time.Time        `json:"updatedAt"`
+}
+
 type RemoteLoadCommandInput struct {
 	SourceNodeID      string     `json:"sourceNodeId"`
 	LoadID            string     `json:"loadId"`

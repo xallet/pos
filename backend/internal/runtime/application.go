@@ -219,6 +219,7 @@ type PocketRuntimeRecord struct {
 	Status         PocketStatus              `json:"status"`
 	Desired        PocketStatus              `json:"desiredStatus"`
 	Loads          []Load                    `json:"loads"`
+	Networks       []PocketNetworkRecord     `json:"networks,omitempty"`
 	Volumes        []PocketVolumeRecord      `json:"volumes,omitempty"`
 	LastError      string                    `json:"lastError,omitempty"`
 	DisplaySession *OCIDisplaySessionRuntime `json:"displaySession,omitempty"`
@@ -950,6 +951,7 @@ func (s *Store) SavePocket(spec PocketSpec, plan PocketPlan) (PocketRuntimeRecor
 		return PocketRuntimeRecord{}, err
 	}
 	record.Volumes = reconcilePocketVolumeRecords(record.ID, record.Volumes, plan.Volumes, now)
+	record.Networks = reconcilePocketNetworkRecords(record.ID, record.Networks, spec, plan, now)
 	// Recovery metadata is controller-owned. A generic application save must
 	// not preserve or create display-session reconciliation behavior.
 	record.DisplaySession = nil

@@ -49,6 +49,9 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 	case "LOAD_PLACEMENT_UPDATED":
 		resourceID = stringValue(payload["loadId"])
 		value, err = c.GetLoadPlacement(resourceID)
+	case "ROUTE_LEASE_UPDATED":
+		resourceID = stringValue(payload["routeLeaseId"])
+		value, err = c.GetRouteLease(resourceID)
 	case "LOAD_GRANT_UPDATED":
 		resourceID = stringValue(payload["grantId"])
 		value, err = c.GetLoadGrant(resourceID)
@@ -364,6 +367,12 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 			return err
 		}
 		return c.applyLoadPlacement(value)
+	case "ROUTE_LEASE_UPDATED":
+		var value RouteLease
+		if err := json.Unmarshal(event.Body, &value); err != nil {
+			return err
+		}
+		return c.applyRouteLease(value)
 	case "LOAD_GRANT_UPDATED":
 		var value LoadGrant
 		if err := json.Unmarshal(event.Body, &value); err != nil {

@@ -44,6 +44,7 @@ type PocketVolumeRecord struct {
 }
 
 type PocketVolumeAttachment struct {
+	PocketID   string    `json:"pocketId"`
 	InstanceID string    `json:"instanceId"`
 	ServiceID  string    `json:"serviceId"`
 	EngineID   EngineID  `json:"engineId"`
@@ -56,6 +57,21 @@ type PocketVolumeView struct {
 	PocketVolumeRecord
 	UsageBytes     int64 `json:"usageBytes"`
 	UsageAvailable bool  `json:"usageAvailable"`
+}
+
+func validatePocketVolumeAttachment(volume PocketVolumeRecord, instanceID string, readOnly bool) error {
+	if volume.Access == "read-only-many" && !readOnly {
+		return fmt.Errorf("volume %s is read-only-many and cannot accept a writable Pocket attachment", volume.ManifestID)
+	}
+	if volume.Access != "single-writer" || readOnly {
+		return nil
+	}
+	for _, attachment := range volume.Attachments {
+		if attachment.InstanceID != instanceID && !attachment.ReadOnly {
+			return fmt.Errorf("volume %s already has a writable attachment for Pocket %s", volume.ManifestID, attachment.PocketID)
+		}
+	}
+	return nil
 }
 
 func normalizePocketVolumeSpec(spec PocketVolumeSpec) PocketVolumeSpec {

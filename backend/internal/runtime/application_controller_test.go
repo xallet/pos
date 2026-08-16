@@ -391,6 +391,9 @@ func TestApplicationControllerMountsAndTracksUUIDBackedVolume(t *testing.T) {
 	if !view.UsageAvailable || view.UsageBytes != 6 || view.Status != PocketVolumeAttached || len(view.Attachments) != 1 {
 		t.Fatalf("unexpected tracked volume %+v", view)
 	}
+	if view.Attachments[0].PocketID != plan.Pockets[0].PocketID {
+		t.Fatalf("volume attachment lost PocketID: %+v", view.Attachments[0])
+	}
 	if _, err := controller.DeleteVolume(context.Background(), volumeID); !errors.Is(err, ErrPocketVolumeInUse) {
 		t.Fatalf("expected attached-volume deletion refusal, got %v", err)
 	}

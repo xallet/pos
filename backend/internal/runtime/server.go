@@ -135,6 +135,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
 	mux.HandleFunc("/api/inventories", s.handleRuntimeInventories)
 	mux.HandleFunc("/api/inventories/local", s.handleLocalRuntimeInventory)
+	mux.HandleFunc("/api/runtime/providers", s.handleRuntimeProviders)
+	mux.HandleFunc("/api/route-leases", s.handleRouteLeases)
+	mux.HandleFunc("/api/route-leases/", s.handleRouteLeases)
 	mux.HandleFunc("/api/ingress", s.handleEntityIngresses)
 	mux.HandleFunc("/ingress/", s.handleEntityIngressProxy)
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
@@ -143,6 +146,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/loads", s.handleLoads)
 	mux.HandleFunc("/api/loads/", s.handleLoad)
+	mux.HandleFunc("/api/applications", s.handleRetiredApplicationAPI)
+	mux.HandleFunc("/api/applications/", s.handleRetiredApplicationAPI)
 	mux.HandleFunc("/api/host-loads", s.handleHostLoads)
 	mux.HandleFunc("/api/host-loads/", s.handleHostLoads)
 	mux.HandleFunc("/api/pockets", s.handlePockets)
@@ -189,7 +194,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/inventories", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -290,6 +295,13 @@ func (s *Server) handleRegistryPlugins(w http.ResponseWriter, r *http.Request) {
 		"source":  s.catalog.RegistrySource(),
 		"plugins": s.catalog.PluginEntries(),
 	}, http.StatusOK)
+}
+
+func (s *Server) handleRetiredApplicationAPI(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"error":       "the application API has been retired",
+		"replacement": "/api/pockets",
+	}, http.StatusGone)
 }
 
 // handleLoads is the canonical load collection and remote-command endpoint.
@@ -525,6 +537,19 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
+		if _, ok := s.store.GetNode(parts[0]); !ok {
+			http.Error(w, "node not found", http.StatusNotFound)
+			return
+		}
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.writeRouteLeaseCollection(w, r, control, "", parts[0])
+		return
+	}
 	if len(parts) >= 2 && parts[0] != "" && parts[1] == "endpoints" {
 		s.handleNodeEndpoints(w, r, parts[0], parts)
 		return
@@ -773,6 +798,19 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
 		s.handleScopedAuthorization(w, r, "pocket", parts[0], parts[1:])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "route-leases" && r.Method == http.MethodGet {
+		if _, ok := s.store.GetPocketView(parts[0]); !ok {
+			http.Error(w, "pocket not found", http.StatusNotFound)
+			return
+		}
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.writeRouteLeaseCollection(w, r, control, parts[0], "")
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodPut {

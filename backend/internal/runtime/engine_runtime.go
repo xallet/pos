@@ -53,6 +53,19 @@ type EngineInstanceState struct {
 	Health  string
 }
 
+type XRIOperation string
+
+const (
+	XRIOperationPull    XRIOperation = "pull"
+	XRIOperationBuild   XRIOperation = "build"
+	XRIOperationCreate  XRIOperation = "create"
+	XRIOperationStart   XRIOperation = "start"
+	XRIOperationObserve XRIOperation = "observe"
+	XRIOperationLogs    XRIOperation = "logs"
+	XRIOperationStop    XRIOperation = "stop"
+	XRIOperationRemove  XRIOperation = "remove"
+)
+
 // XRI is the provider-neutral runtime boundary for OCI-style Loads. Xallet
 // owns desired state and placement; an XRI provider owns image, instance, and
 // process mechanics for one execution engine.
@@ -66,6 +79,26 @@ type XRI interface {
 	Remove(context.Context, EngineInstance) error
 	Logs(context.Context, EngineInstance, int) (string, error)
 	Inspect(context.Context, EngineInstance) (EngineInstanceState, error)
+}
+
+// XRICapabilityProvider is optional for compatibility with existing engines.
+// Providers that implement it let xalletd reject an unsupported lifecycle
+// operation before mutating provider state.
+type XRICapabilityProvider interface {
+	XRICapabilities() []XRIOperation
+}
+
+func requireXRIOperation(engine ContainerEngine, operation XRIOperation) error {
+	provider, ok := engine.(XRICapabilityProvider)
+	if !ok {
+		return nil
+	}
+	for _, supported := range provider.XRICapabilities() {
+		if supported == operation {
+			return nil
+		}
+	}
+	return fmt.Errorf("XRI provider %s does not support %s", engine.ID(), operation)
 }
 
 // ContainerEngine is kept as the concrete compatibility name used by the
@@ -144,6 +177,14 @@ func NewCLIContainerEngine(id EngineID, runner ProbeCommandRunner) *CLIContainer
 }
 
 func (e *CLIContainerEngine) ID() EngineID { return e.id }
+
+func (e *CLIContainerEngine) XRICapabilities() []XRIOperation {
+	return []XRIOperation{
+		XRIOperationPull, XRIOperationBuild, XRIOperationCreate,
+		XRIOperationStart, XRIOperationObserve, XRIOperationLogs,
+		XRIOperationStop, XRIOperationRemove,
+	}
+}
 
 func (e *CLIContainerEngine) Pull(ctx context.Context, image, platform string) error {
 	var name string

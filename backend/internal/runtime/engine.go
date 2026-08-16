@@ -25,9 +25,11 @@ const (
 type EngineInventory struct {
 	EngineID     EngineID  `json:"engineId"`
 	Available    bool      `json:"available"`
+	Health       string    `json:"health,omitempty"`
 	Version      string    `json:"version,omitempty"`
 	Platform     string    `json:"platform,omitempty"`
 	Rootless     bool      `json:"rootless,omitempty"`
+	Interfaces   []string  `json:"interfaces,omitempty"`
 	Capabilities []string  `json:"capabilities"`
 	Limitations  []string  `json:"limitations,omitempty"`
 	Error        string    `json:"error,omitempty"`
@@ -207,9 +209,11 @@ func availableEngine(id EngineID, version, platform string, rootless, gpu bool, 
 	return EngineInventory{
 		EngineID:     id,
 		Available:    true,
+		Health:       "healthy",
 		Version:      version,
 		Platform:     platform,
 		Rootless:     rootless,
+		Interfaces:   []string{"xri", "xni", "xsi"},
 		Capabilities: capabilities,
 		ObservedAt:   observedAt,
 	}
@@ -219,6 +223,8 @@ func unavailableEngine(id EngineID, observedAt time.Time, message string) Engine
 	return EngineInventory{
 		EngineID:     id,
 		Available:    false,
+		Health:       "unavailable",
+		Interfaces:   []string{"xri", "xni", "xsi"},
 		Capabilities: []string{},
 		Error:        message,
 		ObservedAt:   observedAt,
@@ -301,6 +307,7 @@ func enginePriority(id EngineID) int {
 }
 
 func cloneEngineInventory(inventory EngineInventory) EngineInventory {
+	inventory.Interfaces = append([]string(nil), inventory.Interfaces...)
 	inventory.Capabilities = append([]string(nil), inventory.Capabilities...)
 	inventory.Limitations = append([]string(nil), inventory.Limitations...)
 	return inventory
