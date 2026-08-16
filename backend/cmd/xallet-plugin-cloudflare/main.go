@@ -12,10 +12,7 @@ func main() {
 		PluginID: "xallet.io/cloudflare",
 		Version:  "0.1.0",
 		Provider: "cloudflare",
-		// Cloudflare is an organizer for a Pocket's remote target. Virtualizer
-		// remains temporarily advertised so existing cloud virtualizer Items
-		// continue to reconcile during the migration.
-		Kinds:                 []pluginprotocol.Kind{pluginprotocol.KindOrganizer, pluginprotocol.KindVirtualizer},
+		Kinds:                 []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Capabilities:          []string{string(pluginprotocol.CapabilityApply), string(pluginprotocol.CapabilityObserve), string(pluginprotocol.CapabilityRemove)},
 		DeployBinary:          "npx",
 		DeployArgs:            []string{"wrangler", "deploy"},
