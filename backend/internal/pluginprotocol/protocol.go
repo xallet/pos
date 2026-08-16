@@ -16,6 +16,11 @@ type Kind string
 const (
 	// KindLayer is a live execution layer, such as a host process.
 	KindLayer Kind = "layer"
+	// KindOrganizer identifies a control-plane provider that plans, applies,
+	// observes, and removes an entire Pocket's desired runtime intent.
+	// Organizers are not live Loads themselves: they reconcile the package,
+	// layer, container, and virtualizer Loads owned by a Pocket.
+	KindOrganizer Kind = "organizer"
 	// KindManager identifies an app, installer, or engine that creates,
 	// supervises, or provides runtime layers.
 	KindManager     Kind = "manager"
@@ -80,14 +85,31 @@ type Request struct {
 	Args          []string `json:"args,omitempty"`
 	RemoveCommand string   `json:"removeCommand,omitempty"`
 	RemoveArgs    []string `json:"removeArgs,omitempty"`
+	// Intent carries provider-neutral JSON for a higher-level reconciliation
+	// request, such as the complete declared Pocket sent to an organizer.
+	// It deliberately excludes credentials; those remain in the plugin
+	// environment or a secret manager.
+	Intent json.RawMessage `json:"intent,omitempty"`
 }
 
 type Result struct {
-	Status   string `json:"status,omitempty"`
-	Message  string `json:"message,omitempty"`
-	Output   string `json:"output,omitempty"`
-	NativeID string `json:"nativeId,omitempty"`
-	Endpoint string `json:"endpoint,omitempty"`
+	Status      string       `json:"status,omitempty"`
+	Message     string       `json:"message,omitempty"`
+	Output      string       `json:"output,omitempty"`
+	NativeID    string       `json:"nativeId,omitempty"`
+	Endpoint    string       `json:"endpoint,omitempty"`
+	Observation *Observation `json:"observation,omitempty"`
+}
+
+// Observation is a provider-normalized summary of the resources reconciled
+// by an organizer. Native provider payloads stay with the plugin; xalletd
+// receives only the stable identifiers and health/readiness shape it needs to
+// present Pocket state.
+type Observation struct {
+	ResourceCount int      `json:"resourceCount,omitempty"`
+	DesiredCount  int      `json:"desiredCount,omitempty"`
+	ReadyCount    int      `json:"readyCount,omitempty"`
+	NativeIDs     []string `json:"nativeIds,omitempty"`
 }
 
 type Response struct {

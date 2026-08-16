@@ -159,6 +159,16 @@ func (c Catalog) PluginEntries() []PluginManifest {
 }
 
 func (c Catalog) ResolvePlugin(reference PluginReference, kind PocketItemKind) (PluginManifest, error) {
+	return c.resolvePluginKind(reference, pluginprotocol.Kind(kind))
+}
+
+// ResolveOrganizer resolves a control-plane plugin independently from an Item
+// kind. Organizers reconcile a Pocket and are not materialized as Loads.
+func (c Catalog) ResolveOrganizer(reference PluginReference) (PluginManifest, error) {
+	return c.resolvePluginKind(reference, pluginprotocol.KindOrganizer)
+}
+
+func (c Catalog) resolvePluginKind(reference PluginReference, kind pluginprotocol.Kind) (PluginManifest, error) {
 	source := strings.TrimSpace(reference.Source)
 	if source == "" {
 		return PluginManifest{}, fmt.Errorf("plugin source is required")
@@ -177,7 +187,7 @@ func (c Catalog) ResolvePlugin(reference PluginReference, kind PocketItemKind) (
 	return candidates[0], nil
 }
 
-func pluginSupportsKind(manifest PluginManifest, kind PocketItemKind) bool {
+func pluginSupportsKind(manifest PluginManifest, kind pluginprotocol.Kind) bool {
 	for _, supported := range manifest.Kinds {
 		if string(supported) == string(kind) {
 			return true

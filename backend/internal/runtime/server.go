@@ -420,7 +420,7 @@ func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		var input PocketInput
-		if !decodeBody(w, r, &input) {
+		if !decodePocketInput(w, r, &input) {
 			return
 		}
 		pocket, err := s.store.UpsertPocket(input)
@@ -777,7 +777,11 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 1 && r.Method == http.MethodPut {
 		var input PocketInput
-		if !decodeBody(w, r, &input) {
+		if !decodePocketInput(w, r, &input) {
+			return
+		}
+		if input.ID != "" && input.ID != parts[0] {
+			http.Error(w, "Pocket metadata.id must match the pocket URL", http.StatusBadRequest)
 			return
 		}
 		input.ID = parts[0]
@@ -789,6 +793,10 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		s.supervisor.WakeReconciler()
 		view, _ := s.store.GetPocketView(pocket.PocketID)
 		writeJSON(w, view, http.StatusOK)
+		return
+	}
+	if len(parts) >= 2 && parts[1] == "organizer" {
+		s.handlePocketOrganizer(w, r, parts[0], parts[2:])
 		return
 	}
 	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
@@ -854,6 +862,38 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.NotFound(w, r)
+}
+
+func (s *Server) handlePocketOrganizer(w http.ResponseWriter, r *http.Request, pocketID string, parts []string) {
+	view, ok := s.store.GetPocketView(pocketID)
+	if !ok || view.Organizer == nil {
+		http.Error(w, "pocket organizer not found", http.StatusNotFound)
+		return
+	}
+	if len(parts) == 0 {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, map[string]any{"pocketId": pocketID, "organizer": view.Organizer, "state": view.OrganizerState}, http.StatusOK)
+		return
+	}
+	if len(parts) != 1 || r.Method != http.MethodPost || (parts[0] != "approve" && parts[0] != "reject") {
+		http.NotFound(w, r)
+		return
+	}
+	value, err := s.store.DecidePocketOrganizerApproval(pocketID, view.OrganizerState.ApprovalID, parts[0] == "approve")
+	if errors.Is(err, ErrPocketNotFound) {
+		http.Error(w, "pocket not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	s.supervisor.WakeReconciler()
+	updated, _ := s.store.GetPocketView(value.PocketID)
+	writeJSON(w, updated, http.StatusAccepted)
 }
 
 func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request, view PocketView, action []string) {

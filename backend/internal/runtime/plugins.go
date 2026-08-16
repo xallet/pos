@@ -57,7 +57,17 @@ func (r *PluginRegistry) GetVersion(id, version string) (Plugin, bool) {
 	if strings.TrimSpace(version) == "" {
 		return r.Get(id)
 	}
-	return r.Get(strings.TrimSpace(id) + "@" + strings.TrimSpace(version))
+	if plugin, ok := r.Get(strings.TrimSpace(id) + "@" + strings.TrimSpace(version)); ok {
+		return plugin, true
+	}
+	// Registry references commonly use a semver range (for example ^0.1.0),
+	// while installed plugins are indexed by their concrete version. Resolve a
+	// compatible latest plugin when no exact version key exists.
+	plugin, ok := r.Get(id)
+	if !ok || !pluginVersionSatisfies(plugin.Descriptor().Version, version) {
+		return nil, false
+	}
+	return plugin, true
 }
 
 func (s *Supervisor) SetPlugin(plugin Plugin) {
@@ -87,7 +97,13 @@ func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifest
 		if strings.TrimSpace(executable) == "" {
 			continue
 		}
-		plugin := NewProcessPlugin(manifest.ID, executable, nil, nil, root)
+		plugin := NewProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, pluginprotocol.Descriptor{
+			ID:           manifest.ID,
+			Version:      manifest.Version,
+			Protocol:     manifest.Protocol,
+			Kinds:        manifest.Kinds,
+			Capabilities: manifest.Capabilities,
+		})
 		s.SetPlugin(plugin)
 		if strings.TrimSpace(manifest.Provider) != "" {
 			s.reconcileMu.Lock()

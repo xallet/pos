@@ -91,6 +91,25 @@ func TestCatalogResolvesPluginVersionAndKind(t *testing.T) {
 	}
 }
 
+func TestCatalogResolvesOrganizerPlugin(t *testing.T) {
+	catalog, err := NewCatalogFromSource(context.Background(), BundleRegistrySource{
+		Entries: []RegistryManifest{testRegistryManifest("organizer-service")},
+		Plugins: []PluginManifest{
+			{ID: "xallet.io/terraform", Version: "0.1.0", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer}, Capabilities: []string{"plan", "apply"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := catalog.ResolveOrganizer(PluginReference{Source: "xallet.io/terraform", Version: "^0.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.ID != "xallet.io/terraform" {
+		t.Fatalf("unexpected organizer plugin: %+v", resolved)
+	}
+}
+
 func TestBundleRegistrySourceLoadsEmbeddedEntries(t *testing.T) {
 	entry := testRegistryManifest("embedded-service")
 	catalog, err := NewCatalogFromSource(context.Background(), BundleRegistrySource{Entries: []RegistryManifest{entry}})

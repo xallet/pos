@@ -148,10 +148,22 @@ claiming Kubernetes CRI/CNI/CSI protocol compatibility. See
 
 ## Pockets
 
-The application API accepts JSON because it is an HTTP API; YAML is the
-canonical on-disk registry format.
+Pocket creation accepts two representations of the same desired state:
 
-- `POST /api/pockets` saves a Pocket and its Items.
+- a versioned YAML Pocket resource (`apiVersion`, `kind`, `metadata`, `spec`)
+  with `Content-Type: application/yaml`, intended for portable authoring; and
+- the established flat JSON API representation with
+  `Content-Type: application/json`, intended for the desktop client and other
+  programmatic callers.
+
+YAML does not need a `$schema` field inside the authored resource. The optional
+schema for editor and CI validation is
+`infra/registry/schemas/xallet-pocket.schema.json`. See
+[Pockets and Runtime Interfaces](pockets-runtime-interfaces.md#pocket-yaml-resource)
+for the resource shape and examples.
+
+- `POST /api/pockets` creates a Pocket and its Items from either representation.
+- `PUT /api/pockets/{pocketId}` updates a Pocket from either representation.
 - `GET /api/pockets` lists Pockets and their live Loads.
 - `GET /api/pockets/{pocketId}` returns one Pocket.
 - `GET /api/pockets/{pocketId}/items` returns Item health aggregated from Loads.

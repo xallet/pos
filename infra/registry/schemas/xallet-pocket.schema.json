@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.local/schemas/xallet-pocket.schema.json",
+  "title": "Xallet Pocket",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": {"const": "xallet.io/v1alpha1"},
+    "kind": {"const": "Pocket"},
+    "metadata": {"$ref": "#/$defs/metadata"},
+    "spec": {"$ref": "#/$defs/spec"}
+  },
+  "$defs": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "name": {"type": "string", "minLength": 1}
+      }
+    },
+    "pluginReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "version": {"type": "string"},
+        "capability": {"type": "string"}
+      }
+    },
+    "organizer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plugin": {"$ref": "#/$defs/pluginReference"},
+        "provider": {"type": "string"},
+        "component": {"type": "string"},
+        "project": {"type": "string"},
+        "cwd": {"type": "string"},
+        "approval": {"enum": ["required", "automatic"]},
+        "desiredStatus": {"enum": ["running", "stopped"]},
+        "configuration": {"type": "object", "additionalProperties": true}
+      },
+      "anyOf": [
+        {"required": ["plugin"]},
+        {"required": ["provider"]},
+        {"required": ["component"]}
+      ]
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["package", "layer", "process", "container", "virtualizer", "capability"]},
+        "name": {"type": "string"},
+        "source": {"type": "string"},
+        "runner": {"type": "string"},
+        "provider": {"type": "string"},
+        "component": {"type": "string"},
+        "plugin": {"$ref": "#/$defs/pluginReference"},
+        "replicas": {"type": "integer", "minimum": 1},
+        "desiredStatus": {"enum": ["running", "stopped", "installed"]},
+        "configuration": {"type": "object", "additionalProperties": true}
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "organizer": {"$ref": "#/$defs/organizer"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+      }
+    }
+  }
+}

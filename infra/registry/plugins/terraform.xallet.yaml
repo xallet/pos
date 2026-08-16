@@ -1,0 +1,17 @@
+id: xallet.io/terraform
+name: Xallet Terraform Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+provider: terraform
+kinds:
+  - organizer
+capabilities:
+  - validate
+  - plan
+  - apply
+  - observe
+  - remove
+executable: backend/bin/xallet-plugin-terraform
+permissions:
+  - network
+  - filesystem:project

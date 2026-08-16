@@ -557,6 +557,75 @@ export type XalletPluginReference = {
   capability?: string;
 };
 
+// An organizer is the Pocket-level control-plane integration. It reconciles
+// declared Items through Terraform, Kubernetes, or a provider API; it is not
+// a live Load itself.
+export type XalletPocketOrganizer = {
+  plugin?: XalletPluginReference;
+  provider?: string;
+  component?: string;
+  project?: string;
+  cwd?: string;
+  approval?: 'required' | 'automatic';
+  desiredStatus?: 'running' | 'stopped';
+  configuration?: Record<string, unknown>;
+};
+
+// Pocket YAML uses this resource envelope. It makes authoring portable and
+// versioned while the API continues to expose the generated Pocket UUID in
+// runtime views.
+export type XalletPocketDocument = {
+  apiVersion: 'xallet.io/v1alpha1';
+  kind: 'Pocket';
+  metadata: XalletPocketMetadata;
+  spec: XalletPocketSpec;
+};
+
+export type XalletPocketMetadata = {
+  // Omit on creation. Xallet generates the Pocket UUID and accepts it only
+  // when updating that exact resource by URL.
+  id?: string;
+  name: string;
+};
+
+export type XalletPocketSpec = {
+  organizer?: XalletPocketOrganizer;
+  items?: XalletPocketItemInput[];
+};
+
+export type XalletPocketItemInput = {
+  id?: string;
+  kind: 'package' | 'layer' | 'process' | 'container' | 'virtualizer' | 'capability';
+  name?: string;
+  source?: string;
+  runner?: string;
+  provider?: string;
+  component?: string;
+  plugin?: XalletPluginReference;
+  replicas?: number;
+  desiredStatus?: 'running' | 'stopped' | 'installed';
+  configuration?: Record<string, unknown>;
+};
+
+export type XalletPocketOrganizerState = {
+  status?: 'stopped' | 'starting' | 'running' | 'failed' | 'unsupported' | 'approval-required';
+  message?: string;
+  nativeId?: string;
+  endpoint?: string;
+  fingerprint?: string;
+  approvalId?: string;
+  approvalAction?: 'apply' | 'remove';
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  observation?: {
+    resourceCount?: number;
+    desiredCount?: number;
+    readyCount?: number;
+    nativeIds?: string[];
+  };
+  observedAt?: string;
+  updatedAt?: string;
+};
+
 export type XalletPluginArtifact = {
   os?: string;
   arch?: string;

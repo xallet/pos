@@ -128,6 +128,13 @@ func (s *Supervisor) WakeReconciler() {
 func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	pocket, ok := s.store.GetPocketRecord(pocketID)
+	if !ok {
+		return fmt.Errorf("pocket %s not found", pocketID)
+	}
+	if err := s.reconcilePocketOrganizer(ctx, pocket); err != nil {
+		return err
+	}
 	view, ok := s.store.GetPocketView(pocketID)
 	if !ok {
 		return fmt.Errorf("pocket %s not found", pocketID)
@@ -135,6 +142,9 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	for _, loadView := range view.Loads {
 		load, ok := s.store.GetRuntimeManifest(loadView.LoadID)
 		if !ok {
+			continue
+		}
+		if !s.organizerAllowsLoad(load) {
 			continue
 		}
 		driver, err := s.driverFor(load)
@@ -218,6 +228,10 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
+	if !s.organizerAllowsLoad(load) {
+		state, _ := s.store.Get(load.ID)
+		return state, fmt.Errorf("pocket organizer is not applied")
+	}
 	if load.ApplicationID != "" {
 		state, _ := s.store.Get(load.ID)
 		s.reconcileApplicationLoad(ctx, load, state)

@@ -37,10 +37,21 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
 	_ = s.store.MaterializePocketItems()
+	for _, pocket := range s.store.ListPocketRecords() {
+		if ctx.Err() != nil {
+			return
+		}
+		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_ = s.reconcilePocketOrganizer(probeContext, pocket)
+		cancel()
+	}
 
 	for _, load := range s.store.ListRuntimeManifestsForHost(s.host) {
 		if ctx.Err() != nil {
 			return
+		}
+		if !s.organizerAllowsLoad(load) {
+			continue
 		}
 		driver, err := s.driverFor(load)
 		if err != nil {
@@ -61,6 +72,24 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		}
 	}
 	s.reconcileOrphans(ctx)
+}
+
+// organizerAllowsLoad ensures a Pocket-level organizer has applied its target
+// state before Xallet starts the Pocket's live Loads. This prevents a pending
+// Terraform or Kubernetes plan from being bypassed by the normal Item loop.
+func (s *Supervisor) organizerAllowsLoad(load Manifest) bool {
+	pocketID := s.store.PocketIDForLoad(load.ID)
+	if pocketID == "" {
+		return true
+	}
+	pocket, ok := s.store.GetPocketRecord(pocketID)
+	if !ok || pocket.Organizer == nil || pocket.OrganizerState.Status == StatusRunning {
+		return true
+	}
+	if state, exists := s.store.Get(load.ID); exists && state.DesiredStatus != StatusStopped && state.Status != StatusApprovalRequired {
+		s.store.SetStatus(load.ID, StatusApprovalRequired, "pocket organizer is not applied")
+	}
+	return false
 }
 
 func (s *Supervisor) reconcileOrphans(ctx context.Context) {

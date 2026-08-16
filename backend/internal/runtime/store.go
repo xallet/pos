@@ -190,6 +190,10 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	if err != nil {
 		return PocketRecord{}, err
 	}
+	organizer, err := normalizePocketOrganizer(input.Organizer)
+	if err != nil {
+		return PocketRecord{}, err
+	}
 	pocketID := strings.TrimSpace(input.ID)
 	if pocketID == "" {
 		pocketID = uuid.NewString()
@@ -200,6 +204,15 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pocket := s.ensurePocketLocked(pocketID, strings.TrimSpace(input.ApplicationID), strings.TrimSpace(input.Name))
+	if input.Organizer != nil && !reflect.DeepEqual(pocket.Organizer, organizer) {
+		previousOrganizer := pocket.Organizer
+		pocket.Organizer = organizer
+		if previousOrganizer == nil {
+			pocket.OrganizerState = PocketOrganizerState{Status: StatusStopped}
+		}
+		pocket.OrganizerState.Message = "organizer intent changed; awaiting reconciliation"
+		pocket.OrganizerState.UpdatedAt = time.Now().UTC()
+	}
 	if input.Items != nil {
 		previousItems := make(map[string]PocketItem, len(pocket.Items))
 		for _, previous := range pocket.Items {
@@ -262,6 +275,8 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	}
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
+	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, nil
 }
 
@@ -400,10 +415,80 @@ func (s *Store) ListPocketRecords() []PocketRecord {
 	values := make([]PocketRecord, 0, len(s.pockets))
 	for _, pocket := range s.pockets {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		pocket.Items = clonePocketItems(pocket.Items)
+		pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
+		pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 		values = append(values, pocket)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].PocketID < values[j].PocketID })
 	return values
+}
+
+func (s *Store) GetPocketRecord(pocketID string) (PocketRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pocket, ok := s.pockets[pocketID]
+	if !ok {
+		return PocketRecord{}, false
+	}
+	pocket.Items = clonePocketItems(pocket.Items)
+	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
+	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
+	return pocket, true
+}
+
+func (s *Store) SetPocketOrganizerState(pocketID string, state PocketOrganizerState) (PocketRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket, ok := s.pockets[pocketID]
+	if !ok {
+		return PocketRecord{}, ErrPocketNotFound
+	}
+	pocket.OrganizerState = state
+	s.pockets[pocketID] = pocket
+	if err := s.persistLocked(); err != nil {
+		return PocketRecord{}, err
+	}
+	pocket.Items = clonePocketItems(pocket.Items)
+	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
+	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
+	return pocket, nil
+}
+
+func (s *Store) DecidePocketOrganizerApproval(pocketID, approvalID string, approve bool) (PocketRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket, ok := s.pockets[pocketID]
+	if !ok {
+		return PocketRecord{}, ErrPocketNotFound
+	}
+	state := pocket.OrganizerState
+	if state.ApprovalStatus != OrganizerApprovalPending {
+		return PocketRecord{}, errors.New("pocket organizer approval is not pending")
+	}
+	if strings.TrimSpace(approvalID) != "" && approvalID != state.ApprovalID {
+		return PocketRecord{}, errors.New("pocket organizer approval does not match")
+	}
+	if approve {
+		state.ApprovalStatus = OrganizerApprovalApproved
+		state.Message = "organizer change approved; awaiting reconciliation"
+	} else {
+		state.ApprovalStatus = OrganizerApprovalRejected
+		state.Message = "organizer change rejected"
+	}
+	state.UpdatedAt = time.Now().UTC()
+	pocket.OrganizerState = state
+	s.pockets[pocketID] = pocket
+	if err := s.persistLocked(); err != nil {
+		return PocketRecord{}, err
+	}
+	pocket.Items = clonePocketItems(pocket.Items)
+	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
+	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
+	return pocket, nil
 }
 
 func newLoadState(host HostKind, load Manifest, now time.Time) State {

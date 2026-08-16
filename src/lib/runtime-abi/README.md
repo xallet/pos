@@ -68,6 +68,9 @@ engines that create, supervise, or provide those layers; virtualizers represent
 VM or cloud execution environments; and containers represent isolated runtime
 instances. Packages are manager-owned artifacts and are represented through
 manager/package records rather than as a fifth runtime object kind.
+Organizers such as Terraform, Kubernetes, Cloudflare, and Vercel are
+Pocket-level control-plane plugins. They reconcile runtime objects but are not
+inventory objects or live Loads themselves.
 `ownership` is either `observed` or `managed`; observation never
 grants lifecycle control. `parentId` links a process to its host process, a VM
 to its virtualization provider, or a container to its engine. Fields may be

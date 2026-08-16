@@ -50,3 +50,35 @@ func TestHandlerHonorsConfiguredCommand(t *testing.T) {
 		t.Fatalf("unexpected adapter response or command: %+v %s %v", response, runner.binary, runner.args)
 	}
 }
+
+func TestHandlerUsesOrganizerPlanCommand(t *testing.T) {
+	runner := &recordingRunner{}
+	handler := NewHandler(Config{
+		PluginID: "terraform", Provider: "terraform",
+		PlanBinary: "terraform", PlanArgs: []string{"plan", "-input=false"}, Runner: runner,
+	})
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "three", Operation: pluginprotocol.OperationPlan,
+		Plugin: "terraform", Provider: "terraform",
+	})
+	if !response.OK || runner.binary != "terraform" || strings.Join(runner.args, " ") != "plan -input=false" {
+		t.Fatalf("unexpected organizer plan response or command: %+v %s %v", response, runner.binary, runner.args)
+	}
+}
+
+func TestHandlerAllowsDirectoryOrganizerRemovalWithoutProject(t *testing.T) {
+	runner := &recordingRunner{}
+	handler := NewHandler(Config{
+		PluginID: "kubernetes", Provider: "kubernetes",
+		RemoveBinary: func(string) string { return "kubectl" },
+		RemoveArgs:   func(string) []string { return []string{"delete", "-f", "."} },
+		Runner:       runner,
+	})
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "four", Operation: pluginprotocol.OperationRemove,
+		Plugin: "kubernetes", Provider: "kubernetes",
+	})
+	if !response.OK || runner.binary != "kubectl" || strings.Join(runner.args, " ") != "delete -f ." {
+		t.Fatalf("unexpected organizer removal response or command: %+v %s %v", response, runner.binary, runner.args)
+	}
+}

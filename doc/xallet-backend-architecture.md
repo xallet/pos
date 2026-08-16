@@ -86,6 +86,15 @@ fields such as a registry's `ServiceID` remain adapter vocabulary. Internally,
 the saved record is a `PocketRuntimeRecord`, the controller is a
 `PocketController`, and live instances are `Load`s.
 
+Pocket intent has one runtime model but two accepted request representations:
+the versioned YAML resource (`apiVersion`, `kind`, `metadata`, `spec`) for
+portable authoring, and the existing flat JSON representation for clients.
+`POST /api/pockets` and `PUT /api/pockets/{pocketId}` choose the form from the
+request `Content-Type` (`application/yaml` or `application/json`) and normalize
+both into the same `PocketInput`. YAML resource documentation and its optional
+editor/CI schema live in
+[Pockets and Runtime Interfaces](pockets-runtime-interfaces.md#pocket-yaml-resource).
+
 ---
 
 ## The Store: In-Memory Runtime State

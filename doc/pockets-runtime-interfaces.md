@@ -69,6 +69,7 @@ requests therefore share one runtime path.
 
 ```text
 Pocket = user-defined execution intent
+  ├── Organizer = optional Pocket-level reconciler
   └── Item = declared component or requirement
         └── Load = live runtime realization on a node
 ```
@@ -83,21 +84,103 @@ Pocket: customer-support
     Load: container-1    state=running
   Item: node-dependency  kind=package  managed-by=homebrew
     Load: npm-package-1  state=installed
+```
 
-For provider-backed virtualizers, the Item carries the execution choice. For
-example, `runner: cloudflare` (or `provider: cloudflare`) selects the
-Cloudflare virtualizer, while `component` optionally selects the installed
-provider plugin that implements it. The registry-backed form is:
+For provider-backed cloud targets, the Pocket carries the organizer choice.
+For example, a Cloudflare organizer can reconcile the Pocket's Items, while a
+Terraform organizer can use Cloudflare, Vercel, and other Terraform providers
+without Xallet implementing each provider API.
+
+## Pocket YAML Resource
+
+Pocket YAML is a versioned resource envelope, following the useful authoring
+shape of Kubernetes resources. It deliberately does **not** require a
+`$schema` field at the top of every file:
 
 ```yaml
-plugin:
-  source: xallet.io/cloudflare
-  version: ^0.1.0
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: customer-support
+spec:
+  organizer:
+    plugin:
+      source: xallet.io/terraform
+      version: ^0.1.0
+    cwd: infra/customer-support
+  items:
+    - id: support-api
+      kind: container
+      source: support-api
+      desiredStatus: running
+    - id: support-runtime
+      kind: virtualizer
+      runner: vz
+      desiredStatus: running
 ```
+
+Submit this document to `POST /api/pockets` with
+`Content-Type: application/yaml`. `metadata.name` is the portable,
+human-readable name. Omit `metadata.id` when creating a Pocket; Xallet
+generates its UUID. To update an existing Pocket through
+`PUT /api/pockets/{pocketId}`, the optional `metadata.id` must match the URL.
+
+The same endpoints continue to accept the established JSON API representation
+with `Content-Type: application/json`:
+
+```json
+{
+  "name": "customer-support",
+  "organizer": {
+    "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" },
+    "cwd": "infra/customer-support"
+  },
+  "items": [
+    { "id": "support-api", "kind": "container", "source": "support-api", "desiredStatus": "running" }
+  ]
+}
+```
+
+YAML is the portable, versioned authoring format. The flat JSON form remains
+the compatibility and programmatic-client API; it is not a second Pocket
+model. Both forms create the same persisted Pocket, Items, and live Loads.
+
+The document is strictly decoded: unsupported API versions, kinds, and unknown
+fields are rejected. The JSON schema at
+`infra/registry/schemas/xallet-pocket.schema.json` is available for editors
+and CI validation, but it is not part of the authored resource.
 
 The host resolves and installs that plugin from its configured registry
 sources; it does not require users to provide an executable path.
+
+Kubernetes uses the same Pocket-level boundary. Its organizer `cwd` points to
+a directory of Kubernetes manifests and `kubectl` receives the host's selected
+cluster context through `KUBECONFIG` or the normal local kubeconfig:
+
+```yaml
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: customer-support-cluster
+spec:
+  organizer:
+    plugin:
+      source: xallet.io/kubernetes
+      version: ^0.1.0
+    cwd: workloads/customer-support
+  items: []
 ```
+
+Organizers default to `approval: required`. Validate and plan are safe
+reconciliation steps; applying or removing remote resources pauses with an
+organizer approval until the entity approves it:
+
+```text
+POST /api/pockets/{pocketId}/organizer/approve
+POST /api/pockets/{pocketId}/organizer/reject
+```
+
+Set `approval: automatic` only for a deliberately trusted, unattended Pocket.
 
 An Item is declarative and belongs to the Pocket definition. A Load is
 observable and belongs to runtime state. Loads have their own identity,
@@ -105,15 +188,16 @@ provider-native identity, placement, lifecycle, health, and resource
 observations. A Load can contain or expose child process observations when the
 selected runtime supports them.
 
-Plugins are not a fourth runtime kind. They are separately installed provider
-components that implement operations for a manager, layer, virtualizer,
-container, network, or storage boundary. A Cloudflare plugin therefore
-implements a virtualizer Item; it does not create a new `plugin` runtime kind.
+Plugins are not a fifth live runtime kind. They are separately installed
+provider components that implement operations for an organizer, manager,
+layer, virtualizer, container, network, or storage boundary. A Cloudflare or
+Terraform plugin therefore implements Pocket control-plane intent; it does
+not create a new `plugin` Load kind.
 
 ### Identity
 
-Definition IDs remain human-readable YAML identifiers. Runtime resources use
-generated UUIDs:
+Definition and item IDs remain human-readable YAML identifiers. Runtime
+resources use generated UUIDs:
 
 ```text
 service definition id     example-api             portable authoring identity
@@ -125,9 +209,10 @@ volume id                 UUID                    durable storage identity
 network attachment id     UUID                    runtime attachment identity
 ```
 
-The definition must never choose the Pocket UUID. Canonical runtime APIs use
-the UUID; list and resolver APIs expose the relationship to the definition,
-service, and replica.
+New definitions must not choose the Pocket UUID. Xallet generates it on
+creation; it may be included only when updating that exact resource by its
+canonical API URL. List and resolver APIs expose the relationship to the
+definition, service, and replica.
 
 ### Pocket Record
 
@@ -344,16 +429,15 @@ declared `shared` policy.
 
 ## API Direction
 
-The first Pocket API should be read and desired-state oriented:
+The active Pocket API is read and desired-state oriented:
 
+- `POST /api/pockets` creates a Pocket from either a versioned YAML resource
+  (`application/yaml`) or the flat JSON API form (`application/json`)
 - `GET /api/pockets`
 - `GET /api/pockets/{pocketId}`
-- `PUT /api/pockets/{pocketId}/desired`
-- `GET /api/pockets/{pocketId}/containers`
-- `GET /api/pockets/{pocketId}/network-attachments`
-- `GET /api/pockets/{pocketId}/volume-attachments`
-- `GET /api/pockets/{pocketId}/containers/{containerId}/logs`
-- `POST /api/pockets/{pocketId}/containers/{containerId}/exec`
+- `PUT /api/pockets/{pocketId}` updates a Pocket through either input form
+- `GET /api/pockets/{pocketId}/items`
+- `GET /api/pockets/{pocketId}/loads`
 
 Application and Pocket operations remain the normal user entry points. The
 Pocket API exposes the compiled runtime and gives controllers a stable
@@ -408,8 +492,9 @@ Important differences remain:
 
 The first Pocket runtime boundary is now active in `xalletd`:
 
-- `POST /api/pockets` persists Pocket Items and materializes provider-neutral
-  Load records with independent UUIDs;
+- `POST /api/pockets` accepts either the versioned Pocket YAML resource or the
+  existing flat JSON API representation, persists Pocket Items, and
+  materializes provider-neutral Load records with independent UUIDs;
 - each Load exposes a `LoadSpec` and `LoadObservation`, while provider
   manifests remain internal adapter definitions;
 - the reconciler discovers materialized Items and routes them to process,
@@ -425,8 +510,8 @@ The completed runtime work includes:
 - replica scale-up and scale-down with stopped retired Loads; and
 - package installation reconciliation with an explicit approval gate and
   post-install verification.
-- small cloud virtualizer plugins for Cloudflare Workers and Vercel projects,
-  with a neutral generic deploy-command driver for explicitly declared commands.
+- Pocket-level organizer plugins for Cloudflare Workers and Vercel projects,
+  plus a Terraform organizer that can use Terraform provider ecosystems.
 - standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,
   selected by Pocket provider intent, with provider defaults kept outside
   xalletd.

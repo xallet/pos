@@ -3,8 +3,8 @@
 ## Purpose
 
 Xallet is an entity-centered execution and control plane. It manages the
-environment required to run digital capabilities for an entity, from managers,
-execution layers, virtualizers, and containers through live Loads, provider
+environment required to run digital capabilities for an entity, from organizers,
+managers, execution layers, virtualizers, and containers through live Loads, provider
 sessions, permissions, and authorized actions.
 
 An entity may be a person, company, team, household, agent, or organization.
@@ -33,6 +33,8 @@ Entity intent and policy
         ↓
 Pocket and Items
         ↓
+Organizer (Terraform / Kubernetes / provider API)
+        ↓
 Xallet control plane
         ↓
 Node placement and capability routing
@@ -60,6 +62,11 @@ peer runtime kind to virtualizers or containers. Plugins are replaceable
 provider components that implement operations for one or more runtime kinds;
 they are not an additional runtime kind.
 
+An **Organizer** is a Pocket-level control-plane plugin, rather than a live
+runtime object. It plans, applies, observes, and removes a Pocket's declared
+Items through Terraform, Kubernetes, or a direct provider API. Loads remain
+the live package, layer, container, and virtualizer realizations.
+
 Examples include:
 
 - Virtualizers: Apple Virtualization, local VM providers, cloud instances
@@ -67,7 +74,7 @@ Examples include:
 - Managers: Homebrew, Chocolatey, npm, Docker Desktop, Podman, and browser apps
 - Layers: browser adapters, Telegram, WhatsApp, scripts, and local models
 
-### Virtualizer adapters
+### Virtualizer adapters and organizers
 
 A virtualizer adapter is the Xallet integration for a system that creates and
 controls an isolated machine environment. It translates Xallet Item intent
@@ -88,19 +95,23 @@ Guest runtime running the Load
 The same interface can later support multiple virtualizers without changing
 entity routing, grants, Pocket identity, or audit behavior.
 
-The first cloud virtualizer components are intentionally small standalone
-provider components:
+Cloud deployment integrations are organizers, not virtualizers. The first
+standalone provider organizers are intentionally small:
 
 - `cloudflare`: deploy/remove a Worker through Wrangler or a manifest-provided
   project command;
 - `vercel`: deploy/remove a project through the Vercel CLI or a manifest-provided
   project command; and
+- `kubernetes`: validate, apply, observe, and remove a Kubernetes manifest
+  directory through `kubectl`; and
+- `terraform`: initialize, plan, apply, observe, and destroy a Terraform
+  working directory so Xallet can use the Terraform provider ecosystem; and
 - `generic`: execute an explicitly declared deploy/remove command for another
   provider.
 
 Provider credentials remain in the host environment or declared secret
-bindings. The component only normalizes provider commands; Xallet retains
-desired state, approvals, Load identity, and audit responsibility.
+bindings. The organizer only normalizes provider operations; Xallet retains
+Pocket intent, approvals, Load identity, and audit responsibility.
 
 ### Separate provider plugins
 
@@ -119,12 +130,36 @@ provider deployment
 ```
 
 The plugin owns provider mechanics; `xalletd` still owns Pocket and Load
-state, authorization, retries, and audit. The Pocket Item selects a plugin by
-registry source and version. The registry resolves the manifest, selects the
+state, authorization, retries, and audit. The Pocket organizer selects a
+plugin by registry source and version. The registry resolves the manifest, selects the
 host artifact, verifies its checksum, and installs it into the host plugin
-cache before xalletd launches it. If the selected plugin is unavailable, the
-Load is reported as unsupported unless the Pocket explicitly supplies a
-generic deploy-command. Provider defaults are never embedded in `xalletd`.
+cache before xalletd launches it. If the selected organizer is unavailable,
+the Pocket organizer state is reported as unsupported. Provider defaults are
+never embedded in `xalletd`.
+
+Organizer changes are safe by default: Xallet runs validate and plan, then
+records an `approval-required` organizer state before applying or removing
+remote resources. A user approves or rejects the pending action through
+`POST /api/pockets/{pocketId}/organizer/approve` or `/reject`. An organizer can
+opt into `approval: automatic` only when unattended reconciliation is intended.
+Provider plugins normalize observations into resource, desired, ready, native
+ID, and endpoint summaries; raw Terraform and Kubernetes state remains inside
+the provider boundary.
+
+### Pocket authoring and API input
+
+A Pocket has one desired-state model and two request representations. The
+portable authoring form is a Kubernetes-shaped YAML resource with
+`apiVersion: xallet.io/v1alpha1`, `kind: Pocket`, `metadata`, and `spec`; send
+it to `POST /api/pockets` or `PUT /api/pockets/{pocketId}` as
+`application/yaml`. The desktop console and programmatic clients may continue
+to send the existing flat JSON Pocket input as `application/json`. Both forms
+normalize into the same Pocket, Items, organizer state, and live Loads.
+
+The YAML resource does not carry a `$schema` field. The optional schema at
+`infra/registry/schemas/xallet-pocket.schema.json` supports editor completion
+and CI validation. The canonical examples and field rules are in
+[Pockets and Runtime Interfaces](pockets-runtime-interfaces.md#pocket-yaml-resource).
 
 ### Manager, package, and layer state
 

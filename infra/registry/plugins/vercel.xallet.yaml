@@ -4,6 +4,9 @@ version: 0.1.0
 protocol: xallet.plugin.v1
 provider: vercel
 kinds:
+  - organizer
+  # Compatibility for Pockets created before cloud adapters moved to the
+  # organizer boundary. New Pockets should select this plugin as organizer.
   - virtualizer
 capabilities:
   - apply

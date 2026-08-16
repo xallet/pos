@@ -15,6 +15,8 @@ type CommandRunner interface {
 	Run(context.Context, string, string, []string) ([]byte, error)
 }
 
+type ObservationDecoder func([]byte) pluginprotocol.Result
+
 type ExecCommandRunner struct{}
 
 func (ExecCommandRunner) Run(ctx context.Context, dir, binary string, args []string) ([]byte, error) {
@@ -26,16 +28,27 @@ func (ExecCommandRunner) Run(ctx context.Context, dir, binary string, args []str
 }
 
 type Config struct {
-	PluginID     string
-	Version      string
-	Provider     string
-	Kinds        []pluginprotocol.Kind
-	Capabilities []string
-	DeployBinary string
-	DeployArgs   []string
-	RemoveBinary func(project string) string
-	RemoveArgs   func(project string) []string
-	Runner       CommandRunner
+	PluginID       string
+	Version        string
+	Provider       string
+	Kinds          []pluginprotocol.Kind
+	Capabilities   []string
+	ValidateBinary string
+	ValidateArgs   []string
+	PlanBinary     string
+	PlanArgs       []string
+	DeployBinary   string
+	DeployArgs     []string
+	ObserveBinary  string
+	ObserveArgs    []string
+	ObserveResult  ObservationDecoder
+	RemoveBinary   func(project string) string
+	RemoveArgs     func(project string) []string
+	// RemoveRequiresProject is appropriate for provider CLIs such as Vercel
+	// and Wrangler. Organizers such as Terraform and Kubernetes reconcile an
+	// entire working directory and can remove without a project identifier.
+	RemoveRequiresProject bool
+	Runner                CommandRunner
 }
 
 type Handler struct {
@@ -62,7 +75,7 @@ func (h Handler) Handle(request pluginprotocol.Request) pluginprotocol.Response 
 	if h.config.Provider != "" && request.Provider != "" && !strings.EqualFold(request.Provider, h.config.Provider) {
 		return pluginprotocol.ErrorResponse(request, fmt.Errorf("plugin provider %q cannot handle %q", h.config.Provider, request.Provider))
 	}
-	if request.Operation == pluginprotocol.OperationObserve {
+	if request.Operation == pluginprotocol.OperationObserve && strings.TrimSpace(h.config.ObserveBinary) == "" {
 		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "unknown", Message: "provider observation is not implemented by this plugin"})
 	}
 
@@ -76,6 +89,12 @@ func (h Handler) Handle(request pluginprotocol.Request) pluginprotocol.Response 
 		result.Status = "failed"
 		result.Message = err.Error()
 		return pluginprotocol.Response{Protocol: pluginprotocol.Version, RequestID: request.RequestID, Error: err.Error(), Result: &result}
+	}
+	if request.Operation == pluginprotocol.OperationObserve && h.config.ObserveResult != nil {
+		result = h.config.ObserveResult(output)
+		if result.Status == "" {
+			result.Status = "accepted"
+		}
 	}
 	return pluginprotocol.NewResponse(request, result)
 }
@@ -101,11 +120,20 @@ func (h Handler) command(request pluginprotocol.Request) (string, []string, erro
 	}
 	if strings.TrimSpace(command) == "" {
 		switch request.Operation {
+		case pluginprotocol.OperationValidate:
+			command = h.config.ValidateBinary
+			args = h.config.ValidateArgs
+		case pluginprotocol.OperationPlan:
+			command = h.config.PlanBinary
+			args = h.config.PlanArgs
 		case pluginprotocol.OperationApply:
 			command = h.config.DeployBinary
 			args = h.config.DeployArgs
+		case pluginprotocol.OperationObserve:
+			command = h.config.ObserveBinary
+			args = h.config.ObserveArgs
 		case pluginprotocol.OperationRemove:
-			if strings.TrimSpace(request.Project) == "" {
+			if h.config.RemoveRequiresProject && strings.TrimSpace(request.Project) == "" {
 				return "", nil, fmt.Errorf("%s plugin requires project or removeCommand to remove a deployment", h.config.PluginID)
 			}
 			if h.config.RemoveBinary == nil {

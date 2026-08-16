@@ -1,0 +1,17 @@
+id: xallet.io/kubernetes
+name: Xallet Kubernetes Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+provider: kubernetes
+kinds:
+  - organizer
+capabilities:
+  - validate
+  - apply
+  - observe
+  - remove
+executable: backend/bin/xallet-plugin-kubernetes
+permissions:
+  - network
+  - filesystem:kubeconfig
+  - filesystem:project
