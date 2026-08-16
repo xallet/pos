@@ -88,6 +88,10 @@ struct DesktopRuntimeObject {
     ownership: String,
     #[serde(default)]
     observed_at: String,
+    #[serde(default)]
+    cpu_percent: f64,
+    #[serde(default)]
+    memory_bytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -134,7 +138,37 @@ struct DesktopRuntimeInventory {
     layers: Vec<DesktopRuntimeLayer>,
     #[serde(default)]
     relations: Vec<DesktopRuntimeRelation>,
+    #[serde(default)]
+    managers: Vec<DesktopRuntimeManager>,
+    #[serde(default)]
+    packages: Vec<DesktopRuntimePackage>,
     observed_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimeManager {
+    id: String,
+    name: String,
+    manager_type: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    binary: String,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    ownership: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopRuntimePackage {
+    id: String,
+    name: String,
+    #[serde(default)]
+    version: String,
+    manager_id: String,
+    status: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

@@ -60,6 +60,23 @@ export type DesktopProfile = {
   gatewayUrl: string;
 };
 
+export type DesktopRuntimeInventory = {
+  schema: string;
+  nodeId: string;
+  entityId: string;
+  objects: DesktopRuntimeObject[];
+  layers: DesktopRuntimeLayer[];
+  relations: DesktopRuntimeRelation[];
+  managers: DesktopRuntimeManager[];
+  packages: DesktopRuntimePackage[];
+  observedAt: string;
+};
+export type DesktopRuntimeObject = { id: string; kind: string; name?: string; pid?: number; parentId?: string; managerId?: string; layerId?: string; status?: string; ownership: string; cpuPercent?: number; memoryBytes?: number };
+export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; managerId?: string };
+export type DesktopRuntimeRelation = { from: string; to: string; kind: string; evidence?: string[]; confidence?: string };
+export type DesktopRuntimeManager = { id: string; name: string; managerType: string; version?: string; binary?: string; capabilities: string[]; ownership: string };
+export type DesktopRuntimePackage = { id: string; name: string; version?: string; managerId: string; status: string };
+
 export type DesktopService = {
   id: string;
   name: string;
@@ -96,6 +113,7 @@ export type NativeApp = {
   OpenBrowserPath: (path: string) => Promise<void>;
   LaunchBrowserExtension: (browserId: string) => Promise<void>;
   GetDesktopProfile: () => Promise<DesktopProfile>;
+  GetRuntimeInventories: () => Promise<DesktopRuntimeInventory[]>;
 };
 
 declare global {
@@ -128,6 +146,7 @@ const tauriApp: NativeApp = {
   OpenBrowserPath: (path) => invoke('open_browser_path', { path }),
   LaunchBrowserExtension: (browserId) => invoke('launch_browser_extension', { browserId }),
   GetDesktopProfile: () => invoke('get_desktop_profile'),
+  GetRuntimeInventories: () => invoke('get_runtime_inventories'),
 };
 
 export function nativeApp(): NativeApp | undefined {

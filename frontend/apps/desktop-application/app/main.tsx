@@ -13,6 +13,7 @@ import type {
 } from '@xallet/runtime-core';
 import './styles.css';
 import { RoutingConsole } from './RoutingConsole';
+import { RuntimeInventory } from './RuntimeInventory';
 import {
   callNative,
   nativeApp,
@@ -22,7 +23,7 @@ import {
   type DesktopTarget,
 } from './desktopBridge';
 
-type ActiveView = 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
+type ActiveView = 'adapters' | 'routing' | 'runtime' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
 
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
@@ -338,6 +339,9 @@ function App() {
           <button className={activeView === 'routing' ? 'active' : ''} type="button" onClick={() => setActiveView('routing')}>
             Router
           </button>
+          <button className={activeView === 'runtime' ? 'active' : ''} type="button" onClick={() => setActiveView('runtime')}>
+            Runtime
+          </button>
           <button className={activeView === 'nearby' ? 'active' : ''} type="button" onClick={() => { setActiveView('nearby'); loadNearby(); }}>
             Nearby
           </button>
@@ -511,6 +515,7 @@ function App() {
         )}
 
         {activeView === 'routing' && <RoutingConsole nodes={nodes} />}
+        {activeView === 'runtime' && <RuntimeInventory />}
 
         {activeView === 'nodes' && (
           <section className="nodes-panel" aria-label="Node console">
