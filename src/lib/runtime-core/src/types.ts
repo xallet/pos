@@ -551,6 +551,33 @@ export type XalletNearbySnapshot = {
 
 export type XalletRegistryRunnerDriver = string;
 
+export type XalletPluginReference = {
+  source: string;
+  version?: string;
+  capability?: string;
+};
+
+export type XalletPluginArtifact = {
+  os?: string;
+  arch?: string;
+  url?: string;
+  sha256?: string;
+  executable?: string;
+};
+
+export type XalletPluginManifest = {
+  id: string;
+  name?: string;
+  version: string;
+  protocol: 'xallet.plugin.v1';
+  provider?: string;
+  kinds: string[];
+  capabilities: string[];
+  executable?: string;
+  artifacts?: XalletPluginArtifact[];
+  permissions?: string[];
+};
+
 export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';
 
 export type XalletRegistryRunner = {

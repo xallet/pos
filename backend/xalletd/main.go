@@ -38,6 +38,9 @@ func main() {
 		log.Fatalf("load runtime state: %v", err)
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
+	if err := supervisor.ConfigurePlugins(context.Background(), root, catalog.PluginEntries()); err != nil {
+		log.Fatalf("configure plugins: %v", err)
+	}
 	vmAdapters, vmAdaptersErr := runtime.ParseVMAdapters(envOr("XALLET_VM_ADAPTERS", "qemu,vz"))
 	if vmAdaptersErr != nil {
 		log.Fatalf("vm adapters: %v", vmAdaptersErr)

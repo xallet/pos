@@ -113,6 +113,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/hosts", s.handleHosts)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/registry/services", s.handleRegistryServices)
+	mux.HandleFunc("/api/registry/plugins", s.handleRegistryPlugins)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/", s.handleNode)
@@ -272,6 +273,22 @@ func (s *Server) handleRegistryServices(w http.ResponseWriter, r *http.Request) 
 		Schema:   "xallet.registry.bundle.v1",
 		Source:   s.catalog.RegistrySource(),
 		Services: s.catalog.RegistryEntries(),
+	}, http.StatusOK)
+}
+
+func (s *Server) handleRegistryPlugins(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/registry/plugins" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"schema":  "xallet.plugin.registry.v1",
+		"source":  s.catalog.RegistrySource(),
+		"plugins": s.catalog.PluginEntries(),
 	}, http.StatusOK)
 }
 

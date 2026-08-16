@@ -40,6 +40,7 @@ type Supervisor struct {
 	containerEngines      *ContainerEngineRegistry
 	packageAdapter        PackageAdapter
 	virtualizers          *VirtualizerAdapterRegistry
+	plugins               *PluginRegistry
 	pocketController      *PocketController
 	endpointAdvertiseHost string
 	planner               PocketPlanner
@@ -83,7 +84,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 	supervisor.pocketController.SetRoot(root)
 	supervisor.packageAdapter = HostPackageAdapter{}
 	supervisor.virtualizers = NewVirtualizerAdapterRegistry()
-	supervisor.registerConfiguredVirtualizerComponents()
+	supervisor.plugins = NewPluginRegistry()
 	return supervisor
 }
 
@@ -181,7 +182,8 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 	s.reconcileMu.Unlock()
 }
 
-// SetPackageAdapter installs the host package provider used by package Loads.
+// SetPackageAdapter installs the host manager-backed package provider used by
+// package Loads.
 // Verification is safe and always allowed; installation is performed only when
 // the Load's packageApproval value is explicitly approved.
 func (s *Supervisor) SetPackageAdapter(adapter PackageAdapter) {

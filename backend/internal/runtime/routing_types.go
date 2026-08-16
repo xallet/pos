@@ -292,6 +292,13 @@ type HostRuntimeInventory struct {
 	ObservedAt   time.Time             `json:"observedAt"`
 }
 
+const (
+	HostRuntimeKindLayer       = "layer"
+	HostRuntimeKindManager     = "manager"
+	HostRuntimeKindVirtualizer = "virtualizer"
+	HostRuntimeKindContainer   = "container"
+)
+
 // HostRuntimeObject is an observed host runtime item. Observed objects are
 // read-only until explicitly adopted; managed objects may be reconciled by
 // Xallet. Kind identifies layer, virtualizer, manager, or container objects

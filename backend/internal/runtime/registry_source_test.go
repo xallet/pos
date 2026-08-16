@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 func TestFilesystemRegistrySourceLoadsDevelopmentManifests(t *testing.T) {
@@ -38,6 +40,54 @@ runners:
 	}
 	if _, ok := catalog.GetByServiceID("test-service"); !ok {
 		t.Fatal("expected service in catalog")
+	}
+}
+
+func TestFilesystemRegistrySourceLoadsPluginManifests(t *testing.T) {
+	root := t.TempDir()
+	services := filepath.Join(root, "infra", "registry", "services")
+	plugins := filepath.Join(root, "infra", "registry", "plugins")
+	if err := os.MkdirAll(services, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(plugins, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(services, "test-service.xallet.yaml"), []byte("id: test-service\nname: Test Service\nrunners:\n  local:\n    driver: process\n    binary: echo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plugin := []byte("id: xallet.io/test\nname: Test Plugin\nversion: 0.1.0\nprotocol: xallet.plugin.v1\nkinds: [virtualizer]\ncapabilities: [apply, remove]\nexecutable: bin/test-plugin\n")
+	if err := os.WriteFile(filepath.Join(plugins, "test.xallet.yaml"), plugin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := NewCatalogFromSource(context.Background(), FilesystemRegistrySource{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.PluginEntries()) != 1 || catalog.PluginEntries()[0].ID != "xallet.io/test" {
+		t.Fatalf("unexpected plugin entries: %+v", catalog.PluginEntries())
+	}
+}
+
+func TestCatalogResolvesPluginVersionAndKind(t *testing.T) {
+	catalog, err := NewCatalogFromSource(context.Background(), BundleRegistrySource{
+		Entries: []RegistryManifest{testRegistryManifest("plugin-service")},
+		Plugins: []PluginManifest{
+			{ID: "xallet.io/test", Version: "0.1.0", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindVirtualizer}, Capabilities: []string{"apply"}},
+			{ID: "xallet.io/test", Version: "0.1.1", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindVirtualizer}, Capabilities: []string{"apply", "remove"}},
+			{ID: "xallet.io/test", Version: "0.2.0", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindVirtualizer}, Capabilities: []string{"apply", "remove"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := catalog.ResolvePlugin(PluginReference{Source: "xallet.io/test", Version: "^0.1.0"}, PocketItemVirtualizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Version != "0.1.1" {
+		t.Fatalf("expected newest compatible plugin, got %+v", resolved)
 	}
 }
 

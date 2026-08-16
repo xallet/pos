@@ -15,7 +15,11 @@ import (
 type PocketItemKind string
 
 const (
-	PocketItemPackage     PocketItemKind = "package"
+	PocketItemPackage PocketItemKind = "package"
+	PocketItemLayer   PocketItemKind = "layer"
+	// PocketItemProcess is retained as an input compatibility alias. New
+	// Pocket definitions should use PocketItemLayer: a process is a live
+	// execution layer, not a peer runtime category alongside packages.
 	PocketItemProcess     PocketItemKind = "process"
 	PocketItemContainer   PocketItemKind = "container"
 	PocketItemVirtualizer PocketItemKind = "virtualizer"
@@ -23,19 +27,20 @@ const (
 )
 
 type PocketItem struct {
-	ID            string         `json:"id"`
-	Kind          PocketItemKind `json:"kind"`
-	Name          string         `json:"name,omitempty"`
-	Source        string         `json:"source,omitempty"`
-	Runner        string         `json:"runner,omitempty"`
-	Provider      string         `json:"provider,omitempty"`
-	Component     string         `json:"component,omitempty"`
-	DesiredStatus string         `json:"desiredStatus,omitempty"`
-	LoadIDs       []string       `json:"loadIds,omitempty"`
-	Configuration map[string]any `json:"configuration,omitempty"`
+	ID            string           `json:"id"`
+	Kind          PocketItemKind   `json:"kind"`
+	Name          string           `json:"name,omitempty"`
+	Source        string           `json:"source,omitempty"`
+	Runner        string           `json:"runner,omitempty"`
+	Provider      string           `json:"provider,omitempty"`
+	Component     string           `json:"component,omitempty"`
+	Plugin        *PluginReference `json:"plugin,omitempty"`
+	DesiredStatus string           `json:"desiredStatus,omitempty"`
+	LoadIDs       []string         `json:"loadIds,omitempty"`
+	Configuration map[string]any   `json:"configuration,omitempty"`
 
 	// Container Item fields. They are populated when a Pocket Item represents
-	// a container composition member; package, process, and virtualizer Items
+	// a container composition member; manager-backed package, layer, and virtualizer Items
 	// use the provider-neutral fields above.
 	Image             string                     `json:"image,omitempty"`
 	Build             *ImageBuildSpec            `json:"build,omitempty"`
@@ -67,16 +72,17 @@ type PocketItem struct {
 }
 
 type PocketItemInput struct {
-	ID            string         `json:"id,omitempty"`
-	Kind          PocketItemKind `json:"kind"`
-	Name          string         `json:"name,omitempty"`
-	Source        string         `json:"source,omitempty"`
-	Runner        string         `json:"runner,omitempty"`
-	Provider      string         `json:"provider,omitempty"`
-	Component     string         `json:"component,omitempty"`
-	Replicas      int            `json:"replicas,omitempty"`
-	DesiredStatus string         `json:"desiredStatus,omitempty"`
-	Configuration map[string]any `json:"configuration,omitempty"`
+	ID            string           `json:"id,omitempty"`
+	Kind          PocketItemKind   `json:"kind"`
+	Name          string           `json:"name,omitempty"`
+	Source        string           `json:"source,omitempty"`
+	Runner        string           `json:"runner,omitempty"`
+	Provider      string           `json:"provider,omitempty"`
+	Component     string           `json:"component,omitempty"`
+	Plugin        *PluginReference `json:"plugin,omitempty"`
+	Replicas      int              `json:"replicas,omitempty"`
+	DesiredStatus string           `json:"desiredStatus,omitempty"`
+	Configuration map[string]any   `json:"configuration,omitempty"`
 }
 
 type PocketInput struct {
@@ -88,16 +94,17 @@ type PocketInput struct {
 
 // LoadSpec is the provider-neutral desired description of a live Load.
 type LoadSpec struct {
-	LoadID        string         `json:"loadId"`
-	PocketID      string         `json:"pocketId"`
-	ItemID        string         `json:"itemId"`
-	Kind          PocketItemKind `json:"kind"`
-	Source        string         `json:"source,omitempty"`
-	Runner        string         `json:"runner,omitempty"`
-	Provider      string         `json:"provider,omitempty"`
-	Component     string         `json:"component,omitempty"`
-	DesiredStatus LoadStatus     `json:"desiredStatus"`
-	Configuration map[string]any `json:"configuration,omitempty"`
+	LoadID        string           `json:"loadId"`
+	PocketID      string           `json:"pocketId"`
+	ItemID        string           `json:"itemId"`
+	Kind          PocketItemKind   `json:"kind"`
+	Source        string           `json:"source,omitempty"`
+	Runner        string           `json:"runner,omitempty"`
+	Provider      string           `json:"provider,omitempty"`
+	Component     string           `json:"component,omitempty"`
+	Plugin        *PluginReference `json:"plugin,omitempty"`
+	DesiredStatus LoadStatus       `json:"desiredStatus"`
+	Configuration map[string]any   `json:"configuration,omitempty"`
 }
 
 // Load is the live runtime realization of a Pocket Item. It exposes a
@@ -177,7 +184,7 @@ func newLoadView(pocketID string, item PocketItem, manifest Manifest, state Stat
 		ApplicationID: manifest.ApplicationID,
 		Spec: LoadSpec{
 			LoadID: manifest.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind,
-			Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, DesiredStatus: desired,
+			Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, Plugin: clonePluginReference(item.Plugin), DesiredStatus: desired,
 			Configuration: clonePocketConfiguration(item.Configuration),
 		},
 		Observation: loadObservationFromState(pocketID, item, state),
@@ -202,7 +209,7 @@ func newPocketLoad(pocketID, applicationID string, instance Load, item PocketIte
 		Kind:          PocketItemContainer,
 		ServiceID:     instance.ServiceID,
 		ApplicationID: applicationID,
-		Spec:          LoadSpec{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, DesiredStatus: desired, Configuration: clonePocketConfiguration(item.Configuration)},
+		Spec:          LoadSpec{LoadID: instance.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind, Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, Plugin: clonePluginReference(item.Plugin), DesiredStatus: desired, Configuration: clonePocketConfiguration(item.Configuration)},
 		Observation:   pocketLoadObservation(instance, pocketID, item, status),
 	}
 }
@@ -328,6 +335,7 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 	for index, item := range items {
 		cloned[index] = item
 		cloned[index].LoadIDs = append([]string(nil), item.LoadIDs...)
+		cloned[index].Plugin = clonePluginReference(item.Plugin)
 		if item.Configuration != nil {
 			cloned[index].Configuration = map[string]any{}
 			for key, value := range item.Configuration {
@@ -347,6 +355,14 @@ func clonePocketConfiguration(configuration map[string]any) map[string]any {
 		cloned[key] = value
 	}
 	return cloned
+}
+
+func clonePluginReference(reference *PluginReference) *PluginReference {
+	if reference == nil {
+		return nil
+	}
+	cloned := *reference
+	return &cloned
 }
 
 func loadObservationFromState(pocketID string, item PocketItem, state State) LoadObservation {
@@ -378,7 +394,7 @@ func loadInstanceCount(state State) int {
 }
 
 func itemForManifest(manifest Manifest, loadID string) PocketItem {
-	kind := PocketItemProcess
+	kind := PocketItemLayer
 	for _, target := range manifest.Hosts {
 		if target.Driver == nil {
 			continue
@@ -391,7 +407,7 @@ func itemForManifest(manifest Manifest, loadID string) PocketItem {
 		case DriverVirtualMachine:
 			kind = PocketItemVirtualizer
 		case DriverProcess, DriverScriptedLoad:
-			kind = PocketItemProcess
+			kind = PocketItemLayer
 		}
 		break
 	}
@@ -413,12 +429,16 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 		if input.Kind == "" {
 			return nil, errors.New("pocket item kind is required")
 		}
-		switch input.Kind {
-		case PocketItemPackage, PocketItemProcess, PocketItemContainer, PocketItemVirtualizer, PocketItemCapability:
+		kind := input.Kind
+		if kind == PocketItemProcess {
+			kind = PocketItemLayer
+		}
+		switch kind {
+		case PocketItemPackage, PocketItemLayer, PocketItemContainer, PocketItemVirtualizer, PocketItemCapability:
 		default:
 			return nil, errors.New("unsupported pocket item kind at index " + strconv.Itoa(index))
 		}
-		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Provider: input.Provider, Component: input.Component, Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
+		result = append(result, PocketItem{ID: id, Kind: kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Provider: input.Provider, Component: input.Component, Plugin: clonePluginReference(input.Plugin), Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
 	}
 	return result, nil
 }
@@ -578,10 +598,14 @@ func driverForPocketItem(item PocketItem) *Driver {
 			provider = strings.TrimSpace(item.Runner)
 		}
 		provider = strings.ToLower(provider)
-		if provider == "cloudflare" || provider == "vercel" || provider == "generic" || stringValue("driver") == string(DriverDeployCommand) {
+		if item.Plugin != nil || provider == "cloudflare" || provider == "vercel" || provider == "generic" || stringValue("driver") == string(DriverDeployCommand) {
 			base.Kind = DriverDeployCommand
 			base.Provider = provider
 			base.Component = item.Component
+			if item.Plugin != nil && strings.TrimSpace(item.Plugin.Source) != "" {
+				base.Component = strings.TrimSpace(item.Plugin.Source)
+				base.PluginVersion = strings.TrimSpace(item.Plugin.Version)
+			}
 			if base.Component == "" {
 				base.Component = stringValue("component")
 			}
@@ -607,7 +631,7 @@ func driverForPocketItem(item PocketItem) *Driver {
 		default:
 			base.Hypervisor = HypervisorVirtualization
 		}
-	case PocketItemProcess:
+	case PocketItemLayer, PocketItemProcess:
 		base.Kind = DriverProcess
 		base.Command = stringValue("command")
 		base.Detached = true
@@ -638,7 +662,7 @@ func (s *Store) loadPocketContext(loadID string) (string, PocketItem, bool) {
 				return pocketID, item, true
 			}
 		}
-		return pocketID, PocketItem{ID: loadID, Kind: PocketItemProcess, LoadIDs: []string{loadID}}, true
+		return pocketID, PocketItem{ID: loadID, Kind: PocketItemLayer, LoadIDs: []string{loadID}}, true
 	}
 	return "", PocketItem{}, false
 }

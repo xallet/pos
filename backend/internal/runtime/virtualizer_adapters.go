@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/akive/xallet/backend/internal/adapterprotocol"
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 // VirtualizerCommand is the normalized command an external virtualizer
@@ -27,8 +27,7 @@ type VirtualizerAdapter interface {
 }
 
 type VirtualizerAdapterRegistry struct {
-	adapters   map[string]VirtualizerAdapter
-	components map[string]VirtualizerComponent
+	adapters map[string]VirtualizerAdapter
 }
 
 func NewVirtualizerAdapterRegistry(adapters ...VirtualizerAdapter) *VirtualizerAdapterRegistry {
@@ -38,8 +37,7 @@ func NewVirtualizerAdapterRegistry(adapters ...VirtualizerAdapter) *VirtualizerA
 		}
 	}
 	registry := &VirtualizerAdapterRegistry{
-		adapters:   make(map[string]VirtualizerAdapter, len(adapters)),
-		components: make(map[string]VirtualizerComponent),
+		adapters: make(map[string]VirtualizerAdapter, len(adapters)),
 	}
 	for _, adapter := range adapters {
 		if adapter == nil || strings.TrimSpace(adapter.ID()) == "" {
@@ -105,15 +103,15 @@ func (s *Supervisor) virtualizerAdapter(driver *Driver) (VirtualizerAdapter, err
 }
 
 func (s *Supervisor) virtualizerComponent(driver *Driver) (VirtualizerComponent, bool) {
-	if driver == nil || s.virtualizers == nil {
+	if driver == nil || s.plugins == nil {
 		return nil, false
 	}
 	if componentID := strings.TrimSpace(driver.Component); componentID != "" {
-		if component, ok := s.virtualizers.Component(componentID); ok {
+		if component, ok := s.plugins.GetVersion(componentID, driver.PluginVersion); ok {
 			return component, true
 		}
 	}
-	return s.virtualizers.Component(driver.Provider)
+	return s.plugins.GetVersion(driver.Provider, driver.PluginVersion)
 }
 
 func (s *Supervisor) runVirtualizerCommand(ctx context.Context, load Manifest, driver *Driver, command VirtualizerCommand, action string) (State, error) {
@@ -139,12 +137,16 @@ func (s *Supervisor) runVirtualizerCommand(ctx context.Context, load Manifest, d
 
 func (s *Supervisor) startVirtualizerLoad(ctx context.Context, load Manifest, driver *Driver) (State, error) {
 	if component, ok := s.virtualizerComponent(driver); ok {
-		result, err := component.Deploy(ctx, load, driver)
+		result, err := component.Apply(ctx, load, driver)
 		return s.finishVirtualizerComponent(load, result, err, "deploy")
 	}
 	provider := strings.ToLower(strings.TrimSpace(driver.Provider))
+	if strings.TrimSpace(driver.Component) != "" && strings.TrimSpace(driver.Command) == "" {
+		err := fmt.Errorf("virtualizer plugin %q requires an installed plugin or an explicit command", driver.Component)
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
 	if provider != "" && provider != "generic" && strings.TrimSpace(driver.Command) == "" {
-		err := fmt.Errorf("virtualizer provider %q requires an installed external component or an explicit command", provider)
+		err := fmt.Errorf("virtualizer provider %q requires an installed external plugin or an explicit command", provider)
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
 	adapter, err := s.virtualizerAdapter(driver)
@@ -188,7 +190,7 @@ func (s *Supervisor) stopVirtualizerLoad(ctx context.Context, load Manifest, dri
 	return s.store.SetStatus(load.ID, StatusStopped, "virtualizer deployment removed"), nil
 }
 
-func (s *Supervisor) finishVirtualizerComponent(load Manifest, result adapterprotocol.Result, err error, action string) (State, error) {
+func (s *Supervisor) finishVirtualizerComponent(load Manifest, result pluginprotocol.Result, err error, action string) (State, error) {
 	if strings.TrimSpace(result.Output) != "" {
 		s.store.AppendLog(load.ID, "%s", result.Output)
 	}

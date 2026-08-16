@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.dev/schemas/xallet-plugin.schema.json",
+  "title": "Xallet Plugin Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "protocol", "kinds", "capabilities"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "name": {"type": "string"},
+    "version": {"type": "string", "minLength": 1},
+    "protocol": {"const": "xallet.plugin.v1"},
+    "provider": {"type": "string"},
+    "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+    "capabilities": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+    "executable": {"type": "string"},
+    "permissions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "os": {"type": "string"},
+          "arch": {"type": "string"},
+          "url": {"type": "string", "format": "uri"},
+          "sha256": {"type": "string"},
+          "executable": {"type": "string"}
+        }
+      }
+    }
+  }
+}

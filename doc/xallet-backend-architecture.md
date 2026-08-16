@@ -66,8 +66,8 @@ The backend (`xalletd`) has two major responsibilities:
 
 ### Runtime vocabulary
 
-The runtime uses one model across package, process, container, and virtualizer
-adapters:
+The runtime uses one Pocket model across manager-backed packages, execution
+layers, containers, and virtualizers:
 
 ```text
 Pocket = user-defined execution intent
@@ -554,8 +554,8 @@ The reconciler also handles:
 
 For OCI and devcontainer Items, the `PocketController` manages the container
 Load lifecycle. The controller is the container-oriented implementation of the
-broader Pocket reconciler; package, process, and virtualizer Items use their
-corresponding runtime adapters through the same Item → Load model.
+broader Pocket reconciler; manager-backed package, layer, and virtualizer Items
+use their corresponding runtime adapters through the same Item → Load model.
 
 ### PocketSpec and PocketItem
 
@@ -570,7 +570,7 @@ type PocketSpec struct {
 
 type PocketItem struct {
     ID               string
-    Kind             PocketItemKind // package | process | container | virtualizer
+    Kind             PocketItemKind // package | layer | container | virtualizer
     Source           string
     Runner           string
     DesiredStatus    string
@@ -605,8 +605,8 @@ type PocketItem struct {
 `PocketSpec` is the user-defined execution intent. Each `PocketItem` is a
 declared component. When the controller reconciles the Pocket, each Item can
 produce one or more live `Load` records. Container-specific fields remain on
-`PocketItem` because the container adapter needs them; package, process, and
-virtualizer Items use the provider-neutral fields.
+`PocketItem` because the container adapter needs them; manager-backed package,
+layer, and virtualizer Items use the provider-neutral fields.
 
 ### EngineRuntime
 
@@ -771,7 +771,7 @@ to a single user's digital identity and services rather than a cluster of machin
 | Namespace | Entity scope | All control plane tables scoped by `entity_id` |
 | Label selector | Capability + placement | `TargetCapability`, `TargetPlacement`, `PreferredNodeID` on `Route` |
 | Scheduler | Supervisor placement | `HostTarget` per `HostKind`, `NodePlacement` on routes |
-| kubelet | PocketController | `application_controller.go` — reconciles Items into container/process/virtualizer Loads |
+| kubelet | PocketController | `application_controller.go` — reconciles Items into container/layer/virtualizer Loads |
 | CRI (container runtime) | ContainerEngine | `engine_runtime.go` — Docker / Podman / Apple Container abstraction |
 | API server | REST API | `server.go` — `/api/pockets`, `/api/loads`, `/api/entity`, `/api/account-links`, etc. |
 | etcd | Store + ControlPlane | `Store` (in-memory + snapshot) + `ControlPlane` (SQLite) |

@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestNormalizePocketItemsCanonicalizesLegacyProcessToLayer(t *testing.T) {
+	items, err := normalizePocketItems([]PocketItemInput{{ID: "worker", Kind: PocketItemProcess}})
+	if err != nil {
+		t.Fatalf("normalize legacy process item: %v", err)
+	}
+	if len(items) != 1 || items[0].Kind != PocketItemLayer {
+		t.Fatalf("expected canonical layer item, got %+v", items)
+	}
+}
+
 func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{

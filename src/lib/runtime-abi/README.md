@@ -63,9 +63,12 @@ schema `xallet.runtime.object.v1`; its `layers` and `relations` arrays use
 ```
 
 `kind` is one of `layer`, `virtualizer`, `manager`, or `container`.
-Layers represent execution processes; managers represent apps, installers, or
-engines that create, supervise, or provide those layers; and
-virtualizers represent VM providers. `ownership` is either `observed` or `managed`; observation never
+Layers represent execution boundaries; managers represent apps, installers, or
+engines that create, supervise, or provide those layers; virtualizers represent
+VM or cloud execution environments; and containers represent isolated runtime
+instances. Packages are manager-owned artifacts and are represented through
+manager/package records rather than as a fifth runtime object kind.
+`ownership` is either `observed` or `managed`; observation never
 grants lifecycle control. `parentId` links a process to its host process, a VM
 to its virtualization provider, or a container to its engine. Fields may be
 omitted when the platform cannot provide them.

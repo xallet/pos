@@ -37,6 +37,7 @@ type RegistryBundle struct {
 	Source    string             `json:"source,omitempty"`
 	FetchedAt string             `json:"fetchedAt,omitempty"`
 	Services  []RegistryManifest `json:"services"`
+	Plugins   []PluginManifest   `json:"plugins,omitempty"`
 }
 
 type FilesystemRegistrySource struct {
@@ -54,6 +55,7 @@ func (s FilesystemRegistrySource) Description() string {
 type BundleRegistrySource struct {
 	Path    string
 	Entries []RegistryManifest
+	Plugins []PluginManifest
 }
 
 func (s BundleRegistrySource) Load(_ context.Context) ([]RegistryManifest, error) {
@@ -170,6 +172,13 @@ func NewCatalogFromSource(ctx context.Context, source RegistrySource) (Catalog, 
 		return Catalog{}, err
 	}
 	catalog.registrySource = source.Description()
+	if pluginSource, ok := source.(PluginRegistrySource); ok {
+		plugins, pluginErr := pluginSource.LoadPlugins(ctx)
+		if pluginErr != nil {
+			return Catalog{}, fmt.Errorf("load plugins from %s: %w", source.Description(), pluginErr)
+		}
+		catalog.pluginEntries = plugins
+	}
 	return catalog, nil
 }
 

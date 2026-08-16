@@ -1,0 +1,15 @@
+id: xallet.io/cloudflare
+name: Xallet Cloudflare Plugin
+version: 0.1.0
+protocol: xallet.plugin.v1
+provider: cloudflare
+kinds:
+  - virtualizer
+capabilities:
+  - apply
+  - observe
+  - remove
+executable: backend/bin/xallet-plugin-cloudflare
+permissions:
+  - network
+  - secret:CLOUDFLARE_API_TOKEN

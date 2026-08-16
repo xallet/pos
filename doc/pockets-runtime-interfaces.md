@@ -6,12 +6,13 @@ Status: active runtime contract
 
 Xallet needs a stable unit for the user's complete execution intent. That unit
 is a **Pocket**. A Pocket contains one or more declared **Items**. Each Item
-may require a package, container, virtualizer, process, or another runtime
-resource.
+may require a manager-backed package, execution layer, container, virtualizer,
+or another runtime capability.
 
 When an Item is materialized on a node, Xallet creates a live **Load**. A Load
-is the observed runtime realization of an Item: an installed package, a live
-container, a running virtualizer, or another active execution resource.
+is the observed runtime realization of an Item: a manager-backed package
+installation, an active execution layer, a live container, a running
+virtualizer, or another active execution resource.
 
 A Pocket is Xallet's user-defined placement, identity, lifecycle, networking,
 storage, and policy unit. It is similar to a pod or application group, but it
@@ -29,9 +30,10 @@ The Xallet-native interfaces are provisionally named:
 - **XSI — Xallet Storage Interface:** provisions logical volumes and manages
   Pocket mount lifecycle.
 
-The names describe control-plane boundaries. Their first implementations can
-remain internal Go interfaces. A versioned remote/plugin protocol should be
-introduced only when an out-of-process adapter is required.
+The names describe control-plane boundaries. Their native implementations can
+remain internal Go interfaces, while separately installed providers use the
+versioned `xallet.plugin.v1` protocol. A plugin advertises its supported kinds
+and capabilities before Xallet sends lifecycle operations.
 
 ## Pocket Model
 
@@ -79,14 +81,22 @@ Pocket: customer-support
     Load: vz-instance-1  state=running
   Item: telegram-app     kind=container
     Load: container-1    state=running
-  Item: node-dependency  kind=package
+  Item: node-dependency  kind=package  managed-by=homebrew
     Load: npm-package-1  state=installed
 
 For provider-backed virtualizers, the Item carries the execution choice. For
 example, `runner: cloudflare` (or `provider: cloudflare`) selects the
 Cloudflare virtualizer, while `component` optionally selects the installed
-provider component that implements it. The host can provide that component,
-but it does not change the Pocket's provider intent.
+provider plugin that implements it. The registry-backed form is:
+
+```yaml
+plugin:
+  source: xallet.io/cloudflare
+  version: ^0.1.0
+```
+
+The host resolves and installs that plugin from its configured registry
+sources; it does not require users to provide an executable path.
 ```
 
 An Item is declarative and belongs to the Pocket definition. A Load is
@@ -94,6 +104,11 @@ observable and belongs to runtime state. Loads have their own identity,
 provider-native identity, placement, lifecycle, health, and resource
 observations. A Load can contain or expose child process observations when the
 selected runtime supports them.
+
+Plugins are not a fourth runtime kind. They are separately installed provider
+components that implement operations for a manager, layer, virtualizer,
+container, network, or storage boundary. A Cloudflare plugin therefore
+implements a virtualizer Item; it does not create a new `plugin` runtime kind.
 
 ### Identity
 
@@ -398,7 +413,7 @@ The first Pocket runtime boundary is now active in `xalletd`:
 - each Load exposes a `LoadSpec` and `LoadObservation`, while provider
   manifests remain internal adapter definitions;
 - the reconciler discovers materialized Items and routes them to process,
-  OCI, virtualizer, or package observation adapters; and
+  OCI, virtualizer, or package plugins; and
 - Item `loadIds` and runtime observations survive persistence and restart.
 
 The completed runtime work includes:
@@ -410,11 +425,13 @@ The completed runtime work includes:
 - replica scale-up and scale-down with stopped retired Loads; and
 - package installation reconciliation with an explicit approval gate and
   post-install verification.
-- small cloud virtualizer adapters for Cloudflare Workers and Vercel projects,
-  with a generic deploy-command fallback and explicit remove commands.
-- standalone `xallet.adapter.v1` provider components for Cloudflare and Vercel,
+- small cloud virtualizer plugins for Cloudflare Workers and Vercel projects,
+  with a neutral generic deploy-command driver for explicitly declared commands.
+- standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,
   selected by Pocket provider intent, with provider defaults kept outside
   xalletd.
+- registry-backed plugin manifests, version constraints, host artifact
+  selection, checksum verification, and `/api/registry/plugins` discovery.
 
 The remaining sequence is:
 

@@ -33,7 +33,7 @@ func discoverHostRuntimeObjects(ctx context.Context) []HostRuntimeObject {
 			continue
 		}
 		objects = append(objects, HostRuntimeObject{
-			Schema: "xallet.runtime.object.v1", ID: fmt.Sprintf("layer:%d", pid), Kind: "layer", Name: fields[2],
+			Schema: "xallet.runtime.object.v1", ID: fmt.Sprintf("layer:%d", pid), Kind: HostRuntimeKindLayer, Name: fields[2],
 			PID: pid, ParentID: fmt.Sprintf("layer:%d", ppid), Status: fields[3],
 			Source: "host", Ownership: "observed", ObservedAt: now,
 		})

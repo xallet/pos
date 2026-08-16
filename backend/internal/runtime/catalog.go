@@ -17,6 +17,7 @@ import (
 type Catalog struct {
 	loads           []Manifest
 	registryEntries []RegistryManifest
+	pluginEntries   []PluginManifest
 	registrySource  string
 }
 

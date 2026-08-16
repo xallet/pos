@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/akive/xallet/backend/internal/adapterprotocol"
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 type recordingRunner struct {
@@ -22,6 +22,7 @@ func (r *recordingRunner) Run(_ context.Context, _ string, binary string, args [
 func TestHandlerUsesProviderDefaults(t *testing.T) {
 	runner := &recordingRunner{}
 	handler := NewHandler(Config{
+		PluginID:     "cloudflare",
 		Provider:     "cloudflare",
 		DeployBinary: "npx",
 		DeployArgs:   []string{"wrangler", "deploy"},
@@ -29,9 +30,9 @@ func TestHandlerUsesProviderDefaults(t *testing.T) {
 		RemoveArgs:   func(project string) []string { return []string{"wrangler", "delete", "--name", project, "--force"} },
 		Runner:       runner,
 	})
-	response := handler.Handle(adapterprotocol.Request{
-		Protocol: adapterprotocol.Version, RequestID: "one", Operation: adapterprotocol.OperationRemove,
-		Provider: "cloudflare", Project: "demo-worker",
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "one", Operation: pluginprotocol.OperationRemove,
+		Plugin: "cloudflare", Provider: "cloudflare", Project: "demo-worker",
 	})
 	if !response.OK || runner.binary != "npx" || strings.Join(runner.args, " ") != "wrangler delete --name demo-worker --force" {
 		t.Fatalf("unexpected adapter response or command: %+v %s %v", response, runner.binary, runner.args)
@@ -40,10 +41,10 @@ func TestHandlerUsesProviderDefaults(t *testing.T) {
 
 func TestHandlerHonorsConfiguredCommand(t *testing.T) {
 	runner := &recordingRunner{}
-	handler := NewHandler(Config{Provider: "vercel", Runner: runner})
-	response := handler.Handle(adapterprotocol.Request{
-		Protocol: adapterprotocol.Version, RequestID: "two", Operation: adapterprotocol.OperationDeploy,
-		Provider: "vercel", Command: "npm run deploy:vercel", Args: []string{"--debug"},
+	handler := NewHandler(Config{PluginID: "vercel", Provider: "vercel", Runner: runner})
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "two", Operation: pluginprotocol.OperationApply,
+		Plugin: "vercel", Provider: "vercel", Command: "npm run deploy:vercel", Args: []string{"--debug"},
 	})
 	if !response.OK || runner.binary != "npm" || strings.Join(runner.args, " ") != "run deploy:vercel --debug" {
 		t.Fatalf("unexpected adapter response or command: %+v %s %v", response, runner.binary, runner.args)

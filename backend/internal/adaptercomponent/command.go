@@ -1,5 +1,5 @@
 // Package adaptercomponent contains the reusable command-backed implementation
-// used by the standalone Cloudflare and Vercel provider components.
+// used by standalone Xallet provider plugins.
 package adaptercomponent
 
 import (
@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/akive/xallet/backend/internal/adapterprotocol"
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 type CommandRunner interface {
@@ -26,7 +26,11 @@ func (ExecCommandRunner) Run(ctx context.Context, dir, binary string, args []str
 }
 
 type Config struct {
+	PluginID     string
+	Version      string
 	Provider     string
+	Kinds        []pluginprotocol.Kind
+	Capabilities []string
 	DeployBinary string
 	DeployArgs   []string
 	RemoveBinary func(project string) string
@@ -45,52 +49,67 @@ func NewHandler(config Config) Handler {
 	return Handler{config: config}
 }
 
-func (h Handler) Handle(request adapterprotocol.Request) adapterprotocol.Response {
-	if err := adapterprotocol.Validate(request); err != nil {
-		return adapterprotocol.ErrorResponse(request, err)
+func (h Handler) Handle(request pluginprotocol.Request) pluginprotocol.Response {
+	if err := pluginprotocol.Validate(request); err != nil {
+		return pluginprotocol.ErrorResponse(request, err)
 	}
-	if !strings.EqualFold(request.Provider, h.config.Provider) {
-		return adapterprotocol.ErrorResponse(request, fmt.Errorf("adapter provider %q cannot handle %q", h.config.Provider, request.Provider))
+	if request.Operation == pluginprotocol.OperationHandshake {
+		return pluginprotocol.NewHandshakeResponse(request, h.descriptor())
 	}
-	if request.Operation == adapterprotocol.OperationHandshake {
-		return adapterprotocol.NewResponse(request, adapterprotocol.Result{Status: "ready", Message: h.config.Provider + " adapter ready"})
+	if !strings.EqualFold(request.Plugin, h.config.PluginID) {
+		return pluginprotocol.ErrorResponse(request, fmt.Errorf("plugin %q cannot handle %q", h.config.PluginID, request.Plugin))
 	}
-	if request.Operation == adapterprotocol.OperationObserve {
-		return adapterprotocol.NewResponse(request, adapterprotocol.Result{Status: "unknown", Message: "provider observation is not implemented by this component"})
+	if h.config.Provider != "" && request.Provider != "" && !strings.EqualFold(request.Provider, h.config.Provider) {
+		return pluginprotocol.ErrorResponse(request, fmt.Errorf("plugin provider %q cannot handle %q", h.config.Provider, request.Provider))
+	}
+	if request.Operation == pluginprotocol.OperationObserve {
+		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "unknown", Message: "provider observation is not implemented by this plugin"})
 	}
 
 	binary, args, err := h.command(request)
 	if err != nil {
-		return adapterprotocol.ErrorResponse(request, err)
+		return pluginprotocol.ErrorResponse(request, err)
 	}
 	output, err := h.config.Runner.Run(context.Background(), request.WorkDir, binary, args)
-	result := adapterprotocol.Result{Status: "accepted", Output: string(output)}
+	result := pluginprotocol.Result{Status: "accepted", Output: string(output)}
 	if err != nil {
 		result.Status = "failed"
 		result.Message = err.Error()
-		return adapterprotocol.Response{Protocol: adapterprotocol.Version, RequestID: request.RequestID, Error: err.Error(), Result: &result}
+		return pluginprotocol.Response{Protocol: pluginprotocol.Version, RequestID: request.RequestID, Error: err.Error(), Result: &result}
 	}
-	return adapterprotocol.NewResponse(request, result)
+	return pluginprotocol.NewResponse(request, result)
 }
 
-func (h Handler) command(request adapterprotocol.Request) (string, []string, error) {
+func (h Handler) descriptor() pluginprotocol.Descriptor {
+	version := h.config.Version
+	if version == "" {
+		version = "0.1.0"
+	}
+	return pluginprotocol.Descriptor{
+		ID: h.config.PluginID, Version: version, Protocol: pluginprotocol.Version,
+		Kinds:        append([]pluginprotocol.Kind(nil), h.config.Kinds...),
+		Capabilities: append([]string(nil), h.config.Capabilities...),
+	}
+}
+
+func (h Handler) command(request pluginprotocol.Request) (string, []string, error) {
 	command := request.Command
 	args := request.Args
-	if request.Operation == adapterprotocol.OperationRemove {
+	if request.Operation == pluginprotocol.OperationRemove {
 		command = request.RemoveCommand
 		args = request.RemoveArgs
 	}
 	if strings.TrimSpace(command) == "" {
 		switch request.Operation {
-		case adapterprotocol.OperationDeploy:
+		case pluginprotocol.OperationApply:
 			command = h.config.DeployBinary
 			args = h.config.DeployArgs
-		case adapterprotocol.OperationRemove:
+		case pluginprotocol.OperationRemove:
 			if strings.TrimSpace(request.Project) == "" {
-				return "", nil, fmt.Errorf("%s adapter requires project or removeCommand to remove a deployment", h.config.Provider)
+				return "", nil, fmt.Errorf("%s plugin requires project or removeCommand to remove a deployment", h.config.PluginID)
 			}
 			if h.config.RemoveBinary == nil {
-				return "", nil, fmt.Errorf("%s adapter does not support remove", h.config.Provider)
+				return "", nil, fmt.Errorf("%s plugin does not support remove", h.config.PluginID)
 			}
 			command = h.config.RemoveBinary(request.Project)
 			if h.config.RemoveArgs != nil {
@@ -102,7 +121,7 @@ func (h Handler) command(request adapterprotocol.Request) (string, []string, err
 	}
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
-		return "", nil, fmt.Errorf("%s adapter command is empty", h.config.Provider)
+		return "", nil, fmt.Errorf("%s plugin command is empty", h.config.PluginID)
 	}
 	allArgs := append([]string(nil), fields[1:]...)
 	allArgs = append(allArgs, args...)

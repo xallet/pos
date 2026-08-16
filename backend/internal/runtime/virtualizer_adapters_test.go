@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/akive/xallet/backend/internal/adapterprotocol"
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 type recordingVirtualizerComponent struct {
@@ -15,14 +15,18 @@ type recordingVirtualizerComponent struct {
 
 func (c *recordingVirtualizerComponent) ID() string { return "cloudflare" }
 
-func (c *recordingVirtualizerComponent) Deploy(context.Context, Manifest, *Driver) (adapterprotocol.Result, error) {
-	c.deploys++
-	return adapterprotocol.Result{Status: "accepted", Message: "external component deployed"}, nil
+func (c *recordingVirtualizerComponent) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{ID: c.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindVirtualizer}}
 }
 
-func (c *recordingVirtualizerComponent) Remove(context.Context, Manifest, *Driver) (adapterprotocol.Result, error) {
+func (c *recordingVirtualizerComponent) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	c.deploys++
+	return pluginprotocol.Result{Status: "accepted", Message: "external plugin applied"}, nil
+}
+
+func (c *recordingVirtualizerComponent) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
 	c.removes++
-	return adapterprotocol.Result{Status: "removed", Message: "external component removed"}, nil
+	return pluginprotocol.Result{Status: "removed", Message: "external plugin removed"}, nil
 }
 
 func TestGenericVirtualizerAdapterUsesPocketCommand(t *testing.T) {

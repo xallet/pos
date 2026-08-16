@@ -132,6 +132,7 @@ type Driver struct {
 	Reason          string                       `json:"reason,omitempty"`
 	Provider        string                       `json:"provider,omitempty"`
 	Component       string                       `json:"component,omitempty"`
+	PluginVersion   string                       `json:"pluginVersion,omitempty"`
 	Project         string                       `json:"project,omitempty"`
 	RemoveCommand   string                       `json:"removeCommand,omitempty"`
 	RemoveArgs      []string                     `json:"removeArgs,omitempty"`
