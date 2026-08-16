@@ -1,4 +1,3 @@
-"$schema": "../schemas/xallet-service.schema.json"
 id: ollama-local
 name: Ollama Local Models
 version: 0.1.0

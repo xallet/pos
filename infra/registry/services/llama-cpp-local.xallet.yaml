@@ -1,4 +1,3 @@
-"$schema": "../schemas/xallet-service.schema.json"
 id: llama-cpp-local
 name: llama.cpp Local Server
 version: 0.1.0

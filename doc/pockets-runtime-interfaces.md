@@ -97,6 +97,10 @@ Pocket YAML is a versioned resource envelope, following the useful authoring
 shape of Kubernetes resources. It deliberately does **not** require a
 `$schema` field at the top of every file:
 
+The same rule applies to authored registry service and plugin manifests:
+schemas remain available for editor and CI validation, but are not embedded in
+the resource documents themselves.
+
 ```yaml
 apiVersion: xallet.io/v1alpha1
 kind: Pocket

@@ -1,4 +1,3 @@
-"$schema": ../schemas/xallet-service.schema.json
 id: xallet.host.docker
 name: Docker Host Load
 version: 0.1.0

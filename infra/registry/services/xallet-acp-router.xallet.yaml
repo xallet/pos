@@ -1,4 +1,3 @@
-"$schema": "../schemas/xallet-service.schema.json"
 id: xallet.acp-router
 name: Xallet ACP Router
 version: 0.1.0
