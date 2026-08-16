@@ -5,13 +5,11 @@ import (
 	"testing"
 )
 
-func TestNormalizePocketItemsCanonicalizesLegacyProcessToLayer(t *testing.T) {
-	items, err := normalizePocketItems([]PocketItemInput{{ID: "worker", Kind: PocketItemProcess}})
-	if err != nil {
-		t.Fatalf("normalize legacy process item: %v", err)
-	}
-	if len(items) != 1 || items[0].Kind != PocketItemLayer {
-		t.Fatalf("expected canonical layer item, got %+v", items)
+func TestNormalizePocketItemsRejectsPackageAndProcessKinds(t *testing.T) {
+	for _, kind := range []PocketItemKind{"package", "process", "capability"} {
+		if _, err := normalizePocketItems([]PocketItemInput{{ID: "legacy", Kind: kind}}); err == nil {
+			t.Fatalf("expected legacy Item kind %q to be rejected", kind)
+		}
 	}
 }
 
@@ -19,7 +17,7 @@ func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "11111111-1111-4111-8111-111111111111",
-		Items: []PocketItemInput{{ID: "media", Kind: PocketItemPackage, Source: "ffmpeg", DesiredStatus: string(StatusInstalled)}},
+		Items: []PocketItemInput{{ID: "media", Kind: PocketItemLayer, Source: "ffmpeg", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "ffmpeg"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +26,7 @@ func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 
 	second, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "media", Kind: PocketItemPackage, Source: "imagemagick", DesiredStatus: string(StatusInstalled)}},
+		Items: []PocketItemInput{{ID: "media", Kind: PocketItemLayer, Source: "imagemagick", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "convert"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +48,7 @@ func TestPocketItemRemovalHidesLoadAndRetiresRuntimeState(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "22222222-2222-4222-8222-222222222222",
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Source: "worker", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"}}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +72,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "33333333-3333-4333-8333-333333333333",
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 2, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 2, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +85,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 
 	second, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 3, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 3, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +97,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 
 	third, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemProcess, Replicas: 1, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 1, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,15 +116,17 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 type fakePackageAdapter struct {
 	installed bool
 	verified  bool
+	managerID string
 }
 
-func (f *fakePackageAdapter) Verify(context.Context, string, string) (bool, error) {
+func (f *fakePackageAdapter) Verify(context.Context, string, string, string) (bool, error) {
 	return f.verified, nil
 }
 
-func (f *fakePackageAdapter) Install(context.Context, string) error {
+func (f *fakePackageAdapter) Install(_ context.Context, managerID, _ string) error {
 	f.installed = true
 	f.verified = true
+	f.managerID = managerID
 	return nil
 }
 
@@ -145,35 +145,50 @@ func TestHostLoadTaskAdapterInstallsOnlyAfterApproval(t *testing.T) {
 	}
 }
 
-func TestPackageLoadReconciliationInstallsOnlyAfterApproval(t *testing.T) {
+func TestPocketSetupInstallsPackagesWithoutMaterializingLoads(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	adapter := &fakePackageAdapter{}
+	supervisor.SetPackageAdapter(adapter)
+	pocket, err := store.UpsertPocket(PocketInput{ID: "44444444-4444-4444-8444-444444444444", Setup: &PocketSetup{Managers: []PocketManager{{ID: "homebrew", Packages: []PocketPackage{{Name: "ffmpeg"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := store.GetPocketView(pocket.PocketID)
+	if len(view.Loads) != 0 || view.Setup.Managers[0].Packages[0].Status != PocketPackageApprovalRequired || adapter.installed {
+		t.Fatalf("expected package inventory approval state without a Load, view=%+v installed=%t", view, adapter.installed)
+	}
+
+	pocket, err = store.UpsertPocket(PocketInput{ID: pocket.PocketID, Setup: &PocketSetup{Managers: []PocketManager{{ID: "homebrew", Packages: []PocketPackage{{Name: "ffmpeg", Approval: "approved"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	view, _ = store.GetPocketView(pocket.PocketID)
+	if view.Setup.Managers[0].Packages[0].Status != PocketPackageInstalled || !adapter.installed || adapter.managerID != "homebrew" {
+		t.Fatalf("expected approved manager package installation, view=%+v adapter=%+v", view, adapter)
+	}
+}
+
+func TestPackageDriverIsRejectedOutsidePocketSetup(t *testing.T) {
 	manifest := Manifest{
-		ID:        "44444444-4444-4444-8444-444444444444",
+		ID:        "55555555-5555-4555-8555-555555555555",
 		ServiceID: "ffmpeg",
 		Hosts: map[HostKind]HostTarget{
-			HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverPackage, Package: "ffmpeg", PackageBinary: "ffmpeg"}},
+			HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverKind("package")}},
 		},
 	}
 	store := NewStore(HostDesktop, NewCatalog([]Manifest{manifest}))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
-	adapter := &fakePackageAdapter{}
-	supervisor.SetPackageAdapter(adapter)
-	if _, err := supervisor.SetDesired(manifest, StatusInstalled); err != nil {
-		t.Fatal(err)
+	if _, err := supervisor.SetDesired(manifest, StatusRunning); err == nil {
+		t.Fatal("expected legacy package driver to be rejected")
 	}
-	supervisor.ReconcileOnce(context.Background(), NewCatalog([]Manifest{manifest}))
-	state, _ := store.Get(manifest.ID)
-	if state.Status != StatusApprovalRequired || adapter.installed {
-		t.Fatalf("expected approval-required package state, state=%+v installed=%t", state, adapter.installed)
-	}
-
-	manifest.Hosts[HostDesktop].Driver.PackageApproval = "approved"
-	store.RegisterRuntimeManifest(manifest)
-	if _, err := supervisor.SetDesired(manifest, StatusInstalled); err != nil {
-		t.Fatal(err)
-	}
-	supervisor.ReconcileOnce(context.Background(), NewCatalog([]Manifest{manifest}))
-	state, _ = store.Get(manifest.ID)
-	if state.Status != StatusInstalled || !adapter.installed {
-		t.Fatalf("expected approved package installation, state=%+v installed=%t", state, adapter.installed)
+	if err := validateRegistryRunner("legacy", RegistryRunner{Driver: "package"}); err == nil {
+		t.Fatal("expected legacy package registry runner to be rejected")
 	}
 }

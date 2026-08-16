@@ -96,8 +96,8 @@ func (s *Supervisor) SetEndpointAdvertiseHost(host string) {
 }
 
 func (s *Supervisor) SetDesired(load Manifest, desired LoadStatus) (State, error) {
-	if desired != StatusRunning && desired != StatusStopped && desired != StatusInstalled {
-		return State{}, fmt.Errorf("desired status must be running, stopped, or installed")
+	if desired != StatusRunning && desired != StatusStopped {
+		return State{}, fmt.Errorf("desired status must be running or stopped")
 	}
 	if _, err := s.driverFor(load); err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
@@ -132,6 +132,10 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	if !ok {
 		return fmt.Errorf("pocket %s not found", pocketID)
 	}
+	if err := s.reconcilePocketSetup(ctx, pocket); err != nil {
+		return err
+	}
+	pocket, _ = s.store.GetPocketRecord(pocketID)
 	if err := s.reconcilePocketOrganizer(ctx, pocket); err != nil {
 		return err
 	}
@@ -192,10 +196,10 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 	s.reconcileMu.Unlock()
 }
 
-// SetPackageAdapter installs the host manager-backed package provider used by
-// package Loads.
+// SetPackageAdapter installs the host manager-backed provider used by Pocket
+// setup.
 // Verification is safe and always allowed; installation is performed only when
-// the Load's packageApproval value is explicitly approved.
+// the package setup approval is explicitly approved.
 func (s *Supervisor) SetPackageAdapter(adapter PackageAdapter) {
 	if adapter == nil {
 		adapter = HostPackageAdapter{}
@@ -390,6 +394,9 @@ func (s *Supervisor) driverFor(load Manifest) (*Driver, error) {
 	target, ok := load.Hosts[s.host]
 	if !ok || !target.Enabled || target.Driver == nil {
 		return nil, fmt.Errorf("%w: %s cannot run on %s", ErrUnsupportedDriver, load.ID, s.host)
+	}
+	if target.Driver.Kind == DriverKind("package") {
+		return nil, fmt.Errorf("%w: package runtimes belong to Pocket setup managers", ErrUnsupportedDriver)
 	}
 	return target.Driver, nil
 }

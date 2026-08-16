@@ -162,7 +162,7 @@ schema for editor and CI validation is
 [Pockets and Runtime Interfaces](pockets-runtime-interfaces.md#pocket-yaml-resource)
 for the resource shape and examples.
 
-- `POST /api/pockets` creates a Pocket and its Items from either representation.
+- `POST /api/pockets` creates a Pocket, its Manager setup, and its scheduled Items from either representation.
 - `PUT /api/pockets/{pocketId}` updates a Pocket from either representation.
 - `GET /api/pockets` lists Pockets and their live Loads.
 - `GET /api/pockets/{pocketId}` returns one Pocket.

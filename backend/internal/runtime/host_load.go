@@ -43,19 +43,19 @@ type hostLoadDefinition struct {
 	Platforms    []string
 }
 
-// PackageAdapter is the host boundary for package Loads. Verification is
-// always safe; installation is only called after the caller has crossed its
-// explicit approval gate.
+// PackageAdapter is the host boundary for Manager-owned package setup.
+// Verification is always safe; installation is only called after the caller
+// has crossed its explicit approval gate.
 type PackageAdapter interface {
-	Verify(context.Context, string, string) (bool, error)
-	Install(context.Context, string) error
+	Verify(context.Context, string, string, string) (bool, error)
+	Install(context.Context, string, string) error
 }
 
 type packageCommandRunner func(context.Context, string, []string) ([]byte, error)
 
-// HostPackageAdapter maps a package Load to the native package manager on the
-// current virtualizer/host. It never invokes a shell, so package names remain
-// arguments rather than executable command fragments.
+// HostPackageAdapter maps a Manager package declaration to the host package
+// manager. It never invokes a shell, so package names remain arguments rather
+// than executable command fragments.
 type HostPackageAdapter struct {
 	LookPath packageLookPath
 	Run      packageCommandRunner
@@ -63,7 +63,7 @@ type HostPackageAdapter struct {
 
 type packageLookPath func(string) (string, error)
 
-func (a HostPackageAdapter) Verify(_ context.Context, packageName, binary string) (bool, error) {
+func (a HostPackageAdapter) Verify(_ context.Context, _ string, packageName, binary string) (bool, error) {
 	binary = strings.TrimSpace(binary)
 	if binary == "" {
 		binary = strings.TrimSpace(packageName)
@@ -85,12 +85,12 @@ func (a HostPackageAdapter) Verify(_ context.Context, packageName, binary string
 	return strings.TrimSpace(path) != "", nil
 }
 
-func (a HostPackageAdapter) Install(ctx context.Context, packageName string) error {
+func (a HostPackageAdapter) Install(ctx context.Context, managerID, packageName string) error {
 	packageName = strings.TrimSpace(packageName)
 	if packageName == "" {
 		return fmt.Errorf("package name is required")
 	}
-	command, args, err := a.installCommand(packageName)
+	command, args, err := a.installCommand(managerID, packageName)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func (a HostPackageAdapter) Install(ctx context.Context, packageName string) err
 	return nil
 }
 
-func (a HostPackageAdapter) installCommand(packageName string) (string, []string, error) {
+func (a HostPackageAdapter) installCommand(managerID, packageName string) (string, []string, error) {
 	lookPath := a.LookPath
 	if lookPath == nil {
 		lookPath = hostLoadLookPath
@@ -120,31 +120,51 @@ func (a HostPackageAdapter) installCommand(packageName string) (string, []string
 		_, err := lookPath(candidate)
 		return err == nil
 	}
-	switch runtime.GOOS {
-	case "darwin":
+	managerID = strings.ToLower(strings.TrimSpace(managerID))
+	if managerID == "" || managerID == "host" {
+		switch runtime.GOOS {
+		case "darwin":
+			managerID = "homebrew"
+		case "linux":
+			if manager("apt-get") {
+				managerID = "apt"
+			} else if manager("dnf") {
+				managerID = "dnf"
+			} else if manager("pacman") {
+				managerID = "pacman"
+			}
+		case "windows":
+			managerID = "winget"
+		}
+	}
+	switch managerID {
+	case "homebrew", "brew":
 		if !manager("brew") {
 			return "", nil, fmt.Errorf("Homebrew is required to install package %s", packageName)
 		}
 		return "brew", []string{"install", packageName}, nil
-	case "linux":
-		if manager("apt-get") {
-			return "sudo", []string{"apt-get", "install", "-y", packageName}, nil
+	case "apt", "apt-get":
+		if !manager("apt-get") {
+			return "", nil, fmt.Errorf("apt-get is required to install package %s", packageName)
 		}
-		if manager("dnf") {
-			return "sudo", []string{"dnf", "install", "-y", packageName}, nil
+		return "sudo", []string{"apt-get", "install", "-y", packageName}, nil
+	case "dnf":
+		if !manager("dnf") {
+			return "", nil, fmt.Errorf("dnf is required to install package %s", packageName)
 		}
-		if manager("pacman") {
-			return "sudo", []string{"pacman", "-S", "--noconfirm", packageName}, nil
+		return "sudo", []string{"dnf", "install", "-y", packageName}, nil
+	case "pacman":
+		if !manager("pacman") {
+			return "", nil, fmt.Errorf("pacman is required to install package %s", packageName)
 		}
-		return "", nil, fmt.Errorf("no supported Linux package manager is available")
-	case "windows":
+		return "sudo", []string{"pacman", "-S", "--noconfirm", packageName}, nil
+	case "winget":
 		if !manager("winget") {
 			return "", nil, fmt.Errorf("winget is required to install package %s", packageName)
 		}
 		return "winget", []string{"install", "--id", packageName, "--exact", "--accept-source-agreements", "--accept-package-agreements"}, nil
-	default:
-		return "", nil, fmt.Errorf("package installation is unsupported on %s", runtime.GOOS)
 	}
+	return "", nil, fmt.Errorf("package manager %q is unavailable on %s", managerID, runtime.GOOS)
 }
 
 var hostLoadDefinitions = map[string]hostLoadDefinition{
@@ -214,7 +234,7 @@ func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTa
 		if adapter == nil {
 			adapter = HostPackageAdapter{}
 		}
-		installed, err := adapter.Verify(ctx, task.Package, task.Binary)
+		installed, err := adapter.Verify(ctx, "", task.Package, task.Binary)
 		if err != nil {
 			return LoadTaskResult{}, err
 		}
@@ -224,7 +244,7 @@ func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTa
 		if task.Approval != "approved" {
 			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "package installation requires explicit approval"}, nil
 		}
-		if err := adapter.Install(ctx, task.Package); err != nil {
+		if err := adapter.Install(ctx, "", task.Package); err != nil {
 			return LoadTaskResult{Status: LoadTaskFailed, Message: err.Error()}, nil
 		}
 		return LoadTaskResult{Status: LoadTaskReady, Message: "package installed"}, nil

@@ -66,12 +66,13 @@ The backend (`xalletd`) has two major responsibilities:
 
 ### Runtime vocabulary
 
-The runtime uses one Pocket model across manager-backed packages, execution
-layers, containers, and virtualizers:
+The runtime uses one Pocket model with Manager-owned package setup plus
+scheduled layers, containers, and virtualizers:
 
 ```text
 Pocket = user-defined execution intent
-  └── Item = declared component
+  ├── Setup = managers and package inventory
+  └── Item = scheduled component
         └── Load = live runtime realization
 ```
 
@@ -563,8 +564,9 @@ The reconciler also handles:
 
 For OCI and devcontainer Items, the `PocketController` manages the container
 Load lifecycle. The controller is the container-oriented implementation of the
-broader Pocket reconciler; manager-backed package, layer, and virtualizer Items
-use their corresponding runtime adapters through the same Item → Load model.
+broader Pocket reconciler; layers and virtualizers use their corresponding
+runtime adapters through the same Item → Load model. Manager package setup is
+reconciled before Items and has inventory state rather than Loads.
 
 ### PocketSpec and PocketItem
 
@@ -579,7 +581,7 @@ type PocketSpec struct {
 
 type PocketItem struct {
     ID               string
-    Kind             PocketItemKind // package | layer | container | virtualizer
+    Kind             PocketItemKind // layer | container | virtualizer
     Source           string
     Runner           string
     DesiredStatus    string
@@ -614,8 +616,9 @@ type PocketItem struct {
 `PocketSpec` is the user-defined execution intent. Each `PocketItem` is a
 declared component. When the controller reconciles the Pocket, each Item can
 produce one or more live `Load` records. Container-specific fields remain on
-`PocketItem` because the container adapter needs them; manager-backed package,
-layer, and virtualizer Items use the provider-neutral fields.
+`PocketItem` because the container adapter needs them; layers and virtualizers
+use the provider-neutral fields. Manager package setup belongs to the Pocket's
+separate setup state and never creates a Load.
 
 ### EngineRuntime
 

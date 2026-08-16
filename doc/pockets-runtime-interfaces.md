@@ -6,13 +6,12 @@ Status: active runtime contract
 
 Xallet needs a stable unit for the user's complete execution intent. That unit
 is a **Pocket**. A Pocket contains one or more declared **Items**. Each Item
-may require a manager-backed package, execution layer, container, virtualizer,
-or another runtime capability.
+is a directly schedulable execution layer, container, or virtualizer.
+Manager-owned packages belong to Pocket setup rather than the Item list.
 
 When an Item is materialized on a node, Xallet creates a live **Load**. A Load
-is the observed runtime realization of an Item: a manager-backed package
-installation, an active execution layer, a live container, a running
-virtualizer, or another active execution resource.
+is the observed runtime realization of an Item: an active execution layer, a
+live container, or a running virtualizer.
 
 A Pocket is Xallet's user-defined placement, identity, lifecycle, networking,
 storage, and policy unit. It is similar to a pod or application group, but it
@@ -47,8 +46,8 @@ The rules are:
 2. A Pocket selects exactly one runtime adapter for all of its containers when
    the Items are container-based; heterogeneous Items may use compatible
    adapters within the same Pocket.
-3. A Pocket can contain heterogeneous Items, such as a package Item, a
-   container Item, and a virtualizer Item.
+3. A Pocket can contain heterogeneous Items, such as a layer Item, a container
+   Item, and a virtualizer Item. Package prerequisites belong to `spec.setup`.
 4. An Item replica normally compiles to one Load. Three replicas produce three
    Load UUIDs under the same Item and Pocket.
 5. Init containers and sidecars can later share the Pocket's network and
@@ -69,8 +68,9 @@ requests therefore share one runtime path.
 
 ```text
 Pocket = user-defined execution intent
+  ├── Setup = Manager-owned package preparation and inventory
   ├── Organizer = optional Pocket-level reconciler
-  └── Item = declared component or requirement
+  └── Item = scheduled layer, container, or virtualizer
         └── Load = live runtime realization on a node
 ```
 
@@ -82,8 +82,8 @@ Pocket: customer-support
     Load: vz-instance-1  state=running
   Item: telegram-app     kind=container
     Load: container-1    state=running
-  Item: node-dependency  kind=package  managed-by=homebrew
-    Load: npm-package-1  state=installed
+  Setup: homebrew
+    Package: node        state=installed
 ```
 
 For provider-backed cloud targets, the Pocket carries the organizer choice.
@@ -103,6 +103,13 @@ kind: Pocket
 metadata:
   name: customer-support
 spec:
+  setup:
+    managers:
+      - id: homebrew
+        packages:
+          - node
+          - name: ffmpeg
+            approval: approved
   organizer:
     plugin:
       source: xallet.io/terraform
@@ -131,6 +138,11 @@ with `Content-Type: application/json`:
 ```json
 {
   "name": "customer-support",
+  "setup": {
+    "managers": [
+      { "id": "homebrew", "packages": ["node", { "name": "ffmpeg", "approval": "approved" }] }
+    ]
+  },
   "organizer": {
     "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" },
     "cwd": "infra/customer-support"
@@ -143,7 +155,8 @@ with `Content-Type: application/json`:
 
 YAML is the portable, versioned authoring format. The flat JSON form remains
 the compatibility and programmatic-client API; it is not a second Pocket
-model. Both forms create the same persisted Pocket, Items, and live Loads.
+model. Both forms create the same persisted Pocket setup, Items, and live
+Loads.
 
 The document is strictly decoded: unsupported API versions, kinds, and unknown
 fields are rejected. The JSON schema at
@@ -366,15 +379,18 @@ The existing logical-volume planner, UUID records, attachment inventory, usage
 reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
 form the first XSI implementation.
 
-### Package Loads and Approval
+### Manager Package Setup and Approval
 
-Package Items reconcile through a `PackageAdapter`. Verification is always
-safe. If the binary is missing, the Load reports `approval-required` unless its
-provider-neutral configuration explicitly contains `approval: approved`.
-Only then may the adapter install the package; Xallet verifies the binary again
-and records `installed` or `failed`. This keeps package installation an
-auditable control-plane decision rather than an implicit side effect of
-observation.
+Packages in `spec.setup.managers` reconcile through a `PackageAdapter`.
+Verification is always safe. If a binary is missing, its manager package record
+reports `approval-required` unless the package explicitly sets
+`approval: approved`. Only then may the adapter install it; Xallet verifies the
+binary again and records `installed` or `failed`. Package setup never creates a
+Load, so it remains auditable preparation rather than an implicit runtime.
+
+`kind: package`, `kind: process`, and `kind: capability` are not valid Pocket
+Item kinds. Package runtime drivers are rejected as well; use `spec.setup`
+instead. The only valid Item kinds are `layer`, `container`, and `virtualizer`.
 
 ## Pocket Compilation
 
@@ -497,8 +513,8 @@ The first Pocket runtime boundary is now active in `xalletd`:
   materializes provider-neutral Load records with independent UUIDs;
 - each Load exposes a `LoadSpec` and `LoadObservation`, while provider
   manifests remain internal adapter definitions;
-- the reconciler discovers materialized Items and routes them to process,
-  OCI, virtualizer, or package plugins; and
+- the reconciler prepares manager packages, then discovers materialized Items
+  and routes them to layer, OCI, or virtualizer adapters; and
 - Item `loadIds` and runtime observations survive persistence and restart.
 
 The completed runtime work includes:
@@ -508,8 +524,8 @@ The completed runtime work includes:
 - deterministic Item/Load identities that preserve unchanged replicas while
   creating replacement Loads for changed Items;
 - replica scale-up and scale-down with stopped retired Loads; and
-- package installation reconciliation with an explicit approval gate and
-  post-install verification.
+- manager package setup reconciliation with an explicit approval gate and
+  post-install verification, without package Loads.
 - Pocket-level organizer plugins for Cloudflare Workers and Vercel projects,
   plus a Terraform organizer that can use Terraform provider ecosystems.
 - standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,

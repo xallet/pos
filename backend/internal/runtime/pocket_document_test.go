@@ -16,6 +16,11 @@ kind: Pocket
 metadata:
   name: customer-support
 spec:
+  setup:
+    managers:
+      - id: homebrew
+        packages:
+          - ffmpeg
   organizer:
     plugin:
       source: xallet.io/terraform
@@ -35,6 +40,9 @@ spec:
 	}
 	if input.Organizer == nil || input.Organizer.Plugin == nil || input.Organizer.Plugin.Source != "xallet.io/terraform" {
 		t.Fatalf("unexpected organizer: %#v", input.Organizer)
+	}
+	if input.Setup == nil || len(input.Setup.Managers) != 1 || input.Setup.Managers[0].ID != "homebrew" || input.Setup.Managers[0].Packages[0].Name != "ffmpeg" {
+		t.Fatalf("unexpected Pocket setup: %#v", input.Setup)
 	}
 	if len(input.Items) != 1 || input.Items[0].ID != "support-api" || input.Items[0].Kind != PocketItemContainer {
 		t.Fatalf("unexpected items: %#v", input.Items)
@@ -110,5 +118,22 @@ spec: {}
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "metadata.id") {
 		t.Fatalf("expected metadata ID mismatch rejection, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestServerRejectsLegacyPackageAndProcessItems(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	for _, body := range []string{
+		`{"name":"legacy-package","items":[{"id":"ffmpeg","kind":"package"}]}`,
+		`{"name":"legacy-process","items":[{"id":"worker","kind":"process"}]}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.Routes().ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "layers, containers, or virtualizers") {
+			t.Fatalf("expected legacy Item rejection, got %d: %s", response.Code, response.Body.String())
+		}
 	}
 }

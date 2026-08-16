@@ -32,6 +32,7 @@ type PocketMetadata struct {
 }
 
 type PocketDocumentSpec struct {
+	Setup     *PocketSetup      `json:"setup,omitempty"`
 	Organizer *PocketOrganizer  `json:"organizer,omitempty"`
 	Items     []PocketItemInput `json:"items,omitempty"`
 }
@@ -63,6 +64,7 @@ func ParsePocketYAML(payload []byte) (PocketInput, error) {
 	return PocketInput{
 		ID:        strings.TrimSpace(resource.Metadata.ID),
 		Name:      strings.TrimSpace(resource.Metadata.Name),
+		Setup:     resource.Spec.Setup,
 		Organizer: resource.Spec.Organizer,
 		Items:     resource.Spec.Items,
 	}, nil

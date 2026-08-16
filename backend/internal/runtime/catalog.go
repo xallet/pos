@@ -312,6 +312,8 @@ func registryToManifest(registry RegistryManifest) (Manifest, error) {
 
 func validateRegistryRunner(id string, runner RegistryRunner) error {
 	switch DriverKind(runner.Driver) {
+	case DriverKind("package"):
+		return fmt.Errorf("package runner %s is unsupported; declare packages in Pocket setup managers", id)
 	case DriverOCI:
 		if runner.PullPolicy != "" && runner.PullPolicy != "always" && runner.PullPolicy != "never" {
 			return fmt.Errorf("OCI runner %s pullPolicy must be always or never", id)
@@ -509,14 +511,6 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 			Environment:    cloneStringMap(runner.Env),
 			Detached:       runner.Detached,
 			TimeoutSeconds: runner.TimeoutSeconds,
-		}
-	case DriverPackage:
-		return &Driver{
-			Kind:            DriverPackage,
-			Package:         runner.Package,
-			PackageBinary:   runner.Binary,
-			PackageApproval: runner.Approval,
-			InstallCommand:  runner.InstallCommand,
 		}
 	case DriverExtensionSpoke:
 		return &Driver{

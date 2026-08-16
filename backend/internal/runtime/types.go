@@ -57,7 +57,6 @@ const (
 	DriverVirtualMachine DriverKind = "virtual-machine"
 	DriverDevContainer   DriverKind = "devcontainer"
 	DriverScriptedLoad   DriverKind = "scripted-load"
-	DriverPackage        DriverKind = "package"
 )
 
 type VMHypervisor string
@@ -80,7 +79,6 @@ const (
 	StatusStopping         LoadStatus = "stopping"
 	StatusFailed           LoadStatus = "failed"
 	StatusUnsupported      LoadStatus = "unsupported"
-	StatusInstalled        LoadStatus = "installed"
 	StatusApprovalRequired LoadStatus = "approval-required"
 	LoadCreated            LoadStatus = "created"
 	LoadRunning            LoadStatus = StatusRunning
@@ -137,8 +135,6 @@ type Driver struct {
 	RemoveCommand   string                       `json:"removeCommand,omitempty"`
 	RemoveArgs      []string                     `json:"removeArgs,omitempty"`
 	Package         string                       `json:"package,omitempty"`
-	PackageBinary   string                       `json:"packageBinary,omitempty"`
-	PackageApproval string                       `json:"packageApproval,omitempty"`
 	Commands        []string                     `json:"commands,omitempty"`
 	PreviewPort     int                          `json:"previewPort,omitempty"`
 	InstallCommand  string                       `json:"installCommand,omitempty"`

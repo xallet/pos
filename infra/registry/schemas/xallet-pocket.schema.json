@@ -50,13 +50,45 @@
         {"required": ["component"]}
       ]
     },
+    "package": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "name": {"type": "string", "minLength": 1},
+            "binary": {"type": "string", "minLength": 1},
+            "approval": {"enum": ["required", "approved"]}
+          }
+        }
+      ]
+    },
+    "manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "packages": {"type": "array", "items": {"$ref": "#/$defs/package"}}
+      }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "managers": {"type": "array", "items": {"$ref": "#/$defs/manager"}}
+      }
+    },
     "item": {
       "type": "object",
       "additionalProperties": false,
       "required": ["kind"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
-        "kind": {"enum": ["package", "layer", "process", "container", "virtualizer", "capability"]},
+        "kind": {"enum": ["layer", "container", "virtualizer"]},
         "name": {"type": "string"},
         "source": {"type": "string"},
         "runner": {"type": "string"},
@@ -64,7 +96,7 @@
         "component": {"type": "string"},
         "plugin": {"$ref": "#/$defs/pluginReference"},
         "replicas": {"type": "integer", "minimum": 1},
-        "desiredStatus": {"enum": ["running", "stopped", "installed"]},
+        "desiredStatus": {"enum": ["running", "stopped"]},
         "configuration": {"type": "object", "additionalProperties": true}
       }
     },
@@ -72,6 +104,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "setup": {"$ref": "#/$defs/setup"},
         "organizer": {"$ref": "#/$defs/organizer"},
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
       }

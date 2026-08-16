@@ -589,13 +589,33 @@ export type XalletPocketMetadata = {
 };
 
 export type XalletPocketSpec = {
+  setup?: XalletPocketSetup;
   organizer?: XalletPocketOrganizer;
   items?: XalletPocketItemInput[];
 };
 
+export type XalletPocketSetup = {
+  managers?: XalletPocketManager[];
+};
+
+export type XalletPocketManager = {
+  id: string;
+  packages?: XalletPocketPackage[];
+};
+
+export type XalletPocketPackage = string | {
+  id?: string;
+  name: string;
+  binary?: string;
+  approval?: 'required' | 'approved';
+  status?: 'unknown' | 'installed' | 'approval-required' | 'failed';
+  message?: string;
+  observedAt?: string;
+};
+
 export type XalletPocketItemInput = {
   id?: string;
-  kind: 'package' | 'layer' | 'process' | 'container' | 'virtualizer' | 'capability';
+  kind: 'layer' | 'container' | 'virtualizer';
   name?: string;
   source?: string;
   runner?: string;
@@ -603,7 +623,7 @@ export type XalletPocketItemInput = {
   component?: string;
   plugin?: XalletPluginReference;
   replicas?: number;
-  desiredStatus?: 'running' | 'stopped' | 'installed';
+  desiredStatus?: 'running' | 'stopped';
   configuration?: Record<string, unknown>;
 };
 

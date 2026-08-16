@@ -449,7 +449,7 @@ func TestPocketItemsEndpointReportsCanonicalPocketHealth(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	pocketID := uuid.NewString()
-	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{"id":"`+pocketID+`","items":[{"id":"worker","kind":"process","source":"worker"}]}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{"id":"`+pocketID+`","items":[{"id":"worker","kind":"layer","source":"worker"}]}`))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {

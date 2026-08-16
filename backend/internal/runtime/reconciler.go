@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -42,6 +41,9 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 			return
 		}
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_ = s.reconcilePocketSetup(probeContext, pocket)
+		cancel()
+		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketOrganizer(probeContext, pocket)
 		cancel()
 	}
@@ -129,8 +131,6 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 		s.reconcileOCI(ctx, load, driver, state)
 	case DriverVirtualMachine:
 		s.reconcileVirtualMachine(ctx, load, driver)
-	case DriverPackage:
-		s.reconcilePackage(ctx, load, driver)
 	case DriverDeployCommand:
 		s.reconcileVirtualizerLoad(ctx, load, driver, state)
 	}
@@ -177,60 +177,6 @@ func (s *Supervisor) reconcileApplicationLoad(ctx context.Context, load Manifest
 	if err := s.store.ReplacePocketLoads(load.ApplicationID, record.Loads); err != nil {
 		s.store.SetStatus(load.ID, StatusFailed, "observe application Load: "+err.Error())
 	}
-}
-
-func (s *Supervisor) reconcilePackage(ctx context.Context, load Manifest, driver *Driver) {
-	state, ok := s.store.Get(load.ID)
-	if !ok {
-		return
-	}
-	if state.DesiredStatus == StatusStopped {
-		s.store.SetStatus(load.ID, StatusStopped, "package load is stopped")
-		return
-	}
-	packageName := driver.Package
-	if packageName == "" {
-		packageName = load.ServiceID
-	}
-	if packageName == "" {
-		s.store.SetStatus(load.ID, StatusUnsupported, "package runner requires a package name")
-		return
-	}
-	binary := strings.TrimSpace(driver.PackageBinary)
-	if binary == "" {
-		binary = packageName
-	}
-	adapter := s.packageAdapter
-	if adapter == nil {
-		adapter = HostPackageAdapter{}
-	}
-	installed, err := adapter.Verify(ctx, packageName, binary)
-	if err != nil {
-		s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("verify package %s: %v", packageName, err))
-		return
-	}
-	if installed {
-		s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s is installed", packageName))
-		return
-	}
-	if strings.EqualFold(strings.TrimSpace(driver.PackageApproval), "approved") {
-		if err := adapter.Install(ctx, packageName); err != nil {
-			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("install package %s: %v", packageName, err))
-			return
-		}
-		installed, err = adapter.Verify(ctx, packageName, binary)
-		if err != nil {
-			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("verify installed package %s: %v", packageName, err))
-			return
-		}
-		if !installed {
-			s.store.SetStatus(load.ID, StatusFailed, fmt.Sprintf("package %s installation completed but binary %s is unavailable", packageName, binary))
-			return
-		}
-		s.store.SetStatus(load.ID, StatusInstalled, fmt.Sprintf("package %s installed", packageName))
-		return
-	}
-	s.store.SetStatus(load.ID, StatusApprovalRequired, fmt.Sprintf("package %s requires explicit installation approval", packageName))
 }
 
 func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, load Manifest, driver *Driver) {

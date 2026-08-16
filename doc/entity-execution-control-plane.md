@@ -65,7 +65,7 @@ they are not an additional runtime kind.
 An **Organizer** is a Pocket-level control-plane plugin, rather than a live
 runtime object. It plans, applies, observes, and removes a Pocket's declared
 Items through Terraform, Kubernetes, or a direct provider API. Loads remain
-the live package, layer, container, and virtualizer realizations.
+the live layer, container, and virtualizer realizations.
 
 Examples include:
 
@@ -154,7 +154,7 @@ portable authoring form is a Kubernetes-shaped YAML resource with
 it to `POST /api/pockets` or `PUT /api/pockets/{pocketId}` as
 `application/yaml`. The desktop console and programmatic clients may continue
 to send the existing flat JSON Pocket input as `application/json`. Both forms
-normalize into the same Pocket, Items, organizer state, and live Loads.
+normalize into the same Pocket setup, Items, organizer state, and live Loads.
 
 The YAML resource does not carry a `$schema` field. The optional schema at
 `infra/registry/schemas/xallet-pocket.schema.json` supports editor completion
@@ -190,27 +190,32 @@ The inventory should record at least:
   observations when available.
 
 This lets future package managers report an active installed application
-running on a host computer while keeping the Item definition separate from
-each live Load and its process observations.
+running on a host computer while keeping package setup separate from scheduled
+Items and their live Load observations.
 
 Xallet should expose one Load lifecycle regardless of the substrate:
 
 ```text
-resolve intent
+resolve Pocket intent
 → select eligible node
-→ select compatible runner
-→ resolve managers, packages, applications, and storage
-→ materialize Load
+→ reconcile setup managers and packages
+→ reconcile organizer when configured
+→ select compatible Item runner
+→ materialize Item Load
 → expose capabilities
 → monitor health
 → restart, retry, migrate, or quarantine
 ```
 
-For package Items, verification is always observable and installation is an
-explicit approved task. The host package adapter translates that approved task
-to the local package manager (Homebrew, apt/dnf/pacman, or winget) without
-passing package names through a shell. A package Load reports `installed` or
-`unsupported`; it is not treated as a long-running process.
+For manager packages in `spec.setup`, verification is always observable and
+installation is an explicit approved task. The host package adapter translates
+that task to the selected local manager (Homebrew, apt/dnf/pacman, or winget)
+without passing package names through a shell. The package is recorded as
+manager inventory state, not as a Load.
+
+Pocket Items accept only `layer`, `container`, and `virtualizer`. Xallet
+rejects legacy package, process, and capability Item kinds rather than
+silently translating them.
 
 Registry manifests describe Item requirements and runner targets. Runtime
 code should prefer manifest runner keys and capability requirements over
