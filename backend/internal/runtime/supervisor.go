@@ -136,6 +136,10 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 		return err
 	}
 	pocket, _ = s.store.GetPocketRecord(pocketID)
+	if err := s.reconcilePocketComposition(ctx, pocket); err != nil {
+		return err
+	}
+	pocket, _ = s.store.GetPocketRecord(pocketID)
 	if err := s.reconcilePocketOrganizer(ctx, pocket); err != nil {
 		return err
 	}

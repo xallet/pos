@@ -1,0 +1,52 @@
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: mixed-runtime-demo
+spec:
+  composition:
+    mode: strict
+    domain: dev.mixed-runtime-demo.xt
+    placement:
+      strategy: prefer-local
+  items:
+  - id: api
+    kind: container
+    image: ghcr.io/example/api:1.4.0
+    platform: linux/arm64
+    environment:
+      DATABASE_URL: tcp://database.dev.mixed-runtime-demo.xt:5432
+    dependsOn:
+      database:
+        condition: service_healthy
+    engine:
+      prefer: [docker, podman]
+      require: [network.tcp]
+    endpoints:
+      http:
+        target: 8080
+        protocol: http
+        visibility: application
+
+  - id: worker
+    kind: container
+    image: ghcr.io/example/worker:1.4.0
+    platform: linux/arm64
+    environment:
+      API_URL: http://api.dev.mixed-runtime-demo.xt:8080
+    engine:
+      prefer: [podman]
+      avoid: [docker]
+      require: [network.tcp]
+
+  - id: database
+    kind: container
+    image: postgres:18
+    platform: linux/arm64
+    engine:
+      pin: apple-container
+      require: [network.tcp, volume.named]
+    endpoints:
+      postgres:
+        target: 5432
+        protocol: tcp
+        visibility: application

@@ -35,19 +35,43 @@ type PocketSetup struct {
 	Managers []PocketManager `json:"managers,omitempty"`
 }
 
+// PocketComposition contains Pocket-level container topology. It is not a
+// separate application resource: container Items in the enclosing Pocket are
+// compiled through the managed OCI controller as one composition.
+type PocketComposition struct {
+	Mode      string                      `json:"mode,omitempty"`
+	Domain    string                      `json:"domain,omitempty"`
+	Placement PocketPlacement             `json:"placement,omitempty"`
+	Networks  map[string]NetworkSpec      `json:"networks,omitempty"`
+	Volumes   map[string]PocketVolumeSpec `json:"volumes,omitempty"`
+}
+
+type PocketPlacement struct {
+	Strategy string `json:"strategy,omitempty"`
+}
+
 type PocketManager struct {
 	ID       string          `json:"id"`
 	Packages []PocketPackage `json:"packages,omitempty"`
 }
 
+// PocketPackageInstall is an explicit host command recipe. It is used by the
+// shell manager to bootstrap a package manager or other prerequisite that has
+// no native package-manager install operation yet.
+type PocketPackageInstall struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+}
+
 type PocketPackage struct {
-	ID         string              `json:"id"`
-	Name       string              `json:"name"`
-	Binary     string              `json:"binary,omitempty"`
-	Approval   string              `json:"approval,omitempty"`
-	Status     PocketPackageStatus `json:"status,omitempty"`
-	Message    string              `json:"message,omitempty"`
-	ObservedAt time.Time           `json:"observedAt,omitempty"`
+	ID         string                `json:"id"`
+	Name       string                `json:"name"`
+	Binary     string                `json:"binary,omitempty"`
+	Install    *PocketPackageInstall `json:"install,omitempty"`
+	Approval   string                `json:"approval,omitempty"`
+	Status     PocketPackageStatus   `json:"status,omitempty"`
+	Message    string                `json:"message,omitempty"`
+	ObservedAt time.Time             `json:"observedAt,omitempty"`
 }
 
 // UnmarshalJSON accepts the concise YAML/JSON form ("ffmpeg") as well as
@@ -176,15 +200,46 @@ type PocketItemInput struct {
 	Replicas      int              `json:"replicas,omitempty"`
 	DesiredStatus string           `json:"desiredStatus,omitempty"`
 	Configuration map[string]any   `json:"configuration,omitempty"`
+
+	// Container composition fields. These are direct Item fields rather than
+	// a second Compose/Application document shape.
+	Image             string                     `json:"image,omitempty"`
+	Build             *ImageBuildSpec            `json:"build,omitempty"`
+	PullPolicy        string                     `json:"pullPolicy,omitempty"`
+	Platform          string                     `json:"platform,omitempty"`
+	Command           []string                   `json:"command,omitempty"`
+	Environment       map[string]string          `json:"environment,omitempty"`
+	Secrets           map[string]SecretReference `json:"secrets,omitempty"`
+	Volumes           []VolumeSpec               `json:"volumes,omitempty"`
+	Mounts            []PocketVolumeMount        `json:"mounts,omitempty"`
+	Networks          []string                   `json:"networks,omitempty"`
+	Resources         ResourceSpec               `json:"resources,omitempty"`
+	Devices           []DeviceSpec               `json:"devices,omitempty"`
+	Health            *ContainerHealthSpec       `json:"health,omitempty"`
+	Startup           *StartupPolicy             `json:"startup,omitempty"`
+	User              string                     `json:"user,omitempty"`
+	WorkingDir        string                     `json:"workingDir,omitempty"`
+	ReadOnly          bool                       `json:"readOnly,omitempty"`
+	DependsOn         map[string]Dependency      `json:"dependsOn,omitempty"`
+	Init              bool                       `json:"init,omitempty"`
+	Privileged        bool                       `json:"privileged,omitempty"`
+	CapAdd            []string                   `json:"capAdd,omitempty"`
+	SecurityOpt       []string                   `json:"securityOpt,omitempty"`
+	RunArgs           []string                   `json:"runArgs,omitempty"`
+	PreStartCommands  []string                   `json:"preStartCommands,omitempty"`
+	PostStartCommands []string                   `json:"postStartCommands,omitempty"`
+	Engine            EnginePlacement            `json:"engine,omitempty"`
+	Endpoints         map[string]EndpointSpec    `json:"endpoints,omitempty"`
 }
 
 type PocketInput struct {
-	ID            string            `json:"id,omitempty"`
-	ApplicationID string            `json:"applicationId,omitempty"`
-	Name          string            `json:"name,omitempty"`
-	Setup         *PocketSetup      `json:"setup,omitempty"`
-	Organizer     *PocketOrganizer  `json:"organizer,omitempty"`
-	Items         []PocketItemInput `json:"items"`
+	ID            string             `json:"id,omitempty"`
+	ApplicationID string             `json:"applicationId,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	Setup         *PocketSetup       `json:"setup,omitempty"`
+	Composition   *PocketComposition `json:"composition,omitempty"`
+	Organizer     *PocketOrganizer   `json:"organizer,omitempty"`
+	Items         []PocketItemInput  `json:"items"`
 }
 
 // LoadSpec is the provider-neutral desired description of a live Load.
@@ -231,6 +286,7 @@ type PocketRecord struct {
 	ApplicationID  string               `json:"applicationId,omitempty"`
 	Name           string               `json:"name,omitempty"`
 	Setup          PocketSetup          `json:"setup,omitempty"`
+	Composition    *PocketComposition   `json:"composition,omitempty"`
 	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
 	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
 	Items          []PocketItem         `json:"items,omitempty"`
@@ -244,6 +300,7 @@ type Pocket struct {
 	ApplicationID  string               `json:"applicationId,omitempty"`
 	Name           string               `json:"name,omitempty"`
 	Setup          PocketSetup          `json:"setup,omitempty"`
+	Composition    *PocketComposition   `json:"composition,omitempty"`
 	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
 	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
 	Items          []PocketItem         `json:"items"`
@@ -255,6 +312,7 @@ type PocketView struct {
 	ApplicationID  string               `json:"applicationId,omitempty"`
 	Name           string               `json:"name,omitempty"`
 	Setup          PocketSetup          `json:"setup,omitempty"`
+	Composition    *PocketComposition   `json:"composition,omitempty"`
 	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
 	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
 	Items          []PocketItem         `json:"items"`
@@ -270,6 +328,7 @@ func newPocketView(record PocketRecord, loads []Load) PocketView {
 		ApplicationID:  record.ApplicationID,
 		Name:           record.Name,
 		Setup:          clonePocketSetup(record.Setup),
+		Composition:    clonePocketComposition(record.Composition),
 		Organizer:      clonePocketOrganizer(record.Organizer),
 		OrganizerState: clonePocketOrganizerState(record.OrganizerState),
 		Items:          clonePocketItems(record.Items),
@@ -339,7 +398,7 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 	defer s.mu.RUnlock()
 	views := make([]PocketView, 0, len(s.pockets))
 	for _, record := range s.pockets {
-		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Organizer: clonePocketOrganizer(record.Organizer), OrganizerState: clonePocketOrganizerState(record.OrganizerState), Items: clonePocketItems(record.Items), Loads: []Load{}}
+		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Composition: clonePocketComposition(record.Composition), Organizer: clonePocketOrganizer(record.Organizer), OrganizerState: clonePocketOrganizerState(record.OrganizerState), Items: clonePocketItems(record.Items), Loads: []Load{}}
 		if record.ApplicationID != "" {
 			if application, ok := s.pocketRuntimes[record.ApplicationID]; ok {
 				view.Status = string(application.Status)
@@ -460,7 +519,54 @@ func clonePocketSetup(setup PocketSetup) PocketSetup {
 	cloned := PocketSetup{Managers: make([]PocketManager, len(setup.Managers))}
 	for index, manager := range setup.Managers {
 		cloned.Managers[index] = manager
-		cloned.Managers[index].Packages = append([]PocketPackage(nil), manager.Packages...)
+		cloned.Managers[index].Packages = make([]PocketPackage, len(manager.Packages))
+		for packageIndex, pkg := range manager.Packages {
+			cloned.Managers[index].Packages[packageIndex] = pkg
+			if pkg.Install != nil {
+				install := *pkg.Install
+				install.Args = append([]string(nil), pkg.Install.Args...)
+				cloned.Managers[index].Packages[packageIndex].Install = &install
+			}
+		}
+	}
+	return cloned
+}
+
+func clonePocketComposition(composition *PocketComposition) *PocketComposition {
+	if composition == nil {
+		return nil
+	}
+	cloned := *composition
+	if composition.Networks != nil {
+		cloned.Networks = make(map[string]NetworkSpec, len(composition.Networks))
+		for id, network := range composition.Networks {
+			cloned.Networks[id] = network
+		}
+	}
+	if composition.Volumes != nil {
+		cloned.Volumes = make(map[string]PocketVolumeSpec, len(composition.Volumes))
+		for id, volume := range composition.Volumes {
+			cloned.Volumes[id] = volume
+		}
+	}
+	return &cloned
+}
+
+func cloneStartupPolicy(policy *StartupPolicy) *StartupPolicy {
+	if policy == nil {
+		return nil
+	}
+	cloned := *policy
+	return &cloned
+}
+
+func cloneDependencies(values map[string]Dependency) map[string]Dependency {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]Dependency, len(values))
+	for id, value := range values {
+		cloned[id] = value
 	}
 	return cloned
 }
@@ -566,7 +672,23 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 		default:
 			return nil, errors.New("pocket items must be layers, containers, or virtualizers")
 		}
-		result = append(result, PocketItem{ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner, Provider: input.Provider, Component: input.Component, Plugin: clonePluginReference(input.Plugin), Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration})
+		result = append(result, PocketItem{
+			ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner,
+			Provider: input.Provider, Component: input.Component, Plugin: clonePluginReference(input.Plugin),
+			Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration,
+			Image: input.Image, Build: cloneImageBuildSpec(input.Build), PullPolicy: input.PullPolicy,
+			Platform: input.Platform, Command: append([]string(nil), input.Command...),
+			Environment: cloneStringMap(input.Environment), Secrets: cloneSecretReferences(input.Secrets),
+			Volumes: append([]VolumeSpec(nil), input.Volumes...), Mounts: append([]PocketVolumeMount(nil), input.Mounts...),
+			Networks: append([]string(nil), input.Networks...), Resources: input.Resources,
+			Devices: append([]DeviceSpec(nil), input.Devices...), Health: cloneContainerHealthSpec(input.Health),
+			Startup: cloneStartupPolicy(input.Startup), User: input.User, WorkingDir: input.WorkingDir,
+			ReadOnly: input.ReadOnly, DependsOn: cloneDependencies(input.DependsOn), Init: input.Init,
+			Privileged: input.Privileged, CapAdd: append([]string(nil), input.CapAdd...),
+			SecurityOpt: append([]string(nil), input.SecurityOpt...), RunArgs: append([]string(nil), input.RunArgs...),
+			PreStartCommands: append([]string(nil), input.PreStartCommands...), PostStartCommands: append([]string(nil), input.PostStartCommands...),
+			Extension: PocketItemExtension{Engine: cloneEnginePlacement(input.Engine), Endpoints: cloneEndpointSpecs(input.Endpoints)},
+		})
 	}
 	return result, nil
 }
@@ -609,6 +731,18 @@ func normalizePocketSetup(input *PocketSetup) (PocketSetup, error) {
 			if pkg.Binary == "" {
 				pkg.Binary = pkg.Name
 			}
+			if pkg.Install != nil {
+				pkg.Install.Command = strings.TrimSpace(pkg.Install.Command)
+				if pkg.Install.Command == "" {
+					return PocketSetup{}, errors.New("pocket setup package install command is required")
+				}
+				for argIndex := range pkg.Install.Args {
+					pkg.Install.Args[argIndex] = strings.TrimSpace(pkg.Install.Args[argIndex])
+				}
+			}
+			if manager.ID == "shell" && pkg.Install == nil {
+				return PocketSetup{}, errors.New("shell manager packages require an install command")
+			}
 			pkg.Approval = strings.ToLower(strings.TrimSpace(pkg.Approval))
 			switch pkg.Approval {
 			case "", "required":
@@ -623,6 +757,36 @@ func normalizePocketSetup(input *PocketSetup) (PocketSetup, error) {
 		}
 	}
 	return setup, nil
+}
+
+func normalizePocketComposition(input *PocketComposition) (*PocketComposition, error) {
+	if input == nil {
+		return nil, nil
+	}
+	composition := clonePocketComposition(input)
+	composition.Mode = strings.ToLower(strings.TrimSpace(composition.Mode))
+	switch composition.Mode {
+	case "", "strict", "loose":
+	default:
+		return nil, errors.New("pocket composition mode must be strict or loose")
+	}
+	composition.Domain = strings.ToLower(strings.TrimSpace(composition.Domain))
+	composition.Placement.Strategy = strings.ToLower(strings.TrimSpace(composition.Placement.Strategy))
+	switch composition.Placement.Strategy {
+	case "", "prefer-local":
+	default:
+		return nil, errors.New("pocket composition placement strategy must be prefer-local")
+	}
+	for networkID, network := range composition.Networks {
+		networkID = strings.TrimSpace(networkID)
+		if networkID == "" {
+			return nil, errors.New("pocket composition network id is required")
+		}
+		if network.Scope != "" && network.Scope != "engine-local" && network.Scope != "xallet" {
+			return nil, fmt.Errorf("pocket composition network %s scope must be engine-local or xallet", networkID)
+		}
+	}
+	return composition, nil
 }
 
 func preservePocketSetupState(previous, next PocketSetup) PocketSetup {
@@ -684,6 +848,11 @@ func normalizePocketOrganizer(input *PocketOrganizer) (*PocketOrganizer, error) 
 }
 
 func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
+	if pocket.Composition != nil {
+		// Composition Items are materialized together by the managed OCI
+		// controller, preserving their dependency, network, and volume topology.
+		return nil
+	}
 	activeLoadIDs := make([]string, 0, len(pocket.Items))
 	for index := range pocket.Items {
 		item := &pocket.Items[index]

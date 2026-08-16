@@ -590,8 +590,31 @@ export type XalletPocketMetadata = {
 
 export type XalletPocketSpec = {
   setup?: XalletPocketSetup;
+  composition?: XalletPocketComposition;
   organizer?: XalletPocketOrganizer;
   items?: XalletPocketItemInput[];
+};
+
+export type XalletPocketComposition = {
+  mode?: 'strict' | 'loose';
+  domain?: string;
+  placement?: { strategy?: 'prefer-local' };
+  networks?: Record<string, XalletPocketNetwork>;
+  volumes?: Record<string, XalletPocketLogicalVolume>;
+};
+
+export type XalletPocketNetwork = {
+  driver?: string;
+  internal?: boolean;
+  scope?: 'engine-local' | 'xallet';
+  labels?: Record<string, string>;
+};
+
+export type XalletPocketLogicalVolume = {
+  driver?: string;
+  scope?: string;
+  access?: string;
+  lifecycle?: string;
 };
 
 export type XalletPocketSetup = {
@@ -603,10 +626,16 @@ export type XalletPocketManager = {
   packages?: XalletPocketPackage[];
 };
 
+export type XalletPocketPackageInstall = {
+  command: string;
+  args?: string[];
+};
+
 export type XalletPocketPackage = string | {
   id?: string;
   name: string;
   binary?: string;
+  install?: XalletPocketPackageInstall;
   approval?: 'required' | 'approved';
   status?: 'unknown' | 'installed' | 'approval-required' | 'failed';
   message?: string;
@@ -625,6 +654,14 @@ export type XalletPocketItemInput = {
   replicas?: number;
   desiredStatus?: 'running' | 'stopped';
   configuration?: Record<string, unknown>;
+  image?: string;
+  platform?: string;
+  command?: string[];
+  environment?: Record<string, string>;
+  dependsOn?: Record<string, { condition?: 'service_started' | 'service_healthy' }>;
+  networks?: string[];
+  engine?: XalletEnginePlacement;
+  endpoints?: Record<string, XalletEndpoint>;
 };
 
 export type XalletPocketOrganizerState = {

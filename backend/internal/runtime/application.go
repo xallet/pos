@@ -1029,6 +1029,12 @@ func (s *Store) syncApplicationPocketsLocked(record PocketRuntimeRecord) {
 		if pocket.ApplicationID != record.ID {
 			continue
 		}
+		if pocket.Composition != nil {
+			// A user-authored composition Pocket retains its declared Items.
+			// Engine groups are controller internals and are bound back to this
+			// Pocket by BindCompositionPocket after planning.
+			continue
+		}
 		for _, previous := range pocket.Items {
 			for _, loadID := range previous.LoadIDs {
 				if !activeLoads[loadID] {

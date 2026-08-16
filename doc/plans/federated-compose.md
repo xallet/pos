@@ -24,7 +24,7 @@ The control-plane foundation is implemented:
 - desired-versus-observed inspection and repair for registry OCI workloads;
 - `GET /api/pockets/{pocketId}/items` and
   `GET /api/pockets/{pocketId}/loads`; and
-- a three-engine example at `examples/federated-compose.xallet.yaml`.
+- a three-engine example at `example/federated-compose.xallet.yaml`.
 
 The Xallet host gateway is implemented for Docker and Podman HTTP, WebSocket,
 and TCP traffic. Networks opt in with `scope: xallet`; application start
@@ -40,9 +40,10 @@ slices.
 
 ## Summary
 
-Managed OCI Applications let one Xallet application place OCI workloads across
-Docker, Podman, and Apple Container while retaining one lifecycle, service
-catalog, dependency graph, and connectivity model.
+Managed OCI composition lets one Xallet Pocket place container Items across
+Docker, Podman, and Apple Container while retaining one lifecycle, dependency
+graph, and connectivity model. The public resource is a Pocket; the OCI
+planner/controller is its implementation, not a separate Application spec.
 
 `xalletd` is the cluster controller. User-facing clients submit specifications
 and desired state, then observe status. They do not invoke Docker, Podman, or
@@ -56,7 +57,7 @@ presenting them as one shared network.
 
 Xallet should instead:
 
-1. parse one application specification;
+1. parse one container-composition Pocket;
 2. select an eligible engine for each service;
 3. ask engine adapters to create and supervise containers;
 4. publish declared service endpoints through a host-side gateway;
@@ -242,11 +243,11 @@ or incompatible makes the plan invalid.
 
 ## Relationship to Service Registry Manifests
 
-The application specification and current
+The container-composition Pocket and current
 `infra/registry/services/*.xallet.yaml` files serve different purposes:
 
 - a registry manifest describes a reusable workload and its eligible runners;
-- an application specification composes workload instances and their
+- a Pocket composes container Items and their
   dependencies;
 - a resolved plan binds every instance to one node, engine adapter, endpoint,
   secret source, and volume source.
@@ -580,7 +581,7 @@ source reference and selected digest.
 
 The application controller stores:
 
-- application specification and revision;
+- container-composition Pocket and revision;
 - resolved plan;
 - instances and engine-native IDs;
 - desired and observed lifecycle state;

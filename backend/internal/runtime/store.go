@@ -194,6 +194,10 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	if err != nil {
 		return PocketRecord{}, err
 	}
+	composition, err := normalizePocketComposition(input.Composition)
+	if err != nil {
+		return PocketRecord{}, err
+	}
 	organizer, err := normalizePocketOrganizer(input.Organizer)
 	if err != nil {
 		return PocketRecord{}, err
@@ -208,6 +212,9 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pocket := s.ensurePocketLocked(pocketID, strings.TrimSpace(input.ApplicationID), strings.TrimSpace(input.Name))
+	if input.Composition != nil {
+		pocket.Composition = composition
+	}
 	if input.Setup != nil {
 		pocket.Setup = preservePocketSetupState(pocket.Setup, setup)
 	}

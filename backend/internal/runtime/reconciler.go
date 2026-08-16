@@ -44,6 +44,10 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		_ = s.reconcilePocketSetup(probeContext, pocket)
 		cancel()
 		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
+		_ = s.reconcilePocketComposition(probeContext, pocket)
+		cancel()
+		pocket, _ = s.store.GetPocketRecord(pocket.PocketID)
+		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketOrganizer(probeContext, pocket)
 		cancel()
 	}

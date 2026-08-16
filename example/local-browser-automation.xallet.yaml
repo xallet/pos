@@ -1,0 +1,30 @@
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: local-browser-automation
+spec:
+  setup:
+    managers:
+      # Shell bootstraps a package manager when the host does not have one.
+      - id: shell
+        packages:
+          - name: Homebrew
+            binary: brew
+            approval: required
+            install:
+              command: /bin/bash
+              args:
+                - -lc
+                - 'curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh | /bin/bash'
+
+      # Once available, Homebrew owns normal package installation.
+      - id: homebrew
+        packages:
+          - name: ffmpeg
+            approval: required
+
+  items:
+    - id: browser
+      kind: container
+      source: browserless
+      desiredStatus: running

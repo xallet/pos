@@ -61,10 +61,20 @@
             "id": {"type": "string", "minLength": 1},
             "name": {"type": "string", "minLength": 1},
             "binary": {"type": "string", "minLength": 1},
+            "install": {"$ref": "#/$defs/packageInstall"},
             "approval": {"enum": ["required", "approved"]}
           }
         }
       ]
+    },
+    "packageInstall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "args": {"type": "array", "items": {"type": "string"}}
+      }
     },
     "manager": {
       "type": "object",
@@ -82,6 +92,68 @@
         "managers": {"type": "array", "items": {"$ref": "#/$defs/manager"}}
       }
     },
+    "composition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["strict", "loose"]},
+        "domain": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*\\.xt$"},
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"strategy": {"const": "prefer-local"}}
+        },
+        "networks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/network"}},
+        "volumes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/logicalVolume"}}
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pin": {"type": "string"},
+        "prefer": {"type": "array", "items": {"type": "string"}},
+        "avoid": {"type": "array", "items": {"type": "string"}},
+        "require": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "protocol"],
+      "properties": {
+        "capability": {"type": "string"},
+        "target": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "published": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "protocol": {"enum": ["http", "ws", "tcp", "udp"]},
+        "visibility": {"enum": ["private", "application", "host", "entity"]}
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"condition": {"enum": ["service_started", "service_healthy"]}}
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {"type": "string"},
+        "internal": {"type": "boolean"},
+        "scope": {"enum": ["engine-local", "xallet"]},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "logicalVolume": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {"type": "string"},
+        "scope": {"type": "string"},
+        "access": {"type": "string"},
+        "lifecycle": {"type": "string"}
+      }
+    },
     "item": {
       "type": "object",
       "additionalProperties": false,
@@ -97,6 +169,14 @@
         "plugin": {"$ref": "#/$defs/pluginReference"},
         "replicas": {"type": "integer", "minimum": 1},
         "desiredStatus": {"enum": ["running", "stopped"]},
+        "image": {"type": "string", "minLength": 1},
+        "platform": {"type": "string"},
+        "command": {"type": "array", "items": {"type": "string"}},
+        "environment": {"type": "object", "additionalProperties": {"type": "string"}},
+        "dependsOn": {"type": "object", "additionalProperties": {"$ref": "#/$defs/dependency"}},
+        "networks": {"type": "array", "items": {"type": "string"}},
+        "engine": {"$ref": "#/$defs/engine"},
+        "endpoints": {"type": "object", "additionalProperties": {"$ref": "#/$defs/endpoint"}},
         "configuration": {"type": "object", "additionalProperties": true}
       }
     },
@@ -105,6 +185,7 @@
       "additionalProperties": false,
       "properties": {
         "setup": {"$ref": "#/$defs/setup"},
+        "composition": {"$ref": "#/$defs/composition"},
         "organizer": {"$ref": "#/$defs/organizer"},
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
       }

@@ -49,6 +49,33 @@ spec:
 	}
 }
 
+func TestParsePocketYAMLSupportsShellBootstrapManager(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: local-bootstrap
+spec:
+  setup:
+    managers:
+      - id: shell
+        packages:
+          - name: Homebrew
+            binary: brew
+            approval: approved
+            install:
+              command: /bin/bash
+              args: ["-lc", "install-homebrew"]
+`))
+	if err != nil {
+		t.Fatalf("parse shell setup: %v", err)
+	}
+	pkg := input.Setup.Managers[0].Packages[0]
+	if pkg.Install == nil || pkg.Install.Command != "/bin/bash" || strings.Join(pkg.Install.Args, "|") != "-lc|install-homebrew" {
+		t.Fatalf("unexpected shell bootstrap package: %#v", pkg)
+	}
+}
+
 func TestParsePocketYAMLRejectsUnknownFieldsAndInvalidVersion(t *testing.T) {
 	_, err := ParsePocketYAML([]byte(`
 apiVersion: xallet.io/v1alpha1

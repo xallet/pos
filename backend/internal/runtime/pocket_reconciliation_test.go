@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -123,7 +124,7 @@ func (f *fakePackageAdapter) Verify(context.Context, string, string, string) (bo
 	return f.verified, nil
 }
 
-func (f *fakePackageAdapter) Install(_ context.Context, managerID, _ string) error {
+func (f *fakePackageAdapter) Install(_ context.Context, managerID string, _ PocketPackage) error {
 	f.installed = true
 	f.verified = true
 	f.managerID = managerID
@@ -172,6 +173,38 @@ func TestPocketSetupInstallsPackagesWithoutMaterializingLoads(t *testing.T) {
 	view, _ = store.GetPocketView(pocket.PocketID)
 	if view.Setup.Managers[0].Packages[0].Status != PocketPackageInstalled || !adapter.installed || adapter.managerID != "homebrew" {
 		t.Fatalf("expected approved manager package installation, view=%+v adapter=%+v", view, adapter)
+	}
+}
+
+func TestShellManagerUsesExplicitBootstrapCommand(t *testing.T) {
+	var command string
+	var args []string
+	adapter := HostPackageAdapter{
+		Run: func(_ context.Context, value string, values []string) ([]byte, error) {
+			command = value
+			args = append([]string(nil), values...)
+			return nil, nil
+		},
+	}
+	packageSpec := PocketPackage{
+		Name: "Homebrew", Binary: "brew",
+		Install: &PocketPackageInstall{Command: "/bin/bash", Args: []string{"-lc", "install-homebrew"}},
+	}
+	if err := adapter.Install(context.Background(), "shell", packageSpec); err != nil {
+		t.Fatal(err)
+	}
+	if command != "/bin/bash" || strings.Join(args, "|") != "-lc|install-homebrew" {
+		t.Fatalf("expected explicit bootstrap recipe, command=%q args=%v", command, args)
+	}
+}
+
+func TestShellManagerRequiresBootstrapCommand(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	_, err := store.UpsertPocket(PocketInput{Setup: &PocketSetup{Managers: []PocketManager{{
+		ID: "shell", Packages: []PocketPackage{{Name: "Homebrew", Binary: "brew"}},
+	}}}})
+	if err == nil || !strings.Contains(err.Error(), "shell manager packages require an install command") {
+		t.Fatalf("expected shell bootstrap validation error, got %v", err)
 	}
 }
 

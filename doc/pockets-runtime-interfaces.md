@@ -74,6 +74,13 @@ Pocket = user-defined execution intent
         └── Load = live runtime realization on a node
 ```
 
+A Pocket with `spec.composition` is a multi-container Pocket. Its container
+Items carry their image, environment, dependencies, engine placement, and
+endpoints. The composition carries the shared domain, network, volume, and
+placement topology. Xallet compiles that single Pocket to its OCI controller;
+it does not expose a second Application or Compose resource. Each container
+Item still materializes one or more Loads.
+
 Examples:
 
 ```text
@@ -109,6 +116,16 @@ metadata:
 spec:
   setup:
     managers:
+      - id: shell
+        packages:
+          - name: Homebrew
+            binary: brew
+            approval: approved
+            install:
+              command: /bin/bash
+              args:
+                - -lc
+                - 'curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh | /bin/bash'
       - id: homebrew
         packages:
           - node
@@ -166,6 +183,46 @@ The document is strictly decoded: unsupported API versions, kinds, and unknown
 fields are rejected. The JSON schema at
 `infra/registry/schemas/xallet-pocket.schema.json` is available for editors
 and CI validation, but it is not part of the authored resource.
+
+## Container Composition Pocket
+
+Use `spec.composition` when container Items must be planned together for
+dependency ordering, shared networks or volumes, gateway routing, or placement
+across Docker, Podman, and Apple Container. This is the Pocket form of a
+Docker-Compose-like service graph:
+
+```yaml
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: support-stack
+spec:
+  composition:
+    mode: strict
+    domain: support-stack.xt
+  items:
+    - id: api
+      kind: container
+      image: ghcr.io/example/api:1
+      dependsOn:
+        database:
+          condition: service_healthy
+      engine:
+        prefer: [docker, podman]
+      endpoints:
+        http:
+          target: 8080
+          protocol: http
+          visibility: application
+    - id: database
+      kind: container
+      image: postgres:18
+      engine:
+        pin: apple-container
+```
+
+The full working example is
+[`example/federated-compose.xallet.yaml`](../example/federated-compose.xallet.yaml).
 
 The host resolves and installs that plugin from its configured registry
 sources; it does not require users to provide an executable path.
@@ -391,6 +448,13 @@ reports `approval-required` unless the package explicitly sets
 `approval: approved`. Only then may the adapter install it; Xallet verifies the
 binary again and records `installed` or `failed`. Package setup never creates a
 Load, so it remains auditable preparation rather than an implicit runtime.
+
+`shell` is the bootstrap manager available on a host. Its packages must provide
+an explicit `install.command` and optional argument list, so it can install a
+package manager such as Homebrew before that manager installs normal packages.
+The command recipe is always approval-gated, retained in Pocket setup state,
+and executed as a command plus arguments rather than by interpolating a package
+name into a shell string.
 
 `kind: package`, `kind: process`, and `kind: capability` are not valid Pocket
 Item kinds. Package runtime drivers are rejected as well; use `spec.setup`

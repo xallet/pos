@@ -1,0 +1,10 @@
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: isolated-linux-workspace
+spec:
+  items:
+    - id: workspace
+      kind: virtualizer
+      source: vm-benign-linux
+      desiredStatus: running

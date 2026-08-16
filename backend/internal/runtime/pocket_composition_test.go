@@ -1,0 +1,91 @@
+package runtime
+
+import "testing"
+
+func TestPocketCompositionCompilesContainerItems(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: mixed-runtime-demo
+spec:
+  composition:
+    mode: strict
+    domain: mixed-runtime-demo.xt
+    placement:
+      strategy: prefer-local
+  items:
+    - id: api
+      kind: container
+      image: example/api:1
+      environment:
+        API_MODE: production
+      dependsOn:
+        database:
+          condition: service_healthy
+      engine:
+        prefer: [docker]
+      endpoints:
+        http:
+          target: 8080
+          protocol: http
+          visibility: application
+    - id: database
+      kind: container
+      image: postgres:18
+      engine:
+        pin: apple-container
+`))
+	if err != nil {
+		t.Fatalf("parse Pocket composition: %v", err)
+	}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store Pocket composition: %v", err)
+	}
+	spec, composed, err := pocketCompositionSpec(pocket)
+	if err != nil {
+		t.Fatalf("compile Pocket composition: %v", err)
+	}
+	if !composed || spec.Name != pocket.PocketID || spec.Extension.Domain != "mixed-runtime-demo.xt" {
+		t.Fatalf("unexpected composition spec: %#v", spec)
+	}
+	api := spec.Items["api"]
+	if api.Image != "example/api:1" || api.DependsOn["database"].Condition != "service_healthy" || api.Extension.Endpoints["http"].Target != 8080 {
+		t.Fatalf("container Item fields were not compiled: %#v", api)
+	}
+	if spec.Items["database"].Extension.Engine.Pin != EngineAppleContainer {
+		t.Fatalf("expected database engine placement, got %#v", spec.Items["database"].Extension.Engine)
+	}
+	plan, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
+	if err != nil {
+		t.Fatalf("plan Pocket composition: %v", err)
+	}
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatalf("save Pocket composition: %v", err)
+	}
+	if err := store.BindCompositionPocket(pocket.PocketID, spec.Name); err != nil {
+		t.Fatalf("bind Pocket composition: %v", err)
+	}
+	// Saving the same internal plan again must keep the user Pocket's Items;
+	// controller engine groups are not a second public Pocket model.
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatalf("save updated Pocket composition: %v", err)
+	}
+	if err := store.BindCompositionPocket(pocket.PocketID, spec.Name); err != nil {
+		t.Fatalf("bind updated Pocket composition: %v", err)
+	}
+	bound, found := store.GetPocketRecord(pocket.PocketID)
+	if !found || len(bound.Items) != 2 || len(bound.Items[0].LoadIDs) == 0 || bound.ApplicationID != spec.Name {
+		t.Fatalf("expected one bound public Pocket with Item Loads, got %#v", bound)
+	}
+}
+
+func TestPocketCompositionRejectsNonContainerItems(t *testing.T) {
+	pocket := PocketRecord{PocketID: "11111111-1111-4111-8111-111111111111", Composition: &PocketComposition{}, Items: []PocketItem{{ID: "worker", Kind: PocketItemLayer}}}
+	_, composed, err := pocketCompositionSpec(pocket)
+	if !composed || err == nil {
+		t.Fatalf("expected composition validation error, composed=%t err=%v", composed, err)
+	}
+}

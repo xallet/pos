@@ -38,7 +38,7 @@ func (s *Supervisor) reconcilePocketSetup(ctx context.Context, pocket PocketReco
 				continue
 			}
 			if strings.EqualFold(pkg.Approval, "approved") {
-				if err := adapter.Install(ctx, manager.ID, pkg.Name); err != nil {
+				if err := adapter.Install(ctx, manager.ID, *pkg); err != nil {
 					pkg.Status = PocketPackageFailed
 					pkg.Message = fmt.Sprintf("install package %s: %v", pkg.Name, err)
 					pkg.ObservedAt = now

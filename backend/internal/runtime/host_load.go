@@ -48,14 +48,14 @@ type hostLoadDefinition struct {
 // has crossed its explicit approval gate.
 type PackageAdapter interface {
 	Verify(context.Context, string, string, string) (bool, error)
-	Install(context.Context, string, string) error
+	Install(context.Context, string, PocketPackage) error
 }
 
 type packageCommandRunner func(context.Context, string, []string) ([]byte, error)
 
 // HostPackageAdapter maps a Manager package declaration to the host package
-// manager. It never invokes a shell, so package names remain arguments rather
-// than executable command fragments.
+// manager. Native managers preserve package names as command arguments. The
+// shell manager instead executes the declaration's explicit command recipe.
 type HostPackageAdapter struct {
 	LookPath packageLookPath
 	Run      packageCommandRunner
@@ -85,12 +85,12 @@ func (a HostPackageAdapter) Verify(_ context.Context, _ string, packageName, bin
 	return strings.TrimSpace(path) != "", nil
 }
 
-func (a HostPackageAdapter) Install(ctx context.Context, managerID, packageName string) error {
-	packageName = strings.TrimSpace(packageName)
+func (a HostPackageAdapter) Install(ctx context.Context, managerID string, pkg PocketPackage) error {
+	packageName := strings.TrimSpace(pkg.Name)
 	if packageName == "" {
 		return fmt.Errorf("package name is required")
 	}
-	command, args, err := a.installCommand(managerID, packageName)
+	command, args, err := a.installCommand(managerID, pkg)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,8 @@ func (a HostPackageAdapter) Install(ctx context.Context, managerID, packageName 
 	return nil
 }
 
-func (a HostPackageAdapter) installCommand(managerID, packageName string) (string, []string, error) {
+func (a HostPackageAdapter) installCommand(managerID string, pkg PocketPackage) (string, []string, error) {
+	packageName := strings.TrimSpace(pkg.Name)
 	lookPath := a.LookPath
 	if lookPath == nil {
 		lookPath = hostLoadLookPath
@@ -121,6 +122,12 @@ func (a HostPackageAdapter) installCommand(managerID, packageName string) (strin
 		return err == nil
 	}
 	managerID = strings.ToLower(strings.TrimSpace(managerID))
+	if managerID == "shell" {
+		if pkg.Install == nil || strings.TrimSpace(pkg.Install.Command) == "" {
+			return "", nil, fmt.Errorf("shell manager requires an install command for package %s", packageName)
+		}
+		return pkg.Install.Command, append([]string(nil), pkg.Install.Args...), nil
+	}
 	if managerID == "" || managerID == "host" {
 		switch runtime.GOOS {
 		case "darwin":
@@ -244,7 +251,7 @@ func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTa
 		if task.Approval != "approved" {
 			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "package installation requires explicit approval"}, nil
 		}
-		if err := adapter.Install(ctx, "", task.Package); err != nil {
+		if err := adapter.Install(ctx, "", PocketPackage{Name: task.Package, Binary: task.Binary}); err != nil {
 			return LoadTaskResult{Status: LoadTaskFailed, Message: err.Error()}, nil
 		}
 		return LoadTaskResult{Status: LoadTaskReady, Message: "package installed"}, nil
