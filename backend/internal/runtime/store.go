@@ -198,10 +198,6 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	if err != nil {
 		return PocketRecord{}, err
 	}
-	organizer, err := normalizePocketOrganizer(input.Organizer)
-	if err != nil {
-		return PocketRecord{}, err
-	}
 	pocketID := strings.TrimSpace(input.ID)
 	if pocketID == "" {
 		pocketID = uuid.NewString()
@@ -218,15 +214,6 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	if input.Setup != nil {
 		pocket.Setup = preservePocketSetupState(pocket.Setup, setup)
 	}
-	if input.Organizer != nil && !reflect.DeepEqual(pocket.Organizer, organizer) {
-		previousOrganizer := pocket.Organizer
-		pocket.Organizer = organizer
-		if previousOrganizer == nil {
-			pocket.OrganizerState = PocketOrganizerState{Status: StatusStopped}
-		}
-		pocket.OrganizerState.Message = "organizer intent changed; awaiting reconciliation"
-		pocket.OrganizerState.UpdatedAt = time.Now().UTC()
-	}
 	if input.Items != nil {
 		previousItems := make(map[string]PocketItem, len(pocket.Items))
 		for _, previous := range pocket.Items {
@@ -235,6 +222,10 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 		retired := map[string]bool{}
 		for index := range items {
 			if previous, ok := previousItems[items[index].ID]; ok {
+				if previous.Kind == PocketItemOrganizer && items[index].Kind == PocketItemOrganizer && previous.OrganizerState != nil {
+					state := clonePocketOrganizerState(*previous.OrganizerState)
+					items[index].OrganizerState = &state
+				}
 				if pocketItemsEquivalent(previous, items[index]) {
 					items[index].LoadIDs = append([]string(nil), previous.LoadIDs...)
 					for _, loadID := range previous.LoadIDs {
@@ -290,8 +281,6 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, nil
 }
 
@@ -432,8 +421,6 @@ func (s *Store) ListPocketRecords() []PocketRecord {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 		pocket.Items = clonePocketItems(pocket.Items)
 		pocket.Setup = clonePocketSetup(pocket.Setup)
-		pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-		pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 		values = append(values, pocket)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].PocketID < values[j].PocketID })
@@ -450,19 +437,30 @@ func (s *Store) GetPocketRecord(pocketID string) (PocketRecord, bool) {
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, true
 }
 
-func (s *Store) SetPocketOrganizerState(pocketID string, state PocketOrganizerState) (PocketRecord, error) {
+func (s *Store) SetPocketItemOrganizerState(pocketID, itemID string, state PocketOrganizerState) (PocketRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pocket, ok := s.pockets[pocketID]
 	if !ok {
 		return PocketRecord{}, ErrPocketNotFound
 	}
-	pocket.OrganizerState = state
+	itemIndex := -1
+	for index := range pocket.Items {
+		if pocket.Items[index].ID == itemID && pocket.Items[index].Kind == PocketItemOrganizer {
+			itemIndex = index
+			break
+		}
+	}
+	if itemIndex < 0 {
+		return PocketRecord{}, errors.New("organizer Item not found")
+	}
+	pocket.Items[itemIndex].OrganizerState = func() *PocketOrganizerState {
+		cloned := clonePocketOrganizerState(state)
+		return &cloned
+	}()
 	s.pockets[pocketID] = pocket
 	if err := s.persistLocked(); err != nil {
 		return PocketRecord{}, err
@@ -470,8 +468,6 @@ func (s *Store) SetPocketOrganizerState(pocketID string, state PocketOrganizerSt
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, nil
 }
 
@@ -490,24 +486,32 @@ func (s *Store) SetPocketSetup(pocketID string, setup PocketSetup) (PocketRecord
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, nil
 }
 
-func (s *Store) DecidePocketOrganizerApproval(pocketID, approvalID string, approve bool) (PocketRecord, error) {
+func (s *Store) DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID string, approve bool) (PocketRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pocket, ok := s.pockets[pocketID]
 	if !ok {
 		return PocketRecord{}, ErrPocketNotFound
 	}
-	state := pocket.OrganizerState
+	itemIndex := -1
+	for index := range pocket.Items {
+		if pocket.Items[index].ID == itemID && pocket.Items[index].Kind == PocketItemOrganizer {
+			itemIndex = index
+			break
+		}
+	}
+	if itemIndex < 0 || pocket.Items[itemIndex].OrganizerState == nil {
+		return PocketRecord{}, errors.New("organizer Item approval is not pending")
+	}
+	state := *pocket.Items[itemIndex].OrganizerState
 	if state.ApprovalStatus != OrganizerApprovalPending {
-		return PocketRecord{}, errors.New("pocket organizer approval is not pending")
+		return PocketRecord{}, errors.New("organizer Item approval is not pending")
 	}
 	if strings.TrimSpace(approvalID) != "" && approvalID != state.ApprovalID {
-		return PocketRecord{}, errors.New("pocket organizer approval does not match")
+		return PocketRecord{}, errors.New("organizer Item approval does not match")
 	}
 	if approve {
 		state.ApprovalStatus = OrganizerApprovalApproved
@@ -517,7 +521,7 @@ func (s *Store) DecidePocketOrganizerApproval(pocketID, approvalID string, appro
 		state.Message = "organizer change rejected"
 	}
 	state.UpdatedAt = time.Now().UTC()
-	pocket.OrganizerState = state
+	pocket.Items[itemIndex].OrganizerState = &state
 	s.pockets[pocketID] = pocket
 	if err := s.persistLocked(); err != nil {
 		return PocketRecord{}, err
@@ -525,8 +529,6 @@ func (s *Store) DecidePocketOrganizerApproval(pocketID, approvalID string, appro
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Organizer = clonePocketOrganizer(pocket.Organizer)
-	pocket.OrganizerState = clonePocketOrganizerState(pocket.OrganizerState)
 	return pocket, nil
 }
 

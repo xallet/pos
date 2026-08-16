@@ -18,6 +18,14 @@ const (
 	PocketItemLayer       PocketItemKind = "layer"
 	PocketItemContainer   PocketItemKind = "container"
 	PocketItemVirtualizer PocketItemKind = "virtualizer"
+	PocketItemOrganizer   PocketItemKind = "organizer"
+)
+
+type PocketItemMaterialization string
+
+const (
+	PocketItemMaterializesLoad  PocketItemMaterialization = "load"
+	PocketItemMaterializesState PocketItemMaterialization = "state"
 )
 
 type PocketPackageStatus string
@@ -32,7 +40,8 @@ const (
 // PocketSetup contains host preparation intent. Managers install and observe
 // packages; Items remain only directly schedulable runtimes.
 type PocketSetup struct {
-	Managers []PocketManager `json:"managers,omitempty"`
+	Managers      []PocketManager               `json:"managers,omitempty"`
+	ManagerStates map[string]PocketManagerState `json:"managerStates,omitempty"`
 }
 
 // PocketComposition contains Pocket-level container topology. It is not a
@@ -53,6 +62,28 @@ type PocketPlacement struct {
 type PocketManager struct {
 	ID       string          `json:"id"`
 	Packages []PocketPackage `json:"packages,omitempty"`
+}
+
+type PocketManagerStateStatus string
+
+const (
+	PocketManagerStateUnknown          PocketManagerStateStatus = "unknown"
+	PocketManagerStateReady            PocketManagerStateStatus = "ready"
+	PocketManagerStateApprovalRequired PocketManagerStateStatus = "approval-required"
+	PocketManagerStateFailed           PocketManagerStateStatus = "failed"
+)
+
+// PocketManagerState is the manager's observation of host preparation. It is
+// state, not a Load: the manager checks package readiness and reports whether
+// the setup is usable for the Pocket's runtime Items.
+type PocketManagerState struct {
+	Status         PocketManagerStateStatus `json:"status"`
+	Message        string                   `json:"message,omitempty"`
+	PackageCount   int                      `json:"packageCount,omitempty"`
+	InstalledCount int                      `json:"installedCount,omitempty"`
+	PendingCount   int                      `json:"pendingCount,omitempty"`
+	FailedCount    int                      `json:"failedCount,omitempty"`
+	ObservedAt     time.Time                `json:"observedAt,omitempty"`
 }
 
 // PocketPackageInstall is an explicit host command recipe. It is used by the
@@ -94,10 +125,9 @@ func (p *PocketPackage) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PocketOrganizer selects the control-plane plugin responsible for
-// reconciling a Pocket as a whole. Items materialize live Loads; an organizer
-// plans and manages their target environment through Terraform, Kubernetes,
-// or a provider API.
+// PocketOrganizer is the internal normalized configuration used by the
+// organizer plugin protocol. Authored Pockets represent it as an Item with
+// kind=organizer; it is not a separate Pocket-level resource.
 type PocketOrganizer struct {
 	Plugin    *PluginReference `json:"plugin,omitempty"`
 	Provider  string           `json:"provider,omitempty"`
@@ -144,17 +174,23 @@ type PocketOrganizerState struct {
 }
 
 type PocketItem struct {
-	ID            string           `json:"id"`
-	Kind          PocketItemKind   `json:"kind"`
-	Name          string           `json:"name,omitempty"`
-	Source        string           `json:"source,omitempty"`
-	Runner        string           `json:"runner,omitempty"`
-	Provider      string           `json:"provider,omitempty"`
-	Component     string           `json:"component,omitempty"`
-	Plugin        *PluginReference `json:"plugin,omitempty"`
-	DesiredStatus string           `json:"desiredStatus,omitempty"`
-	LoadIDs       []string         `json:"loadIds,omitempty"`
-	Configuration map[string]any   `json:"configuration,omitempty"`
+	ID              string                    `json:"id"`
+	Kind            PocketItemKind            `json:"kind"`
+	Materialization PocketItemMaterialization `json:"materialization,omitempty"`
+	Name            string                    `json:"name,omitempty"`
+	Source          string                    `json:"source,omitempty"`
+	Runner          string                    `json:"runner,omitempty"`
+	Provider        string                    `json:"provider,omitempty"`
+	Component       string                    `json:"component,omitempty"`
+	Plugin          *PluginReference          `json:"plugin,omitempty"`
+	Organizer       string                    `json:"organizer,omitempty"`
+	Project         string                    `json:"project,omitempty"`
+	CWD             string                    `json:"cwd,omitempty"`
+	Approval        string                    `json:"approval,omitempty"`
+	OrganizerState  *PocketOrganizerState     `json:"organizerState,omitempty"`
+	DesiredStatus   string                    `json:"desiredStatus,omitempty"`
+	LoadIDs         []string                  `json:"loadIds,omitempty"`
+	Configuration   map[string]any            `json:"configuration,omitempty"`
 
 	// Container Item fields. They are populated when a Pocket Item represents
 	// a container composition member; layers and virtualizers use the
@@ -197,6 +233,10 @@ type PocketItemInput struct {
 	Provider      string           `json:"provider,omitempty"`
 	Component     string           `json:"component,omitempty"`
 	Plugin        *PluginReference `json:"plugin,omitempty"`
+	Organizer     string           `json:"organizer,omitempty"`
+	Project       string           `json:"project,omitempty"`
+	CWD           string           `json:"cwd,omitempty"`
+	Approval      string           `json:"approval,omitempty"`
 	Replicas      int              `json:"replicas,omitempty"`
 	DesiredStatus string           `json:"desiredStatus,omitempty"`
 	Configuration map[string]any   `json:"configuration,omitempty"`
@@ -238,7 +278,6 @@ type PocketInput struct {
 	Name          string             `json:"name,omitempty"`
 	Setup         *PocketSetup       `json:"setup,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
-	Organizer     *PocketOrganizer   `json:"organizer,omitempty"`
 	Items         []PocketItemInput  `json:"items"`
 }
 
@@ -282,57 +321,49 @@ type Load struct {
 }
 
 type PocketRecord struct {
-	PocketID       string               `json:"pocketId"`
-	ApplicationID  string               `json:"applicationId,omitempty"`
-	Name           string               `json:"name,omitempty"`
-	Setup          PocketSetup          `json:"setup,omitempty"`
-	Composition    *PocketComposition   `json:"composition,omitempty"`
-	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
-	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
-	Items          []PocketItem         `json:"items,omitempty"`
-	LoadIDs        []string             `json:"loadIds"`
+	PocketID      string             `json:"pocketId"`
+	ApplicationID string             `json:"applicationId,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	Setup         PocketSetup        `json:"setup,omitempty"`
+	Composition   *PocketComposition `json:"composition,omitempty"`
+	Items         []PocketItem       `json:"items,omitempty"`
+	LoadIDs       []string           `json:"loadIds"`
 }
 
 // Pocket is the canonical user-defined execution intent. It may contain
 // declared Items and the live Loads materialized from those Items.
 type Pocket struct {
-	PocketID       string               `json:"pocketId"`
-	ApplicationID  string               `json:"applicationId,omitempty"`
-	Name           string               `json:"name,omitempty"`
-	Setup          PocketSetup          `json:"setup,omitempty"`
-	Composition    *PocketComposition   `json:"composition,omitempty"`
-	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
-	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
-	Items          []PocketItem         `json:"items"`
-	Loads          []Load               `json:"loads"`
+	PocketID      string             `json:"pocketId"`
+	ApplicationID string             `json:"applicationId,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	Setup         PocketSetup        `json:"setup,omitempty"`
+	Composition   *PocketComposition `json:"composition,omitempty"`
+	Items         []PocketItem       `json:"items"`
+	Loads         []Load             `json:"loads"`
 }
 
 type PocketView struct {
-	PocketID       string               `json:"pocketId"`
-	ApplicationID  string               `json:"applicationId,omitempty"`
-	Name           string               `json:"name,omitempty"`
-	Setup          PocketSetup          `json:"setup,omitempty"`
-	Composition    *PocketComposition   `json:"composition,omitempty"`
-	Organizer      *PocketOrganizer     `json:"organizer,omitempty"`
-	OrganizerState PocketOrganizerState `json:"organizerState,omitempty"`
-	Items          []PocketItem         `json:"items"`
-	Status         string               `json:"status,omitempty"`
-	DesiredStatus  string               `json:"desiredStatus,omitempty"`
-	Message        string               `json:"message,omitempty"`
-	Loads          []Load               `json:"loads"`
+	PocketID      string             `json:"pocketId"`
+	ApplicationID string             `json:"applicationId,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	Setup         PocketSetup        `json:"setup,omitempty"`
+	Composition   *PocketComposition `json:"composition,omitempty"`
+	Items         []PocketItem       `json:"items"`
+	Status        string             `json:"status,omitempty"`
+	DesiredStatus string             `json:"desiredStatus,omitempty"`
+	Message       string             `json:"message,omitempty"`
+	Loads         []Load             `json:"loads"`
 }
 
 func newPocketView(record PocketRecord, loads []Load) PocketView {
 	return PocketView{
-		PocketID:       record.PocketID,
-		ApplicationID:  record.ApplicationID,
-		Name:           record.Name,
-		Setup:          clonePocketSetup(record.Setup),
-		Composition:    clonePocketComposition(record.Composition),
-		Organizer:      clonePocketOrganizer(record.Organizer),
-		OrganizerState: clonePocketOrganizerState(record.OrganizerState),
-		Items:          clonePocketItems(record.Items),
-		Loads:          loads,
+		PocketID:      record.PocketID,
+		ApplicationID: record.ApplicationID,
+		Name:          record.Name,
+		Setup:         clonePocketSetup(record.Setup),
+		Composition:   clonePocketComposition(record.Composition),
+		Items:         clonePocketItems(record.Items),
+		Loads:         loads,
 	}
 }
 
@@ -398,7 +429,7 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 	defer s.mu.RUnlock()
 	views := make([]PocketView, 0, len(s.pockets))
 	for _, record := range s.pockets {
-		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Composition: clonePocketComposition(record.Composition), Organizer: clonePocketOrganizer(record.Organizer), OrganizerState: clonePocketOrganizerState(record.OrganizerState), Items: clonePocketItems(record.Items), Loads: []Load{}}
+		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Composition: clonePocketComposition(record.Composition), Items: clonePocketItems(record.Items), Loads: []Load{}}
 		if record.ApplicationID != "" {
 			if application, ok := s.pocketRuntimes[record.ApplicationID]; ok {
 				view.Status = string(application.Status)
@@ -451,7 +482,7 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 		}
 		if len(view.Items) == 0 {
 			for _, load := range view.Loads {
-				view.Items = append(view.Items, PocketItem{ID: load.ItemID, Kind: load.Kind, Name: load.ServiceID, LoadIDs: []string{load.LoadID}})
+				view.Items = append(view.Items, PocketItem{ID: load.ItemID, Kind: load.Kind, Materialization: PocketItemMaterializesLoad, Name: load.ServiceID, LoadIDs: []string{load.LoadID}})
 			}
 		}
 		views = append(views, view)
@@ -502,6 +533,10 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 		cloned[index] = item
 		cloned[index].LoadIDs = append([]string(nil), item.LoadIDs...)
 		cloned[index].Plugin = clonePluginReference(item.Plugin)
+		if item.OrganizerState != nil {
+			state := clonePocketOrganizerState(*item.OrganizerState)
+			cloned[index].OrganizerState = &state
+		}
 		if item.Configuration != nil {
 			cloned[index].Configuration = map[string]any{}
 			for key, value := range item.Configuration {
@@ -513,10 +548,17 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 }
 
 func clonePocketSetup(setup PocketSetup) PocketSetup {
-	if setup.Managers == nil {
-		return PocketSetup{Managers: []PocketManager{}}
+	clonedSetup := PocketSetup{Managers: []PocketManager{}, ManagerStates: map[string]PocketManagerState{}}
+	if setup.ManagerStates != nil {
+		for id, state := range setup.ManagerStates {
+			clonedSetup.ManagerStates[id] = state
+		}
 	}
-	cloned := PocketSetup{Managers: make([]PocketManager, len(setup.Managers))}
+	if setup.Managers == nil {
+		return clonedSetup
+	}
+	cloned := clonedSetup
+	cloned.Managers = make([]PocketManager, len(setup.Managers))
 	for index, manager := range setup.Managers {
 		cloned.Managers[index] = manager
 		cloned.Managers[index].Packages = make([]PocketPackage, len(manager.Packages))
@@ -649,7 +691,7 @@ func itemForManifest(manifest Manifest, loadID string) PocketItem {
 		}
 		break
 	}
-	return PocketItem{ID: manifest.ServiceID, Kind: kind, Name: manifest.Name, Source: manifest.ServiceID, LoadIDs: []string{loadID}, DesiredStatus: string(StatusStopped)}
+	return PocketItem{ID: manifest.ServiceID, Kind: kind, Materialization: PocketItemMaterializesLoad, Name: manifest.Name, Source: manifest.ServiceID, LoadIDs: []string{loadID}, DesiredStatus: string(StatusStopped)}
 }
 
 func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
@@ -668,14 +710,45 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 			return nil, errors.New("pocket item kind is required")
 		}
 		switch input.Kind {
-		case PocketItemLayer, PocketItemContainer, PocketItemVirtualizer:
+		case PocketItemLayer, PocketItemContainer, PocketItemVirtualizer, PocketItemOrganizer:
 		default:
-			return nil, errors.New("pocket items must be layers, containers, or virtualizers")
+			return nil, errors.New("pocket items must be layers, containers, virtualizers, or organizers")
+		}
+		provider := strings.ToLower(strings.TrimSpace(input.Provider))
+		component := strings.TrimSpace(input.Component)
+		project := strings.TrimSpace(input.Project)
+		cwd := strings.TrimSpace(input.CWD)
+		approval := strings.ToLower(strings.TrimSpace(input.Approval))
+		if input.Kind == PocketItemOrganizer {
+			if input.Plugin == nil || strings.TrimSpace(input.Plugin.Source) == "" {
+				if component == "" && provider == "" {
+					return nil, errors.New("organizer Items require a plugin, component, or provider")
+				}
+			}
+			switch approval {
+			case "", "required":
+				approval = "required"
+			case "automatic":
+			default:
+				return nil, errors.New("organizer Item approval must be required or automatic")
+			}
+		} else if strings.TrimSpace(input.Organizer) != "" {
+			input.Organizer = strings.TrimSpace(input.Organizer)
+		}
+		if input.Plugin != nil {
+			input.Plugin = clonePluginReference(input.Plugin)
+			input.Plugin.Source = strings.TrimSpace(input.Plugin.Source)
+			input.Plugin.Version = strings.TrimSpace(input.Plugin.Version)
+		}
+		desiredStatus := strings.ToLower(strings.TrimSpace(input.DesiredStatus))
+		if desiredStatus == "" && input.Kind == PocketItemOrganizer {
+			desiredStatus = string(StatusRunning)
 		}
 		result = append(result, PocketItem{
-			ID: id, Kind: input.Kind, Name: input.Name, Source: input.Source, Runner: input.Runner,
-			Provider: input.Provider, Component: input.Component, Plugin: clonePluginReference(input.Plugin),
-			Replicas: input.Replicas, DesiredStatus: input.DesiredStatus, Configuration: input.Configuration,
+			ID: id, Kind: input.Kind, Materialization: pocketItemMaterialization(input.Kind), Name: input.Name, Source: input.Source, Runner: input.Runner,
+			Provider: provider, Component: component, Plugin: clonePluginReference(input.Plugin),
+			Organizer: strings.TrimSpace(input.Organizer), Project: project, CWD: cwd, Approval: approval,
+			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration),
 			Image: input.Image, Build: cloneImageBuildSpec(input.Build), PullPolicy: input.PullPolicy,
 			Platform: input.Platform, Command: append([]string(nil), input.Command...),
 			Environment: cloneStringMap(input.Environment), Secrets: cloneSecretReferences(input.Secrets),
@@ -690,14 +763,33 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 			Extension: PocketItemExtension{Engine: cloneEnginePlacement(input.Engine), Endpoints: cloneEndpointSpecs(input.Endpoints)},
 		})
 	}
+	organizers := map[string]bool{}
+	for _, item := range result {
+		if item.Kind == PocketItemOrganizer {
+			organizers[item.ID] = true
+		}
+	}
+	for _, item := range result {
+		if item.Kind != PocketItemOrganizer && item.Organizer != "" && !organizers[item.Organizer] {
+			return nil, fmt.Errorf("pocket Item %q references unknown organizer Item %q", item.ID, item.Organizer)
+		}
+	}
 	return result, nil
+}
+
+func pocketItemMaterialization(kind PocketItemKind) PocketItemMaterialization {
+	if kind == PocketItemOrganizer {
+		return PocketItemMaterializesState
+	}
+	return PocketItemMaterializesLoad
 }
 
 func normalizePocketSetup(input *PocketSetup) (PocketSetup, error) {
 	if input == nil {
-		return PocketSetup{}, nil
+		return PocketSetup{ManagerStates: map[string]PocketManagerState{}}, nil
 	}
 	setup := clonePocketSetup(*input)
+	setup.ManagerStates = map[string]PocketManagerState{}
 	seenManagers := map[string]bool{}
 	for managerIndex := range setup.Managers {
 		manager := &setup.Managers[managerIndex]
@@ -798,6 +890,9 @@ func preservePocketSetupState(previous, next PocketSetup) PocketSetup {
 	}
 	for managerIndex := range next.Managers {
 		manager := &next.Managers[managerIndex]
+		if state, ok := previous.ManagerStates[manager.ID]; ok {
+			next.ManagerStates[manager.ID] = state
+		}
 		for packageIndex := range manager.Packages {
 			pkg := &manager.Packages[packageIndex]
 			if previousPackage, ok := states[manager.ID+"/"+pkg.ID]; ok {
@@ -810,43 +905,6 @@ func preservePocketSetupState(previous, next PocketSetup) PocketSetup {
 	return next
 }
 
-func normalizePocketOrganizer(input *PocketOrganizer) (*PocketOrganizer, error) {
-	if input == nil {
-		return nil, nil
-	}
-	organizer := clonePocketOrganizer(input)
-	organizer.Provider = strings.ToLower(strings.TrimSpace(organizer.Provider))
-	organizer.Component = strings.TrimSpace(organizer.Component)
-	organizer.Project = strings.TrimSpace(organizer.Project)
-	organizer.CWD = strings.TrimSpace(organizer.CWD)
-	organizer.Approval = strings.ToLower(strings.TrimSpace(organizer.Approval))
-	if organizer.Plugin != nil {
-		organizer.Plugin.Source = strings.TrimSpace(organizer.Plugin.Source)
-		organizer.Plugin.Version = strings.TrimSpace(organizer.Plugin.Version)
-	}
-	if organizer.Plugin == nil || organizer.Plugin.Source == "" {
-		if organizer.Component == "" && organizer.Provider == "" {
-			return nil, errors.New("pocket organizer requires a plugin, component, or provider")
-		}
-	}
-	switch strings.ToLower(strings.TrimSpace(organizer.DesiredStatus)) {
-	case "", string(StatusRunning):
-		organizer.DesiredStatus = string(StatusRunning)
-	case string(StatusStopped):
-		organizer.DesiredStatus = string(StatusStopped)
-	default:
-		return nil, errors.New("pocket organizer desired status must be running or stopped")
-	}
-	switch organizer.Approval {
-	case "", "required":
-		organizer.Approval = "required"
-	case "automatic":
-	default:
-		return nil, errors.New("pocket organizer approval must be required or automatic")
-	}
-	return organizer, nil
-}
-
 func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
 	if pocket.Composition != nil {
 		// Composition Items are materialized together by the managed OCI
@@ -856,6 +914,10 @@ func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
 	activeLoadIDs := make([]string, 0, len(pocket.Items))
 	for index := range pocket.Items {
 		item := &pocket.Items[index]
+		if item.Kind == PocketItemOrganizer {
+			item.LoadIDs = nil
+			continue
+		}
 		replicas := effectivePocketItemReplicas(*item)
 		if len(item.LoadIDs) > replicas {
 			for _, loadID := range item.LoadIDs[replicas:] {

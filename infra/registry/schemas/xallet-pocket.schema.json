@@ -31,25 +31,6 @@
         "capability": {"type": "string"}
       }
     },
-    "organizer": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "plugin": {"$ref": "#/$defs/pluginReference"},
-        "provider": {"type": "string"},
-        "component": {"type": "string"},
-        "project": {"type": "string"},
-        "cwd": {"type": "string"},
-        "approval": {"enum": ["required", "automatic"]},
-        "desiredStatus": {"enum": ["running", "stopped"]},
-        "configuration": {"type": "object", "additionalProperties": true}
-      },
-      "anyOf": [
-        {"required": ["plugin"]},
-        {"required": ["provider"]},
-        {"required": ["component"]}
-      ]
-    },
     "package": {
       "oneOf": [
         {"type": "string", "minLength": 1},
@@ -160,13 +141,17 @@
       "required": ["kind"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
-        "kind": {"enum": ["layer", "container", "virtualizer"]},
+        "kind": {"enum": ["layer", "container", "virtualizer", "organizer"]},
         "name": {"type": "string"},
         "source": {"type": "string"},
         "runner": {"type": "string"},
         "provider": {"type": "string"},
         "component": {"type": "string"},
         "plugin": {"$ref": "#/$defs/pluginReference"},
+        "organizer": {"type": "string", "minLength": 1},
+        "project": {"type": "string"},
+        "cwd": {"type": "string"},
+        "approval": {"enum": ["required", "automatic"]},
         "replicas": {"type": "integer", "minimum": 1},
         "desiredStatus": {"enum": ["running", "stopped"]},
         "image": {"type": "string", "minLength": 1},
@@ -178,7 +163,19 @@
         "engine": {"$ref": "#/$defs/engine"},
         "endpoints": {"type": "object", "additionalProperties": {"$ref": "#/$defs/endpoint"}},
         "configuration": {"type": "object", "additionalProperties": true}
-      }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "organizer"}}},
+          "then": {
+            "anyOf": [
+              {"required": ["plugin"]},
+              {"required": ["provider"]},
+              {"required": ["component"]}
+            ]
+          }
+        }
+      ]
     },
     "spec": {
       "type": "object",
@@ -186,7 +183,6 @@
       "properties": {
         "setup": {"$ref": "#/$defs/setup"},
         "composition": {"$ref": "#/$defs/composition"},
-        "organizer": {"$ref": "#/$defs/organizer"},
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
       }
     }

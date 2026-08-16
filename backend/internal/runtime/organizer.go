@@ -13,51 +13,72 @@ import (
 )
 
 // organizerIntent is the provider-neutral desired-state document passed to an
-// organizer plugin. It contains the declared Pocket only; observations and
-// credentials remain with xalletd and the plugin's secret environment.
+// organizer plugin. Organizer Items own their configuration and state; the
+// intent contains the Pocket Items that the selected organizer may reconcile.
 type organizerIntent struct {
-	PocketID      string           `json:"pocketId"`
-	ApplicationID string           `json:"applicationId,omitempty"`
-	Name          string           `json:"name,omitempty"`
-	Organizer     *PocketOrganizer `json:"organizer"`
-	Items         []PocketItem     `json:"items"`
+	PocketID        string           `json:"pocketId"`
+	ApplicationID   string           `json:"applicationId,omitempty"`
+	Name            string           `json:"name,omitempty"`
+	OrganizerItemID string           `json:"organizerItemId"`
+	Organizer       *PocketOrganizer `json:"organizer"`
+	Items           []PocketItem     `json:"items"`
 }
 
 func (s *Supervisor) reconcilePocketOrganizer(ctx context.Context, pocket PocketRecord) error {
-	organizer := pocket.Organizer
-	if organizer == nil {
-		return nil
+	for _, item := range pocket.Items {
+		if item.Kind != PocketItemOrganizer {
+			continue
+		}
+		if err := s.reconcilePocketOrganizerItem(ctx, pocket, item); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func pocketOrganizerFromItem(item PocketItem) *PocketOrganizer {
+	return &PocketOrganizer{
+		Plugin: clonePluginReference(item.Plugin), Provider: item.Provider, Component: item.Component,
+		Project: item.Project, CWD: item.CWD, Approval: item.Approval,
+		DesiredStatus: item.DesiredStatus, Configuration: clonePocketConfiguration(item.Configuration),
+	}
+}
+
+func (s *Supervisor) reconcilePocketOrganizerItem(ctx context.Context, pocket PocketRecord, item PocketItem) error {
+	organizer := pocketOrganizerFromItem(item)
 	plugin, ok := s.organizerPlugin(organizer)
 	if !ok {
-		return s.setPocketOrganizerFailure(pocket, StatusUnsupported, "organizer plugin is not installed")
+		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusUnsupported, "organizer plugin is not installed")
 	}
 	invoker, ok := plugin.(PluginInvoker)
 	if !ok {
-		return s.setPocketOrganizerFailure(pocket, StatusUnsupported, fmt.Sprintf("organizer plugin %q does not support lifecycle invocations", plugin.ID()))
+		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusUnsupported, fmt.Sprintf("organizer plugin %q does not support lifecycle invocations", plugin.ID()))
 	}
 
-	intent, fingerprint, err := marshalOrganizerIntent(pocket)
+	intent, fingerprint, err := marshalOrganizerIntent(pocket, item.ID, organizer)
 	if err != nil {
-		return s.setPocketOrganizerFailure(pocket, StatusFailed, "encode organizer intent: "+err.Error())
+		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "encode organizer intent: "+err.Error())
 	}
-	state := pocket.OrganizerState
+	state := PocketOrganizerState{Status: StatusStopped}
+	if item.OrganizerState != nil {
+		state = clonePocketOrganizerState(*item.OrganizerState)
+	}
 	if organizer.DesiredStatus == string(StatusStopped) {
 		if state.Status == StatusStopped || state.Status == "" {
 			return nil
 		}
 		if organizerRequiresApproval(organizer) {
-			if err := s.requirePocketOrganizerApproval(pocket, state, fingerprint, pluginprotocol.OperationRemove); err != nil {
+			if err := s.requirePocketOrganizerItemApproval(pocket, item.ID, state, fingerprint, pluginprotocol.OperationRemove); err != nil {
 				return err
 			}
 			updated, _ := s.store.GetPocketRecord(pocket.PocketID)
-			if updated.OrganizerState.ApprovalStatus != OrganizerApprovalApproved {
+			state = pocketOrganizerItemState(updated, item.ID)
+			if state.ApprovalStatus != OrganizerApprovalApproved {
 				return nil
 			}
-			state = updated.OrganizerState
 		}
-		result, err := s.invokeOrganizer(ctx, invoker, pocket, organizer, intent, pluginprotocol.OperationRemove)
-		return s.finishPocketOrganizer(pocket, state, result, err, StatusStopped, "organizer removed target state", "")
+		result, err := s.invokeOrganizer(ctx, invoker, pocket, item, organizer, intent, pluginprotocol.OperationRemove)
+		return s.finishPocketOrganizerItem(pocket, item.ID, state, result, err, StatusStopped, "organizer removed target state", "")
 	}
 
 	if state.Fingerprint != fingerprint || state.Status == StatusFailed || state.Status == StatusUnsupported || state.Status == StatusStopped {
@@ -65,43 +86,51 @@ func (s *Supervisor) reconcilePocketOrganizer(ctx context.Context, pocket Pocket
 			if !containsPluginCapability(plugin.Descriptor().Capabilities, operation) {
 				continue
 			}
-			result, err := s.invokeOrganizer(ctx, invoker, pocket, organizer, intent, operation)
+			result, err := s.invokeOrganizer(ctx, invoker, pocket, item, organizer, intent, operation)
 			if err != nil {
-				return s.finishPocketOrganizer(pocket, state, result, err, StatusFailed, "organizer "+operation+" failed", "")
+				return s.finishPocketOrganizerItem(pocket, item.ID, state, result, err, StatusFailed, "organizer "+operation+" failed", "")
 			}
 			state = organizerStateFromResult(state, result, StatusStarting, "organizer "+operation+" completed", fingerprint)
-			if _, err := s.store.SetPocketOrganizerState(pocket.PocketID, state); err != nil {
+			if _, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, item.ID, state); err != nil {
 				return err
 			}
 		}
 	}
 	if organizerRequiresApproval(organizer) {
-		if err := s.requirePocketOrganizerApproval(pocket, state, fingerprint, pluginprotocol.OperationApply); err != nil {
+		if err := s.requirePocketOrganizerItemApproval(pocket, item.ID, state, fingerprint, pluginprotocol.OperationApply); err != nil {
 			return err
 		}
 		updated, _ := s.store.GetPocketRecord(pocket.PocketID)
-		if updated.OrganizerState.ApprovalStatus != OrganizerApprovalApproved {
+		state = pocketOrganizerItemState(updated, item.ID)
+		if state.ApprovalStatus != OrganizerApprovalApproved {
 			return nil
 		}
-		state = updated.OrganizerState
 	}
 	if state.Status != StatusRunning {
-		result, err := s.invokeOrganizer(ctx, invoker, pocket, organizer, intent, pluginprotocol.OperationApply)
-		return s.finishPocketOrganizer(pocket, state, result, err, StatusRunning, "organizer applied target state", fingerprint)
+		result, err := s.invokeOrganizer(ctx, invoker, pocket, item, organizer, intent, pluginprotocol.OperationApply)
+		return s.finishPocketOrganizerItem(pocket, item.ID, state, result, err, StatusRunning, "organizer applied target state", fingerprint)
 	}
-
 	if !containsPluginCapability(plugin.Descriptor().Capabilities, pluginprotocol.OperationObserve) {
 		return nil
 	}
-	result, err := s.invokeOrganizer(ctx, invoker, pocket, organizer, intent, pluginprotocol.OperationObserve)
-	return s.finishPocketOrganizer(pocket, state, result, err, StatusRunning, "organizer observed target state", fingerprint)
+	result, err := s.invokeOrganizer(ctx, invoker, pocket, item, organizer, intent, pluginprotocol.OperationObserve)
+	return s.finishPocketOrganizerItem(pocket, item.ID, state, result, err, StatusRunning, "organizer observed target state", fingerprint)
+}
+
+func pocketOrganizerItemState(pocket PocketRecord, itemID string) PocketOrganizerState {
+	for _, item := range pocket.Items {
+		if item.ID == itemID && item.OrganizerState != nil {
+			return clonePocketOrganizerState(*item.OrganizerState)
+		}
+	}
+	return PocketOrganizerState{Status: StatusStopped}
 }
 
 func organizerRequiresApproval(organizer *PocketOrganizer) bool {
 	return organizer == nil || organizer.Approval != "automatic"
 }
 
-func (s *Supervisor) requirePocketOrganizerApproval(pocket PocketRecord, state PocketOrganizerState, fingerprint, action string) error {
+func (s *Supervisor) requirePocketOrganizerItemApproval(pocket PocketRecord, itemID string, state PocketOrganizerState, fingerprint, action string) error {
 	if state.ApprovalAction == action && state.Fingerprint == fingerprint {
 		switch state.ApprovalStatus {
 		case OrganizerApprovalApproved:
@@ -110,7 +139,7 @@ func (s *Supervisor) requirePocketOrganizerApproval(pocket PocketRecord, state P
 			state.Status = StatusApprovalRequired
 			state.Message = "organizer " + action + " was rejected"
 			state.UpdatedAt = time.Now().UTC()
-			_, err := s.store.SetPocketOrganizerState(pocket.PocketID, state)
+			_, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state)
 			return err
 		case OrganizerApprovalPending:
 			return nil
@@ -120,15 +149,15 @@ func (s *Supervisor) requirePocketOrganizerApproval(pocket PocketRecord, state P
 	state.Message = "organizer " + action + " requires approval"
 	state.Fingerprint = fingerprint
 	state.ApprovalAction = action
-	state.ApprovalID = organizerApprovalID(pocket.PocketID, fingerprint, action)
+	state.ApprovalID = organizerApprovalID(pocket.PocketID, itemID, fingerprint, action)
 	state.ApprovalStatus = OrganizerApprovalPending
 	state.UpdatedAt = time.Now().UTC()
-	_, err := s.store.SetPocketOrganizerState(pocket.PocketID, state)
+	_, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state)
 	return err
 }
 
-func organizerApprovalID(pocketID, fingerprint, action string) string {
-	digest := sha256.Sum256([]byte("xallet:organizer-approval/v1:" + pocketID + ":" + fingerprint + ":" + action))
+func organizerApprovalID(pocketID, itemID, fingerprint, action string) string {
+	digest := sha256.Sum256([]byte("xallet:organizer-approval/v2:" + pocketID + ":" + itemID + ":" + fingerprint + ":" + action))
 	return "organizer-" + hex.EncodeToString(digest[:12])
 }
 
@@ -149,29 +178,17 @@ func (s *Supervisor) organizerPlugin(organizer *PocketOrganizer) (Plugin, bool) 
 	return s.plugins.Get(organizer.Provider)
 }
 
-func (s *Supervisor) invokeOrganizer(ctx context.Context, plugin PluginInvoker, pocket PocketRecord, organizer *PocketOrganizer, intent json.RawMessage, operation string) (pluginprotocol.Result, error) {
+func (s *Supervisor) invokeOrganizer(ctx context.Context, plugin PluginInvoker, pocket PocketRecord, item PocketItem, organizer *PocketOrganizer, intent json.RawMessage, operation string) (pluginprotocol.Result, error) {
 	return plugin.Invoke(ctx, PluginInvocation{
 		Operation: operation,
 		Kind:      pluginprotocol.KindOrganizer,
-		Load: Manifest{
-			ID:            "organizer:" + pocket.PocketID,
-			ServiceID:     firstNonEmpty(pocket.Name, pocket.PocketID),
-			ApplicationID: pocket.ApplicationID,
-		},
-		Driver:   driverForPocketOrganizer(organizer),
-		PocketID: pocket.PocketID,
-		Intent:   append(json.RawMessage(nil), intent...),
+		Load:      Manifest{ID: "organizer:" + pocket.PocketID + ":" + item.ID, ServiceID: firstNonEmpty(pocket.Name, pocket.PocketID), ApplicationID: pocket.ApplicationID},
+		Driver:    driverForPocketOrganizer(organizer), PocketID: pocket.PocketID, Intent: append(json.RawMessage(nil), intent...),
 	})
 }
 
 func driverForPocketOrganizer(organizer *PocketOrganizer) *Driver {
-	driver := &Driver{
-		Kind:      DriverDeployCommand,
-		Provider:  organizer.Provider,
-		Component: organizer.Component,
-		Project:   organizer.Project,
-		CWD:       organizer.CWD,
-	}
+	driver := &Driver{Kind: DriverDeployCommand, Provider: organizer.Provider, Component: organizer.Component, Project: organizer.Project, CWD: organizer.CWD}
 	if organizer.Plugin != nil {
 		driver.Component = firstNonEmpty(organizer.Plugin.Source, driver.Component)
 		driver.PluginVersion = organizer.Plugin.Version
@@ -179,14 +196,17 @@ func driverForPocketOrganizer(organizer *PocketOrganizer) *Driver {
 	return driver
 }
 
-func marshalOrganizerIntent(pocket PocketRecord) (json.RawMessage, string, error) {
-	payload, err := json.Marshal(organizerIntent{
-		PocketID:      pocket.PocketID,
-		ApplicationID: pocket.ApplicationID,
-		Name:          pocket.Name,
-		Organizer:     clonePocketOrganizer(pocket.Organizer),
-		Items:         clonePocketItems(pocket.Items),
-	})
+func marshalOrganizerIntent(pocket PocketRecord, itemID string, organizer *PocketOrganizer) (json.RawMessage, string, error) {
+	allItems := clonePocketItems(pocket.Items)
+	items := make([]PocketItem, 0, len(allItems))
+	for _, item := range allItems {
+		if item.ID != itemID && item.Organizer != itemID {
+			continue
+		}
+		item.OrganizerState = nil
+		items = append(items, item)
+	}
+	payload, err := json.Marshal(organizerIntent{PocketID: pocket.PocketID, ApplicationID: pocket.ApplicationID, Name: pocket.Name, OrganizerItemID: itemID, Organizer: clonePocketOrganizer(organizer), Items: items})
 	if err != nil {
 		return nil, "", err
 	}
@@ -194,21 +214,21 @@ func marshalOrganizerIntent(pocket PocketRecord) (json.RawMessage, string, error
 	return payload, hex.EncodeToString(digest[:]), nil
 }
 
-func (s *Supervisor) setPocketOrganizerFailure(pocket PocketRecord, status LoadStatus, message string) error {
-	state := pocket.OrganizerState
+func (s *Supervisor) setPocketOrganizerItemFailure(pocket PocketRecord, itemID string, status LoadStatus, message string) error {
+	state := pocketOrganizerItemState(pocket, itemID)
 	state.Status = status
 	state.Message = message
 	state.UpdatedAt = time.Now().UTC()
-	_, err := s.store.SetPocketOrganizerState(pocket.PocketID, state)
+	_, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state)
 	return err
 }
 
-func (s *Supervisor) finishPocketOrganizer(pocket PocketRecord, previous PocketOrganizerState, result pluginprotocol.Result, invokeErr error, successStatus LoadStatus, fallbackMessage, fingerprint string) error {
+func (s *Supervisor) finishPocketOrganizerItem(pocket PocketRecord, itemID string, previous PocketOrganizerState, result pluginprotocol.Result, invokeErr error, successStatus LoadStatus, fallbackMessage, fingerprint string) error {
 	if invokeErr != nil {
-		return s.setPocketOrganizerFailure(pocket, StatusFailed, invokeErr.Error())
+		return s.setPocketOrganizerItemFailure(pocket, itemID, StatusFailed, invokeErr.Error())
 	}
 	state := organizerStateFromResult(previous, result, successStatus, fallbackMessage, fingerprint)
-	_, err := s.store.SetPocketOrganizerState(pocket.PocketID, state)
+	_, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state)
 	return err
 }
 
@@ -224,8 +244,7 @@ func organizerStateFromResult(previous PocketOrganizerState, result pluginprotoc
 	}
 	now := time.Now().UTC()
 	state := previous
-	state.Status = status
-	state.Message = message
+	state.Status, state.Message = status, message
 	if strings.TrimSpace(result.NativeID) != "" {
 		state.NativeID = result.NativeID
 	}
@@ -236,14 +255,8 @@ func organizerStateFromResult(previous PocketOrganizerState, result pluginprotoc
 		state.Fingerprint = fingerprint
 	}
 	if result.Observation != nil {
-		state.Observation = PocketOrganizerObservation{
-			ResourceCount: result.Observation.ResourceCount,
-			DesiredCount:  result.Observation.DesiredCount,
-			ReadyCount:    result.Observation.ReadyCount,
-			NativeIDs:     append([]string(nil), result.Observation.NativeIDs...),
-		}
+		state.Observation = PocketOrganizerObservation{ResourceCount: result.Observation.ResourceCount, DesiredCount: result.Observation.DesiredCount, ReadyCount: result.Observation.ReadyCount, NativeIDs: append([]string(nil), result.Observation.NativeIDs...)}
 	}
-	state.ObservedAt = now
-	state.UpdatedAt = now
+	state.ObservedAt, state.UpdatedAt = now, now
 	return state
 }

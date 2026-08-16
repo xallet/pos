@@ -238,7 +238,7 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
 	if !s.organizerAllowsLoad(load) {
 		state, _ := s.store.Get(load.ID)
-		return state, fmt.Errorf("pocket organizer is not applied")
+		return state, fmt.Errorf("organizer Item is not applied")
 	}
 	if load.ApplicationID != "" {
 		state, _ := s.store.Get(load.ID)

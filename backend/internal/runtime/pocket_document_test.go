@@ -21,15 +21,17 @@ spec:
       - id: homebrew
         packages:
           - ffmpeg
-  organizer:
-    plugin:
-      source: xallet.io/terraform
-      version: ^0.1.0
-    cwd: infra/customer-support
   items:
+    - id: terraform
+      kind: organizer
+      plugin:
+        source: xallet.io/terraform
+        version: ^0.1.0
+      cwd: infra/customer-support
     - id: support-api
       kind: container
       source: support-api
+      organizer: terraform
       desiredStatus: running
 `))
 	if err != nil {
@@ -38,13 +40,10 @@ spec:
 	if input.Name != "customer-support" {
 		t.Fatalf("unexpected name %q", input.Name)
 	}
-	if input.Organizer == nil || input.Organizer.Plugin == nil || input.Organizer.Plugin.Source != "xallet.io/terraform" {
-		t.Fatalf("unexpected organizer: %#v", input.Organizer)
-	}
 	if input.Setup == nil || len(input.Setup.Managers) != 1 || input.Setup.Managers[0].ID != "homebrew" || input.Setup.Managers[0].Packages[0].Name != "ffmpeg" {
 		t.Fatalf("unexpected Pocket setup: %#v", input.Setup)
 	}
-	if len(input.Items) != 1 || input.Items[0].ID != "support-api" || input.Items[0].Kind != PocketItemContainer {
+	if len(input.Items) != 2 || input.Items[0].ID != "terraform" || input.Items[0].Kind != PocketItemOrganizer || input.Items[1].ID != "support-api" || input.Items[1].Kind != PocketItemContainer || input.Items[1].Organizer != "terraform" {
 		t.Fatalf("unexpected items: %#v", input.Items)
 	}
 }

@@ -3,18 +3,20 @@ kind: Pocket
 metadata:
   name: telegram-webhook-production
 spec:
-  organizer:
-    plugin:
-      source: xallet.io/terraform
-      version: ^0.1.0
-    provider: terraform
-    cwd: infra/telegram-webhook-production
-    approval: required
-    configuration:
-      providers: [cloudflare]
-      workspace: telegram-webhook-production
   items:
+    - id: terraform
+      kind: organizer
+      plugin:
+        source: xallet.io/terraform
+        version: ^0.1.0
+      provider: terraform
+      cwd: infra/telegram-webhook-production
+      approval: required
+      configuration:
+        providers: [cloudflare]
+        workspace: telegram-webhook-production
     - id: telegram-webhook
       kind: layer
       source: telegram-webhook-bot
+      organizer: terraform
       desiredStatus: running

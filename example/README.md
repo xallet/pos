@@ -7,7 +7,7 @@ Every authored definition in this folder is a Pocket resource.
 | `federated-compose.xallet.yaml` | A multi-container Pocket placed across container engines. |
 | `local-browser-automation.xallet.yaml` | Shell bootstrap setup, Homebrew packages, and a container Item. |
 | `isolated-linux.xallet.yaml` | A virtualizer Item resolved from the service registry. |
-| `terraform-webhook.xallet.yaml` | A Pocket-level Terraform organizer. |
+| `terraform-webhook.xallet.yaml` | An organizer Item managing a webhook Item through Terraform. |
 
 YAML Pockets use the portable resource envelope (`apiVersion`, `kind`,
 `metadata`, and `spec`) and can be submitted with:

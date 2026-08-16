@@ -130,17 +130,17 @@ provider deployment
 ```
 
 The plugin owns provider mechanics; `xalletd` still owns Pocket and Load
-state, authorization, retries, and audit. The Pocket organizer selects a
+state, authorization, retries, and audit. An organizer Item selects a
 plugin by registry source and version. The registry resolves the manifest, selects the
 host artifact, verifies its checksum, and installs it into the host plugin
 cache before xalletd launches it. If the selected organizer is unavailable,
-the Pocket organizer state is reported as unsupported. Provider defaults are
+the organizer Item state is reported as unsupported. Provider defaults are
 never embedded in `xalletd`.
 
 Organizer changes are safe by default: Xallet runs validate and plan, then
 records an `approval-required` organizer state before applying or removing
 remote resources. A user approves or rejects the pending action through
-`POST /api/pockets/{pocketId}/organizer/approve` or `/reject`. An organizer can
+`POST /api/pockets/{pocketId}/items/{organizerItemId}/organizer/approve` or `/reject`. An organizer Item can
 opt into `approval: automatic` only when unattended reconciliation is intended.
 Provider plugins normalize observations into resource, desired, ready, native
 ID, and endpoint summaries; raw Terraform and Kubernetes state remains inside
@@ -154,7 +154,7 @@ portable authoring form is a Kubernetes-shaped YAML resource with
 it to `POST /api/pockets` or `PUT /api/pockets/{pocketId}` as
 `application/yaml`. The desktop console and programmatic clients may continue
 to send the existing flat JSON Pocket input as `application/json`. Both forms
-normalize into the same Pocket setup, Items, organizer state, and live Loads.
+normalize into the same Pocket setup, Items, per-organizer-Item state, and live Loads.
 
 The YAML resource does not carry a `$schema` field. The optional schema at
 `infra/registry/schemas/xallet-pocket.schema.json` supports editor completion

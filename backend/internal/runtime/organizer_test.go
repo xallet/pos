@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,29 +19,17 @@ type recordingOrganizerPlugin struct {
 func (p *recordingOrganizerPlugin) ID() string { return "xallet.io/terraform" }
 
 func (p *recordingOrganizerPlugin) Descriptor() pluginprotocol.Descriptor {
-	return pluginprotocol.Descriptor{
-		ID:       p.ID(),
-		Version:  "0.1.0",
-		Protocol: pluginprotocol.Version,
-		Kinds:    []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
-		Capabilities: []string{
-			string(pluginprotocol.CapabilityValidate),
-			string(pluginprotocol.CapabilityPlan),
-			string(pluginprotocol.CapabilityApply),
-			string(pluginprotocol.CapabilityObserve),
-			string(pluginprotocol.CapabilityRemove),
-		},
-	}
+	return pluginprotocol.Descriptor{ID: p.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer}, Capabilities: []string{
+		string(pluginprotocol.CapabilityValidate), string(pluginprotocol.CapabilityPlan), string(pluginprotocol.CapabilityApply), string(pluginprotocol.CapabilityObserve), string(pluginprotocol.CapabilityRemove),
+	}}
 }
 
 func (p *recordingOrganizerPlugin) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{}, nil
 }
-
 func (p *recordingOrganizerPlugin) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{}, nil
 }
-
 func (p *recordingOrganizerPlugin) Invoke(_ context.Context, invocation PluginInvocation) (pluginprotocol.Result, error) {
 	p.operations = append(p.operations, invocation.Operation)
 	p.intents = append(p.intents, invocation)
@@ -56,27 +45,31 @@ func (p *recordingOrganizerPlugin) Invoke(_ context.Context, invocation PluginIn
 	}
 }
 
+func organizerItemState(view PocketView, itemID string) PocketOrganizerState {
+	for _, item := range view.Items {
+		if item.ID == itemID && item.OrganizerState != nil {
+			return *item.OrganizerState
+		}
+	}
+	return PocketOrganizerState{}
+}
+
+func organizerItem(plugin *recordingOrganizerPlugin, approval, desired string) PocketItemInput {
+	return PocketItemInput{ID: "terraform", Kind: PocketItemOrganizer, Plugin: &PluginReference{Source: plugin.ID(), Version: "^0.1.0"}, Provider: "terraform", Project: "demo", CWD: "infra/demo", Approval: approval, DesiredStatus: desired, Configuration: map[string]any{"provider": "cloudflare"}}
+}
+
 func TestPocketOrganizerReconcilesLifecycleWithoutMaterializingOrganizerLoad(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &recordingRunner{})
 	plugin := &recordingOrganizerPlugin{}
 	supervisor.SetPlugin(plugin)
 	pocketID := uuid.NewString()
-	if _, err := store.UpsertPocket(PocketInput{
-		ID: pocketID,
-		Organizer: &PocketOrganizer{
-			Plugin:        &PluginReference{Source: plugin.ID(), Version: "^0.1.0"},
-			Provider:      "terraform",
-			Project:       "demo",
-			CWD:           "infra/demo",
-			Approval:      "automatic",
-			Configuration: map[string]any{"provider": "cloudflare"},
-		},
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemVirtualizer, DesiredStatus: string(StatusStopped)}},
-	}); err != nil {
+	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{
+		organizerItem(plugin, "automatic", "running"),
+		{ID: "worker", Kind: PocketItemVirtualizer, Organizer: "terraform", DesiredStatus: string(StatusStopped)},
+	}}); err != nil {
 		t.Fatal(err)
 	}
-
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)
 	}
@@ -87,38 +80,29 @@ func TestPocketOrganizerReconcilesLifecycleWithoutMaterializingOrganizerLoad(t *
 		t.Fatalf("expected organizer invocation context, got %+v", plugin.intents)
 	}
 	view, ok := store.GetPocketView(pocketID)
-	if !ok || view.OrganizerState.Status != StatusRunning || view.OrganizerState.NativeID != "workspace:demo" {
+	if !ok || organizerItemState(view, "terraform").Status != StatusRunning || organizerItemState(view, "terraform").NativeID != "workspace:demo" {
 		t.Fatalf("unexpected organizer view: %+v", view)
 	}
 	if len(view.Loads) != 1 {
 		t.Fatalf("expected only the Item Load, got %+v", view.Loads)
 	}
-
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 4 || got[3] != "observe" || view.OrganizerState.Observation.ReadyCount != 1 {
+	if got := plugin.operations; len(got) != 4 || got[3] != "observe" || organizerItemState(view, "terraform").Observation.ReadyCount != 1 {
 		t.Fatalf("expected observe after apply, got %v", got)
 	}
-
-	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Organizer: &PocketOrganizer{
-		Plugin:        &PluginReference{Source: plugin.ID(), Version: "^0.1.0"},
-		Provider:      "terraform",
-		Project:       "demo",
-		CWD:           "infra/demo",
-		Approval:      "automatic",
-		DesiredStatus: string(StatusStopped),
-		Configuration: map[string]any{"provider": "cloudflare"},
-	}}); err != nil {
+	stopped := organizerItem(plugin, "automatic", string(StatusStopped))
+	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{stopped}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 5 || got[4] != "remove" || view.OrganizerState.Status != StatusStopped {
-		t.Fatalf("expected organizer removal, operations=%v view=%+v", got, view.OrganizerState)
+	if got := plugin.operations; len(got) != 5 || got[4] != "remove" || organizerItemState(view, "terraform").Status != StatusStopped {
+		t.Fatalf("expected organizer removal, operations=%v state=%+v", got, organizerItemState(view, "terraform"))
 	}
 }
 
@@ -128,25 +112,26 @@ func TestPocketOrganizerRequiresApprovalForApplyAndRemove(t *testing.T) {
 	plugin := &recordingOrganizerPlugin{}
 	supervisor.SetPlugin(plugin)
 	pocketID := uuid.NewString()
-	organizer := &PocketOrganizer{Plugin: &PluginReference{Source: plugin.ID()}, Provider: "terraform", CWD: "infra/demo"}
-	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Organizer: organizer, Items: []PocketItemInput{{
-		ID: "deferred-layer", Kind: PocketItemLayer, DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "echo"},
-	}}}); err != nil {
+	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{
+		organizerItem(plugin, "required", "running"),
+		{ID: "deferred-layer", Kind: PocketItemLayer, Organizer: "terraform", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "echo"}},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)
 	}
 	view, _ := store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 2 || got[0] != "validate" || got[1] != "plan" || view.OrganizerState.Status != StatusApprovalRequired || view.OrganizerState.ApprovalAction != pluginprotocol.OperationApply || view.OrganizerState.ApprovalStatus != OrganizerApprovalPending {
-		t.Fatalf("expected pending apply approval, operations=%v state=%+v", got, view.OrganizerState)
+	state := organizerItemState(view, "terraform")
+	if got := plugin.operations; len(got) != 2 || got[0] != "validate" || got[1] != "plan" || state.Status != StatusApprovalRequired || state.ApprovalAction != pluginprotocol.OperationApply || state.ApprovalStatus != OrganizerApprovalPending {
+		t.Fatalf("expected pending apply approval, operations=%v state=%+v", got, state)
 	}
 	loadState, _ := store.Get(view.Loads[0].LoadID)
 	if loadState.Status != StatusApprovalRequired {
 		t.Fatalf("expected organizer to gate live load, got %+v", loadState)
 	}
 	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
-	request := httptest.NewRequest(http.MethodPost, "/api/pockets/"+pocketID+"/organizer/approve", nil)
+	request := httptest.NewRequest(http.MethodPost, "/api/pockets/"+pocketID+"/items/terraform/organizer/approve", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted {
@@ -156,29 +141,70 @@ func TestPocketOrganizerRequiresApprovalForApplyAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, _ = store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 3 || got[2] != "apply" || view.OrganizerState.Status != StatusRunning {
-		t.Fatalf("expected approved apply, operations=%v state=%+v", got, view.OrganizerState)
+	if got := plugin.operations; len(got) != 3 || got[2] != "apply" || organizerItemState(view, "terraform").Status != StatusRunning {
+		t.Fatalf("expected approved apply, operations=%v state=%+v", got, organizerItemState(view, "terraform"))
 	}
+	stopped := organizerItem(plugin, "required", string(StatusStopped))
+	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{stopped}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
+		t.Fatal(err)
+	}
+	view, _ = store.GetPocketView(pocketID)
+	state = organizerItemState(view, "terraform")
+	if got := plugin.operations; len(got) != 3 || state.ApprovalAction != pluginprotocol.OperationRemove || state.ApprovalStatus != OrganizerApprovalPending {
+		t.Fatalf("expected pending removal approval, operations=%v state=%+v", got, state)
+	}
+	if _, err := store.DecidePocketItemOrganizerApproval(pocketID, "terraform", state.ApprovalID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
+		t.Fatal(err)
+	}
+	view, _ = store.GetPocketView(pocketID)
+	if got := plugin.operations; len(got) != 4 || got[3] != "remove" || organizerItemState(view, "terraform").Status != StatusStopped {
+		t.Fatalf("expected approved removal, operations=%v state=%+v", got, organizerItemState(view, "terraform"))
+	}
+}
 
-	organizer.DesiredStatus = string(StatusStopped)
-	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Organizer: organizer}); err != nil {
+func TestPocketSupportsMultipleOrganizerItems(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &recordingRunner{})
+	plugin := &recordingOrganizerPlugin{}
+	supervisor.SetPlugin(plugin)
+	pocketID := uuid.NewString()
+	first := organizerItem(plugin, "automatic", "running")
+	second := organizerItem(plugin, "automatic", "running")
+	second.ID = "kubernetes"
+	second.Provider = "kubernetes"
+	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{
+		first, second,
+		{ID: "api", Kind: PocketItemContainer, Organizer: "terraform"},
+		{ID: "cluster-addon", Kind: PocketItemLayer, Organizer: "kubernetes"},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)
 	}
-	view, _ = store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 3 || view.OrganizerState.ApprovalAction != pluginprotocol.OperationRemove || view.OrganizerState.ApprovalStatus != OrganizerApprovalPending {
-		t.Fatalf("expected pending removal approval, operations=%v state=%+v", got, view.OrganizerState)
+	if len(plugin.operations) != 6 {
+		t.Fatalf("expected each organizer to validate, plan, and apply, got %v", plugin.operations)
 	}
-	if _, err := store.DecidePocketOrganizerApproval(pocketID, view.OrganizerState.ApprovalID, true); err != nil {
-		t.Fatal(err)
+	for _, invocation := range plugin.intents {
+		var intent organizerIntent
+		if err := json.Unmarshal(invocation.Intent, &intent); err != nil {
+			t.Fatal(err)
+		}
+		if len(intent.Items) != 2 {
+			t.Fatalf("expected each organizer intent to contain its organizer Item and selected Item, got %+v", intent.Items)
+		}
 	}
-	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
-		t.Fatal(err)
+	view, _ := store.GetPocketView(pocketID)
+	if organizerItemState(view, "terraform").Status != StatusRunning || organizerItemState(view, "kubernetes").Status != StatusRunning {
+		t.Fatalf("expected both organizer Items to be running: %+v", view.Items)
 	}
-	view, _ = store.GetPocketView(pocketID)
-	if got := plugin.operations; len(got) != 4 || got[3] != "remove" || view.OrganizerState.Status != StatusStopped {
-		t.Fatalf("expected approved removal, operations=%v state=%+v", got, view.OrganizerState)
+	if len(view.Loads) != 2 {
+		t.Fatalf("expected only non-organizer Items to materialize Loads, got %d", len(view.Loads))
 	}
 }

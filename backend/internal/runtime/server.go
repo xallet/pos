@@ -795,8 +795,8 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, view, http.StatusOK)
 		return
 	}
-	if len(parts) >= 2 && parts[1] == "organizer" {
-		s.handlePocketOrganizer(w, r, parts[0], parts[2:])
+	if len(parts) >= 4 && parts[1] == "items" && parts[3] == "organizer" {
+		s.handlePocketItemOrganizer(w, r, parts[0], parts[2], parts[4:])
 		return
 	}
 	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
@@ -864,10 +864,21 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-func (s *Server) handlePocketOrganizer(w http.ResponseWriter, r *http.Request, pocketID string, parts []string) {
+func (s *Server) handlePocketItemOrganizer(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
 	view, ok := s.store.GetPocketView(pocketID)
-	if !ok || view.Organizer == nil {
-		http.Error(w, "pocket organizer not found", http.StatusNotFound)
+	if !ok {
+		http.Error(w, "pocket not found", http.StatusNotFound)
+		return
+	}
+	var organizer PocketItem
+	for _, item := range view.Items {
+		if item.ID == itemID && item.Kind == PocketItemOrganizer {
+			organizer = item
+			break
+		}
+	}
+	if organizer.ID == "" {
+		http.Error(w, "organizer Item not found", http.StatusNotFound)
 		return
 	}
 	if len(parts) == 0 {
@@ -875,14 +886,18 @@ func (s *Server) handlePocketOrganizer(w http.ResponseWriter, r *http.Request, p
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(w, map[string]any{"pocketId": pocketID, "organizer": view.Organizer, "state": view.OrganizerState}, http.StatusOK)
+		writeJSON(w, map[string]any{"pocketId": pocketID, "itemId": itemID, "item": organizer, "state": organizer.OrganizerState}, http.StatusOK)
 		return
 	}
 	if len(parts) != 1 || r.Method != http.MethodPost || (parts[0] != "approve" && parts[0] != "reject") {
 		http.NotFound(w, r)
 		return
 	}
-	value, err := s.store.DecidePocketOrganizerApproval(pocketID, view.OrganizerState.ApprovalID, parts[0] == "approve")
+	approvalID := ""
+	if organizer.OrganizerState != nil {
+		approvalID = organizer.OrganizerState.ApprovalID
+	}
+	value, err := s.store.DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID, parts[0] == "approve")
 	if errors.Is(err, ErrPocketNotFound) {
 		http.Error(w, "pocket not found", http.StatusNotFound)
 		return

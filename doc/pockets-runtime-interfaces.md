@@ -93,10 +93,10 @@ Pocket: customer-support
     Package: node        state=installed
 ```
 
-For provider-backed cloud targets, the Pocket carries the organizer choice.
-For example, a Cloudflare organizer can reconcile the Pocket's Items, while a
-Terraform organizer can use Cloudflare, Vercel, and other Terraform providers
-without Xallet implementing each provider API.
+For provider-backed cloud targets, the Pocket carries organizer Items alongside
+the workloads they control. A Cloudflare organizer Item can reconcile selected
+Items, while a Terraform organizer Item can use Cloudflare, Vercel, and other
+Terraform providers without Xallet implementing each provider API.
 
 ## Pocket YAML Resource
 
@@ -131,15 +131,17 @@ spec:
           - node
           - name: ffmpeg
             approval: approved
-  organizer:
-    plugin:
-      source: xallet.io/terraform
-      version: ^0.1.0
-    cwd: infra/customer-support
   items:
+    - id: terraform
+      kind: organizer
+      plugin:
+        source: xallet.io/terraform
+        version: ^0.1.0
+      cwd: infra/customer-support
     - id: support-api
       kind: container
       source: support-api
+      organizer: terraform
       desiredStatus: running
     - id: support-runtime
       kind: virtualizer
@@ -164,12 +166,9 @@ with `Content-Type: application/json`:
       { "id": "homebrew", "packages": ["node", { "name": "ffmpeg", "approval": "approved" }] }
     ]
   },
-  "organizer": {
-    "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" },
-    "cwd": "infra/customer-support"
-  },
   "items": [
-    { "id": "support-api", "kind": "container", "source": "support-api", "desiredStatus": "running" }
+    { "id": "terraform", "kind": "organizer", "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" }, "cwd": "infra/customer-support" },
+    { "id": "support-api", "kind": "container", "source": "support-api", "organizer": "terraform", "desiredStatus": "running" }
   ]
 }
 ```
@@ -227,7 +226,7 @@ The full working example is
 The host resolves and installs that plugin from its configured registry
 sources; it does not require users to provide an executable path.
 
-Kubernetes uses the same Pocket-level boundary. Its organizer `cwd` points to
+Kubernetes uses the same organizer Item boundary. Its organizer Item `cwd` points to
 a directory of Kubernetes manifests and `kubectl` receives the host's selected
 cluster context through `KUBECONFIG` or the normal local kubeconfig:
 
@@ -237,12 +236,13 @@ kind: Pocket
 metadata:
   name: customer-support-cluster
 spec:
-  organizer:
-    plugin:
-      source: xallet.io/kubernetes
-      version: ^0.1.0
-    cwd: workloads/customer-support
-  items: []
+  items:
+    - id: kubernetes
+      kind: organizer
+      plugin:
+        source: xallet.io/kubernetes
+        version: ^0.1.0
+      cwd: workloads/customer-support
 ```
 
 Organizers default to `approval: required`. Validate and plan are safe
@@ -250,16 +250,29 @@ reconciliation steps; applying or removing remote resources pauses with an
 organizer approval until the entity approves it:
 
 ```text
-POST /api/pockets/{pocketId}/organizer/approve
-POST /api/pockets/{pocketId}/organizer/reject
+POST /api/pockets/{pocketId}/items/{organizerItemId}/organizer/approve
+POST /api/pockets/{pocketId}/items/{organizerItemId}/organizer/reject
 ```
 
 Set `approval: automatic` only for a deliberately trusted, unattended Pocket.
 
-An Item is declarative and belongs to the Pocket definition. A Load is
-observable and belongs to runtime state. Loads have their own identity,
-provider-native identity, placement, lifecycle, health, and resource
-observations. A Load can contain or expose child process observations when the
+An Item is declarative and belongs to the Pocket definition. Its kind determines
+what runtime record it materializes:
+
+| Item kind | Materializes | Meaning |
+| --- | --- | --- |
+| `layer`, `container`, `virtualizer` | `Load` | A schedulable live package, container, or virtualizer runtime. |
+| `organizer` | `State` | A control-plane observation and approval state; it never becomes a Load. |
+
+Pocket setup Managers follow the same state boundary. A manager verifies and
+installs its declared packages, then publishes `setup.managerStates` with
+readiness, approval, failure, and package-count observations. Manager package
+state is preparation state for the Pocket; it is never a Load or an Item.
+
+A Load has its own identity, provider-native identity, placement, lifecycle,
+health, and resource observations. An organizer State has plugin/provider
+identity, approval, plan/apply status, native resource observations, and
+endpoints. A Load can contain or expose child process observations when the
 selected runtime supports them.
 
 Plugins are not a fifth live runtime kind. They are separately installed
@@ -594,7 +607,7 @@ The completed runtime work includes:
 - replica scale-up and scale-down with stopped retired Loads; and
 - manager package setup reconciliation with an explicit approval gate and
   post-install verification, without package Loads.
-- Pocket-level organizer plugins for Cloudflare Workers and Vercel projects,
+- Organizer Item plugins for Cloudflare Workers and Vercel projects,
   plus a Terraform organizer that can use Terraform provider ecosystems.
 - standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,
   selected by Pocket provider intent, with provider defaults kept outside
@@ -602,16 +615,41 @@ The completed runtime work includes:
 - registry-backed plugin manifests, version constraints, host artifact
   selection, checksum verification, and `/api/registry/plugins` discovery.
 
+The distributed runtime slice now has an explicit provider and route boundary:
+
+- runtime inventories publish XRI, XNI, and XSI interface support together
+  with provider health and engine capabilities;
+- Pocket gateway routes receive durable, revisioned route leases containing
+  source/target node identity, published ports, expiry, and replication
+  events; and
+- `GET /api/route-leases` exposes the entity-visible route state for
+  diagnostics and peer-aware routing. Clients can filter it by `pocketId`,
+  `nodeId`, `status`, or `activeOnly=true`; the same view is available at
+  `/api/pockets/{pocketId}/route-leases` and
+  `/api/nodes/{nodeId}/route-leases`.
+- `GET /api/runtime/providers` presents the flattened, node-scoped provider
+  health and XRI/XNI/XSI capability view used for adapter selection. It
+  accepts `nodeId`, `providerId`, `health`, and `interface` filters.
+
 The remaining sequence is:
 
 1. Move application services onto the same Item materialization path instead
    of creating parallel application-only runtime records.
-2. Reframe the existing container-engine registry as XRI Pocket prepare,
-   lifecycle, and observe operations.
-3. Move network plans and gateway allocations behind durable XNI attachment records and
-   Pocket endpoint publication.
-4. Move logical volumes behind durable XSI attachment records and enforce access
-   reservations against Pocket UUIDs.
-5. Replicate Pocket placement and observation across host peers; add cross-node
-   XNI/XSI drivers only when their security and consistency contracts are
-   explicit.
+2. Replicate full Pocket placement and observation across host peers, using
+   route leases to publish only current endpoint ownership.
+3. Add cross-node XNI/XSI drivers only when their security and consistency
+   contracts are explicit.
+
+### Compatibility boundary
+
+Pocket ID, Item ID, and Load ID are the canonical runtime identities. The
+legacy `applicationId` fields remain only as persisted migration and provider
+label metadata; they do not select placement or define a second runtime
+resource. `ApplicationID` fields in native engine specs are likewise provider
+labels used for cleanup compatibility.
+
+The former `/api/applications` resource is retired and returns `410 Gone` with
+`/api/pockets` as its replacement. New clients use `/api/pockets` for intent,
+`/api/loads` for live runtime state, `/api/runtime/providers` for provider
+health and capabilities, and `/api/route-leases` for entity-visible route
+ownership.

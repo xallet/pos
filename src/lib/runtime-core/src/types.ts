@@ -557,20 +557,6 @@ export type XalletPluginReference = {
   capability?: string;
 };
 
-// An organizer is the Pocket-level control-plane integration. It reconciles
-// declared Items through Terraform, Kubernetes, or a provider API; it is not
-// a live Load itself.
-export type XalletPocketOrganizer = {
-  plugin?: XalletPluginReference;
-  provider?: string;
-  component?: string;
-  project?: string;
-  cwd?: string;
-  approval?: 'required' | 'automatic';
-  desiredStatus?: 'running' | 'stopped';
-  configuration?: Record<string, unknown>;
-};
-
 // Pocket YAML uses this resource envelope. It makes authoring portable and
 // versioned while the API continues to expose the generated Pocket UUID in
 // runtime views.
@@ -591,7 +577,6 @@ export type XalletPocketMetadata = {
 export type XalletPocketSpec = {
   setup?: XalletPocketSetup;
   composition?: XalletPocketComposition;
-  organizer?: XalletPocketOrganizer;
   items?: XalletPocketItemInput[];
 };
 
@@ -619,6 +604,17 @@ export type XalletPocketLogicalVolume = {
 
 export type XalletPocketSetup = {
   managers?: XalletPocketManager[];
+  managerStates?: Record<string, XalletPocketManagerState>;
+};
+
+export type XalletPocketManagerState = {
+  status: 'unknown' | 'ready' | 'approval-required' | 'failed';
+  message?: string;
+  packageCount?: number;
+  installedCount?: number;
+  pendingCount?: number;
+  failedCount?: number;
+  observedAt?: string;
 };
 
 export type XalletPocketManager = {
@@ -644,13 +640,17 @@ export type XalletPocketPackage = string | {
 
 export type XalletPocketItemInput = {
   id?: string;
-  kind: 'layer' | 'container' | 'virtualizer';
+  kind: 'layer' | 'container' | 'virtualizer' | 'organizer';
   name?: string;
   source?: string;
   runner?: string;
   provider?: string;
   component?: string;
   plugin?: XalletPluginReference;
+  organizer?: string;
+  project?: string;
+  cwd?: string;
+  approval?: 'required' | 'automatic';
   replicas?: number;
   desiredStatus?: 'running' | 'stopped';
   configuration?: Record<string, unknown>;

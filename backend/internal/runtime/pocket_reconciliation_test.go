@@ -159,7 +159,7 @@ func TestPocketSetupInstallsPackagesWithoutMaterializingLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, _ := store.GetPocketView(pocket.PocketID)
-	if len(view.Loads) != 0 || view.Setup.Managers[0].Packages[0].Status != PocketPackageApprovalRequired || adapter.installed {
+	if len(view.Loads) != 0 || view.Setup.Managers[0].Packages[0].Status != PocketPackageApprovalRequired || view.Setup.ManagerStates["homebrew"].Status != PocketManagerStateApprovalRequired || adapter.installed {
 		t.Fatalf("expected package inventory approval state without a Load, view=%+v installed=%t", view, adapter.installed)
 	}
 
@@ -171,7 +171,7 @@ func TestPocketSetupInstallsPackagesWithoutMaterializingLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, _ = store.GetPocketView(pocket.PocketID)
-	if view.Setup.Managers[0].Packages[0].Status != PocketPackageInstalled || !adapter.installed || adapter.managerID != "homebrew" {
+	if view.Setup.Managers[0].Packages[0].Status != PocketPackageInstalled || view.Setup.ManagerStates["homebrew"].Status != PocketManagerStateReady || !adapter.installed || adapter.managerID != "homebrew" {
 		t.Fatalf("expected approved manager package installation, view=%+v adapter=%+v", view, adapter)
 	}
 }

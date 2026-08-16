@@ -80,20 +80,34 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 	s.reconcileOrphans(ctx)
 }
 
-// organizerAllowsLoad ensures a Pocket-level organizer has applied its target
-// state before Xallet starts the Pocket's live Loads. This prevents a pending
-// Terraform or Kubernetes plan from being bypassed by the normal Item loop.
+// organizerAllowsLoad ensures the organizer Item selected by a live Item has
+// applied its target state before Xallet starts that Item's Load.
 func (s *Supervisor) organizerAllowsLoad(load Manifest) bool {
 	pocketID := s.store.PocketIDForLoad(load.ID)
 	if pocketID == "" {
 		return true
 	}
 	pocket, ok := s.store.GetPocketRecord(pocketID)
-	if !ok || pocket.Organizer == nil || pocket.OrganizerState.Status == StatusRunning {
+	if !ok {
 		return true
 	}
+	var item PocketItem
+	for _, candidate := range pocket.Items {
+		if containsPocketString(candidate.LoadIDs, load.ID) || candidate.ID == load.ServiceID {
+			item = candidate
+			break
+		}
+	}
+	if item.Organizer == "" {
+		return true
+	}
+	for _, organizer := range pocket.Items {
+		if organizer.ID == item.Organizer && organizer.Kind == PocketItemOrganizer && organizer.OrganizerState != nil && organizer.OrganizerState.Status == StatusRunning {
+			return true
+		}
+	}
 	if state, exists := s.store.Get(load.ID); exists && state.DesiredStatus != StatusStopped && state.Status != StatusApprovalRequired {
-		s.store.SetStatus(load.ID, StatusApprovalRequired, "pocket organizer is not applied")
+		s.store.SetStatus(load.ID, StatusApprovalRequired, "organizer Item is not applied")
 	}
 	return false
 }
