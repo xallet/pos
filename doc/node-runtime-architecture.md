@@ -35,6 +35,41 @@ capabilities. For example, a policy-index service can advertise
 `features=["policy.index", "site.policy-discovery"]` while relying on
 `capabilities=["browser.history", "browser.index"]`.
 
+## Node Environment Inventory
+
+Identity, declared capabilities, and observed environment are distinct:
+
+- a **node record** identifies an entity member, its role, trust, and declared
+  capabilities;
+- a **node environment** reports privacy-safe facts observed from that node at
+  a point in time; and
+- an **effective capability** is usable only when the environment currently
+  supports it and entity policy/grants allow it.
+
+Host nodes publish `xallet.node.environment.v1` as part of their durable,
+replicated runtime inventory. The observation includes operating system,
+architecture, Go runtime, CPU count, containerized state, a redacted network
+shape, and installed browser runtimes. It also carries the existing OCI engine,
+display, package-manager, process, and runtime-object observations.
+
+The inventory deliberately does **not** contain host names, network addresses,
+MAC addresses, browser profiles, cookies, tokens, or account sessions. Browser
+installation does not imply that an extension is connected or automation is
+granted: those remain explicit link capabilities and account bindings.
+
+A paired browser extension can publish a `BROWSER_CONTEXT_AVAILABLE` control
+event to its host. Xallet materializes that event as a `browserContexts`
+environment attachment with browser identifier, link-node ID, an observed
+subset of that link's declared `browser.*` capabilities, and an observation
+time. The extension sends this availability heartbeat separately from page
+context events, so it never needs to disclose a tab URL or title merely to
+prove that browser automation is available.
+
+Refresh the local observation with `PUT /api/inventories/local`; inspect any
+host's environment with `GET /api/nodes/{nodeId}/environment`. This lets a
+browser be an environment attachment on a desktop, mobile, or cloud node
+rather than requiring it to be modeled as a node by default.
+
 Examples:
 
 - macOS desktop app: `roles=[host,sync]`, `placement=device`, `platform=macos`,

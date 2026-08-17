@@ -95,7 +95,7 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS replication_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, origin_node_id TEXT NOT NULL, entity_id TEXT NOT NULL, kind TEXT NOT NULL, resource_id TEXT NOT NULL, body BLOB NOT NULL, occurred_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS resource_versions(kind TEXT NOT NULL, resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, origin_node_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))`,
 		`CREATE TABLE IF NOT EXISTS replication_peers(node_id TEXT PRIMARY KEY, pull_cursor INTEGER NOT NULL DEFAULT 0, push_cursor INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_sync_at TEXT)`,
-		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, engines TEXT NOT NULL, observed_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, environment TEXT NOT NULL DEFAULT '{}', engines TEXT NOT NULL, observed_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS load_placements(load_id TEXT PRIMARY KEY, service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS route_leases(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, pocket_id TEXT NOT NULL, route_key TEXT NOT NULL, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, network TEXT NOT NULL DEFAULT '', from_service TEXT NOT NULL, to_service TEXT NOT NULL, endpoint TEXT NOT NULL, protocol TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT '', gateway_port INTEGER NOT NULL DEFAULT 0, backend_ports TEXT NOT NULL DEFAULT '[]', revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(pocket_id,route_key))`,
 		`CREATE TABLE IF NOT EXISTS load_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -147,6 +147,9 @@ func (c *ControlPlane) migrate() error {
 		return err
 	}
 	if err := c.ensureColumn("host_runtime_inventories", "display", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
+	}
+	if err := c.ensureColumn("host_runtime_inventories", "environment", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return err
 	}
 	if err := c.ensureColumn("host_runtime_inventories", "objects", "TEXT NOT NULL DEFAULT '[]'"); err != nil {

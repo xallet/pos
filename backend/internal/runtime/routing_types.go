@@ -279,9 +279,14 @@ type ReplicationPeerState struct {
 }
 
 type HostRuntimeInventory struct {
-	Schema       string                `json:"schema"`
-	NodeID       string                `json:"nodeId"`
-	EntityID     string                `json:"entityId"`
+	Schema   string `json:"schema"`
+	NodeID   string `json:"nodeId"`
+	EntityID string `json:"entityId"`
+	// Environment describes privacy-safe facts observed from the node itself.
+	// It does not contain host names, addresses, browser profiles, cookies, or
+	// any other account/session material. Node identity and declared
+	// capabilities remain separate from this current observation.
+	Environment  NodeEnvironment       `json:"environment"`
 	Engines      []EngineInventory     `json:"engines"`
 	Objects      []HostRuntimeObject   `json:"objects"`
 	Layers       []HostRuntimeLayer    `json:"layers"`
@@ -290,6 +295,59 @@ type HostRuntimeInventory struct {
 	Packages     []HostRuntimePackage  `json:"packages"`
 	DisplayProbe HostRuntimeDisplay    `json:"displayProbe"`
 	ObservedAt   time.Time             `json:"observedAt"`
+}
+
+// NodeEnvironment is the observed execution environment of a node. It is
+// deliberately narrower than a device fingerprint: it captures only the
+// facts Xallet needs for safe runtime placement and capability selection.
+// Browser entries report installed browser runtimes, not browser profiles or
+// extension sessions. A connected browser context remains an explicit link
+// capability and must be granted independently.
+type NodeEnvironment struct {
+	Schema        string                   `json:"schema"`
+	Platform      string                   `json:"platform"`
+	Architecture  string                   `json:"architecture"`
+	Runtime       string                   `json:"runtime"`
+	CPUCount      int                      `json:"cpuCount,omitempty"`
+	Containerized bool                     `json:"containerized,omitempty"`
+	Network       NodeEnvironmentNetwork   `json:"network"`
+	Browsers      []NodeEnvironmentBrowser `json:"browsers,omitempty"`
+	// BrowserContexts are consented, paired browser-link attachments. Unlike
+	// Browsers, these say that an Xallet browser capability is currently being
+	// reported by a trusted link node; they never identify a browser profile.
+	BrowserContexts []NodeEnvironmentBrowserContext `json:"browserContexts,omitempty"`
+	ObservedAt      time.Time                       `json:"observedAt"`
+}
+
+// NodeEnvironmentNetwork reports routing-relevant network shape without
+// copying private addresses, interface names, MAC addresses, or DNS state
+// into the entity control plane.
+type NodeEnvironmentNetwork struct {
+	InterfaceCount int  `json:"interfaceCount,omitempty"`
+	Online         bool `json:"online"`
+	PrivateNetwork bool `json:"privateNetwork"`
+}
+
+// NodeEnvironmentBrowser is an installed browser runtime. Installed does not
+// imply that the browser exposes an Xallet extension, a profile, or any
+// browser automation capability.
+type NodeEnvironmentBrowser struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Available  bool      `json:"available"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+// NodeEnvironmentBrowserContext is a paired link-node attachment to a host
+// environment. Its capabilities are an observed subset of the link node's
+// declared browser capabilities, so an event cannot grant new authority.
+type NodeEnvironmentBrowserContext struct {
+	ID           string    `json:"id"`
+	Browser      string    `json:"browser"`
+	LinkNodeID   string    `json:"linkNodeId"`
+	Status       string    `json:"status"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	ObservedAt   time.Time `json:"observedAt"`
 }
 
 const (

@@ -40,8 +40,9 @@ const (
 type ControlEventKind string
 
 const (
-	ControlEventNodeRegistered ControlEventKind = "NODE_REGISTERED"
-	ControlEventNodeSeen       ControlEventKind = "NODE_SEEN"
+	ControlEventNodeRegistered          ControlEventKind = "NODE_REGISTERED"
+	ControlEventNodeSeen                ControlEventKind = "NODE_SEEN"
+	ControlEventBrowserContextAvailable ControlEventKind = "BROWSER_CONTEXT_AVAILABLE"
 )
 
 type DriverKind string

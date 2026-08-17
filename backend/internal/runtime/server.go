@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -537,6 +538,24 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "environment" && r.Method == http.MethodGet {
+		if _, ok := s.store.GetNode(parts[0]); !ok {
+			http.Error(w, "node not found", http.StatusNotFound)
+			return
+		}
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		inventory, err := control.GetHostRuntimeInventory(parts[0])
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, inventory.Environment, http.StatusOK)
+		return
+	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
 		if _, ok := s.store.GetNode(parts[0]); !ok {
 			http.Error(w, "node not found", http.StatusNotFound)
@@ -744,7 +763,35 @@ func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if err := s.materializeBrowserContextEvents(r.Context(), result.Ingested); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	writeJSON(w, result, http.StatusCreated)
+}
+
+func (s *Server) materializeBrowserContextEvents(ctx context.Context, events []ControlEvent) error {
+	control, ok := s.routing()
+	if !ok {
+		return nil
+	}
+	for _, event := range events {
+		if event.Kind != ControlEventBrowserContextAvailable {
+			continue
+		}
+		if err := control.ObserveLocalBrowserContext(event); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if _, refreshErr := s.PublishLocalRuntimeInventory(ctx); refreshErr != nil {
+				return refreshErr
+			}
+			if retryErr := control.ObserveLocalBrowserContext(event); retryErr != nil {
+				return retryErr
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, load Manifest) {

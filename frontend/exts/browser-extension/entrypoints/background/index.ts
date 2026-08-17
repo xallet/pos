@@ -215,6 +215,9 @@ export default defineBackground(() => {
   refreshActiveTab();
   setInterval(() => discoverHost().catch(() => undefined), 15000);
   setInterval(() => flushOutbox().catch(() => undefined), 10000);
+  setInterval(() => {
+    enqueueBrowserAvailability().then(() => flushOutbox()).catch(() => undefined);
+  }, 30000);
 
   async function runRegistryTarget(serviceId: string, targetId: string) {
     const service = getRegistryService(serviceId);
@@ -453,6 +456,7 @@ export default defineBackground(() => {
         lastPairedAt: pairing?.pairedAt,
       });
       await discoverHost(pairing?.hostUrl ?? DEFAULT_HOST_URL);
+      await enqueueBrowserAvailability();
       await flushOutbox();
     } catch (error) {
       applyLinkError(error instanceof Error ? error.message : String(error));
@@ -527,6 +531,7 @@ export default defineBackground(() => {
       lastError: undefined,
     });
     appendBrowserHistory('Paired browser link node with desktop host.');
+    await enqueueBrowserAvailability();
     await enqueueBrowserContext(runtimeState.browserUse.activeTab);
     await flushOutbox();
     await refreshPeers();
@@ -570,6 +575,32 @@ export default defineBackground(() => {
       if (item.payload?.url !== event.payload?.url) return true;
       return Date.parse(event.occurredAt) - Date.parse(item.occurredAt) > 30000;
     });
+    await saveOutbox([...deduped, event].slice(-100));
+  }
+
+  // Availability is deliberately separate from page-context reporting. It
+  // tells the paired host that this browser link is alive and which granted
+  // browser capabilities it can provide, without disclosing a profile, tab,
+  // URL, title, cookie, or session value.
+  async function enqueueBrowserAvailability() {
+    const pairing = await loadPairing();
+    if (!pairing) {
+      return;
+    }
+    const event: XalletControlEvent = {
+      id: `hub_browser_available_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      entityId: pairing.entityId,
+      nodeId: pairing.nodeId,
+      kind: 'BROWSER_CONTEXT_AVAILABLE',
+      payload: {
+        browser: detectBrowserPlatform(),
+        capabilities: HUB_BROWSER_CAPABILITIES,
+      },
+      occurredAt: new Date().toISOString(),
+    };
+    const outbox = await loadOutbox();
+    const cutoff = Date.parse(event.occurredAt) - 30000;
+    const deduped = outbox.filter((item) => item.kind !== event.kind || Date.parse(item.occurredAt) < cutoff);
     await saveOutbox([...deduped, event].slice(-100));
   }
 

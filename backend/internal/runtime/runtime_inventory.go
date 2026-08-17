@@ -62,6 +62,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventory(engines []EngineInventory) (
 		Schema:       "xallet.runtime.inventory.v1",
 		NodeID:       identity.NodeID,
 		EntityID:     entity.ID,
+		Environment:  probeNodeEnvironment(observedAt),
 		Engines:      cloneEngineInventories(engines),
 		Objects:      discoverHostRuntimeObjects(context.Background()),
 		DisplayProbe: displayProbe,
@@ -114,10 +115,15 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
+	environmentPayload, err := json.Marshal(value.Environment)
+	if err != nil {
+		return err
+	}
 	_, err = c.db.Exec(
-		`INSERT INTO host_runtime_inventories(node_id,entity_id,engines,objects,layers,relations,managers,packages,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,engines=excluded.engines,objects=excluded.objects,layers=excluded.layers,relations=excluded.relations,managers=excluded.managers,packages=excluded.packages,display=excluded.display,observed_at=excluded.observed_at`,
+		`INSERT INTO host_runtime_inventories(node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,environment=excluded.environment,engines=excluded.engines,objects=excluded.objects,layers=excluded.layers,relations=excluded.relations,managers=excluded.managers,packages=excluded.packages,display=excluded.display,observed_at=excluded.observed_at`,
 		value.NodeID,
 		value.EntityID,
+		string(environmentPayload),
 		string(payload),
 		string(objectsPayload),
 		string(layersPayload),
@@ -131,13 +137,18 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 
 func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInventory, error) {
 	var value HostRuntimeInventory
-	var engines, objects, layers, relations, managers, packages, displayPayload, observed string
+	var environment, engines, objects, layers, relations, managers, packages, displayPayload, observed string
 	err := c.db.QueryRow(
-		`SELECT node_id,entity_id,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
+		`SELECT node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
 		nodeID,
-	).Scan(&value.NodeID, &value.EntityID, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed)
+	).Scan(&value.NodeID, &value.EntityID, &environment, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed)
 	if err != nil {
 		return value, err
+	}
+	if environment != "" {
+		if err := json.Unmarshal([]byte(environment), &value.Environment); err != nil {
+			return HostRuntimeInventory{}, err
+		}
 	}
 	if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 		return HostRuntimeInventory{}, err
@@ -164,7 +175,7 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 }
 
 func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, error) {
-	rows, err := c.db.Query(`SELECT node_id,entity_id,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
+	rows, err := c.db.Query(`SELECT node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,9 +183,14 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 	values := []HostRuntimeInventory{}
 	for rows.Next() {
 		var value HostRuntimeInventory
-		var engines, objects, layers, relations, managers, packages, displayPayload, observed string
-		if err := rows.Scan(&value.NodeID, &value.EntityID, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed); err != nil {
+		var environment, engines, objects, layers, relations, managers, packages, displayPayload, observed string
+		if err := rows.Scan(&value.NodeID, &value.EntityID, &environment, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed); err != nil {
 			return nil, err
+		}
+		if environment != "" {
+			if err := json.Unmarshal([]byte(environment), &value.Environment); err != nil {
+				return nil, err
+			}
 		}
 		if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 			return nil, err
@@ -217,10 +233,17 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 	}
 	display := value.DisplayProbe
 	display.Capabilities = append([]string{}, value.DisplayProbe.Capabilities...)
+	environment := value.Environment
+	environment.Browsers = append([]NodeEnvironmentBrowser(nil), value.Environment.Browsers...)
+	environment.BrowserContexts = append([]NodeEnvironmentBrowserContext(nil), value.Environment.BrowserContexts...)
+	for index := range environment.BrowserContexts {
+		environment.BrowserContexts[index].Capabilities = append([]string(nil), value.Environment.BrowserContexts[index].Capabilities...)
+	}
 	value.Engines = cloneEngineInventories(value.Engines)
 	value.Objects = append([]HostRuntimeObject(nil), value.Objects...)
 	value.Layers = append([]HostRuntimeLayer(nil), value.Layers...)
 	value.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
+	value.Environment = environment
 	value.DisplayProbe = display
 	return value
 }

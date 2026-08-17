@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -40,6 +41,13 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	if inventory.NodeID == "" || len(inventory.Engines) != 1 {
 		t.Fatalf("unexpected runtime inventory: %+v", inventory)
 	}
+	if inventory.Environment.Schema != nodeEnvironmentSchema ||
+		inventory.Environment.Platform != runtime.GOOS ||
+		inventory.Environment.Architecture != runtime.GOARCH ||
+		inventory.Environment.CPUCount < 1 ||
+		inventory.Environment.ObservedAt.IsZero() {
+		t.Fatalf("expected local node environment observation, got %+v", inventory.Environment)
+	}
 	node, ok := store.GetNode(inventory.NodeID)
 	if !ok || node.TrustLevel != NodeTrustTrusted || !nodeHasRole(node, NodeRoleHost) {
 		t.Fatalf("expected trusted local host node, got %+v", node)
@@ -54,6 +62,9 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	if err != nil || len(values) != 1 {
 		t.Fatalf("list runtime inventories: values=%+v err=%v", values, err)
 	}
+	if values[0].Environment.Schema != nodeEnvironmentSchema || values[0].Environment.Architecture != runtime.GOARCH {
+		t.Fatalf("expected persisted node environment, got %+v", values[0].Environment)
+	}
 	events, _, err := store.ControlPlane().ListReplicationEvents(0, 100)
 	if err != nil {
 		t.Fatalf("list replication events: %v", err)
@@ -66,6 +77,97 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected runtime inventory replication event")
+	}
+}
+
+func TestNodeEnvironmentAPIReadsPersistedHostEnvironment(t *testing.T) {
+	store, err := NewPersistentStore(
+		HostDesktop,
+		NewCatalog(nil),
+		filepath.Join(t.TempDir(), ".xallet", "state.json"),
+	)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatalf("configure entity: %v", err)
+	}
+	inventory, err := store.ControlPlane().PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("publish runtime inventory: %v", err)
+	}
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	request := httptest.NewRequest(http.MethodGet, "/api/nodes/"+inventory.NodeID+"/environment", nil)
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected environment status 200, got %d: %s", response.Code, response.Body.String())
+	}
+	var environment NodeEnvironment
+	if err := json.Unmarshal(response.Body.Bytes(), &environment); err != nil {
+		t.Fatalf("decode environment response: %v", err)
+	}
+	if environment.Schema != nodeEnvironmentSchema || environment.Platform != runtime.GOOS {
+		t.Fatalf("unexpected environment API response: %+v", environment)
+	}
+}
+
+func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {
+	store, err := NewPersistentStore(
+		HostDesktop,
+		NewCatalog(nil),
+		filepath.Join(t.TempDir(), ".xallet", "state.json"),
+	)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatalf("configure entity: %v", err)
+	}
+	inventory, err := store.ControlPlane().PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("publish runtime inventory: %v", err)
+	}
+	if _, err := store.UpsertNode(NodeRecordInput{
+		NodeID: "browser-link-1", EntityID: "entity-main", Role: NodeRoleLink,
+		Placement: NodePlacementDevice, Platform: "chrome",
+		Capabilities: []string{"browser.context", "browser.tabs", "browser.scripting"},
+		TrustLevel:   NodeTrustPaired,
+	}); err != nil {
+		t.Fatalf("register browser link node: %v", err)
+	}
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	body, _ := json.Marshal(SyncEventBatchInput{
+		SourceNodeID: "browser-link-1",
+		Events: []ControlEvent{{
+			ID: "browser-availability-1", EntityID: "entity-main", NodeID: "browser-link-1",
+			Kind: ControlEventBrowserContextAvailable,
+			Payload: map[string]any{
+				"browser":      "chrome",
+				"capabilities": []string{"browser.context", "browser.tabs", "browser.screenshot"},
+			},
+			OccurredAt: time.Now().UTC(),
+		}},
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/sync/events", bytes.NewReader(body))
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected availability event status 201, got %d: %s", response.Code, response.Body.String())
+	}
+	updated, err := store.ControlPlane().GetHostRuntimeInventory(inventory.NodeID)
+	if err != nil {
+		t.Fatalf("read host environment: %v", err)
+	}
+	if len(updated.Environment.BrowserContexts) != 1 {
+		t.Fatalf("expected one browser context attachment, got %+v", updated.Environment.BrowserContexts)
+	}
+	context := updated.Environment.BrowserContexts[0]
+	if context.Browser != "chrome" || context.LinkNodeID != "browser-link-1" || context.Status != "available" ||
+		len(context.Capabilities) != 2 || context.Capabilities[0] != "browser.context" || context.Capabilities[1] != "browser.tabs" {
+		t.Fatalf("unexpected browser context attachment: %+v", context)
 	}
 }
 
