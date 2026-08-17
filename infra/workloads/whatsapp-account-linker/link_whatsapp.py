@@ -24,7 +24,7 @@ def request_pair_code(
         req.add_header("Authorization", f"Basic {token}")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         if resp.status != 200:
-            raise RuntimeError(f"GoWA returned HTTP {resp.status}")
+            raise RuntimeError(f"WhatsApp adapter returned HTTP {resp.status}")
         data = json.loads(resp.read().decode("utf-8"))
     pair_code = data.get("results", {}).get("pair_code")
     if not pair_code:
@@ -35,7 +35,7 @@ def request_pair_code(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Request GoWA pairing code for a phone number."
+        description="Link a WhatsApp account through the Xallet WhatsApp adapter."
     )
     parser.add_argument(
         "--phone",
@@ -44,18 +44,18 @@ def main():
     )
     parser.add_argument(
         "--base-url",
-        default=os.getenv("WHATSAPP_BOT_BASE_URL", "http://localhost:3003"),
-        help="GoWA REST base URL (default from WHATSAPP_BOT_BASE_URL or http://localhost:3003).",
+        default=os.getenv("WHATSAPP_HEADLESS_URL", "http://localhost:3003"),
+        help="WhatsApp headless REST URL (default from WHATSAPP_HEADLESS_URL or http://localhost:3003).",
     )
     parser.add_argument(
         "--username",
-        default=os.getenv("WHATSAPP_BOT_BASIC_USER", "admin"),
-        help="Basic auth username (default env WHATSAPP_BOT_BASIC_USER or 'admin').",
+        default=os.getenv("WHATSAPP_HEADLESS_USER", "admin"),
+        help="Basic auth username (default env WHATSAPP_HEADLESS_USER or 'admin').",
     )
     parser.add_argument(
         "--password",
-        default=os.getenv("WHATSAPP_BOT_BASIC_PASS", "admin"),
-        help="Basic auth password (default env WHATSAPP_BOT_BASIC_PASS or 'admin').",
+        default=os.getenv("WHATSAPP_HEADLESS_PASSWORD", "admin"),
+        help="Basic auth password (default env WHATSAPP_HEADLESS_PASSWORD or 'admin').",
     )
     args = parser.parse_args()
 

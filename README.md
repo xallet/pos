@@ -27,7 +27,7 @@ local scripts, model runtimes, and cloud webhooks are adapters into that wallet.
   capability-specific behavior.
 - **Entity router:** SQLite-backed account links, capability routes, scoped
   grants, approvals, signed node deliveries, retry state, quarantine, and audit.
-- **Portable workloads:** `workloads/` contains deployable or local
+- **Portable workloads:** `infra/workloads/` contains deployable or local
   action-handler starters that participate in account routes.
 
 The old Proof of Presence backend, migrations, portal, radar, pager, and mirror
@@ -165,21 +165,20 @@ for the X11, Wayland, GPU, media, capture, native, and VM delivery plan. The
 tracked implementation checklist is
 [doc/plans/display-runtime-backlog.md](doc/plans/display-runtime-backlog.md).
 
-## Request A WhatsApp Pairing Code
+## Link A WhatsApp Account
 
-Use the GoWA REST API to login a WhatsApp number with a pairing code:
-
-```sh
-python infra/scripts/gowa_pair_code.py --phone 628912345678 --base-url ${WHATSAPP_BOT_BASE_URL:-http://localhost:3003}
-```
-
-Or via Make:
+Run the `whatsapp-account-linker` workload to link a WhatsApp account through
+the running `whatsapp-headless` adapter:
 
 ```sh
-make gowa-pair-code PHONE=628912345678
+python3 infra/workloads/whatsapp-account-linker/link_whatsapp.py \
+  --phone 628912345678 \
+  --base-url ${WHATSAPP_HEADLESS_URL:-http://localhost:3003}
 ```
 
-The helper reaches the Xallet-published host endpoint at `http://localhost:3003`.
+The workload reaches the Xallet-published host endpoint at `http://localhost:3003`
+and prints the one-time pairing code. Its credentials can be supplied with
+`WHATSAPP_HEADLESS_USER` and `WHATSAPP_HEADLESS_PASSWORD`.
 
 ## Development Notes
 

@@ -1,0 +1,34 @@
+id: whatsapp-account-linker
+name: WhatsApp Account Linker
+version: 0.1.0
+publisher: xallet
+category: account-linker
+summary: One-shot local workload that links a WhatsApp account through the running Xallet WhatsApp adapter.
+capabilities:
+- account.link
+- whatsapp.account.link
+- local-process
+commands:
+- request_pair_code
+restart:
+  mode: never
+secrets:
+- key: WHATSAPP_HEADLESS_USER
+  label: WhatsApp adapter username
+  required: false
+- key: WHATSAPP_HEADLESS_PASSWORD
+  label: WhatsApp adapter password
+  required: false
+runners:
+  local:
+    name: Link WhatsApp Account
+    driver: process
+    action: run
+    cwd: infra/workloads/whatsapp-account-linker
+    binary: python3
+    args:
+    - link_whatsapp.py
+    command: python3 link_whatsapp.py
+    detached: false
+    timeoutSeconds: 30
+    message: Runs once on the local host and returns a WhatsApp pairing code; it does not replace the persistent WhatsApp headless adapter.
