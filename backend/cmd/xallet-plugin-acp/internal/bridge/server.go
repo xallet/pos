@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/akive/xallet/backend/xallet-acp-bridge/internal/sink"
+	"github.com/akive/xallet/backend/cmd/xallet-plugin-acp/internal/sink"
 )
 
 const (
@@ -192,7 +192,7 @@ func (s *Server) initialize(id any) responseMessage {
 		Result: map[string]any{
 			"protocolVersion": "0.1",
 			"serverInfo": map[string]any{
-				"name":    "xallet-acp-bridge",
+				"name":    "xallet-plugin-acp",
 				"version": "0.1.0",
 			},
 			"capabilities": map[string]any{
@@ -487,7 +487,7 @@ func (s *Server) emit(ctx context.Context, eventType string, session *sessionRec
 		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Source: sink.ActivitySource{
 			System:    "xallet",
-			Bridge:    "xallet-acp-bridge",
+			Bridge:    "xallet-plugin-acp",
 			NodeID:    config.SourceNodeID,
 			ClientID:  stringValue(raw["clientId"]),
 			SubjectID: stringValue(raw["subjectId"]),

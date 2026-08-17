@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/akive/xallet/backend/xallet-acp-bridge/internal/sink"
+	"github.com/akive/xallet/backend/cmd/xallet-plugin-acp/internal/sink"
 )
 
 func TestNewSessionEmitsXalletActivityPayload(t *testing.T) {
