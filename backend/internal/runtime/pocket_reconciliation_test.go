@@ -8,7 +8,7 @@ import (
 
 func TestNormalizePocketItemsRejectsPackageAndProcessKinds(t *testing.T) {
 	for _, kind := range []PocketItemKind{"package", "process", "capability"} {
-		if _, err := normalizePocketItems([]PocketItemInput{{ID: "legacy", Kind: kind}}); err == nil {
+		if _, err := normalizePocketItems([]PocketItemInput{{ID: "legacy", Kind: kind}}, nil); err == nil {
 			t.Fatalf("expected legacy Item kind %q to be rejected", kind)
 		}
 	}

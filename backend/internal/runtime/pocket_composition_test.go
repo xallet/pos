@@ -89,3 +89,53 @@ func TestPocketCompositionRejectsNonContainerItems(t *testing.T) {
 		t.Fatalf("expected composition validation error, composed=%t err=%v", composed, err)
 	}
 }
+
+func TestPocketCoreLowersItemUsesForContainerComposition(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: core-backed-container
+spec:
+  composition: {}
+  core:
+    - id: private
+      kind: network
+      mode: private
+    - id: profile
+      kind: storage
+      class: local-durable
+      lifecycle: retain
+  items:
+    - id: browser
+      kind: container
+      image: example/browser:1
+      uses:
+        network: private
+        storage:
+          - ref: profile
+            mount: /data/profile
+`))
+	if err != nil {
+		t.Fatalf("parse Core-backed composition: %v", err)
+	}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store Core-backed composition: %v", err)
+	}
+	spec, composed, err := pocketCompositionSpec(pocket)
+	if err != nil || !composed {
+		t.Fatalf("compile Core-backed composition: composed=%t err=%v", composed, err)
+	}
+	if network := spec.Networks["private"]; !network.Internal || network.Scope != "engine-local" {
+		t.Fatalf("unexpected lowered network: %#v", network)
+	}
+	if volume := spec.Volumes["profile"]; volume.Driver != "xallet-local" || volume.Scope != "host" || volume.Lifecycle != "retain" {
+		t.Fatalf("unexpected lowered storage: %#v", volume)
+	}
+	item := spec.Items["browser"]
+	if len(item.Networks) != 1 || item.Networks[0] != "private" || len(item.Mounts) != 1 || item.Mounts[0].Volume != "profile" {
+		t.Fatalf("Core uses were not attached to Item: %#v", item)
+	}
+}

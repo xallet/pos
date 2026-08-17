@@ -55,6 +55,55 @@ type PocketComposition struct {
 	Volumes   map[string]PocketVolumeSpec `json:"volumes,omitempty"`
 }
 
+// PocketCore is a named foundation provided by a Pocket to its Items. Core
+// entries describe desired environment capabilities; they are not Items and
+// do not themselves become Loads. Providers may materialize supporting Loads
+// (for example an OCI display surface) while satisfying a Core entry.
+type PocketCoreKind string
+
+const (
+	PocketCoreNetwork PocketCoreKind = "network"
+	PocketCoreStorage PocketCoreKind = "storage"
+	PocketCoreDisplay PocketCoreKind = "display"
+)
+
+type PocketCore struct {
+	ID        string         `json:"id"`
+	Kind      PocketCoreKind `json:"kind"`
+	Mode      string         `json:"mode,omitempty"`
+	Class     string         `json:"class,omitempty"`
+	Driver    string         `json:"driver,omitempty"`
+	Scope     string         `json:"scope,omitempty"`
+	Access    string         `json:"access,omitempty"`
+	Lifecycle string         `json:"lifecycle,omitempty"`
+	Placement string         `json:"placement,omitempty"`
+	Viewer    string         `json:"viewer,omitempty"`
+}
+
+// PocketItemUses names the Core capabilities an Item consumes. The runtime
+// lowers network and storage uses to the OCI planner's existing network and
+// logical-volume contracts; display remains a typed attachment intent.
+type PocketItemUses struct {
+	Network string                    `json:"network,omitempty"`
+	Storage []PocketStorageAttachment `json:"storage,omitempty"`
+	Display string                    `json:"display,omitempty"`
+}
+
+type PocketStorageAttachment struct {
+	Ref      string `json:"ref"`
+	Mount    string `json:"mount"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+}
+
+// PocketItemConnection is a typed, private Item-to-Item relationship. It is
+// declarative state for provider adapters such as interaction engines; Xallet
+// continues to own the target Item and its endpoints.
+type PocketItemConnection struct {
+	Item     string         `json:"item"`
+	Endpoint string         `json:"endpoint"`
+	Engine   map[string]any `json:"engine,omitempty"`
+}
+
 type PocketPlacement struct {
 	Strategy string `json:"strategy,omitempty"`
 }
@@ -191,6 +240,8 @@ type PocketItem struct {
 	DesiredStatus   string                    `json:"desiredStatus,omitempty"`
 	LoadIDs         []string                  `json:"loadIds,omitempty"`
 	Configuration   map[string]any            `json:"configuration,omitempty"`
+	Uses            PocketItemUses            `json:"uses,omitempty"`
+	Connects        []PocketItemConnection    `json:"connects,omitempty"`
 
 	// Container Item fields. They are populated when a Pocket Item represents
 	// a container composition member; layers and virtualizers use the
@@ -225,21 +276,23 @@ type PocketItem struct {
 }
 
 type PocketItemInput struct {
-	ID            string           `json:"id,omitempty"`
-	Kind          PocketItemKind   `json:"kind"`
-	Name          string           `json:"name,omitempty"`
-	Source        string           `json:"source,omitempty"`
-	Runner        string           `json:"runner,omitempty"`
-	Provider      string           `json:"provider,omitempty"`
-	Component     string           `json:"component,omitempty"`
-	Plugin        *PluginReference `json:"plugin,omitempty"`
-	Organizer     string           `json:"organizer,omitempty"`
-	Project       string           `json:"project,omitempty"`
-	CWD           string           `json:"cwd,omitempty"`
-	Approval      string           `json:"approval,omitempty"`
-	Replicas      int              `json:"replicas,omitempty"`
-	DesiredStatus string           `json:"desiredStatus,omitempty"`
-	Configuration map[string]any   `json:"configuration,omitempty"`
+	ID            string                 `json:"id,omitempty"`
+	Kind          PocketItemKind         `json:"kind"`
+	Name          string                 `json:"name,omitempty"`
+	Source        string                 `json:"source,omitempty"`
+	Runner        string                 `json:"runner,omitempty"`
+	Provider      string                 `json:"provider,omitempty"`
+	Component     string                 `json:"component,omitempty"`
+	Plugin        *PluginReference       `json:"plugin,omitempty"`
+	Organizer     string                 `json:"organizer,omitempty"`
+	Project       string                 `json:"project,omitempty"`
+	CWD           string                 `json:"cwd,omitempty"`
+	Approval      string                 `json:"approval,omitempty"`
+	Replicas      int                    `json:"replicas,omitempty"`
+	DesiredStatus string                 `json:"desiredStatus,omitempty"`
+	Configuration map[string]any         `json:"configuration,omitempty"`
+	Uses          PocketItemUses         `json:"uses,omitempty"`
+	Connects      []PocketItemConnection `json:"connects,omitempty"`
 
 	// Container composition fields. These are direct Item fields rather than
 	// a second Compose/Application document shape.
@@ -278,6 +331,7 @@ type PocketInput struct {
 	Name          string             `json:"name,omitempty"`
 	Setup         *PocketSetup       `json:"setup,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
+	Core          []PocketCore       `json:"core,omitempty"`
 	Items         []PocketItemInput  `json:"items"`
 }
 
@@ -328,6 +382,7 @@ type PocketRecord struct {
 	Name          string             `json:"name,omitempty"`
 	Setup         PocketSetup        `json:"setup,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
+	Core          []PocketCore       `json:"core,omitempty"`
 	Items         []PocketItem       `json:"items,omitempty"`
 	LoadIDs       []string           `json:"loadIds"`
 }
@@ -340,6 +395,7 @@ type Pocket struct {
 	Name          string             `json:"name,omitempty"`
 	Setup         PocketSetup        `json:"setup,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
+	Core          []PocketCore       `json:"core,omitempty"`
 	Items         []PocketItem       `json:"items"`
 	Loads         []Load             `json:"loads"`
 }
@@ -350,6 +406,7 @@ type PocketView struct {
 	Name          string             `json:"name,omitempty"`
 	Setup         PocketSetup        `json:"setup,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
+	Core          []PocketCore       `json:"core,omitempty"`
 	Items         []PocketItem       `json:"items"`
 	Status        string             `json:"status,omitempty"`
 	DesiredStatus string             `json:"desiredStatus,omitempty"`
@@ -364,6 +421,7 @@ func newPocketView(record PocketRecord, loads []Load) PocketView {
 		Name:          record.Name,
 		Setup:         clonePocketSetup(record.Setup),
 		Composition:   clonePocketComposition(record.Composition),
+		Core:          clonePocketCore(record.Core),
 		Items:         clonePocketItems(record.Items),
 		Loads:         loads,
 	}
@@ -433,7 +491,7 @@ func (s *Store) ListPocketViews(serviceID string) []PocketView {
 	defer s.mu.RUnlock()
 	views := make([]PocketView, 0, len(s.pockets))
 	for _, record := range s.pockets {
-		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Composition: clonePocketComposition(record.Composition), Items: clonePocketItems(record.Items), Loads: []Load{}}
+		view := PocketView{PocketID: record.PocketID, ApplicationID: record.ApplicationID, Name: record.Name, Setup: clonePocketSetup(record.Setup), Composition: clonePocketComposition(record.Composition), Core: clonePocketCore(record.Core), Items: clonePocketItems(record.Items), Loads: []Load{}}
 		if record.ApplicationID != "" {
 			if application, ok := s.pocketRuntimes[record.ApplicationID]; ok {
 				view.Status = string(application.Status)
@@ -537,6 +595,8 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 		cloned[index] = item
 		cloned[index].LoadIDs = append([]string(nil), item.LoadIDs...)
 		cloned[index].Plugin = clonePluginReference(item.Plugin)
+		cloned[index].Uses = clonePocketItemUses(item.Uses)
+		cloned[index].Connects = clonePocketItemConnections(item.Connects)
 		if item.OrganizerState != nil {
 			state := clonePocketOrganizerState(*item.OrganizerState)
 			cloned[index].OrganizerState = &state
@@ -547,6 +607,27 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 				cloned[index].Configuration[key] = value
 			}
 		}
+	}
+	return cloned
+}
+
+func clonePocketCore(core []PocketCore) []PocketCore {
+	return append([]PocketCore(nil), core...)
+}
+
+func clonePocketItemUses(uses PocketItemUses) PocketItemUses {
+	uses.Storage = append([]PocketStorageAttachment(nil), uses.Storage...)
+	return uses
+}
+
+func clonePocketItemConnections(connections []PocketItemConnection) []PocketItemConnection {
+	if connections == nil {
+		return nil
+	}
+	cloned := make([]PocketItemConnection, len(connections))
+	for index, connection := range connections {
+		cloned[index] = connection
+		cloned[index].Engine = clonePocketConfiguration(connection.Engine)
 	}
 	return cloned
 }
@@ -698,7 +779,11 @@ func itemForManifest(manifest Manifest, loadID string) PocketItem {
 	return PocketItem{ID: manifest.ServiceID, Kind: kind, Materialization: PocketItemMaterializesLoad, Name: manifest.Name, Source: manifest.ServiceID, LoadIDs: []string{loadID}, DesiredStatus: string(StatusStopped)}
 }
 
-func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
+func normalizePocketItems(items []PocketItemInput, core []PocketCore) ([]PocketItem, error) {
+	coreByID := make(map[string]PocketCore, len(core))
+	for _, value := range core {
+		coreByID[value.ID] = value
+	}
 	result := make([]PocketItem, 0, len(items))
 	seen := map[string]bool{}
 	for _, input := range items {
@@ -744,6 +829,25 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 			input.Plugin.Source = strings.TrimSpace(input.Plugin.Source)
 			input.Plugin.Version = strings.TrimSpace(input.Plugin.Version)
 		}
+		uses, err := normalizePocketItemUses(input.Uses, coreByID)
+		if err != nil {
+			return nil, fmt.Errorf("pocket Item %q uses: %w", id, err)
+		}
+		if uses.Network != "" && len(input.Networks) > 0 {
+			return nil, fmt.Errorf("pocket Item %q cannot set both uses.network and networks", id)
+		}
+		if len(uses.Storage) > 0 && len(input.Mounts) > 0 {
+			return nil, fmt.Errorf("pocket Item %q cannot set both uses.storage and mounts", id)
+		}
+		if uses.Network != "" {
+			input.Networks = []string{uses.Network}
+		}
+		if len(uses.Storage) > 0 {
+			input.Mounts = make([]PocketVolumeMount, 0, len(uses.Storage))
+			for _, storage := range uses.Storage {
+				input.Mounts = append(input.Mounts, PocketVolumeMount{Volume: storage.Ref, Target: storage.Mount, ReadOnly: storage.ReadOnly})
+			}
+		}
 		desiredStatus := strings.ToLower(strings.TrimSpace(input.DesiredStatus))
 		if desiredStatus == "" && input.Kind == PocketItemOrganizer {
 			desiredStatus = string(StatusRunning)
@@ -752,7 +856,7 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 			ID: id, Kind: input.Kind, Materialization: pocketItemMaterialization(input.Kind), Name: input.Name, Source: input.Source, Runner: input.Runner,
 			Provider: provider, Component: component, Plugin: clonePluginReference(input.Plugin),
 			Organizer: strings.TrimSpace(input.Organizer), Project: project, CWD: cwd, Approval: approval,
-			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration),
+			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration), Uses: uses, Connects: clonePocketItemConnections(input.Connects),
 			Image: input.Image, Build: cloneImageBuildSpec(input.Build), PullPolicy: input.PullPolicy,
 			Platform: input.Platform, Command: append([]string(nil), input.Command...),
 			Environment: cloneStringMap(input.Environment), Secrets: cloneSecretReferences(input.Secrets),
@@ -778,7 +882,114 @@ func normalizePocketItems(items []PocketItemInput) ([]PocketItem, error) {
 			return nil, fmt.Errorf("pocket Item %q references unknown organizer Item %q", item.ID, item.Organizer)
 		}
 	}
+	itemIDs := make(map[string]bool, len(result))
+	for _, item := range result {
+		itemIDs[item.ID] = true
+	}
+	for _, item := range result {
+		for _, connection := range item.Connects {
+			if !itemIDs[connection.Item] {
+				return nil, fmt.Errorf("pocket Item %q connects to unknown Item %q", item.ID, connection.Item)
+			}
+			if strings.TrimSpace(connection.Endpoint) == "" {
+				return nil, fmt.Errorf("pocket Item %q connection to %q requires an endpoint", item.ID, connection.Item)
+			}
+		}
+	}
 	return result, nil
+}
+
+func normalizePocketCore(input []PocketCore) ([]PocketCore, error) {
+	if input == nil {
+		return nil, nil
+	}
+	result := make([]PocketCore, 0, len(input))
+	seen := map[string]bool{}
+	for _, value := range input {
+		value.ID = strings.TrimSpace(value.ID)
+		if value.ID == "" {
+			return nil, errors.New("pocket core id is required")
+		}
+		if seen[value.ID] {
+			return nil, fmt.Errorf("pocket core ids must be unique: %q", value.ID)
+		}
+		seen[value.ID] = true
+		value.Mode = strings.ToLower(strings.TrimSpace(value.Mode))
+		value.Class = strings.ToLower(strings.TrimSpace(value.Class))
+		value.Driver = strings.TrimSpace(value.Driver)
+		value.Scope = strings.ToLower(strings.TrimSpace(value.Scope))
+		value.Access = strings.ToLower(strings.TrimSpace(value.Access))
+		value.Lifecycle = strings.ToLower(strings.TrimSpace(value.Lifecycle))
+		value.Placement = strings.ToLower(strings.TrimSpace(value.Placement))
+		value.Viewer = strings.ToLower(strings.TrimSpace(value.Viewer))
+		switch value.Kind {
+		case PocketCoreNetwork:
+			if value.Mode == "" {
+				value.Mode = "private"
+			}
+			if value.Mode != "private" && value.Mode != "shared" {
+				return nil, fmt.Errorf("pocket network core %q mode must be private or shared", value.ID)
+			}
+		case PocketCoreStorage:
+			if value.Class == "" {
+				value.Class = "local-durable"
+			}
+			if value.Class != "local-durable" && value.Class != "engine-local" {
+				return nil, fmt.Errorf("pocket storage core %q class must be local-durable or engine-local", value.ID)
+			}
+			if value.Lifecycle == "" {
+				value.Lifecycle = "retain"
+			}
+			if value.Lifecycle != "retain" && value.Lifecycle != "application" {
+				return nil, fmt.Errorf("pocket storage core %q lifecycle must be retain or application", value.ID)
+			}
+		case PocketCoreDisplay:
+			if value.Placement == "" {
+				return nil, fmt.Errorf("pocket display core %q placement is required", value.ID)
+			}
+			if value.Viewer == "" {
+				value.Viewer = "authenticated"
+			}
+			if value.Viewer != "authenticated" && value.Viewer != "none" {
+				return nil, fmt.Errorf("pocket display core %q viewer must be authenticated or none", value.ID)
+			}
+		default:
+			return nil, fmt.Errorf("pocket core %q kind must be network, storage, or display", value.ID)
+		}
+		result = append(result, value)
+	}
+	return result, nil
+}
+
+func normalizePocketItemUses(input PocketItemUses, core map[string]PocketCore) (PocketItemUses, error) {
+	input.Network = strings.TrimSpace(input.Network)
+	input.Display = strings.TrimSpace(input.Display)
+	if input.Network != "" {
+		value, found := core[input.Network]
+		if !found || value.Kind != PocketCoreNetwork {
+			return PocketItemUses{}, fmt.Errorf("network %q is not a declared network core", input.Network)
+		}
+	}
+	if input.Display != "" {
+		value, found := core[input.Display]
+		if !found || value.Kind != PocketCoreDisplay {
+			return PocketItemUses{}, fmt.Errorf("display %q is not a declared display core", input.Display)
+		}
+	}
+	for index := range input.Storage {
+		storage := &input.Storage[index]
+		storage.Ref = strings.TrimSpace(storage.Ref)
+		storage.Mount = strings.TrimSpace(storage.Mount)
+		value, found := core[storage.Ref]
+		if !found || value.Kind != PocketCoreStorage {
+			return PocketItemUses{}, fmt.Errorf("storage %q is not a declared storage core", storage.Ref)
+		}
+		if storage.Mount == "" {
+			return PocketItemUses{}, fmt.Errorf("storage %q mount is required", storage.Ref)
+		}
+	}
+	input.Storage = append([]PocketStorageAttachment(nil), input.Storage...)
+	return input, nil
 }
 
 func pocketItemMaterialization(kind PocketItemKind) PocketItemMaterialization {

@@ -186,7 +186,11 @@ func containsPocketString(values []string, target string) bool {
 }
 
 func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
-	items, err := normalizePocketItems(input.Items)
+	core, err := normalizePocketCore(input.Core)
+	if err != nil {
+		return PocketRecord{}, err
+	}
+	items, err := normalizePocketItems(input.Items, core)
 	if err != nil {
 		return PocketRecord{}, err
 	}
@@ -210,6 +214,9 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	pocket := s.ensurePocketLocked(pocketID, strings.TrimSpace(input.ApplicationID), strings.TrimSpace(input.Name))
 	if input.Composition != nil {
 		pocket.Composition = composition
+	}
+	if input.Core != nil {
+		pocket.Core = core
 	}
 	if input.Setup != nil {
 		pocket.Setup = preservePocketSetupState(pocket.Setup, setup)
@@ -281,6 +288,7 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
+	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
@@ -421,6 +429,7 @@ func (s *Store) ListPocketRecords() []PocketRecord {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 		pocket.Items = clonePocketItems(pocket.Items)
 		pocket.Setup = clonePocketSetup(pocket.Setup)
+		pocket.Core = clonePocketCore(pocket.Core)
 		values = append(values, pocket)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].PocketID < values[j].PocketID })
@@ -437,6 +446,7 @@ func (s *Store) GetPocketRecord(pocketID string) (PocketRecord, bool) {
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
+	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, true
 }
 
@@ -468,6 +478,7 @@ func (s *Store) SetPocketItemOrganizerState(pocketID, itemID string, state Pocke
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
+	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
@@ -486,6 +497,7 @@ func (s *Store) SetPocketSetup(pocketID string, setup PocketSetup) (PocketRecord
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
+	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
@@ -529,6 +541,7 @@ func (s *Store) DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID s
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	pocket.Setup = clonePocketSetup(pocket.Setup)
+	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 

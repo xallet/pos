@@ -75,6 +75,67 @@ spec:
 	}
 }
 
+func TestPocketCoreIsReferencedByItemUses(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: jangolova-browser-workspace
+spec:
+  core:
+    - id: private
+      kind: network
+      mode: private
+    - id: browser-profile
+      kind: storage
+      class: local-durable
+      lifecycle: retain
+    - id: desktop
+      kind: display
+      placement: oci-x11
+      viewer: authenticated
+  items:
+    - id: browser
+      kind: container
+      source: xallet.chromium-target.oci
+      desiredStatus: running
+      uses:
+        network: private
+        storage:
+          - ref: browser-profile
+            mount: /data/browser-profile
+        display: desktop
+    - id: jangolova
+      kind: container
+      source: jangolova.engine-provider.oci
+      desiredStatus: running
+      uses:
+        network: private
+      connects:
+        - item: browser
+          endpoint: cdp
+          engine:
+            adapter: playwright
+`))
+	if err != nil {
+		t.Fatalf("parse Pocket Core YAML: %v", err)
+	}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store Pocket Core YAML: %v", err)
+	}
+	if len(pocket.Core) != 3 || pocket.Core[0].Kind != PocketCoreNetwork || pocket.Items[0].Uses.Display != "desktop" {
+		t.Fatalf("unexpected normalized Pocket Core: %#v", pocket)
+	}
+	if got := pocket.Items[0].Mounts; len(got) != 1 || got[0].Volume != "browser-profile" || got[0].Target != "/data/browser-profile" {
+		t.Fatalf("storage use was not lowered to a logical mount: %#v", got)
+	}
+	if got := pocket.Items[1].Connects; len(got) != 1 || got[0].Item != "browser" || got[0].Endpoint != "cdp" || got[0].Engine["adapter"] != "playwright" {
+		t.Fatalf("unexpected Item connection: %#v", got)
+	}
+}
+
 func TestParsePocketYAMLRejectsUnknownFieldsAndInvalidVersion(t *testing.T) {
 	_, err := ParsePocketYAML([]byte(`
 apiVersion: xallet.io/v1alpha1

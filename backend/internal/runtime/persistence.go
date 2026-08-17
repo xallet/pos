@@ -230,6 +230,7 @@ func (s *Store) loadPersistedState() error {
 			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 			pocket.Items = clonePocketItems(pocket.Items)
 			pocket.Setup = clonePocketSetup(pocket.Setup)
+			pocket.Core = clonePocketCore(pocket.Core)
 			s.pockets[pocket.PocketID] = pocket
 		}
 		for _, application := range s.pocketRuntimes {
@@ -280,6 +281,7 @@ func (s *Store) persistLocked() error {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 		pocket.Items = clonePocketItems(pocket.Items)
 		pocket.Setup = clonePocketSetup(pocket.Setup)
+		pocket.Core = clonePocketCore(pocket.Core)
 		state.Pockets = append(state.Pockets, pocket)
 	}
 	for _, disk := range s.disks {

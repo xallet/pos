@@ -34,6 +34,7 @@ type PocketMetadata struct {
 type PocketDocumentSpec struct {
 	Setup       *PocketSetup       `json:"setup,omitempty"`
 	Composition *PocketComposition `json:"composition,omitempty"`
+	Core        []PocketCore       `json:"core,omitempty"`
 	Items       []PocketItemInput  `json:"items,omitempty"`
 }
 
@@ -66,6 +67,7 @@ func ParsePocketYAML(payload []byte) (PocketInput, error) {
 		Name:        strings.TrimSpace(resource.Metadata.Name),
 		Setup:       resource.Spec.Setup,
 		Composition: resource.Spec.Composition,
+		Core:        resource.Spec.Core,
 		Items:       resource.Spec.Items,
 	}, nil
 }

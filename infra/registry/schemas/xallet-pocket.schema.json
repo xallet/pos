@@ -135,6 +135,55 @@
         "lifecycle": {"type": "string"}
       }
     },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["network", "storage", "display"]},
+        "mode": {"enum": ["private", "shared"]},
+        "class": {"enum": ["local-durable", "engine-local"]},
+        "driver": {"type": "string"},
+        "scope": {"type": "string"},
+        "access": {"type": "string"},
+        "lifecycle": {"enum": ["retain", "application"]},
+        "placement": {"type": "string"},
+        "viewer": {"enum": ["authenticated", "none"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "display"}}}, "then": {"required": ["placement"]}}
+      ]
+    },
+    "storageAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "mount"],
+      "properties": {
+        "ref": {"type": "string", "minLength": 1},
+        "mount": {"type": "string", "minLength": 1},
+        "readOnly": {"type": "boolean"}
+      }
+    },
+    "itemUses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "network": {"type": "string", "minLength": 1},
+        "storage": {"type": "array", "items": {"$ref": "#/$defs/storageAttachment"}},
+        "display": {"type": "string", "minLength": 1}
+      }
+    },
+    "itemConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "endpoint"],
+      "properties": {
+        "item": {"type": "string", "minLength": 1},
+        "endpoint": {"type": "string", "minLength": 1},
+        "engine": {"type": "object", "additionalProperties": true}
+      }
+    },
     "item": {
       "type": "object",
       "additionalProperties": false,
@@ -162,7 +211,9 @@
         "networks": {"type": "array", "items": {"type": "string"}},
         "engine": {"$ref": "#/$defs/engine"},
         "endpoints": {"type": "object", "additionalProperties": {"$ref": "#/$defs/endpoint"}},
-        "configuration": {"type": "object", "additionalProperties": true}
+        "configuration": {"type": "object", "additionalProperties": true},
+        "uses": {"$ref": "#/$defs/itemUses"},
+        "connects": {"type": "array", "items": {"$ref": "#/$defs/itemConnection"}}
       },
       "allOf": [
         {
@@ -183,6 +234,7 @@
       "properties": {
         "setup": {"$ref": "#/$defs/setup"},
         "composition": {"$ref": "#/$defs/composition"},
+        "core": {"type": "array", "items": {"$ref": "#/$defs/core"}},
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
       }
     }

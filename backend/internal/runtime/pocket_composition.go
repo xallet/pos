@@ -12,16 +12,20 @@ import (
 // controller is an implementation detail; the public resource remains one
 // Pocket containing container Items.
 func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
-	if pocket.Composition == nil {
+	composition, err := compositionWithPocketCore(pocket.Composition, pocket.Core)
+	if err != nil {
+		return PocketSpec{}, true, err
+	}
+	if composition == nil {
 		return PocketSpec{}, false, nil
 	}
 	if len(pocket.Items) == 0 {
 		return PocketSpec{}, true, errors.New("a Pocket composition requires at least one container item")
 	}
-	spec := PocketSpec{Name: pocket.PocketID, Networks: cloneNetworkSpecs(pocket.Composition.Networks), Volumes: clonePocketVolumeSpecs(pocket.Composition.Volumes), Items: make(map[string]PocketItem, len(pocket.Items))}
-	spec.Extension.Mode = pocket.Composition.Mode
-	spec.Extension.Domain = pocket.Composition.Domain
-	spec.Extension.Placement.Strategy = pocket.Composition.Placement.Strategy
+	spec := PocketSpec{Name: pocket.PocketID, Networks: cloneNetworkSpecs(composition.Networks), Volumes: clonePocketVolumeSpecs(composition.Volumes), Items: make(map[string]PocketItem, len(pocket.Items))}
+	spec.Extension.Mode = composition.Mode
+	spec.Extension.Domain = composition.Domain
+	spec.Extension.Placement.Strategy = composition.Placement.Strategy
 	for _, item := range pocket.Items {
 		if item.Kind != PocketItemContainer {
 			return PocketSpec{}, true, fmt.Errorf("Pocket composition item %s must be a container", item.ID)
@@ -34,9 +38,70 @@ func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
 	return spec, true, nil
 }
 
+// compositionWithPocketCore lowers Core network and storage definitions to
+// the existing managed OCI planner only when the Pocket opts into container
+// composition. Core remains the public authoring model; Composition is the
+// executor-facing compatibility contract.
+func compositionWithPocketCore(composition *PocketComposition, core []PocketCore) (*PocketComposition, error) {
+	if composition == nil {
+		return nil, nil
+	}
+	merged := clonePocketComposition(composition)
+	if merged.Networks == nil {
+		merged.Networks = map[string]NetworkSpec{}
+	}
+	if merged.Volumes == nil {
+		merged.Volumes = map[string]PocketVolumeSpec{}
+	}
+	for _, value := range core {
+		switch value.Kind {
+		case PocketCoreNetwork:
+			if _, exists := merged.Networks[value.ID]; exists {
+				return nil, fmt.Errorf("Pocket Core network %q conflicts with composition network", value.ID)
+			}
+			merged.Networks[value.ID] = NetworkSpec{Driver: value.Driver, Internal: value.Mode == "private", Scope: coreNetworkScope(value), Labels: map[string]string{"xallet.core": value.ID}}
+		case PocketCoreStorage:
+			if _, exists := merged.Volumes[value.ID]; exists {
+				return nil, fmt.Errorf("Pocket Core storage %q conflicts with composition volume", value.ID)
+			}
+			merged.Volumes[value.ID] = PocketVolumeSpec{Driver: coreStorageDriver(value), Scope: coreStorageScope(value), Access: value.Access, Lifecycle: value.Lifecycle}
+		}
+	}
+	return merged, nil
+}
+
+func coreNetworkScope(value PocketCore) string {
+	if value.Scope != "" {
+		return value.Scope
+	}
+	return "engine-local"
+}
+
+func coreStorageDriver(value PocketCore) string {
+	if value.Driver != "" {
+		return value.Driver
+	}
+	if value.Class == "engine-local" {
+		return "engine-local"
+	}
+	return "xallet-local"
+}
+
+func coreStorageScope(value PocketCore) string {
+	if value.Scope != "" {
+		return value.Scope
+	}
+	if value.Class == "engine-local" {
+		return "engine"
+	}
+	return "host"
+}
+
 func cloneCompositionItem(item PocketItem) PocketItem {
 	item.LoadIDs = nil
 	item.Configuration = clonePocketConfiguration(item.Configuration)
+	item.Uses = clonePocketItemUses(item.Uses)
+	item.Connects = clonePocketItemConnections(item.Connects)
 	item.Plugin = clonePluginReference(item.Plugin)
 	item.Build = cloneImageBuildSpec(item.Build)
 	item.Command = append([]string(nil), item.Command...)

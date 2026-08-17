@@ -178,6 +178,63 @@ the compatibility and programmatic-client API; it is not a second Pocket
 model. Both forms create the same persisted Pocket setup, Items, and live
 Loads.
 
+### Pocket Core and Item uses
+
+`spec.core` defines the named runtime foundations of a Pocket. Network,
+storage, and display Core entries are desired environment capabilities, not
+Items or Loads. An Item declares only the Core capabilities it consumes. This
+keeps a browser, virtualizer, or other runtime separate from its private
+network, persistent profile, and display surface.
+
+```yaml
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: jangolova-browser-workspace
+spec:
+  core:
+    - id: private
+      kind: network
+      mode: private
+    - id: browser-profile
+      kind: storage
+      class: local-durable
+      lifecycle: retain
+    - id: desktop
+      kind: display
+      placement: oci-x11
+      viewer: authenticated
+  items:
+    - id: browser
+      kind: container
+      source: xallet.chromium-target.oci
+      desiredStatus: running
+      uses:
+        network: private
+        storage:
+          - ref: browser-profile
+            mount: /data/browser-profile
+        display: desktop
+    - id: jangolova
+      kind: container
+      source: jangolova.engine-provider.oci
+      desiredStatus: running
+      uses:
+        network: private
+      connects:
+        - item: browser
+          endpoint: cdp
+          engine:
+            adapter: playwright
+```
+
+Jangolova is a container Item because its registered provider is an OCI Load.
+It consumes the private Core network and connects to the Xallet-owned browser
+endpoint; it does not own the browser, display, or storage. `uses.network` and
+`uses.storage` lower to the existing OCI network and logical-volume planner
+when `spec.composition` is selected. `uses.display` remains a typed display
+attachment for the display runtime to resolve.
+
 The document is strictly decoded: unsupported API versions, kinds, and unknown
 fields are rejected. The JSON schema at
 `infra/registry/schemas/xallet-pocket.schema.json` is available for editors
