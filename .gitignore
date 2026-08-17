@@ -31,7 +31,8 @@ backend/tmp/
 .env.local
 
 # Go build artifacts
-bin/
+/bin/*
+!/bin/build-daemon.mjs
 *.exe
 *.dll
 *.so

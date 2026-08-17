@@ -6,7 +6,7 @@
 // framework guests on macOS, or the Windows build can be Authenticode signed.
 //
 // Usage:
-//   node infra/scripts/build-daemon.mjs [flags]
+//   node bin/build-daemon.mjs [flags]
 //
 // Flags:
 //   --platform <auto|macos|linux|windows>   target OS (default: host OS)
@@ -28,13 +28,13 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
-const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const backendRoot = join(appRoot, 'backend');
 const defaultEntitlements = join(backendRoot, 'vz.entitlements');
 
 function usageAndExit() {
   const usage = `
-Usage: node infra/scripts/build-daemon.mjs [--platform <os>] [--arch <arch>] [flags]
+Usage: node bin/build-daemon.mjs [--platform <os>] [--arch <arch>] [flags]
 
   --platform   auto | macos | linux | windows   (default: host)
   --arch       auto | arm64 | x64               (default: host)

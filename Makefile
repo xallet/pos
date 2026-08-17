@@ -25,16 +25,16 @@ gowa-pair-code:
 NODE ?= node
 
 build:
-	$(NODE) infra/scripts/build-daemon.mjs --platform auto --arch auto
+	$(NODE) bin/build-daemon.mjs --platform auto --arch auto
 
 build-linux:
-	$(NODE) infra/scripts/build-daemon.mjs --platform linux --arch auto
+	$(NODE) bin/build-daemon.mjs --platform linux --arch auto
 
 build-macos:
-	$(NODE) infra/scripts/build-daemon.mjs --platform macos --arch auto
+	$(NODE) bin/build-daemon.mjs --platform macos --arch auto
 
 build-windows:
-	$(NODE) infra/scripts/build-daemon.mjs --platform windows --arch auto
+	$(NODE) bin/build-daemon.mjs --platform windows --arch auto
 
 sign-macos:
 	codesign --force --options runtime -s "$(MACOS_SIGNING_IDENTITY)" --entitlements backend/vz.entitlements "$(FILE)"
