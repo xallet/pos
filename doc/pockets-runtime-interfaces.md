@@ -275,6 +275,11 @@ identity, approval, plan/apply status, native resource observations, and
 endpoints. A Load can contain or expose child process observations when the
 selected runtime supports them.
 
+When an Item references an organizer, its Load is remote-owned. The organizer
+plugin reports per-Item native IDs, endpoints, health, and status; xalletd
+projects those observations onto the Load and does not start a local process,
+container, or virtualizer for that Item.
+
 Plugins are not a fifth live runtime kind. They are separately installed
 provider components that implement operations for an organizer, manager,
 layer, virtualizer, container, network, or storage boundary. A Cloudflare or

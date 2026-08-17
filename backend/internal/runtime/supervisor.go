@@ -155,6 +155,9 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 		if !s.organizerAllowsLoad(load) {
 			continue
 		}
+		if s.loadManagedByOrganizer(load) {
+			continue
+		}
 		driver, err := s.driverFor(load)
 		if err != nil {
 			continue
@@ -235,6 +238,10 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	if err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
+	if driver.Kind == DriverRemoteControl {
+		state, _ := s.store.Get(load.ID)
+		return state, fmt.Errorf("load is managed by organizer; update the Pocket Item instead")
+	}
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
 	if !s.organizerAllowsLoad(load) {
 		state, _ := s.store.Get(load.ID)
@@ -291,6 +298,10 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 	driver, err := s.driverFor(load)
 	if err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
+	if driver.Kind == DriverRemoteControl {
+		state, _ := s.store.Get(load.ID)
+		return state, fmt.Errorf("load is managed by organizer; update the Pocket Item instead")
 	}
 	s.store.SetDesiredStatus(load.ID, StatusStopped)
 	if load.ApplicationID != "" {

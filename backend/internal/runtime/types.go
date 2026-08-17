@@ -287,6 +287,8 @@ type State struct {
 	LoadID         string               `json:"loadId"`
 	ServiceID      string               `json:"serviceId"`
 	Host           HostKind             `json:"host"`
+	NativeID       string               `json:"nativeId,omitempty"`
+	Endpoint       string               `json:"endpoint,omitempty"`
 	DesiredStatus  LoadStatus           `json:"desiredStatus"`
 	Status         LoadStatus           `json:"status"`
 	Message        string               `json:"message,omitempty"`

@@ -17,9 +17,8 @@ const (
 	// KindLayer is a live execution layer, such as a host process.
 	KindLayer Kind = "layer"
 	// KindOrganizer identifies a control-plane provider that plans, applies,
-	// observes, and removes an entire Pocket's desired runtime intent.
-	// Organizers are not live Loads themselves: they reconcile the package,
-	// layer, container, and virtualizer Loads owned by a Pocket.
+	// observes, and removes the Items assigned to it. Organizers are not live
+	// Loads themselves; their resource observations update those remote Loads.
 	KindOrganizer Kind = "organizer"
 	// KindManager identifies an app, installer, or engine that creates,
 	// supervises, or provides runtime layers.
@@ -101,15 +100,28 @@ type Result struct {
 	Observation *Observation `json:"observation,omitempty"`
 }
 
+// ResourceObservation identifies a remote resource produced for one Pocket
+// Item. Organizers use it when an Item's Load is deployed outside xalletd,
+// such as a Cloudflare Worker created through Terraform.
+type ResourceObservation struct {
+	ItemID   string `json:"itemId"`
+	NativeID string `json:"nativeId,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Health   string `json:"health,omitempty"`
+	Ready    bool   `json:"ready,omitempty"`
+}
+
 // Observation is a provider-normalized summary of the resources reconciled
 // by an organizer. Native provider payloads stay with the plugin; xalletd
 // receives only the stable identifiers and health/readiness shape it needs to
 // present Pocket state.
 type Observation struct {
-	ResourceCount int      `json:"resourceCount,omitempty"`
-	DesiredCount  int      `json:"desiredCount,omitempty"`
-	ReadyCount    int      `json:"readyCount,omitempty"`
-	NativeIDs     []string `json:"nativeIds,omitempty"`
+	ResourceCount int                   `json:"resourceCount,omitempty"`
+	DesiredCount  int                   `json:"desiredCount,omitempty"`
+	ReadyCount    int                   `json:"readyCount,omitempty"`
+	NativeIDs     []string              `json:"nativeIds,omitempty"`
+	Resources     []ResourceObservation `json:"resources,omitempty"`
 }
 
 type Response struct {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/akive/xallet/backend/internal/pluginprotocol"
@@ -85,6 +86,14 @@ func TestPocketOrganizerReconcilesLifecycleWithoutMaterializingOrganizerLoad(t *
 	}
 	if len(view.Loads) != 1 {
 		t.Fatalf("expected only the Item Load, got %+v", view.Loads)
+	}
+	loadState, _ := store.Get(view.Loads[0].LoadID)
+	if loadState.Status != StatusRunning || loadState.Process != nil || loadState.VirtualMachine != nil {
+		t.Fatalf("expected organizer-owned Load to be observed remotely without a local runtime, got %+v", loadState)
+	}
+	manifest, _ := store.GetRuntimeManifest(view.Loads[0].LoadID)
+	if _, err := supervisor.Start(context.Background(), manifest); err == nil || !strings.Contains(err.Error(), "managed by organizer") {
+		t.Fatalf("expected direct local start to be rejected for organizer-owned Load, got %v", err)
 	}
 	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
 		t.Fatal(err)

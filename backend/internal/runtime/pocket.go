@@ -309,6 +309,8 @@ type Load struct {
 	Replica        int             `json:"replica,omitempty"`
 	EngineID       EngineID        `json:"engineId,omitempty"`
 	EngineNativeID string          `json:"engineNativeId,omitempty"`
+	NativeID       string          `json:"nativeId,omitempty"`
+	Endpoint       string          `json:"endpoint,omitempty"`
 	Status         LoadStatus      `json:"status,omitempty"`
 	LastError      string          `json:"lastError,omitempty"`
 	Health         string          `json:"health,omitempty"`
@@ -379,6 +381,8 @@ func newLoadView(pocketID string, item PocketItem, manifest Manifest, state Stat
 		Kind:          item.Kind,
 		ServiceID:     manifest.ServiceID,
 		ApplicationID: manifest.ApplicationID,
+		NativeID:      state.NativeID,
+		Endpoint:      state.Endpoint,
 		Spec: LoadSpec{
 			LoadID: manifest.ID, PocketID: pocketID, ItemID: item.ID, Kind: item.Kind,
 			Source: item.Source, Runner: item.Runner, Provider: item.Provider, Component: item.Component, Plugin: clonePluginReference(item.Plugin), DesiredStatus: desired,
@@ -982,6 +986,7 @@ func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
 		manifest = Manifest{ServiceID: source}
 	}
 	manifest.ID = loadID
+	manifest.ItemID = item.ID
 	if manifest.ServiceID == "" {
 		manifest.ServiceID = item.ID
 	}
@@ -997,7 +1002,9 @@ func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
 	if manifest.Hosts == nil {
 		manifest.Hosts = map[HostKind]HostTarget{}
 	}
-	if _, ok := manifest.Hosts[s.host]; !ok {
+	if item.Organizer != "" {
+		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: &Driver{Kind: DriverRemoteControl, Reason: "managed by organizer Item " + item.Organizer}}
+	} else if _, ok := manifest.Hosts[s.host]; !ok {
 		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: driverForPocketItem(item)}
 	}
 	return manifest

@@ -228,8 +228,54 @@ func (s *Supervisor) finishPocketOrganizerItem(pocket PocketRecord, itemID strin
 		return s.setPocketOrganizerItemFailure(pocket, itemID, StatusFailed, invokeErr.Error())
 	}
 	state := organizerStateFromResult(previous, result, successStatus, fallbackMessage, fingerprint)
-	_, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state)
-	return err
+	if _, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, itemID, state); err != nil {
+		return err
+	}
+	s.reconcileOrganizerLoads(pocket, itemID, result, successStatus)
+	return nil
+}
+
+// reconcileOrganizerLoads projects an organizer's remote resource observation
+// onto the Loads of the Items assigned to it. Those Loads are deliberately not
+// sent through local runtime adapters.
+func (s *Supervisor) reconcileOrganizerLoads(pocket PocketRecord, organizerID string, result pluginprotocol.Result, fallback LoadStatus) {
+	resources := map[string]pluginprotocol.ResourceObservation{}
+	if result.Observation != nil {
+		for _, resource := range result.Observation.Resources {
+			if strings.TrimSpace(resource.ItemID) != "" {
+				resources[resource.ItemID] = resource
+			}
+		}
+	}
+	for _, item := range pocket.Items {
+		if item.Kind == PocketItemOrganizer || item.Organizer != organizerID {
+			continue
+		}
+		status := fallback
+		nativeID, endpoint, health := "", "", ""
+		if resource, ok := resources[item.ID]; ok {
+			if parsed := organizerLoadStatus(resource.Status); parsed != "" {
+				status = parsed
+			}
+			nativeID, endpoint, health = resource.NativeID, resource.Endpoint, resource.Health
+		}
+		message := result.Message
+		if message == "" {
+			message = "remote Load observed by organizer Item " + organizerID
+		}
+		for _, loadID := range item.LoadIDs {
+			s.store.SetRemoteLoadObservation(loadID, status, message, nativeID, endpoint, health)
+		}
+	}
+}
+
+func organizerLoadStatus(value string) LoadStatus {
+	switch LoadStatus(strings.ToLower(strings.TrimSpace(value))) {
+	case StatusStopped, StatusStarting, StatusRunning, StatusFailed, StatusUnsupported, StatusApprovalRequired:
+		return LoadStatus(strings.ToLower(strings.TrimSpace(value)))
+	default:
+		return ""
+	}
 }
 
 func organizerStateFromResult(previous PocketOrganizerState, result pluginprotocol.Result, fallbackStatus LoadStatus, fallbackMessage, fingerprint string) PocketOrganizerState {

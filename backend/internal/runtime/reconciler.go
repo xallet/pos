@@ -59,6 +59,9 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		if !s.organizerAllowsLoad(load) {
 			continue
 		}
+		if s.loadManagedByOrganizer(load) {
+			continue
+		}
 		driver, err := s.driverFor(load)
 		if err != nil {
 			continue
@@ -108,6 +111,23 @@ func (s *Supervisor) organizerAllowsLoad(load Manifest) bool {
 	}
 	if state, exists := s.store.Get(load.ID); exists && state.DesiredStatus != StatusStopped && state.Status != StatusApprovalRequired {
 		s.store.SetStatus(load.ID, StatusApprovalRequired, "organizer Item is not applied")
+	}
+	return false
+}
+
+func (s *Supervisor) loadManagedByOrganizer(load Manifest) bool {
+	pocketID := s.store.PocketIDForLoad(load.ID)
+	if pocketID == "" {
+		return false
+	}
+	pocket, ok := s.store.GetPocketRecord(pocketID)
+	if !ok {
+		return false
+	}
+	for _, item := range pocket.Items {
+		if containsPocketString(item.LoadIDs, load.ID) {
+			return item.Organizer != ""
+		}
 	}
 	return false
 }

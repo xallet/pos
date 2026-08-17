@@ -213,8 +213,11 @@ that task to the selected local manager (Homebrew, apt/dnf/pacman, or winget)
 without passing package names through a shell. The package is recorded as
 manager inventory state, not as a Load.
 
-Pocket Items accept only `layer`, `container`, and `virtualizer`. Xallet
-rejects legacy package, process, and capability Item kinds rather than
+Pocket Items accept `layer`, `container`, `virtualizer`, and `organizer`.
+The first three materialize Loads; an Organizer reconciles an external desired
+state and records Organizer state instead. Managers remain in `spec.setup`,
+where they prepare and observe packages without becoming Items or Loads.
+Xallet rejects legacy package, process, and capability Item kinds rather than
 silently translating them.
 
 Registry manifests describe Item requirements and runner targets. Runtime

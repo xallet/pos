@@ -638,6 +638,31 @@ func (s *Store) SetStatus(loadID string, status LoadStatus, message string) Stat
 	return cloneState(state)
 }
 
+// SetRemoteLoadObservation records a Load realized outside xalletd. Remote
+// Loads are updated by their organizer rather than by a local process, OCI, or
+// virtualizer adapter.
+func (s *Store) SetRemoteLoadObservation(loadID string, status LoadStatus, message, nativeID, endpoint, health string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.ensure(loadID)
+	state.Status = status
+	state.Message = message
+	if nativeID != "" {
+		state.NativeID = nativeID
+	}
+	if endpoint != "" {
+		state.Endpoint = endpoint
+	}
+	if health != "" {
+		state.Health.Message = health
+		state.Health.Status = HealthHealthy
+	}
+	state.UpdatedAt = time.Now().UTC()
+	s.states[loadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
 func (s *Store) SetDesiredStatus(loadID string, status LoadStatus) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
