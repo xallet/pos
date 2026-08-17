@@ -1,0 +1,19 @@
+id: xallet.display-surface.x11.host
+name: Host X11 Display Surface
+version: 0.1.0
+publisher: xallet
+category: display-surface
+summary: Provides an Xvfb display surface directly on a compatible host.
+capabilities:
+- display.surface
+- display.surface.x11
+- display.surface.host.x11
+runners:
+  desktop:
+    name: Start host X11 display surface
+    driver: process
+    command: sh
+    args:
+    - infra/image/x11/host-entrypoint.sh
+    detached: true
+    message: Runs the Xallet host X11 display surface entrypoint.

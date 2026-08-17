@@ -170,6 +170,7 @@ func ociPocketSpec(load Manifest, driver *Driver) PocketSpec {
 		User:        driver.User,
 		WorkingDir:  driver.WorkingDir,
 		ReadOnly:    driver.ReadOnly,
+		RunArgs:     append([]string(nil), driver.RunArgs...),
 		Replicas:    driver.Replicas,
 		Extension: PocketItemExtension{
 			Engine:    cloneEnginePlacement(driver.Engine),

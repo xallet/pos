@@ -1,0 +1,29 @@
+id: xallet.display-audio.oci
+name: OCI Display Audio
+version: 0.1.0
+publisher: xallet
+category: display-audio
+summary: Provides a private PulseAudio runtime for a display Pocket.
+capabilities:
+- display.audio.private
+- display.audio.pulse
+runners:
+  oci:
+    name: Start OCI display audio
+    driver: oci
+    image: xallet/display-audio-pulse:local
+    pullPolicy: never
+    build:
+      context: .
+      file: infra/image/audio/Containerfile
+    engine:
+      pin: docker
+    containerHealth:
+      command:
+      - test
+      - -f
+      - /run/xallet-audio/.ready
+      intervalSeconds: 3
+      timeoutSeconds: 2
+      retries: 20
+    message: Runs the Xallet private display audio image.

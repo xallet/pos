@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,9 +90,14 @@ func viewerEndpoint(spec display.ViewerSessionSpec, surface display.Surface) (di
 			Name: "native", Kind: display.TransportNative, Protocol: "xallet-native",
 			URL: capture, Visibility: "private", Authenticated: true,
 		}, []string{"display.view", "display.capture"}, nil
-	case display.TransportVNC:
+	case display.TransportVNC, display.TransportRDP, display.TransportSPICE:
+		protocols := map[display.TransportKind][]string{
+			display.TransportVNC:   {"vnc", "vnc.websocket"},
+			display.TransportRDP:   {"rdp", "rdp.websocket"},
+			display.TransportSPICE: {"spice", "spice.websocket"},
+		}
 		for _, endpoint := range surface.Endpoints {
-			if endpoint.Protocol != "vnc" && endpoint.Protocol != "vnc.websocket" {
+			if !slices.Contains(protocols[spec.Transport], endpoint.Protocol) {
 				continue
 			}
 			parsed, err := url.Parse(endpoint.URL)
@@ -99,18 +105,16 @@ func viewerEndpoint(spec display.ViewerSessionSpec, surface display.Surface) (di
 				continue
 			}
 			return display.TransportEndpoint{
-				Name: endpoint.Name, Kind: display.TransportVNC, Protocol: endpoint.Protocol,
+				Name: endpoint.Name, Kind: spec.Transport, Protocol: endpoint.Protocol,
 				URL: endpoint.URL, Visibility: endpoint.Visibility, Authenticated: true,
 			}, []string{"display.view"}, nil
 		}
-		return display.TransportEndpoint{}, nil, fmt.Errorf("display surface has no VNC transport")
+		return display.TransportEndpoint{}, nil, fmt.Errorf("display surface has no %s transport", spec.Transport)
 	case display.TransportWebRTC:
 		return display.TransportEndpoint{
 			Name: "webrtc-signaling", Kind: display.TransportWebRTC, Protocol: "webrtc.signaling",
 			URL: "/api/display/viewers/" + spec.ID + "/signaling", Visibility: "private", Authenticated: true,
 		}, []string{"display.view", "display.webrtc.signaling"}, nil
-	case display.TransportRDP, display.TransportSPICE:
-		return display.TransportEndpoint{}, nil, fmt.Errorf("display transport %s adapter is not registered", spec.Transport)
 	default:
 		return display.TransportEndpoint{}, nil, fmt.Errorf("unsupported display transport %s", strings.TrimSpace(string(spec.Transport)))
 	}

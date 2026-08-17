@@ -40,6 +40,9 @@ type OCIDisplaySessionSpec struct {
 	ProviderCapability string                   `json:"providerCapability,omitempty"`
 	TargetLoad         string                   `json:"targetLoad,omitempty"`
 	TargetCapability   string                   `json:"targetCapability,omitempty"`
+	SurfaceLoad        string                   `json:"surfaceLoad,omitempty"`
+	AudioLoad          string                   `json:"audioLoad,omitempty"`
+	GatewayLoad        string                   `json:"gatewayLoad,omitempty"`
 	Engine             DisplayEngineSpec        `json:"engine"`
 	Target             DisplayInteractionTarget `json:"target"`
 	TargetVolumes      []VolumeSpec             `json:"targetVolumes,omitempty"`
@@ -54,8 +57,11 @@ type OCIDisplaySessionSpec struct {
 }
 
 type OCIDisplaySession struct {
-	ID              string                               `json:"id"`
-	ApplicationID   string                               `json:"applicationId"`
+	ID       string `json:"id"`
+	PocketID string `json:"pocketId"`
+	// ApplicationID remains as a read-only migration field for clients that
+	// still persist the former composition name. New callers use PocketID.
+	ApplicationID   string                               `json:"applicationId,omitempty"`
 	Status          PocketStatus                         `json:"status"`
 	ProviderLoad    string                               `json:"providerLoad"`
 	TargetLoad      string                               `json:"targetLoad"`
@@ -181,6 +187,17 @@ type displayEngineProviderLoad struct {
 type displayTargetLoad struct {
 	Manifest Manifest
 	Driver   Driver
+}
+
+type displayOCIService struct {
+	Manifest Manifest
+	Driver   Driver
+}
+
+type displaySessionServices struct {
+	Surface displayOCIService
+	Audio   *displayOCIService
+	Gateway *displayOCIService
 }
 
 func resolveDisplayEngineProviderLoad(
@@ -325,33 +342,102 @@ func describeDisplayTargetLoad(manifest Manifest) (displayTargetLoad, error) {
 	return displayTargetLoad{Manifest: manifest, Driver: *target.Driver}, nil
 }
 
-func BuildOCIDisplaySessionApplication(
+func resolveDisplaySessionServices(
+	catalog Catalog,
 	spec OCIDisplaySessionSpec,
-	providerManifest Manifest,
-	targetManifests ...Manifest,
+) (displayEngineProviderLoad, displayTargetLoad, displaySessionServices, error) {
+	provider, err := resolveDisplayEngineProviderLoad(catalog, spec)
+	if err != nil {
+		return displayEngineProviderLoad{}, displayTargetLoad{}, displaySessionServices{}, err
+	}
+	target, err := resolveDisplayTargetLoad(catalog, spec)
+	if err != nil {
+		return displayEngineProviderLoad{}, displayTargetLoad{}, displaySessionServices{}, err
+	}
+	surfaceCapability := "display.surface.oci." + string(spec.Surface.Backend())
+	surface, err := resolveDisplayOCIService(catalog, spec.SurfaceLoad, surfaceCapability, "surface")
+	if err != nil {
+		return displayEngineProviderLoad{}, displayTargetLoad{}, displaySessionServices{}, err
+	}
+	services := displaySessionServices{Surface: surface}
+	if spec.Surface.Audio.Enabled() {
+		audio, err := resolveDisplayOCIService(catalog, spec.AudioLoad, "display.audio.private", "audio")
+		if err != nil {
+			return displayEngineProviderLoad{}, displayTargetLoad{}, displaySessionServices{}, err
+		}
+		services.Audio = &audio
+	}
+	if spec.Surface.Placement == display.SurfaceOCIX11 {
+		gateway, err := resolveDisplayOCIService(catalog, spec.GatewayLoad, "display.transport.vnc.websocket.authenticated", "VNC gateway")
+		if err != nil {
+			return displayEngineProviderLoad{}, displayTargetLoad{}, displaySessionServices{}, err
+		}
+		services.Gateway = &gateway
+	}
+	return provider, target, services, nil
+}
+
+func resolveDisplayOCIService(
+	catalog Catalog,
+	serviceID, capability, role string,
+) (displayOCIService, error) {
+	if serviceID != "" {
+		manifest, found := catalog.GetByServiceID(strings.TrimSpace(serviceID))
+		if !found {
+			return displayOCIService{}, fmt.Errorf("display %s service %q was not found", role, serviceID)
+		}
+		return describeDisplayOCIService(manifest, capability, role)
+	}
+	matches := []Manifest{}
+	for _, manifest := range catalog.List() {
+		if slices.Contains(manifest.Capabilities, capability) {
+			matches = append(matches, manifest)
+		}
+	}
+	if len(matches) == 0 {
+		return displayOCIService{}, fmt.Errorf("no display %s service advertises capability %q", role, capability)
+	}
+	if len(matches) > 1 {
+		return displayOCIService{}, fmt.Errorf("multiple display %s services advertise capability %q; select an explicit load", role, capability)
+	}
+	return describeDisplayOCIService(matches[0], capability, role)
+}
+
+func describeDisplayOCIService(manifest Manifest, capability, role string) (displayOCIService, error) {
+	if !slices.Contains(manifest.Capabilities, capability) {
+		return displayOCIService{}, fmt.Errorf("display %s service %q does not advertise capability %q", role, manifest.ServiceID, capability)
+	}
+	target, found := manifest.Hosts[HostDesktop]
+	if !found || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
+		return displayOCIService{}, fmt.Errorf("display %s service %q does not define an enabled desktop OCI runner", role, manifest.ServiceID)
+	}
+	return displayOCIService{Manifest: manifest, Driver: cloneDisplayDriver(*target.Driver)}, nil
+}
+
+// BuildOCIDisplaySessionPocket composes the local display runtime from the
+// registry as one display-domain Pocket. The surface, target, interaction
+// provider, audio, and viewer gateway are container Items which materialize
+// Loads; image definitions remain inside their registry services.
+func BuildOCIDisplaySessionPocket(
+	spec OCIDisplaySessionSpec,
+	catalog Catalog,
 ) (PocketSpec, error) {
 	spec = spec.withDefaults()
 	if err := spec.validate(); err != nil {
 		return PocketSpec{}, err
 	}
-	provider, err := describeDisplayEngineProviderLoad(providerManifest)
+	provider, target, services, err := resolveDisplaySessionServices(catalog, spec)
 	if err != nil {
 		return PocketSpec{}, err
 	}
-	if len(targetManifests) != 1 {
-		return PocketSpec{}, errors.New("display session application requires exactly one target load")
-	}
-	target, err := describeDisplayTargetLoad(targetManifests[0])
-	if err != nil {
-		return PocketSpec{}, err
-	}
-	return buildOCIDisplaySessionApplication(spec, provider, target)
+	return buildOCIDisplaySessionPocket(spec, provider, target, services)
 }
 
-func buildOCIDisplaySessionApplication(
+func buildOCIDisplaySessionPocket(
 	spec OCIDisplaySessionSpec,
 	provider displayEngineProviderLoad,
 	target displayTargetLoad,
+	components displaySessionServices,
 ) (PocketSpec, error) {
 	if err := validateDisplayTargetSurfaceCapability(
 		target.Manifest,
@@ -399,7 +485,10 @@ func buildOCIDisplaySessionApplication(
 		Pin:     sessionEngine,
 		Require: append([]string(nil), provider.Driver.Engine.Require...),
 	}
-	surfaceService, surface := buildOCIDisplaySessionSurface(spec, placement)
+	surfaceService, surface, err := buildOCIDisplaySessionSurface(spec, placement, components.Surface)
+	if err != nil {
+		return PocketSpec{}, err
+	}
 	targetService, err := buildOCIDisplaySessionTarget(
 		spec,
 		target,
@@ -412,8 +501,8 @@ func buildOCIDisplaySessionApplication(
 	}
 	services := map[string]PocketItem{
 		"surface": surfaceService,
-		"target":  targetService,
-		"engine-provider": {
+		"target":  displayContainerItem("target", target.Manifest.Name, target.Manifest.ServiceID, targetService),
+		"engine-provider": displayContainerItem("engine-provider", provider.Manifest.Name, provider.Manifest.ServiceID, PocketItem{
 			Image:       provider.Driver.Image,
 			Build:       cloneImageBuildSpec(provider.Driver.Build),
 			PullPolicy:  provider.Driver.PullPolicy,
@@ -437,22 +526,45 @@ func buildOCIDisplaySessionApplication(
 				Engine:    providerPlacement,
 				Endpoints: providerEndpoints,
 			},
-		},
+		}),
 	}
 	if spec.Surface.Audio.Enabled() {
-		services["audio"] = buildOCIDisplaySessionAudio(spec, placement)
+		if components.Audio == nil {
+			return PocketSpec{}, errors.New("display audio service is required when audio is requested")
+		}
+		services["audio"] = buildOCIDisplaySessionAudio(spec, placement, *components.Audio)
 	}
 	if spec.Surface.Placement == display.SurfaceOCIX11 {
-		services["vnc-gateway"] = buildOCIDisplaySessionVNCGateway(spec, placement)
+		if components.Gateway == nil {
+			return PocketSpec{}, errors.New("display VNC gateway service is required for OCI X11")
+		}
+		services["vnc-gateway"] = buildOCIDisplaySessionVNCGateway(spec, placement, *components.Gateway)
 	}
-	return PocketSpec{
+	pocket := PocketSpec{
 		Name: "display-session-" + spec.ID,
 		Networks: map[string]NetworkSpec{
 			"display": {Internal: true},
 			"ingress": {},
 		},
 		Items: services,
-	}, nil
+	}
+	pocket.Extension.Mode = "strict"
+	pocket.Extension.Domain = pocket.Name + ".xt"
+	pocket.Extension.Placement.Strategy = "prefer-local"
+	return pocket, nil
+}
+
+// displayContainerItem marks a service-backed display component as an OCI
+// container Item. It intentionally never produces an organizer: organizers
+// are reserved for external desired-state reconcilers such as Terraform or
+// Kubernetes, not for the compositor, target, gateway, or provider process.
+func displayContainerItem(id, name, source string, item PocketItem) PocketItem {
+	item.ID = id
+	item.Kind = PocketItemContainer
+	item.Materialization = PocketItemMaterializesLoad
+	item.Name = strings.TrimSpace(name)
+	item.Source = strings.TrimSpace(source)
+	return item
 }
 
 func validateDisplayTargetSurfaceCapability(
@@ -623,7 +735,8 @@ func validateDisplayInteractionTarget(
 func buildOCIDisplaySessionSurface(
 	spec OCIDisplaySessionSpec,
 	placement EnginePlacement,
-) (PocketItem, display.Surface) {
+	service displayOCIService,
+) (PocketItem, display.Surface, error) {
 	surface := display.Surface{
 		ID: spec.Surface.ID, Placement: spec.Surface.Placement,
 		Backend: spec.Surface.Backend(), LoadID: "display-session-" + spec.ID,
@@ -651,32 +764,26 @@ func buildOCIDisplaySessionSurface(
 			"wayland.runtime.directory": spec.Surface.RuntimeDirectory,
 			"wayland.socket":            spec.Surface.WaylandDisplay,
 		}
-		surface.Capabilities = []string{
-			"display.surface", "display.surface.wayland", accelerationCapability,
-			"display.handle.wayland-socket-volume",
-		}
+		surface.Capabilities = append([]string(nil), service.Manifest.Capabilities...)
+		surface.Capabilities = append(surface.Capabilities, accelerationCapability)
 		if len(spec.Surface.Monitors) > 1 {
 			surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 		}
 		appendRequestedAudioCapabilities(&surface)
-		return PocketItem{
-			Image: spec.Surface.OCIImage,
-			Build: &ImageBuildSpec{Context: "infra/display/wayland", File: "Containerfile"},
-			Environment: map[string]string{
-				"WAYLAND_DISPLAY": spec.Surface.WaylandDisplay,
-				"XDG_RUNTIME_DIR": spec.Surface.RuntimeDirectory,
-				"SURFACE_WIDTH":   strconv.Itoa(spec.Surface.Width),
-				"SURFACE_HEIGHT":  strconv.Itoa(spec.Surface.Height),
-				"MONITOR_LAYOUT":  displayMonitorLayout(spec.Surface.Monitors),
-			},
-			Volumes:  []VolumeSpec{runtimeMount},
-			Networks: []string{"display"},
-			Health: &ContainerHealthSpec{
-				Command:         []string{"wayland-info"},
-				IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
-			},
-			Extension: PocketItemExtension{Engine: placement},
-		}, surface
+		item := displayContainerItemFromService("surface", service, placement)
+		if spec.Surface.OCIImage != "" {
+			item.Image = spec.Surface.OCIImage
+		}
+		item.Environment = mergeDisplayEnvironment(item.Environment, map[string]string{
+			"WAYLAND_DISPLAY": spec.Surface.WaylandDisplay,
+			"XDG_RUNTIME_DIR": spec.Surface.RuntimeDirectory,
+			"SURFACE_WIDTH":   strconv.Itoa(spec.Surface.Width),
+			"SURFACE_HEIGHT":  strconv.Itoa(spec.Surface.Height),
+			"MONITOR_LAYOUT":  displayMonitorLayout(spec.Surface.Monitors),
+		})
+		item.Volumes = append(item.Volumes, runtimeMount)
+		item.Networks = []string{"display"}
+		return item, surface, nil
 	}
 
 	displayValue := "surface:" + strconv.Itoa(spec.Surface.DisplayNumber)
@@ -692,36 +799,49 @@ func buildOCIDisplaySessionSurface(
 		URL:        fmt.Sprintf("ws://127.0.0.1:%d/v1/vnc", spec.GatewayPort),
 		Visibility: "private",
 	}}
-	surface.Capabilities = []string{
-		"display.surface", "display.surface.x11", accelerationCapability,
-		"display.transport.vnc.websocket.authenticated",
-	}
+	surface.Capabilities = append([]string(nil), service.Manifest.Capabilities...)
+	surface.Capabilities = append(surface.Capabilities, accelerationCapability, "display.transport.vnc.websocket.authenticated")
 	if len(spec.Surface.Monitors) > 1 {
 		surface.Capabilities = append(surface.Capabilities, "display.surface.multi-monitor")
 	}
 	appendRequestedAudioCapabilities(&surface)
-	return PocketItem{
-		Image: spec.Surface.OCIImage,
-		Build: &ImageBuildSpec{Context: "infra/display/x11", File: "Containerfile"},
-		Environment: map[string]string{
-			"DISPLAY_NUMBER": strconv.Itoa(spec.Surface.DisplayNumber),
-			"GEOMETRY":       geometry,
-			"MONITOR_LAYOUT": displayMonitorLayout(spec.Surface.Monitors),
-			"VNC_PORT":       strconv.Itoa(5900 + spec.Surface.DisplayNumber),
-		},
-		Networks: []string{"display"},
-		Health: &ContainerHealthSpec{
-			Command:         []string{"xdpyinfo", "-display", ":" + strconv.Itoa(spec.Surface.DisplayNumber)},
-			IntervalSeconds: 5, TimeoutSeconds: 3, Retries: 10,
-		},
-		Extension: PocketItemExtension{
-			Engine: placement,
-			Endpoints: map[string]EndpointSpec{
-				"x11": {Target: 6000 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
-				"vnc": {Target: 5900 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
-			},
-		},
-	}, surface
+	item := displayContainerItemFromService("surface", service, placement)
+	if spec.Surface.OCIImage != "" {
+		item.Image = spec.Surface.OCIImage
+	}
+	item.Environment = mergeDisplayEnvironment(item.Environment, map[string]string{
+		"DISPLAY_NUMBER": strconv.Itoa(spec.Surface.DisplayNumber),
+		"GEOMETRY":       geometry,
+		"MONITOR_LAYOUT": displayMonitorLayout(spec.Surface.Monitors),
+		"VNC_PORT":       strconv.Itoa(5900 + spec.Surface.DisplayNumber),
+	})
+	item.Networks = []string{"display"}
+	item.Extension.Endpoints = map[string]EndpointSpec{
+		"x11": {Target: 6000 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
+		"vnc": {Target: 5900 + spec.Surface.DisplayNumber, Protocol: "tcp", Visibility: "application"},
+	}
+	return item, surface, nil
+}
+
+func displayContainerItemFromService(id string, service displayOCIService, placement EnginePlacement) PocketItem {
+	driver := service.Driver
+	engine := cloneEnginePlacement(driver.Engine)
+	if placement.Pin != "" {
+		engine.Pin = placement.Pin
+		engine.Prefer = nil
+	}
+	if len(placement.Require) > 0 {
+		engine.Require = append(engine.Require, placement.Require...)
+	}
+	return displayContainerItem(id, service.Manifest.Name, service.Manifest.ServiceID, PocketItem{
+		Image: driver.Image, Build: cloneImageBuildSpec(driver.Build), PullPolicy: driver.PullPolicy,
+		Platform: driver.Platform, Command: append([]string(nil), driver.Args...),
+		Environment: cloneStringMap(driver.Environment), Volumes: append([]VolumeSpec(nil), driver.Volumes...),
+		Secrets: cloneSecretReferences(driver.Secrets), Resources: driver.Resources,
+		Devices: append([]DeviceSpec(nil), driver.Devices...), Health: cloneContainerHealthSpec(driver.ContainerHealth),
+		User: driver.User, WorkingDir: driver.WorkingDir, ReadOnly: driver.ReadOnly, Replicas: driver.Replicas,
+		Extension: PocketItemExtension{Engine: engine, Endpoints: cloneEndpointSpecs(driver.Endpoints)},
+	})
 }
 
 func displayAudioRuntimeMount(spec OCIDisplaySessionSpec) VolumeSpec {
@@ -731,32 +851,25 @@ func displayAudioRuntimeMount(spec OCIDisplaySessionSpec) VolumeSpec {
 	}
 }
 
-func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePlacement) PocketItem {
+func buildOCIDisplaySessionAudio(spec OCIDisplaySessionSpec, placement EnginePlacement, service displayOCIService) PocketItem {
 	audio := spec.Surface.Audio
-	return PocketItem{
-		Image: "xallet/display-audio-pulse:local",
-		Build: &ImageBuildSpec{Context: "infra/display/audio", File: "Containerfile"},
-		Environment: map[string]string{
-			"XALLET_AUDIO_RUNTIME_DIR": displayAudioRuntimeDirectory,
-			"PULSE_SERVER":             "unix:" + displayAudioPulseSocket,
-			"AUDIO_SAMPLE_FORMAT":      audio.Format.SampleFormat,
-			"AUDIO_SAMPLE_RATE":        strconv.Itoa(audio.Format.SampleRate),
-			"AUDIO_CHANNELS":           strconv.Itoa(audio.Format.Channels),
-			"AUDIO_OUTPUT_DEVICE":      defaultString(audio.OutputDevice, "xallet_output"),
-			"AUDIO_INPUT_DEVICE":       defaultString(audio.InputDevice, "xallet_microphone"),
-			"AUDIO_OUTPUT_LEVEL":       strconv.Itoa(audio.OutputLevel),
-			"AUDIO_INPUT_LEVEL":        strconv.Itoa(audio.InputLevel),
-			"AUDIO_OUTPUT_MUTED":       strconv.FormatBool(audio.OutputMuted),
-			"AUDIO_INPUT_MUTED":        strconv.FormatBool(audio.InputMuted),
-		},
-		Volumes:  []VolumeSpec{displayAudioRuntimeMount(spec)},
-		Networks: []string{"display"},
-		Health: &ContainerHealthSpec{
-			Command:         []string{"test", "-f", displayAudioRuntimeDirectory + "/.ready"},
-			IntervalSeconds: 3, TimeoutSeconds: 2, Retries: 20,
-		},
-		Extension: PocketItemExtension{Engine: placement},
-	}
+	item := displayContainerItemFromService("audio", service, placement)
+	item.Environment = mergeDisplayEnvironment(item.Environment, map[string]string{
+		"XALLET_AUDIO_RUNTIME_DIR": displayAudioRuntimeDirectory,
+		"PULSE_SERVER":             "unix:" + displayAudioPulseSocket,
+		"AUDIO_SAMPLE_FORMAT":      audio.Format.SampleFormat,
+		"AUDIO_SAMPLE_RATE":        strconv.Itoa(audio.Format.SampleRate),
+		"AUDIO_CHANNELS":           strconv.Itoa(audio.Format.Channels),
+		"AUDIO_OUTPUT_DEVICE":      defaultString(audio.OutputDevice, "xallet_output"),
+		"AUDIO_INPUT_DEVICE":       defaultString(audio.InputDevice, "xallet_microphone"),
+		"AUDIO_OUTPUT_LEVEL":       strconv.Itoa(audio.OutputLevel),
+		"AUDIO_INPUT_LEVEL":        strconv.Itoa(audio.InputLevel),
+		"AUDIO_OUTPUT_MUTED":       strconv.FormatBool(audio.OutputMuted),
+		"AUDIO_INPUT_MUTED":        strconv.FormatBool(audio.InputMuted),
+	})
+	item.Volumes = append(item.Volumes, displayAudioRuntimeMount(spec))
+	item.Networks = []string{"display"}
+	return item
 }
 
 func appendRequestedAudioCapabilities(surface *display.Surface) {
@@ -785,38 +898,27 @@ func defaultString(value, fallback string) string {
 func buildOCIDisplaySessionVNCGateway(
 	spec OCIDisplaySessionSpec,
 	placement EnginePlacement,
+	service displayOCIService,
 ) PocketItem {
-	return PocketItem{
-		Image: "xallet/vnc-gateway:local",
-		Build: &ImageBuildSpec{
-			Context: ".",
-			File:    "infra/display/vnc-gateway/Containerfile",
-		},
-		Environment: map[string]string{
-			"XALLET_VNC_GATEWAY_BIND": "0.0.0.0:6080",
-			"XALLET_VNC_UPSTREAM":     "surface:" + strconv.Itoa(5900+spec.Surface.DisplayNumber),
-		},
-		Secrets: map[string]SecretReference{
-			"XALLET_VNC_GATEWAY_TOKEN": {
-				Environment: spec.GatewayTokenEnvironment,
-				Required:    true,
-			},
-		},
-		Networks: []string{"display", "ingress"},
-		DependsOn: map[string]Dependency{
-			"surface": {Condition: "service_healthy"},
-		},
-		Extension: PocketItemExtension{
-			Engine: placement,
-			Endpoints: map[string]EndpointSpec{
-				"vnc-websocket": {
-					Capability: "display.vnc.connect",
-					Target:     6080, Published: spec.GatewayPort,
-					Protocol: "ws", Visibility: "private",
-				},
-			},
-		},
+	item := displayContainerItemFromService("vnc-gateway", service, placement)
+	item.Environment = mergeDisplayEnvironment(item.Environment, map[string]string{
+		"XALLET_VNC_GATEWAY_BIND": "0.0.0.0:6080",
+		"XALLET_VNC_UPSTREAM":     "surface:" + strconv.Itoa(5900+spec.Surface.DisplayNumber),
+	})
+	if item.Secrets == nil {
+		item.Secrets = map[string]SecretReference{}
 	}
+	item.Secrets["XALLET_VNC_GATEWAY_TOKEN"] = SecretReference{Environment: spec.GatewayTokenEnvironment, Required: true}
+	item.Networks = []string{"display", "ingress"}
+	item.DependsOn = map[string]Dependency{"surface": {Condition: "service_healthy"}}
+	endpoint := item.Extension.Endpoints["vnc-websocket"]
+	endpoint.Capability = "display.vnc.connect"
+	endpoint.Target = 6080
+	endpoint.Published = spec.GatewayPort
+	endpoint.Protocol = "ws"
+	endpoint.Visibility = "private"
+	item.Extension.Endpoints = map[string]EndpointSpec{"vnc-websocket": endpoint}
+	return item
 }
 
 func attachDisplaySurfaceVolume(
@@ -843,13 +945,19 @@ func (s *Server) startOCIDisplaySession(
 	spec OCIDisplaySessionSpec,
 ) (OCIDisplaySession, error) {
 	spec = spec.withDefaults()
-	provider, err := resolveDisplayEngineProviderLoad(s.catalog, spec)
+	provider, target, services, err := resolveDisplaySessionServices(s.catalog, spec)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	target, err := resolveDisplayTargetLoad(s.catalog, spec)
-	if err != nil {
-		return OCIDisplaySession{}, err
+	// Persist the selected service IDs so later observation/recovery keeps the
+	// exact registry components that composed this Pocket, even if another
+	// registry source later adds a capability-compatible alternative.
+	spec.SurfaceLoad = services.Surface.Manifest.ServiceID
+	if services.Audio != nil {
+		spec.AudioLoad = services.Audio.Manifest.ServiceID
+	}
+	if services.Gateway != nil {
+		spec.GatewayLoad = services.Gateway.Manifest.ServiceID
 	}
 	providerPort := provider.Endpoint.Published
 	if spec.ProviderPort > 0 {
@@ -876,17 +984,17 @@ func (s *Server) startOCIDisplaySession(
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)
 	}
-	application, err := buildOCIDisplaySessionApplication(spec, provider, target)
+	pocket, err := buildOCIDisplaySessionPocket(spec, provider, target, services)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
 	if spec.Surface.Acceleration.Policy == display.AccelerationAuto {
-		engineID := application.Items["target"].Extension.Engine.Pin
+		engineID := pocket.Items["target"].Extension.Engine.Pin
 		for _, inventory := range inventories {
 			if inventory.EngineID == engineID && inventory.Available &&
 				slices.Contains(inventory.Capabilities, "device.gpu") {
 				spec.Surface.GPUEnabled = true
-				application, err = buildOCIDisplaySessionApplication(spec, provider, target)
+				pocket, err = buildOCIDisplaySessionPocket(spec, provider, target, services)
 				if err != nil {
 					return OCIDisplaySession{}, err
 				}
@@ -894,14 +1002,14 @@ func (s *Server) startOCIDisplaySession(
 			}
 		}
 	}
-	plan, err := s.planner.Plan(application, inventories)
+	plan, err := s.planner.Plan(pocket, inventories)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SavePocket(application, plan); err != nil {
+	if _, err := s.store.SavePocket(pocket, plan); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SetPocketDisplaySession(application.Name, OCIDisplaySessionRuntime{
+	if _, err := s.store.SetPocketDisplaySession(pocket.Name, OCIDisplaySessionRuntime{
 		Spec:                     spec,
 		ProviderLoad:             provider.Manifest.ServiceID,
 		TargetLoad:               target.Manifest.ServiceID,
@@ -911,16 +1019,19 @@ func (s *Server) startOCIDisplaySession(
 	}); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	if _, err := s.store.SetPocketDesired(application.Name, PocketRunning); err != nil {
+	if _, err := s.store.SetPocketDesired(pocket.Name, PocketRunning); err != nil {
 		return OCIDisplaySession{}, err
 	}
-	record, err := s.pocketController.Up(ctx, application.Name)
+	record, err := s.pocketController.Up(ctx, pocket.Name)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
-	_, sessionSurface := buildOCIDisplaySessionSurface(spec, EnginePlacement{})
+	_, sessionSurface, err := buildOCIDisplaySessionSurface(spec, EnginePlacement{}, services.Surface)
+	if err != nil {
+		return OCIDisplaySession{}, err
+	}
 	session := OCIDisplaySession{
-		ID: spec.ID, ApplicationID: application.Name, Status: record.Status,
+		ID: spec.ID, PocketID: pocket.Name, ApplicationID: pocket.Name, Status: record.Status,
 		ProviderLoad:    provider.Manifest.ServiceID,
 		TargetLoad:      target.Manifest.ServiceID,
 		ProviderBaseURL: fmt.Sprintf("http://127.0.0.1:%d", providerPort),
@@ -944,7 +1055,7 @@ func (s *Server) startOCIDisplaySession(
 		return OCIDisplaySession{}, fmt.Errorf("connect interaction engine: %w", err)
 	}
 	session.Interaction = &interaction
-	if observed, observeErr := s.pocketController.Observe(ctx, application.Name); observeErr == nil {
+	if observed, observeErr := s.pocketController.Observe(ctx, pocket.Name); observeErr == nil {
 		record = observed
 	}
 	effectiveMonitors, err := observeOCIDisplaySessionMonitors(ctx, s.pocketController, record, session.Surface)
@@ -1034,9 +1145,16 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 	record, observeErr := s.pocketController.Observe(ctx, record.ID)
 	effectiveSpec := runtimeSpec.Spec
 	effectiveSpec.Surface.GPUEnabled = len(record.Spec.Items["target"].Resources.GPUs) > 0
-	_, surface := buildOCIDisplaySessionSurface(effectiveSpec, EnginePlacement{})
+	_, _, services, serviceErr := resolveDisplaySessionServices(s.catalog, effectiveSpec)
+	if serviceErr != nil {
+		return OCIDisplaySession{}, serviceErr
+	}
+	_, surface, err := buildOCIDisplaySessionSurface(effectiveSpec, EnginePlacement{}, services.Surface)
+	if err != nil {
+		return OCIDisplaySession{}, err
+	}
 	session := OCIDisplaySession{
-		ID: id, ApplicationID: record.ID, Status: record.Status,
+		ID: id, PocketID: record.ID, ApplicationID: record.ID, Status: record.Status,
 		ProviderLoad:    runtimeSpec.ProviderLoad,
 		TargetLoad:      runtimeSpec.TargetLoad,
 		ProviderBaseURL: runtimeSpec.ProviderBaseURL,

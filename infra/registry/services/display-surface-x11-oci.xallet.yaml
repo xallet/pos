@@ -1,0 +1,40 @@
+id: xallet.display-surface.x11.oci
+name: OCI X11 Display Surface
+version: 0.1.0
+publisher: xallet
+category: display-surface
+summary: Provides an isolated X11/Xvfb surface with private X11 and VNC endpoints.
+capabilities:
+- display.surface
+- display.surface.x11
+- display.surface.oci.x11
+- display.transport.vnc.private
+runners:
+  oci:
+    name: Start OCI X11 display surface
+    driver: oci
+    image: xallet/display-x11:local
+    pullPolicy: never
+    build:
+      context: .
+      file: infra/image/x11/Containerfile
+    engine:
+      pin: docker
+    endpoints:
+      x11:
+        target: 6099
+        protocol: tcp
+        visibility: private
+      vnc:
+        target: 5999
+        protocol: tcp
+        visibility: private
+    containerHealth:
+      command:
+      - sh
+      - -c
+      - xdpyinfo -display :${DISPLAY_NUMBER:-99}
+      intervalSeconds: 5
+      timeoutSeconds: 3
+      retries: 10
+    message: Runs the Xallet OCI X11 display surface image.

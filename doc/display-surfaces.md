@@ -22,6 +22,9 @@ The OCI session contract is
   X11 and raw VNC endpoints to workloads in the application.
 - `oci-wayland` runs a headless wlroots/Sway compositor, exposes no host display port, and shares
   its socket with a target through an application-lifecycle named volume.
+- `virtualizer` attaches an authenticated Xallet viewer gateway to an existing,
+  running virtualizer Load. The VM stays a Virtualizer Load; the gateway is a
+  separate Container Load and is removed when the surface closes.
 
 Every surface reports its requested layout as `requestedMonitors` and its
 actively observed compositor layout as `monitors`, alongside `backend` and
@@ -163,15 +166,37 @@ Content-Type: application/json
 ```
 
 The same endpoint accepts `vnc`, `webrtc`, `rdp`, and `spice` transport names.
-Native, VNC, and WebRTC signaling are backed by adapters; RDP and SPICE return
-an explicit unavailable-adapter response until their providers are registered.
-WebRTC media negotiation remains provider-owned. Native capture is limited to
-60 requests per minute per surface and native input to 120 requests per minute
-per surface.
+The authenticated gateway passes VNC, RDP, and SPICE bytes over WebSocket; the
+chosen viewer client remains responsible for protocol-aware rendering. WebRTC
+media negotiation remains provider-owned. Native capture is limited to 60
+requests per minute per surface and native input to 120 requests per minute per
+surface.
 
 VM graphics use the same transport vocabulary: QEMU `vnc` graphics map to a
 private VNC endpoint, while `virtio`/SPICE graphics map to a private SPICE
 endpoint. The VM supervisor still owns guest lifecycle and health.
+
+Attach a viewer surface to a live VM Load:
+
+```http
+POST /api/display/surfaces
+Content-Type: application/json
+
+{
+  "id": "ubuntu-desktop",
+  "placement": "virtualizer",
+  "virtualizerLoad": "load-ubuntu-desktop",
+  "gatewayPort": 16080,
+  "gatewayTokenEnvironment": "XALLET_VNC_GATEWAY_TOKEN",
+  "access": { "view": "grant-display-view" }
+}
+```
+
+Xallet resolves the VM's private VNC/RDP/SPICE endpoint, starts the registry
+service `xallet.display-vnc-gateway.oci` with a `host-gateway` mapping, and
+returns `ws://127.0.0.1:16080/v1/{vnc|rdp|spice}`. The gateway token remains a
+required secret; the VM transport itself never becomes a published host or
+entity endpoint. Deleting `ubuntu-desktop` stops only its gateway Load.
 
 Capture and input are only available while the native surface is attached and
 remain behind the display control-plane authorization boundary. macOS uses
@@ -242,23 +267,80 @@ gateway.
 
 ## OCI display sessions
 
-`POST /api/display/sessions` creates one managed application. An X11 session
-contains four independently registered/runtime-owned roles:
+`POST /api/display/sessions` creates one managed display Pocket. An X11
+session contains four independently registered Container Items:
 
-1. Xallet's X11 surface;
+1. a registry-selected X11 surface (`xallet.display-surface.x11.oci` by default);
 2. a registry-selected target workload, such as Chromium or Unity;
 3. a registry-selected Jangolova interaction-provider workload; and
-4. Xallet's authenticated VNC-WebSocket gateway.
+4. a registry-selected authenticated VNC-WebSocket gateway
+   (`xallet.display-vnc-gateway.oci` by default).
 
 A Wayland session contains the surface, target, and interaction provider. It
 does not include the VNC gateway.
+
+The default Wayland surface is `xallet.display-surface.wayland.oci`; private
+audio, when requested, resolves `xallet.display-audio.oci`. The request may
+pin any of these selections with `surfaceLoad`, `audioLoad`, or `gatewayLoad`.
+
+### Native managers, virtualizers, and organizers
+
+An interactive host display is observed as the `manager:display-native` host
+Manager when the node inventory reports `runtime.display.native`. It is not a
+service Item or Load: the native adapter uses that Manager capability when a
+caller opens a `host-native` surface.
+
+A complete guest desktop is a Virtualizer Item. The registry starter
+`xallet.display-virtualizer.qemu` declares a QEMU guest with a private VNC
+transport:
+
+```yaml
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: isolated-desktop
+spec:
+  items:
+    - id: desktop
+      kind: virtualizer
+      source: xallet.display-virtualizer.qemu
+      desiredStatus: running
+```
+
+Terraform or Kubernetes becomes an Organizer only when it reconciles an
+external display environment. The runtime Items it owns reference that
+Organizer; the Organizer itself never materializes a Load:
+
+```yaml
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: cloud-desktop
+spec:
+  items:
+    - id: terraform-display
+      kind: organizer
+      plugin:
+        source: xallet.io/terraform
+        version: ^0.1.0
+      provider: terraform
+      project: display-environment
+      cwd: infra/display-environment
+      approval: required
+      desiredStatus: running
+    - id: remote-desktop
+      kind: virtualizer
+      source: xallet.display-virtualizer.qemu
+      organizer: terraform-display
+      desiredStatus: running
+```
 
 The target receives `DISPLAY` for X11 or the Wayland environment and socket
 volume for Wayland. The interaction provider receives only the typed target
 endpoints or handles in the connect request. It never receives the surface
 environment and does not launch the target.
 
-All services are pinned to one OCI engine because private networks and named
+All Container Items are pinned to one OCI engine because private networks and named
 socket volumes are local to that engine. Set `containerEngine`, or select
 provider and target workloads with compatible engine pins.
 
@@ -311,8 +393,10 @@ Content-Type: application/json
 }
 ```
 
-Xallet starts the surface and target, waits for the target and provider to be
-healthy, and then sends an `interaction.engine/v1alpha1` connect request.
+Xallet materializes the surface and target as Loads, waits for the target and
+provider to be healthy, and then sends an `interaction.engine/v1alpha1`
+connect request. The response identifies the owning Pocket as `pocketId`
+(`applicationId` remains a temporary compatibility field).
 The session response contains the Xallet-owned target plus the connected
 Jangolova interaction instance and its semantic capabilities.
 
@@ -328,8 +412,8 @@ publishes them on the host. Browser, CDP, profile, sandbox, Unity, or Unreal
 defaults do not exist in Xallet session code.
 
 The Chromium workload is intentionally a local test/reference image. Xallet's
-application planner builds `xallet/chromium-target:local` from
-`infra/display/targets/chromium`. Build the unpublished Jangolova provider
+managed Pocket planner builds `xallet/chromium-target:local` from
+`infra/image/chromium`. Build the unpublished Jangolova provider
 image from its repository before running the live integration test:
 
 ```sh
@@ -345,7 +429,7 @@ XALLET_OCI_DISPLAY_SMOKE=1 \
 
 The smoke runs both X11 and Wayland. It verifies provider connection, a
 semantic browser `describe` call, X11 viewer authentication, and complete
-application cleanup. Set `XALLET_OCI_DISPLAY_TARGET_WORKLOAD` only to test a
+Pocket cleanup. Set `XALLET_OCI_DISPLAY_TARGET_WORKLOAD` only to test a
 different registered target.
 
 ### Wayland example

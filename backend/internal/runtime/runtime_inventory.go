@@ -70,6 +70,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventory(engines []EngineInventory) (
 	}
 	var managerRelations []HostRuntimeRelation
 	value.Managers, value.Packages, managerRelations = discoverPackageManagers(context.Background())
+	value.Managers = append(value.Managers, displayRuntimeManagers(displayProbe, observedAt)...)
 	value.Relations = append(value.Relations, managerRelations...)
 	if err := c.applyHostRuntimeInventory(value); err != nil {
 		return HostRuntimeInventory{}, err

@@ -260,7 +260,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
         name: 'Managed OCI',
         driver: 'oci',
         image: 'xallet/telegram-bot-api:local',
-        build: { context: 'infra/docker/telegram', file: 'Containerfile' },
+        build: { context: 'infra/image/telegram', file: 'Containerfile' },
         env: { TELEGRAM_LOCAL: 'true', TELEGRAM_STAT: 'true' },
         engine: {
           pin: 'docker',

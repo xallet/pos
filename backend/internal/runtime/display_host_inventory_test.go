@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestResolveX11Socket(t *testing.T) {
@@ -93,6 +94,22 @@ func TestProbeHostRuntimeDisplayLinuxPaths(t *testing.T) {
 	}
 	if probe.Wayland.Socket != waylandSocket {
 		t.Fatalf("expected wayland socket %q, got %q", waylandSocket, probe.Wayland.Socket)
+	}
+}
+
+func TestDisplayRuntimeManagersExposeNativeDisplayAsManager(t *testing.T) {
+	observedAt := time.Now().UTC()
+	managers := displayRuntimeManagers(HostRuntimeDisplay{
+		Native:       true,
+		Capabilities: []string{hostDisplayCapabilityNative},
+		Recording:    DisplayRecordingCapability{Status: DisplayRecordingReady},
+	}, observedAt)
+	if len(managers) != 1 || managers[0].ID != "manager:display-native" || managers[0].ManagerType != "display" {
+		t.Fatalf("native display manager = %#v", managers)
+	}
+	if !containsString(managers[0].Capabilities, "display.surface.native") ||
+		!containsString(managers[0].Capabilities, "display.recording") {
+		t.Fatalf("native display manager capabilities = %#v", managers[0].Capabilities)
 	}
 }
 

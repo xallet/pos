@@ -10,7 +10,7 @@
       "pattern": "^[a-z0-9][a-z0-9.-]*$"
     },
     "placement": {
-      "enum": ["host-native", "host-x11", "oci-x11", "oci-wayland"]
+      "enum": ["host-native", "host-x11", "oci-x11", "oci-wayland", "virtualizer"]
     },
     "displayNumber": {
       "type": "integer",
@@ -48,8 +48,25 @@
     "acceleration": { "$ref": "#/$defs/acceleration" },
     "audio": { "$ref": "#/$defs/audio" },
     "access": { "$ref": "#/$defs/access" },
-    "ociImage": { "type": "string" }
+    "ociImage": { "type": "string" },
+    "virtualizerLoad": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$",
+      "description": "Existing running virtualizer Load whose private graphics transport is exposed through an Xallet viewer gateway."
+    },
+    "gatewayLoad": {
+      "type": "string",
+      "description": "Optional registry service ID for the authenticated display gateway."
+    },
+    "gatewayPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "gatewayTokenEnvironment": { "type": "string", "minLength": 1 }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "placement": { "const": "virtualizer" } }, "required": ["placement"] },
+      "then": { "required": ["virtualizerLoad"] }
+    }
+  ],
   "additionalProperties": false,
   "$defs": {
     "access": {

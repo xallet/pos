@@ -49,8 +49,8 @@ serve the digital-wallet model.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
 - `infra/registry/services/`: development filesystem source for service manifests.
 - `infra/registry/schemas/`: JSON schema for service manifests.
-- `workloads/`: portable workload starters such as Telegram webhook and local script runner.
-- `infra/docker/telegram/`: local Telegram Bot API container.
+- `infra/workloads/`: portable workload starters such as Telegram webhook and local script runner.
+- `infra/image/telegram/`: local Telegram Bot API container.
 
 ## Quick Start
 

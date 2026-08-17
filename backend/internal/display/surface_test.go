@@ -22,10 +22,23 @@ func TestSurfaceSpecDefaultsAndValidation(t *testing.T) {
 		{ID: "Browser Display", Placement: SurfaceHostNative},
 		{ID: "browser", Placement: "unknown"},
 		{ID: "browser", Placement: SurfaceOCIX11, DisplayNumber: 99, X11Port: 6100},
+		{ID: "vm", Placement: SurfaceVirtualizer},
 	} {
 		if err := invalid.Validate(); err == nil {
 			t.Fatalf("invalid surface was accepted: %#v", invalid)
 		}
+	}
+}
+
+func TestVirtualizerSurfaceDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
+
+	spec := (SurfaceSpec{ID: "vm", Placement: SurfaceVirtualizer, VirtualizerLoad: "desktop-vm"}).WithDefaults()
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if spec.GatewayPort != 6080 || spec.GatewayTokenEnvironment != "XALLET_VNC_GATEWAY_TOKEN" || spec.Backend() != SurfaceBackendVirtualizer {
+		t.Fatalf("virtualizer surface defaults = %#v", spec)
 	}
 }
 

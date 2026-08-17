@@ -262,6 +262,13 @@ func TestQEMURuntimeArgs(t *testing.T) {
 	if !strings.Contains(strings.Join(byImage, " "), "-snapshot") {
 		t.Fatalf("image-only boot should be snapshot: %v", byImage)
 	}
+	forwardedVNC, err := qemuRuntimeArgs(VMSpec{
+		LoadID: "vm-4", Image: "xallet-vm/debian", Graphics: "vnc",
+		Endpoints: map[string]EndpointSpec{"vnc": {Target: 5900, Published: 15900}},
+	}, "amd64")
+	if err != nil || !strings.Contains(strings.Join(forwardedVNC, " "), "vnc=127.0.0.1:10000") {
+		t.Fatalf("configured VNC args = %v, %v", forwardedVNC, err)
+	}
 
 	if _, err := qemuRuntimeArgs(VMSpec{LoadID: "vm-3"}, "amd64"); err == nil {
 		t.Fatal("expected error when no image or disk")
@@ -400,6 +407,22 @@ func TestQEMUNetArgsHostForwarding(t *testing.T) {
 	}
 	if !strings.Contains(joined, "virtio-net-pci") {
 		t.Fatalf("missing NIC device: %s", joined)
+	}
+}
+
+func TestQEMUNetArgsDoesNotForwardVNCGraphicsPort(t *testing.T) {
+	t.Parallel()
+
+	args := qemuNetArgs(VMSpec{
+		Graphics: "vnc",
+		Endpoints: map[string]EndpointSpec{
+			"vnc": {Target: 5900},
+			"ssh": {Target: 22, Published: 10022},
+		},
+	})
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "5900-:5900") || !strings.Contains(joined, "10022-:22") {
+		t.Fatalf("unexpected VNC network forwarding: %s", joined)
 	}
 }
 

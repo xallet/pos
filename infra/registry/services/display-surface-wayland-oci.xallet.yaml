@@ -1,0 +1,31 @@
+id: xallet.display-surface.wayland.oci
+name: OCI Wayland Display Surface
+version: 0.1.0
+publisher: xallet
+category: display-surface
+summary: Provides an isolated headless Wayland surface through a private socket volume.
+capabilities:
+- display.surface
+- display.surface.wayland
+- display.surface.oci.wayland
+- display.handle.wayland-socket-volume
+runners:
+  oci:
+    name: Start OCI Wayland display surface
+    driver: oci
+    image: xallet/display-wayland:local
+    pullPolicy: never
+    build:
+      context: .
+      file: infra/image/wayland/Containerfile
+    engine:
+      pin: docker
+    containerHealth:
+      command:
+      - sh
+      - -c
+      - WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" wayland-info
+      intervalSeconds: 5
+      timeoutSeconds: 3
+      retries: 10
+    message: Runs the Xallet OCI Wayland display surface image.

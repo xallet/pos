@@ -13,6 +13,12 @@ func TestVMDisplayTransportMapsGraphics(t *testing.T) {
 	if err != nil || endpoint.Kind != display.TransportVNC || endpoint.URL != "vnc://vm.example:15900" {
 		t.Fatalf("VM VNC endpoint = %#v, %v", endpoint, err)
 	}
+	rdp, err := VMDisplayTransport(VMSpec{
+		Graphics: "rdp", Endpoints: map[string]EndpointSpec{"rdp": {Target: 3389, Published: 13389}},
+	}, "vm.example")
+	if err != nil || rdp.Kind != display.TransportRDP || rdp.URL != "rdp://vm.example:13389" {
+		t.Fatalf("VM RDP endpoint = %#v, %v", rdp, err)
+	}
 	if _, err := VMDisplayTransport(VMSpec{Graphics: "headless"}, "vm.example"); err == nil {
 		t.Fatal("headless VM unexpectedly exposed a display transport")
 	}

@@ -20,6 +20,20 @@ func TestGatewayRequiresBearerToken(t *testing.T) {
 	}
 }
 
+func TestGatewayExposesEachDisplayTransport(t *testing.T) {
+	t.Parallel()
+
+	server := (Server{Token: "secret", Upstream: "127.0.0.1:5999"}).Handler()
+	for _, path := range []string{"/v1/vnc", "/v1/rdp", "/v1/spice"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status = %d", path, response.Code)
+		}
+	}
+}
+
 func TestReadMaskedClientFrame(t *testing.T) {
 	t.Parallel()
 

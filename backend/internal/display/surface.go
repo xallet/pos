@@ -16,14 +16,19 @@ const (
 	SurfaceHostX11    SurfacePlacement = "host-x11"
 	SurfaceOCIX11     SurfacePlacement = "oci-x11"
 	SurfaceOCIWayland SurfacePlacement = "oci-wayland"
+	// SurfaceVirtualizer attaches the display contract to a live virtualizer
+	// Load. Xallet owns the viewer gateway, while the virtualizer continues to
+	// own the guest lifecycle and its private graphics transport.
+	SurfaceVirtualizer SurfacePlacement = "virtualizer"
 )
 
 type SurfaceBackend string
 
 const (
-	SurfaceBackendNative  SurfaceBackend = "native"
-	SurfaceBackendX11     SurfaceBackend = "x11"
-	SurfaceBackendWayland SurfaceBackend = "wayland"
+	SurfaceBackendNative      SurfaceBackend = "native"
+	SurfaceBackendX11         SurfaceBackend = "x11"
+	SurfaceBackendWayland     SurfaceBackend = "wayland"
+	SurfaceBackendVirtualizer SurfaceBackend = "virtualizer"
 )
 
 type AccelerationPolicy string
@@ -143,7 +148,13 @@ type SurfaceSpec struct {
 	Audio            AudioRequest          `json:"audio,omitempty"`
 	Access           AccessGrantReferences `json:"access,omitempty"`
 	OCIImage         string                `json:"ociImage,omitempty"`
-	GPUEnabled       bool                  `json:"-"`
+	// VirtualizerLoad is an existing, live virtualizer Load that exposes a
+	// private VNC, RDP, or SPICE graphics endpoint.
+	VirtualizerLoad         string `json:"virtualizerLoad,omitempty"`
+	GatewayLoad             string `json:"gatewayLoad,omitempty"`
+	GatewayPort             int    `json:"gatewayPort,omitempty"`
+	GatewayTokenEnvironment string `json:"gatewayTokenEnvironment,omitempty"`
+	GPUEnabled              bool   `json:"-"`
 }
 
 type Surface struct {
@@ -247,6 +258,14 @@ func (s SurfaceSpec) WithDefaults() SurfaceSpec {
 			s.OCIImage = "xallet/display-x11:local"
 		}
 	}
+	if s.Placement == SurfaceVirtualizer {
+		if s.GatewayPort == 0 {
+			s.GatewayPort = 6080
+		}
+		if s.GatewayTokenEnvironment == "" {
+			s.GatewayTokenEnvironment = "XALLET_VNC_GATEWAY_TOKEN"
+		}
+	}
 	return s
 }
 
@@ -259,7 +278,7 @@ func (s SurfaceSpec) Validate() error {
 		return fmt.Errorf("display surface id must match ^[a-z0-9][a-z0-9.-]*$")
 	}
 	switch s.Placement {
-	case SurfaceHostNative, SurfaceHostX11, SurfaceOCIX11, SurfaceOCIWayland:
+	case SurfaceHostNative, SurfaceHostX11, SurfaceOCIX11, SurfaceOCIWayland, SurfaceVirtualizer:
 	default:
 		return fmt.Errorf("unsupported display surface placement %q", s.Placement)
 	}
@@ -343,6 +362,17 @@ func (s SurfaceSpec) Validate() error {
 			return fmt.Errorf("Wayland runtime directory must be an absolute path")
 		}
 	}
+	if s.Placement == SurfaceVirtualizer {
+		if !surfaceIDPattern.MatchString(s.VirtualizerLoad) {
+			return fmt.Errorf("virtualizer surface requires a valid virtualizerLoad")
+		}
+		if s.GatewayPort < 1 || s.GatewayPort > 65535 {
+			return fmt.Errorf("virtualizer display gateway port must be between 1 and 65535")
+		}
+		if s.GatewayTokenEnvironment == "" {
+			return fmt.Errorf("virtualizer display gateway token environment is required")
+		}
+	}
 	return nil
 }
 
@@ -392,6 +422,8 @@ func (s SurfaceSpec) Backend() SurfaceBackend {
 		return SurfaceBackendX11
 	case SurfaceOCIWayland:
 		return SurfaceBackendWayland
+	case SurfaceVirtualizer:
+		return SurfaceBackendVirtualizer
 	default:
 		return SurfaceBackendNative
 	}

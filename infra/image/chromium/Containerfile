@@ -14,8 +14,8 @@ RUN apt-get update \
         vulkan-tools \
     && rm -rf /var/lib/apt/lists/*
 
-COPY infra/display/targets/chromium/entrypoint.sh /usr/local/bin/xallet-chromium-target
-COPY infra/display/targets/chromium/nginx.conf.template /usr/local/share/xallet-chromium-target/nginx.conf.template
+COPY infra/image/chromium/entrypoint.sh /usr/local/bin/xallet-chromium-target
+COPY infra/image/chromium/nginx.conf.template /usr/local/share/xallet-chromium-target/nginx.conf.template
 RUN chmod 0755 /usr/local/bin/xallet-chromium-target
 
 ENV CHROMIUM_CDP_PORT=9222 \

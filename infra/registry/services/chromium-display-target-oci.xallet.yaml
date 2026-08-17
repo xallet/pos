@@ -27,7 +27,7 @@ runners:
     pullPolicy: never
     build:
       context: .
-      file: infra/display/targets/chromium/Containerfile
+      file: infra/image/chromium/Containerfile
     engine:
       pin: docker
     endpoints:

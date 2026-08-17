@@ -155,7 +155,7 @@ func runOCIDisplaySessionSmoke(
 		!session.Surface.Audio.SystemCapture || len(session.Surface.Audio.Devices) != 3 {
 		t.Fatalf("effective audio observation = %#v", session.Surface.Audio)
 	}
-	record, err := server.store.GetPocketRuntime(session.ApplicationID)
+	record, err := server.store.GetPocketRuntime(session.PocketID)
 	if err != nil {
 		t.Fatal(err)
 	}

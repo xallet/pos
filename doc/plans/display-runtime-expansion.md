@@ -24,6 +24,26 @@ not ask the provider to launch the target or consume the display surface.
 
 ## Runtime model
 
+### Xallet nomenclature
+
+Display is a **Pocket domain**, not a fourth category of service. Registry
+services describe the implementation that a Pocket selects; they do not become
+organizers merely because they participate in a display session.
+
+| Display concern | Xallet representation |
+| --- | --- |
+| OCI compositor, target app/browser, interaction provider, VNC/WebRTC gateway, long-running recorder | a service-backed **Container Item** that materializes a **Load**; a host process implementation uses a **Layer Item** instead |
+| Host prerequisites such as X11/Wayland packages, PipeWire/PulseAudio, native OS permissions, or a host display engine | a **Manager** in Pocket setup; it reports readiness and does not materialize a Load by itself |
+| Guest desktop | a **Virtualizer Item** that materializes a Virtualizer Load |
+| Terraform, Kubernetes, or another external desired-state controller for a display environment | an **Organizer Item** with approval and durable organizer state |
+| Surface, viewer session, grants, input, capture, recordings | Xallet control-plane resources attached to the Pocket and its Loads |
+
+The standard local OCI session has no organizer: its surface, target, provider,
+audio, and gateway are all registry-selected Container Items. Add an organizer
+only when Xallet is delegating the desired state of the display environment to
+an external control plane. This keeps local runtime mechanics replaceable while
+Xallet continues to own the Pocket, Loads, grants, audit, and surface policy.
+
 A surface is composed from independent layers:
 
 | Layer | Responsibility | Examples |

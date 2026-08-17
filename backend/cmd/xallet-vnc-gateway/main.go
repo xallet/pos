@@ -12,7 +12,7 @@ import (
 
 func main() {
 	bind := envDefault("XALLET_VNC_GATEWAY_BIND", "127.0.0.1:6080")
-	upstream := envDefault("XALLET_VNC_UPSTREAM", "127.0.0.1:5999")
+	upstream := envDefault("XALLET_DISPLAY_UPSTREAM", envDefault("XALLET_VNC_UPSTREAM", "127.0.0.1:5999"))
 	token := strings.TrimSpace(os.Getenv("XALLET_VNC_GATEWAY_TOKEN"))
 	if token == "" {
 		log.Fatal("XALLET_VNC_GATEWAY_TOKEN is required")
@@ -22,7 +22,7 @@ func main() {
 		Handler:           (vncgateway.Server{Token: token, Upstream: upstream}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("Xallet VNC gateway listening on %s", bind)
+	log.Printf("Xallet display gateway listening on %s", bind)
 	log.Fatal(server.ListenAndServe())
 }
 

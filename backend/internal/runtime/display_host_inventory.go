@@ -59,6 +59,31 @@ func probeHostRuntimeDisplay() HostRuntimeDisplay {
 	return probe
 }
 
+// displayRuntimeManagers projects an interactive host display into the same
+// manager inventory as package and runtime managers. It is an observed
+// capability provider, not a scheduled Item or a Load: Xallet's native
+// display adapter uses it only after the host has reported that an interactive
+// display is available.
+func displayRuntimeManagers(probe HostRuntimeDisplay, observedAt time.Time) []HostRuntimeManager {
+	if !probe.Native {
+		return nil
+	}
+	capabilities := append([]string{}, probe.Capabilities...)
+	capabilities = append(capabilities, "display.surface.native", "display.capture", "display.input")
+	if probe.Recording.Status == DisplayRecordingReady {
+		capabilities = append(capabilities, "display.recording")
+	}
+	return []HostRuntimeManager{{
+		Schema:       "xallet.runtime.manager.v1",
+		ID:           "manager:display-native",
+		Name:         "Native Display Manager",
+		ManagerType:  "display",
+		Capabilities: uniqueSortedStrings(capabilities),
+		Ownership:    "observed",
+		ObservedAt:   observedAt,
+	}}
+}
+
 func probeHostNativeDisplay() (bool, string) {
 	switch runtime.GOOS {
 	case "darwin":

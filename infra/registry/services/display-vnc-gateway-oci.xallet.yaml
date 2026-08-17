@@ -1,0 +1,39 @@
+id: xallet.display-vnc-gateway.oci
+name: OCI Display VNC Gateway
+version: 0.1.0
+publisher: xallet
+category: display-gateway
+summary: Publishes authenticated WebSocket access to a private VNC, RDP, or SPICE display endpoint.
+capabilities:
+- display.transport.vnc.websocket
+- display.transport.vnc.websocket.authenticated
+- display.transport.rdp.websocket.authenticated
+- display.transport.spice.websocket.authenticated
+- display.vnc.connect
+secrets:
+- key: XALLET_VNC_GATEWAY_TOKEN
+  label: Display viewer token
+  required: true
+  description: Token required for authenticated WebSocket viewer access.
+runners:
+  oci:
+    name: Start OCI display VNC gateway
+    driver: oci
+    image: xallet/vnc-gateway:local
+    pullPolicy: never
+    build:
+      context: .
+      file: infra/image/vnc-gateway/Containerfile
+    engine:
+      pin: docker
+    endpoints:
+      vnc-websocket:
+        capability: display.vnc.connect
+        target: 6080
+        protocol: ws
+        visibility: private
+    secrets:
+      XALLET_VNC_GATEWAY_TOKEN:
+        environment: XALLET_VNC_GATEWAY_TOKEN
+        required: true
+    message: Runs the Xallet authenticated VNC-WebSocket gateway image.

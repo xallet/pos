@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -177,7 +178,8 @@ func qemuQMPSocket(dir string) string {
 
 // qemuRuntimeArgs builds the supervised QEMU argument vector. The guest boots
 // a per-load qcow2 disk, or directly from the base image in snapshot mode
-// when no disk is declared. Graphics map to headless, VNC, or virtio output.
+// when no disk is declared. Graphics map to headless, VNC, virtio output, or
+// guest-provided RDP through a declared host-forwarded endpoint.
 func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 	memory := strings.TrimSpace(spec.Memory)
 	if memory == "" {
@@ -205,7 +207,11 @@ func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 	case "virtio":
 		args = append(args, "-vga", "virtio")
 	case "vnc":
-		args = append(args, "-display", "vnc=127.0.0.1:0", "-vga", "std")
+		vncDisplay, err := qemuVNCDisplay(spec.Endpoints)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-display", "vnc=127.0.0.1:"+strconv.Itoa(vncDisplay), "-vga", "std")
 	}
 
 	if dir := spec.Directory; dir != "" {
@@ -224,6 +230,20 @@ func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 	return args, nil
 }
 
+// qemuVNCDisplay converts Xallet's concrete host VNC port to QEMU's VNC
+// display number, where display 0 is TCP 5900. Leaving the endpoint absent
+// preserves the conventional :0 default for a directly constructed VMSpec.
+func qemuVNCDisplay(endpoints map[string]EndpointSpec) (int, error) {
+	port, ok := vmDisplayPort(endpoints, "vnc")
+	if !ok {
+		return 0, nil
+	}
+	if port < 5900 {
+		return 0, fmt.Errorf("QEMU VNC endpoint port %d must be at least 5900", port)
+	}
+	return port - 5900, nil
+}
+
 func qemuMachineType(arch string) string {
 	if arch == "arm64" {
 		return "virt"
@@ -236,7 +256,13 @@ func qemuMachineType(arch string) string {
 // makes guest health probes and host ingress possible.
 func qemuNetArgs(spec VMSpec) []string {
 	hostForwards := make([]string, 0, len(spec.Endpoints))
-	for _, endpoint := range spec.Endpoints {
+	for name, endpoint := range spec.Endpoints {
+		// QEMU's VNC server binds the host port directly. It is not a guest
+		// network service, so adding a user-network forward would attempt to
+		// claim the same port a second time.
+		if spec.Graphics == "vnc" && name == "vnc" {
+			continue
+		}
 		guestPort := endpoint.Target
 		hostPort := endpoint.Published
 		if hostPort == 0 {

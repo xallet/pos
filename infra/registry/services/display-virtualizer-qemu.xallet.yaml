@@ -1,0 +1,46 @@
+id: xallet.display-virtualizer.qemu
+name: QEMU Display Virtualizer
+version: 0.1.0
+publisher: xallet
+category: display-virtualizer
+summary: Boots an isolated Linux desktop guest with a private VNC display transport.
+capabilities:
+- virtual-machine
+- display.surface.virtualizer
+- display.transport.vnc.private
+- qemu
+ports:
+- name: vnc
+  port: 5900
+  protocol: tcp
+restart:
+  mode: on-failure
+  maxAttempts: 2
+  baseDelaySeconds: 3
+  maxDelaySeconds: 30
+runners:
+  local:
+    name: Start QEMU display virtualizer
+    driver: virtual-machine
+    image: xallet-vm/display-linux:24.04
+    hypervisor: qemu
+    disk: 40G
+    graphics: vnc
+    timeoutSeconds: 90
+    resources:
+      cpus: "2"
+      memory: 4G
+    endpoints:
+      vnc:
+        capability: display.vnc.private
+        target: 5900
+        protocol: tcp
+        visibility: private
+    guestHealth:
+      kind: tcp
+      port: 5900
+      intervalSeconds: 10
+      timeoutSeconds: 5
+      retries: 6
+      startupSeconds: 60
+    message: Requires a compatible QEMU installation and the xallet display guest image.

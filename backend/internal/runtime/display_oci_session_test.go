@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -284,7 +285,7 @@ func displaySessionTestInstances(application PocketSpec, now time.Time) []Load {
 	return instances
 }
 
-func TestBuildOCIDisplaySessionApplication(t *testing.T) {
+func TestBuildOCIDisplaySessionPocket(t *testing.T) {
 	t.Parallel()
 
 	spec := testOCIDisplaySessionSpec(display.SurfaceOCIX11)
@@ -292,27 +293,35 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 		Source: "browser-one-data", Target: "/target-data",
 		Type: "named", Lifecycle: "retain",
 	}}
-	application, err := BuildOCIDisplaySessionApplication(
-		spec,
-		testOCIProviderManifest(),
-		testOCITargetManifest(),
-	)
+	pocket, err := BuildOCIDisplaySessionPocket(spec, testDisplaySessionCatalog(testOCIProviderManifest(), testOCITargetManifest()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePocketSpec(application); err != nil {
-		t.Fatalf("display application is invalid: %v", err)
+	if err := validatePocketSpec(pocket); err != nil {
+		t.Fatalf("display Pocket is invalid: %v", err)
 	}
-	if !application.Networks["display"].Internal || application.Networks["ingress"].Internal {
-		t.Fatalf("display application networks = %#v", application.Networks)
+	if pocket.Extension.Domain != "display-session-browser-one.xt" || pocket.Extension.Mode != "strict" || pocket.Extension.Placement.Strategy != "prefer-local" {
+		t.Fatalf("display Pocket composition = %#v", pocket.Extension)
 	}
-	if len(application.Items) != 4 {
-		t.Fatalf("X11 session services = %#v", application.Items)
+	if !pocket.Networks["display"].Internal || pocket.Networks["ingress"].Internal {
+		t.Fatalf("display Pocket networks = %#v", pocket.Networks)
 	}
-	surface := application.Items["surface"]
-	target := application.Items["target"]
-	provider := application.Items["engine-provider"]
-	gateway := application.Items["vnc-gateway"]
+	if len(pocket.Items) != 4 {
+		t.Fatalf("X11 session container Items = %#v", pocket.Items)
+	}
+	surface := pocket.Items["surface"]
+	target := pocket.Items["target"]
+	provider := pocket.Items["engine-provider"]
+	gateway := pocket.Items["vnc-gateway"]
+	if surface.Source != "xallet.display-surface.x11.oci" ||
+		gateway.Source != "xallet.display-vnc-gateway.oci" {
+		t.Fatalf("display helper services were not selected from the registry: surface=%q gateway=%q", surface.Source, gateway.Source)
+	}
+	for id, item := range pocket.Items {
+		if item.ID != id || item.Kind != PocketItemContainer || item.Materialization != PocketItemMaterializesLoad || item.Source == "" {
+			t.Fatalf("display item %s is not a named service-backed container Item: %#v", id, item)
+		}
+	}
 	if surface.Extension.Endpoints["vnc"].Published != 0 ||
 		surface.Extension.Endpoints["vnc"].Visibility != "application" {
 		t.Fatalf("raw VNC endpoint is exposed: %#v", surface.Extension.Endpoints["vnc"])
@@ -342,19 +351,19 @@ func TestBuildOCIDisplaySessionApplication(t *testing.T) {
 		gateway.Extension.Endpoints["vnc-websocket"].Published != 6080 {
 		t.Fatalf("authenticated VNC gateway = %#v", gateway)
 	}
-	for name, service := range application.Items {
+	for name, service := range pocket.Items {
 		if service.Extension.Engine.Pin != EngineDocker {
 			t.Fatalf("service %s is not pinned to Docker: %#v", name, service.Extension.Engine)
 		}
 	}
-	plan, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
+	plan, err := (PocketPlanner{}).Plan(pocket, []EngineInventory{{
 		EngineID: EngineDocker, Available: true,
 		Capabilities: []string{
 			"health.container", "image.oci", "network.user", "secret.env", "volume.named",
 		},
 	}})
 	if err != nil {
-		t.Fatalf("plan private display application: %v", err)
+		t.Fatalf("plan private display Pocket: %v", err)
 	}
 	if len(plan.Items) != 4 {
 		t.Fatalf("planned display services = %#v", plan.Items)
@@ -411,7 +420,7 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 	target := application.Items["target"]
 	provider := application.Items["engine-provider"]
 	if surface.Image != "example/display-wayland:1" ||
-		surface.Build == nil || surface.Build.Context != "infra/display/wayland" {
+		surface.Build == nil || surface.Build.Context != "." || surface.Build.File != "infra/image/wayland/Containerfile" {
 		t.Fatalf("Wayland surface image = %#v", surface)
 	}
 	if len(surface.Volumes) != 1 {
@@ -464,7 +473,7 @@ func TestBuildOCIMultiMonitorDisplaySessions(t *testing.T) {
 			if surface.Environment["MONITOR_LAYOUT"] != wantLayout {
 				t.Fatalf("monitor layout environment = %q", surface.Environment["MONITOR_LAYOUT"])
 			}
-			_, result := buildOCIDisplaySessionSurface(spec.withDefaults(), EnginePlacement{})
+			result := testOCIDisplaySessionSurface(t, spec.withDefaults())
 			if !containsString(result.Capabilities, "display.surface.multi-monitor") ||
 				len(result.RequestedMonitors) != 2 || len(result.Monitors) != 2 {
 				t.Fatalf("multi-monitor surface result = %#v", result)
@@ -546,7 +555,7 @@ func TestBuildOCIDisplaySessionWithPrivateAudio(t *testing.T) {
 	if provider.Environment["PULSE_SERVER"] != "" || len(provider.Volumes) != 0 {
 		t.Fatalf("interaction provider received raw audio access: %#v", provider)
 	}
-	_, surface := buildOCIDisplaySessionSurface(spec.withDefaults(), EnginePlacement{})
+	surface := testOCIDisplaySessionSurface(t, spec.withDefaults())
 	if !surface.RequestedAudio.Enabled() || !containsString(surface.Capabilities, "display.audio.private") {
 		t.Fatalf("audio surface contract = %#v", surface)
 	}
@@ -874,5 +883,54 @@ func testOCITargetManifest() Manifest {
 				},
 			},
 		},
+	}
+}
+
+// BuildOCIDisplaySessionApplication is a test-only compatibility helper for
+// old test fixtures. Production code resolves every display component from a
+// registry Catalog through BuildOCIDisplaySessionPocket.
+func BuildOCIDisplaySessionApplication(spec OCIDisplaySessionSpec, provider Manifest, targets ...Manifest) (PocketSpec, error) {
+	if len(targets) != 1 {
+		return PocketSpec{}, fmt.Errorf("display session requires exactly one target manifest")
+	}
+	return BuildOCIDisplaySessionPocket(spec, testDisplaySessionCatalog(provider, targets[0]))
+}
+
+func testOCIDisplaySessionSurface(t *testing.T, spec OCIDisplaySessionSpec) display.Surface {
+	t.Helper()
+	_, _, services, err := resolveDisplaySessionServices(testDisplaySessionCatalog(testOCIProviderManifest(), testOCITargetManifest()), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, surface, err := buildOCIDisplaySessionSurface(spec, EnginePlacement{}, services.Surface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return surface
+}
+
+func testDisplaySessionCatalog(provider, target Manifest) Catalog {
+	manifests := []Manifest{provider, target}
+	manifests = append(manifests,
+		testDisplayOCIService("xallet.display-surface.x11.oci", "OCI X11 Display Surface", []string{"display.surface.oci.x11", "display.surface", "display.surface.x11"}, "xallet/display-x11:local", "infra/image/x11/Containerfile"),
+		testDisplayOCIService("xallet.display-surface.wayland.oci", "OCI Wayland Display Surface", []string{"display.surface.oci.wayland", "display.surface", "display.surface.wayland", "display.handle.wayland-socket-volume"}, "xallet/display-wayland:local", "infra/image/wayland/Containerfile"),
+		testDisplayOCIService("xallet.display-audio.oci", "OCI Display Audio", []string{"display.audio.private"}, "xallet/display-audio-pulse:local", "infra/image/audio/Containerfile"),
+		testDisplayOCIService("xallet.display-vnc-gateway.oci", "OCI Display VNC Gateway", []string{"display.transport.vnc.websocket.authenticated"}, "xallet/vnc-gateway:local", "infra/image/vnc-gateway/Containerfile"),
+	)
+	return NewCatalog(manifests)
+}
+
+func testDisplayOCIService(id, name string, capabilities []string, image, containerfile string) Manifest {
+	return Manifest{
+		ID: id, ServiceID: id, Name: name, Version: "0.1.0", Category: "display",
+		Capabilities: capabilities,
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverOCI, Image: image, Build: &ImageBuildSpec{Context: ".", File: containerfile},
+			Engine: EnginePlacement{Pin: EngineDocker},
+			Endpoints: map[string]EndpointSpec{
+				"vnc-websocket": {Target: 6080, Protocol: "ws", Visibility: "private"},
+			},
+			Secrets: map[string]SecretReference{"XALLET_VNC_GATEWAY_TOKEN": {Environment: "XALLET_VNC_GATEWAY_TOKEN", Required: true}},
+		}}},
 	}
 }

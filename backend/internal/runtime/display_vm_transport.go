@@ -29,6 +29,16 @@ func VMDisplayTransport(spec VMSpec, host string) (display.TransportEndpoint, er
 			URL: "vnc://" + net.JoinHostPort(host, strconv.Itoa(port)), Visibility: "private",
 			Authenticated: false,
 		}, nil
+	case "rdp":
+		port, ok := vmDisplayPort(spec.Endpoints, "rdp")
+		if !ok {
+			return display.TransportEndpoint{}, fmt.Errorf("VM RDP graphics requires an rdp endpoint")
+		}
+		return display.TransportEndpoint{
+			Name: "rdp", Kind: display.TransportRDP, Protocol: "rdp",
+			URL: "rdp://" + net.JoinHostPort(host, strconv.Itoa(port)), Visibility: "private",
+			Authenticated: false,
+		}, nil
 	case "virtio", "spice":
 		port, ok := vmDisplayPort(spec.Endpoints, "spice")
 		if !ok {

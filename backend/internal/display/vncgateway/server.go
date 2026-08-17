@@ -1,5 +1,6 @@
-// Package vncgateway exposes a private VNC server through an authenticated
-// binary WebSocket transport owned by Xallet.
+// Package vncgateway exposes a private VNC, RDP, or SPICE stream through an
+// authenticated binary WebSocket transport owned by Xallet. It proxies bytes
+// only: protocol-aware rendering stays in the selected viewer client.
 package vncgateway
 
 import (
@@ -34,11 +35,19 @@ func (s Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
-	mux.HandleFunc("/v1/vnc", s.handleVNC)
+	for _, transport := range []string{"vnc", "rdp", "spice"} {
+		mux.HandleFunc("/v1/"+transport, s.handleTransport(transport))
+	}
 	return mux
 }
 
-func (s Server) handleVNC(w http.ResponseWriter, r *http.Request) {
+func (s Server) handleTransport(transport string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.handleStream(w, r, transport)
+	}
+}
+
+func (s Server) handleStream(w http.ResponseWriter, r *http.Request, transport string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -56,7 +65,7 @@ func (s Server) handleVNC(w http.ResponseWriter, r *http.Request) {
 	}
 	upstream := strings.TrimSpace(s.Upstream)
 	if upstream == "" {
-		http.Error(w, "VNC upstream is unavailable", http.StatusServiceUnavailable)
+		http.Error(w, transport+" upstream is unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	timeout := s.DialTimeout
@@ -65,7 +74,7 @@ func (s Server) handleVNC(w http.ResponseWriter, r *http.Request) {
 	}
 	vnc, err := net.DialTimeout("tcp", upstream, timeout)
 	if err != nil {
-		http.Error(w, "connect VNC upstream: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "connect "+transport+" upstream: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	hijacker, ok := w.(http.Hijacker)
