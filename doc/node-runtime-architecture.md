@@ -7,6 +7,12 @@ as the primary role for older clients; `roles` is canonical.
 `xalletd` is the Xallet shell/runtime capability. A desktop app or remote
 provider can run that shell as a `host + sync` node in the entity graph.
 
+A virtualized guest is a child Computer with its own host-node executor; it is
+not a browser/mobile link node. The parent Computer owns guest lifecycle and
+delegated execution through its Virtualizer Manager. See
+[Guest Computer Execution](guest-computer-execution.md) for the enforced
+binding, enrollment, and command-delivery protocol.
+
 ## Node Model
 
 Placement describes where the node lives:

@@ -66,11 +66,13 @@ Manager types include:
   paired, a live browser context;
 - **virtualizer** — OrbStack, WSL, Docker Desktop's virtual-machine facility;
   supplies virtualized execution environments.
+- **OCI runtime** — Podman, Docker Engine/Desktop, containerd, Apple Container;
+  creates Containers and provides an OCI execution Layer.
 
-Podman, Docker Engine/Desktop, containerd, and Apple Container are not
-Managers: they are **OCI runtime Layers** with a stable runtime identity.
-Likewise sh, bash, zsh, PowerShell, and Windows `cmd.exe` are not Managers:
-they are shell execution variants used by the `xallet.shell` Organizer.
+An OCI engine is therefore a Manager application/control surface; the
+`oci.containers` Layer is the reusable capability it provides. Likewise sh,
+bash, zsh, PowerShell, and Windows `cmd.exe` are not Managers: they are shell
+execution variants used by the `xallet.shell` Organizer.
 
 The type describes the Manager's role, not who installed it. For example,
 Homebrew may install Chrome, but Chrome remains a Browser Manager and Homebrew
@@ -103,15 +105,15 @@ A Container is a concrete isolated application environment created from an OCI
 image. It has processes, configuration, mounts, networks, and a lifecycle. It
 consumes the `oci.containers` Layer. It is not itself a Layer.
 
-Only an OCI runtime Layer creates Containers through its engine adapter. A
-virtualizer can provide the guest environment in which that OCI Layer operates,
-but does not by itself create application Containers.
+Only an OCI runtime Manager creates Containers through its engine adapter. A
+virtualizer can provide the guest environment in which that Manager/Layer
+operates, but does not by itself create application Containers.
 
 ```text
 Docker Desktop Virtualizer Manager
   └─ supplies virtualization.linux
-Docker OCI runtime Layer
-  └─ creates Telegram Container
+Docker OCI runtime Manager
+  └─ provides oci.containers Layer ─creates→ Telegram Container
 ```
 
 On native Linux, Podman can supply `oci.containers` directly, without a
@@ -152,6 +154,9 @@ Load: the guest must still be running, bound to the exact trusted executor,
 freshly reporting the selected OCI engine, and controlled by the same local
 parent Computer. A stopped, rebound, stale, or incompatible guest blocks the
 command instead of allowing it to fall through to an unrelated host.
+
+For the full implemented lifecycle, API contract, QEMU handoff, adapter status,
+and change checklist, see [Guest Computer Execution](guest-computer-execution.md).
 
 ### Guest enrollment
 
