@@ -51,6 +51,7 @@ type Server struct {
 	displayRecordings         map[string]displayRecordingRecord
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
+	interfacePlugins          []InterfacePlugin
 }
 
 func (s *Server) RequireAdminToken(token string) error {
@@ -81,6 +82,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		signalingQueues:          map[string][]display.WebRTCSignalingMessage{},
 		displayRate:              map[string]displayRateWindow{},
 		displayRecordings:        map[string]displayRecordingRecord{},
+		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin()},
 	}
 	return server
 }
@@ -107,74 +109,40 @@ func (s *Server) SetControlAdvertiseURL(value string) {
 	s.supervisor.SetGuestEnrollmentURL(s.controlAdvertiseURL)
 }
 
+// SetInterfacePlugins selects the public interfaces this daemon exposes. It
+// must be called before Routes. An empty selection is valid for an embedded
+// host that supplies its own interface.
+func (s *Server) SetInterfacePlugins(plugins ...InterfacePlugin) {
+	s.interfacePlugins = append([]InterfacePlugin(nil), plugins...)
+}
+
+// InterfacePlugins returns the descriptors of the selected public interfaces.
+func (s *Server) InterfacePlugins() []InterfacePluginDescriptor {
+	descriptors := make([]InterfacePluginDescriptor, 0, len(s.interfacePlugins))
+	for _, plugin := range s.interfacePlugins {
+		if plugin != nil {
+			descriptors = append(descriptors, plugin.Descriptor())
+		}
+	}
+	return descriptors
+}
+
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/.well-known/xallet-node", s.handleDiscovery)
-	mux.HandleFunc("/api/discovery", s.handleDiscovery)
-	mux.HandleFunc("/api/identity", s.handleIdentity)
-	mux.HandleFunc("/api/hosts", s.handleHosts)
-	mux.HandleFunc("/api/catalog", s.handleCatalog)
-	mux.HandleFunc("/api/registry/services", s.handleRegistryServices)
-	mux.HandleFunc("/api/registry/plugins", s.handleRegistryPlugins)
-	mux.HandleFunc("/api/events", s.handleEvents)
-	mux.HandleFunc("/api/nodes", s.handleNodes)
-	mux.HandleFunc("/api/nodes/", s.handleNode)
-	mux.HandleFunc("/api/computers", s.handleComputers)
-	mux.HandleFunc("/api/entity", s.handleEntity)
-	mux.HandleFunc("/api/account-links", s.handleAccountLinks)
-	mux.HandleFunc("/api/account-links/", s.handleAccountLinks)
-	mux.HandleFunc("/api/quarantine", s.handleQuarantine)
-	mux.HandleFunc("/api/quarantine/", s.handleQuarantine)
-	mux.HandleFunc("/api/grants", s.handleGrants)
-	mux.HandleFunc("/api/grants/", s.handleGrants)
-	mux.HandleFunc("/api/routes", s.handleRoutes)
-	mux.HandleFunc("/api/routes/", s.handleRoutes)
-	mux.HandleFunc("/api/deliveries", s.handleDeliveries)
-	mux.HandleFunc("/api/deliveries/", s.handleDeliveries)
-	mux.HandleFunc("/api/canonical-events", s.handleCanonicalEvents)
-	mux.HandleFunc("/api/canonical-events/", s.handleCanonicalEvents)
-	mux.HandleFunc("/api/audit", s.handleAudit)
-	mux.HandleFunc("/api/replication/events", s.handleReplication)
-	mux.HandleFunc("/api/replication/peers", s.handleReplicationPeers)
-	mux.HandleFunc("/api/inventories", s.handleRuntimeInventories)
-	mux.HandleFunc("/api/inventories/local", s.handleLocalRuntimeInventory)
-	mux.HandleFunc("/api/runtime/providers", s.handleRuntimeProviders)
-	mux.HandleFunc("/api/route-leases", s.handleRouteLeases)
-	mux.HandleFunc("/api/route-leases/", s.handleRouteLeases)
-	mux.HandleFunc("/api/ingress", s.handleEntityIngresses)
-	mux.HandleFunc("/ingress/", s.handleEntityIngressProxy)
-	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
-	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
-	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
-	mux.HandleFunc("/api/browser/inbox/poll", s.handleBrowserInboxPoll)
-	mux.HandleFunc("/api/browser/inbox/results", s.handleBrowserInboxResult)
-	mux.HandleFunc("/api/adapters/", s.handleAdapter)
-	mux.HandleFunc("/api/loads", s.handleLoads)
-	mux.HandleFunc("/api/loads/", s.handleLoad)
-	mux.HandleFunc("/api/applications", s.handleRetiredApplicationAPI)
-	mux.HandleFunc("/api/applications/", s.handleRetiredApplicationAPI)
-	mux.HandleFunc("/api/host-loads", s.handleHostLoads)
-	mux.HandleFunc("/api/host-loads/", s.handleHostLoads)
-	mux.HandleFunc("/api/pockets", s.handlePockets)
-	mux.HandleFunc("/api/pockets/", s.handlePocket)
-	mux.HandleFunc("/api/engines", s.handleEngines)
-	mux.HandleFunc("/api/engines/", s.handleEngineOperation)
-	mux.HandleFunc("/api/engines/probe", s.handleEngineProbe)
-	mux.HandleFunc("/api/volumes", s.handleVolumes)
-	mux.HandleFunc("/api/volumes/", s.handleVolume)
-	mux.HandleFunc("/api/disks", s.handleDisks)
-	mux.HandleFunc("/api/disks/", s.handleDisk)
-	mux.HandleFunc("/api/drives", s.handleDrives)
-	mux.HandleFunc("/api/drives/", s.handleDrive)
-	mux.HandleFunc("/api/display/surfaces", s.handleDisplaySurfaces)
-	mux.HandleFunc("/api/display/capabilities", s.handleDisplayCapabilities)
-	mux.HandleFunc("/api/display/surfaces/", s.handleDisplaySurface)
-	mux.HandleFunc("/api/display/artifacts/", s.handleDisplayArtifact)
-	mux.HandleFunc("/api/display/viewers", s.handleDisplayViewers)
-	mux.HandleFunc("/api/display/viewers/", s.handleDisplayViewer)
-	mux.HandleFunc("/api/display/sessions", s.handleOCIDisplaySessions)
-	mux.HandleFunc("/api/display/sessions/", s.handleOCIDisplaySession)
+	facade := serverInterfaceFacade{server: s}
+	for _, plugin := range s.interfacePlugins {
+		if plugin == nil {
+			continue
+		}
+		for _, route := range plugin.Routes(facade) {
+			if route.Pattern == "" || route.Handler == nil {
+				continue
+			}
+			mux.Handle(route.Pattern, route.Handler)
+		}
+	}
 	return withCORS(s.withControlAuth(mux))
 }
 
@@ -206,7 +174,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/v1", "/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}

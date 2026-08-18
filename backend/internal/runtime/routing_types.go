@@ -10,6 +10,7 @@ type AccountLinkStatus string
 type AccountBindingStatus string
 type ApprovalPolicy string
 type DeliveryStatus string
+type OperationStatus string
 
 const (
 	EntityActive EntityStatus = "active"
@@ -33,7 +34,31 @@ const (
 	DeliveryDelivered       DeliveryStatus = "delivered"
 	DeliveryFailed          DeliveryStatus = "failed"
 	DeliveryRejected        DeliveryStatus = "rejected"
+
+	OperationAccepted         OperationStatus = "accepted"
+	OperationRunning          OperationStatus = "running"
+	OperationCompleted        OperationStatus = "completed"
+	OperationBlocked          OperationStatus = "blocked"
+	OperationRequiresApproval OperationStatus = "requires_approval"
+	OperationFailed           OperationStatus = "failed"
+	OperationCancelled        OperationStatus = "cancelled"
 )
+
+// Operation is the durable, user-visible result of a requested v1 action.
+// It intentionally stores a normalized outcome rather than provider-native
+// diagnostics, credentials, or local host paths.
+type Operation struct {
+	ID          string          `json:"id"`
+	EntityID    string          `json:"entityId"`
+	Kind        string          `json:"kind"`
+	Subject     string          `json:"subject"`
+	Status      OperationStatus `json:"status"`
+	Message     string          `json:"message,omitempty"`
+	Result      map[string]any  `json:"result,omitempty"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
+	CompletedAt *time.Time      `json:"completedAt,omitempty"`
+}
 
 type Entity struct {
 	ID                string       `json:"id"`

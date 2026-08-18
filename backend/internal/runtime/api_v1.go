@@ -1,0 +1,1013 @@
+package runtime
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+//go:embed openapi_v1.json
+var v1OpenAPI []byte
+
+type v1Envelope struct {
+	Data any `json:"data"`
+}
+
+type v1CollectionEnvelope struct {
+	Data       any    `json:"data"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+type v1ErrorEnvelope struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Details any    `json:"details,omitempty"`
+	} `json:"error"`
+}
+
+type V1Connection struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	Provider     string    `json:"provider,omitempty"`
+	ComputerID   string    `json:"computerId,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type V1Permission struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	Subject   string    `json:"subject,omitempty"`
+	Actions   []string  `json:"actions,omitempty"`
+	Approval  string    `json:"approval,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type V1Capability struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	ComputerID   string    `json:"computerId,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type V1Activity struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Subject    string    `json:"subject,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	OccurredAt time.Time `json:"occurredAt"`
+}
+
+type v1ActionInput struct {
+	Action string          `json:"action"`
+	Input  json.RawMessage `json:"input,omitempty"`
+}
+
+type v1ConnectionInput struct {
+	Kind              string            `json:"kind"`
+	AdapterID         string            `json:"adapterId,omitempty"`
+	Provider          string            `json:"provider,omitempty"`
+	ProviderAccountID string            `json:"providerAccountId,omitempty"`
+	Name              string            `json:"name,omitempty"`
+	Status            AccountLinkStatus `json:"status,omitempty"`
+	Metadata          map[string]any    `json:"metadata,omitempty"`
+}
+
+type v1PermissionInput struct {
+	Kind          string         `json:"kind"`
+	Name          string         `json:"name"`
+	AccountLinkID string         `json:"accountLinkId,omitempty"`
+	EventTypes    []string       `json:"eventTypes,omitempty"`
+	AllowedFields []string       `json:"allowedFields,omitempty"`
+	ServiceID     string         `json:"serviceId,omitempty"`
+	LoadID        string         `json:"loadId,omitempty"`
+	PocketID      string         `json:"pocketId,omitempty"`
+	Actions       []string       `json:"actions,omitempty"`
+	Approval      ApprovalPolicy `json:"approval,omitempty"`
+	Enabled       *bool          `json:"enabled,omitempty"`
+}
+
+func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
+	if path == "" {
+		v1Write(w, map[string]any{
+			"api": "xallet-api-v1", "resources": []string{"xallet", "connections", "pockets", "loads", "permissions", "computers", "capabilities", "activity", "operations"},
+		}, http.StatusOK)
+		return
+	}
+	if path == "openapi.json" && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
+		_, _ = w.Write(v1OpenAPI)
+		return
+	}
+	parts := strings.Split(path, "/")
+	switch parts[0] {
+	case "xallet":
+		s.handleV1Xallet(w, r, parts)
+	case "connections":
+		s.handleV1Connections(w, r, parts)
+	case "pockets":
+		s.handleV1Pockets(w, r, parts)
+	case "loads":
+		s.handleV1Loads(w, r, parts)
+	case "permissions":
+		s.handleV1Permissions(w, r, parts)
+	case "computers":
+		s.handleV1Computers(w, r, parts)
+	case "capabilities":
+		s.handleV1Capabilities(w, r, parts)
+	case "activity":
+		s.handleV1Activity(w, r, parts)
+	case "operations":
+		s.handleV1Operations(w, r, parts)
+	default:
+		v1Error(w, http.StatusNotFound, "not_found", "v1 resource not found", nil)
+	}
+}
+
+func (s *Server) handleV1Xallet(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) != 1 {
+		v1Error(w, http.StatusNotFound, "not_found", "resource not found", nil)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		value, err := control.GetEntity()
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, value, http.StatusOK)
+	case http.MethodPut:
+		var input EntityInput
+		if !v1Decode(w, r, &input) {
+			return
+		}
+		value, err := control.PutEntity(input)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, value, http.StatusOK)
+	default:
+		v1MethodNotAllowed(w)
+	}
+}
+
+func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, parts []string) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			values, err := s.v1Connections(control)
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			v1Collection(w, values)
+		case http.MethodPost:
+			var input v1ConnectionInput
+			if !v1Decode(w, r, &input) {
+				return
+			}
+			if input.Kind != "account" {
+				v1Error(w, http.StatusBadRequest, "invalid_connection", "create an account connection or use a pairing action for a device", nil)
+				return
+			}
+			account, err := control.UpsertAccount(AccountLinkInput{AdapterID: input.AdapterID, Provider: input.Provider, ProviderAccountID: input.ProviderAccountID, Label: input.Name, Status: input.Status, Metadata: input.Metadata})
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			v1Write(w, v1ConnectionFromAccount(account), http.StatusCreated)
+		default:
+			v1MethodNotAllowed(w)
+		}
+		return
+	}
+	if len(parts) == 2 && parts[1] == "actions" && r.Method == http.MethodPost {
+		s.handleV1ConnectionAction(w, r, control)
+		return
+	}
+	if len(parts) != 2 {
+		v1Error(w, http.StatusNotFound, "not_found", "connection not found", nil)
+		return
+	}
+	connection, err := s.v1Connection(control, parts[1])
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		v1Write(w, connection, http.StatusOK)
+	case http.MethodPatch:
+		if connection.Kind != "account" {
+			v1Error(w, http.StatusMethodNotAllowed, "not_supported", "device connections are changed through pairing and trust actions", nil)
+			return
+		}
+		var input v1ConnectionInput
+		if !v1Decode(w, r, &input) {
+			return
+		}
+		accountID := strings.TrimPrefix(connection.ID, "account:")
+		account, err := s.v1Account(control, accountID)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		if input.Name != "" {
+			account.Label = input.Name
+		}
+		if input.Status != "" {
+			account.Status = input.Status
+		}
+		if input.Metadata != nil {
+			account.Metadata = input.Metadata
+		}
+		account, err = control.PatchAccount(accountID, AccountLinkInput{AdapterID: account.AdapterID, Provider: account.Provider, ProviderAccountID: account.ProviderAccountID, Label: account.Label, Status: account.Status, Metadata: account.Metadata})
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, v1ConnectionFromAccount(account), http.StatusOK)
+	default:
+		v1MethodNotAllowed(w)
+	}
+}
+
+func (s *Server) handleV1ConnectionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	switch request.Action {
+	case "start-pairing":
+		var input PairingTokenInput
+		if len(request.Input) > 0 && json.Unmarshal(request.Input, &input) != nil {
+			v1Error(w, http.StatusBadRequest, "invalid_action", "invalid pairing input", nil)
+			return
+		}
+		input.EntityID = entity.ID
+		token, err := s.store.CreatePairingToken(input)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		op, err := control.CreateOperation("connection.start-pairing", "connection:pending")
+		if err == nil {
+			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "pairing is ready", map[string]any{"expiresAt": token.ExpiresAt})
+		}
+		v1Write(w, map[string]any{"operation": op, "pairing": token}, http.StatusAccepted)
+	case "claim-pairing":
+		var input PairingClaimInput
+		if len(request.Input) == 0 || json.Unmarshal(request.Input, &input) != nil || input.Token == "" || validateNodeInput(input.Node) != nil {
+			v1Error(w, http.StatusBadRequest, "invalid_action", "valid pairing claim input is required", nil)
+			return
+		}
+		if input.Node.EntityID != entity.ID {
+			v1Error(w, http.StatusConflict, "entity_mismatch", "pairing entity does not match this Xallet", nil)
+			return
+		}
+		node, err := s.store.ClaimPairingToken(input)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		op, err := control.CreateOperation("connection.claim-pairing", "connection:device:"+node.NodeID)
+		if err == nil {
+			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "device paired", map[string]any{"connection": v1ConnectionFromNode(node)})
+		}
+		v1Write(w, map[string]any{"operation": op, "connection": v1ConnectionFromNode(node)}, http.StatusAccepted)
+	default:
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "unsupported connection action", nil)
+	}
+}
+
+func (s *Server) handleV1Pockets(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			v1Collection(w, s.store.ListPocketViews(strings.TrimSpace(r.URL.Query().Get("serviceId"))))
+		case http.MethodPost:
+			var input PocketInput
+			if !decodePocketInput(w, r, &input) {
+				return
+			}
+			pocket, err := s.store.UpsertPocket(input)
+			if err != nil {
+				v1Error(w, http.StatusBadRequest, "invalid_pocket", err.Error(), nil)
+				return
+			}
+			s.recordPocketIntent(pocket)
+			s.supervisor.WakeReconciler()
+			view, _ := s.pocketViewWithRuntime(pocket.PocketID)
+			v1Write(w, view, http.StatusCreated)
+		default:
+			v1MethodNotAllowed(w)
+		}
+		return
+	}
+	pocketID := parts[1]
+	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1PocketAction(w, r, pocketID)
+		return
+	}
+	if len(parts) != 2 {
+		v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		view, found := s.pocketViewWithRuntime(pocketID)
+		if !found {
+			v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
+			return
+		}
+		v1Write(w, view, http.StatusOK)
+	case http.MethodPatch:
+		var input PocketInput
+		if !decodePocketInput(w, r, &input) {
+			return
+		}
+		input.ID = pocketID
+		pocket, err := s.store.UpsertPocket(input)
+		if err != nil {
+			v1Error(w, http.StatusBadRequest, "invalid_pocket", err.Error(), nil)
+			return
+		}
+		s.recordPocketIntent(pocket)
+		s.supervisor.WakeReconciler()
+		view, _ := s.pocketViewWithRuntime(pocketID)
+		v1Write(w, view, http.StatusOK)
+	default:
+		v1MethodNotAllowed(w)
+	}
+}
+
+func (s *Server) handleV1PocketAction(w http.ResponseWriter, r *http.Request, pocketID string) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	view, found := s.pocketViewWithRuntime(pocketID)
+	if !found {
+		v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
+		return
+	}
+	if request.Action != "start" && request.Action != "stop" {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "Pocket actions are start or stop", nil)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	op, err := control.CreateOperation("pocket."+request.Action, "pocket:"+pocketID)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	desired := StatusRunning
+	if request.Action == "stop" {
+		desired = StatusStopped
+	}
+	go func() {
+		_, _ = control.UpdateOperation(op.ID, OperationRunning, "updating Pocket intent", nil)
+		for _, load := range view.Loads {
+			if manifest, found := s.store.GetRuntimeManifest(load.ID); found {
+				_, _ = s.supervisor.SetDesired(manifest, desired)
+			}
+		}
+		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "Pocket intent updated", map[string]any{"loadCount": len(view.Loads), "desiredStatus": desired})
+	}()
+	v1Write(w, op, http.StatusAccepted)
+}
+
+func (s *Server) handleV1Loads(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			v1MethodNotAllowed(w)
+			return
+		}
+		v1Collection(w, s.v1Loads())
+		return
+	}
+	load, found := s.store.GetRuntimeManifest(parts[1])
+	if !found {
+		v1Error(w, http.StatusNotFound, "not_found", "load not found", nil)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1LoadAction(w, r, load)
+		return
+	}
+	if len(parts) != 2 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	pocketID, item, _ := s.store.loadPocketContext(load.ID)
+	state, _ := s.store.Get(load.ID)
+	v1Write(w, newLoadView(pocketID, item, load, state), http.StatusOK)
+}
+
+func (s *Server) handleV1LoadAction(w http.ResponseWriter, r *http.Request, load Manifest) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	if request.Action != "start" && request.Action != "stop" && request.Action != "restart" && request.Action != "scale" && request.Action != "failover" {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "unsupported Load action", nil)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	op, err := control.CreateOperation("load."+request.Action, "load:"+load.ID)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	go s.runV1LoadOperation(op.ID, request, load)
+	v1Write(w, op, http.StatusAccepted)
+}
+
+func (s *Server) runV1LoadOperation(operationID string, request v1ActionInput, load Manifest) {
+	control, ok := s.routing()
+	if !ok {
+		return
+	}
+	_, _ = control.UpdateOperation(operationID, OperationRunning, "reconciling Load action", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	var result any
+	var err error
+	switch request.Action {
+	case "start":
+		result, err = s.supervisor.Start(ctx, load)
+	case "stop":
+		result, err = s.supervisor.Stop(ctx, load)
+	case "restart":
+		result, err = s.supervisor.Restart(ctx, load)
+	case "scale":
+		var input struct {
+			Replicas int `json:"replicas"`
+		}
+		_ = json.Unmarshal(request.Input, &input)
+		driver, driverErr := s.supervisor.driverFor(load)
+		if driverErr != nil {
+			err = driverErr
+		} else {
+			result, err = control.ScaleLoadAcrossHosts(load, driver, input.Replicas)
+		}
+	case "failover":
+		current, currentErr := control.GetLoadPlacement(load.ID)
+		if currentErr != nil {
+			err = currentErr
+			break
+		}
+		if err = control.ValidateLoadFailover(current); err != nil {
+			break
+		}
+		driver, driverErr := s.supervisor.driverFor(load)
+		if driverErr != nil {
+			err = driverErr
+			break
+		}
+		result, err = control.PlanLoadPlacement(load, driver, LoadPlacementInput{ExcludeNodeID: current.TargetNodeID})
+	}
+	if err != nil {
+		_, _ = control.UpdateOperation(operationID, OperationFailed, err.Error(), nil)
+		return
+	}
+	if request.Action == "failover" {
+		state, _ := s.store.Get(load.ID)
+		if state.DesiredStatus == StatusRunning {
+			_, _ = control.UpdateOperation(operationID, OperationRequiresApproval, "failover placement is planned; restoring a running Load needs an authorized action", map[string]any{"placement": result})
+			return
+		}
+	}
+	_, _ = control.UpdateOperation(operationID, OperationCompleted, "Load action completed", map[string]any{"result": result})
+}
+
+func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, parts []string) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			values, err := s.v1Permissions(control)
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			v1Collection(w, values)
+		case http.MethodPost:
+			var input v1PermissionInput
+			if !v1Decode(w, r, &input) {
+				return
+			}
+			value, err := s.v1CreatePermission(control, input)
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			v1Write(w, value, http.StatusCreated)
+		default:
+			v1MethodNotAllowed(w)
+		}
+		return
+	}
+	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1PermissionAction(w, r, control, parts[1])
+		return
+	}
+	if len(parts) == 2 && r.Method == http.MethodPatch {
+		var input v1PermissionInput
+		if !v1Decode(w, r, &input) {
+			return
+		}
+		value, err := s.v1UpdatePermission(control, parts[1], input)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, value, http.StatusOK)
+		return
+	}
+	if len(parts) != 2 {
+		v1Error(w, http.StatusNotFound, "not_found", "permission not found", nil)
+		return
+	}
+	value, err := s.v1Permission(control, parts[1])
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	if r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	v1Write(w, value, http.StatusOK)
+}
+
+func (s *Server) handleV1PermissionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, id string) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	if request.Action != "approve" && request.Action != "reject" {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "permission actions are approve or reject", nil)
+		return
+	}
+	approvalID := strings.TrimPrefix(id, "approval:")
+	op, err := control.CreateOperation("permission."+request.Action, "permission:"+id)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	go func() {
+		_, _ = control.UpdateOperation(op.ID, OperationRunning, "recording permission decision", nil)
+		value, decideErr := control.DecidePocketApproval(approvalID, request.Action == "approve")
+		if decideErr != nil {
+			_, _ = control.UpdateOperation(op.ID, OperationFailed, decideErr.Error(), nil)
+			return
+		}
+		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "permission decision recorded", map[string]any{"permission": v1PermissionFromApproval(value)})
+	}()
+	v1Write(w, op, http.StatusAccepted)
+}
+
+func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts []string) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	entries, err := control.ListComputerMonitorEntries()
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			v1MethodNotAllowed(w)
+			return
+		}
+		v1Collection(w, entries)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1ComputerAction(w, r, control, parts[1])
+		return
+	}
+	if len(parts) != 2 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	for _, entry := range entries {
+		if entry.NodeID == parts[1] {
+			v1Write(w, entry, http.StatusOK)
+			return
+		}
+	}
+	v1Error(w, http.StatusNotFound, "not_found", "computer not found", nil)
+}
+
+func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, computerID string) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	if request.Action != "refresh" {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "computer actions are refresh", nil)
+		return
+	}
+	identity, err := s.store.LocalIdentity()
+	if err != nil || identity.NodeID != computerID {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "only the local Computer can refresh itself", nil)
+		return
+	}
+	op, err := control.CreateOperation("computer.refresh", "computer:"+computerID)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	go func() {
+		_, _ = control.UpdateOperation(op.ID, OperationRunning, "refreshing Computer inventory", nil)
+		err := s.publishRuntimeInventory(context.Background(), s.engines.ProbeAll(context.Background()))
+		if err != nil {
+			_, _ = control.UpdateOperation(op.ID, OperationFailed, err.Error(), nil)
+			return
+		}
+		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "Computer inventory refreshed", nil)
+	}()
+	v1Write(w, op, http.StatusAccepted)
+}
+
+func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) != 1 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	inventories, err := control.ListHostRuntimeInventories()
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	values := []V1Capability{}
+	for _, provider := range runtimeProviderViews(inventories) {
+		values = append(values, V1Capability{ID: "virtualizer:" + string(provider.ProviderID) + ":" + provider.NodeID, Kind: "virtualizer", Name: string(provider.ProviderID), Status: provider.Health, ComputerID: provider.NodeID, Capabilities: provider.Capabilities, UpdatedAt: provider.ObservedAt})
+	}
+	for _, plugin := range s.catalog.PluginEntries() {
+		values = append(values, V1Capability{ID: "plugin:" + plugin.ID, Kind: "plugin", Name: plugin.ID, Status: "available", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()})
+	}
+	for _, inventory := range inventories {
+		for _, layer := range inventory.Layers {
+			values = append(values, V1Capability{ID: "layer:" + layer.ID + ":" + inventory.NodeID, Kind: "layer", Name: layer.Name, Status: "available", ComputerID: inventory.NodeID, Capabilities: append([]string(nil), layer.Capabilities...), UpdatedAt: layer.ObservedAt})
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
+	v1Collection(w, values)
+}
+
+func (s *Server) handleV1Activity(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) != 1 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	audit, err := control.ListAudit()
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	operations, err := control.ListOperations(100)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	values := make([]V1Activity, 0, len(audit)+len(operations))
+	for _, entry := range audit {
+		values = append(values, V1Activity{ID: "audit:" + entry.ID, Kind: entry.Kind, Subject: entry.ResourceID, OccurredAt: entry.OccurredAt})
+	}
+	for _, operation := range operations {
+		values = append(values, V1Activity{ID: "operation:" + operation.ID, Kind: operation.Kind, Subject: operation.Subject, Message: operation.Message, OccurredAt: operation.UpdatedAt})
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].OccurredAt.After(values[j].OccurredAt) })
+	v1Collection(w, values)
+}
+
+func (s *Server) handleV1Operations(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) != 2 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	value, err := control.GetOperation(parts[1])
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	v1Write(w, value, http.StatusOK)
+}
+
+func (s *Server) v1Connections(control *ControlPlane) ([]V1Connection, error) {
+	accounts, err := control.ListAccountLinks()
+	if err != nil {
+		return nil, err
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		return nil, err
+	}
+	values := make([]V1Connection, 0, len(accounts)+len(s.store.ListNodes()))
+	for _, account := range accounts {
+		values = append(values, v1ConnectionFromAccount(account))
+	}
+	for _, node := range s.store.ListNodes() {
+		if node.EntityID == entity.ID {
+			values = append(values, v1ConnectionFromNode(node))
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
+	return values, nil
+}
+
+func (s *Server) v1Connection(control *ControlPlane, id string) (V1Connection, error) {
+	values, err := s.v1Connections(control)
+	if err != nil {
+		return V1Connection{}, err
+	}
+	for _, value := range values {
+		if value.ID == id {
+			return value, nil
+		}
+	}
+	return V1Connection{}, ErrRoutingResourceNotFound
+}
+
+func (s *Server) v1Account(control *ControlPlane, id string) (AccountLink, error) {
+	values, err := control.ListAccountLinks()
+	if err != nil {
+		return AccountLink{}, err
+	}
+	for _, value := range values {
+		if value.ID == id {
+			return value, nil
+		}
+	}
+	return AccountLink{}, ErrRoutingResourceNotFound
+}
+
+func v1ConnectionFromAccount(account AccountLink) V1Connection {
+	return V1Connection{ID: "account:" + account.ID, Kind: "account", Name: account.Label, Status: string(account.Status), Provider: account.Provider, UpdatedAt: account.UpdatedAt}
+}
+func v1ConnectionFromNode(node NodeRecord) V1Connection {
+	kind := "device"
+	if nodeHasRole(node, NodeRoleHost) {
+		kind = "computer"
+	}
+	return V1Connection{ID: kind + ":" + node.NodeID, Kind: kind, Name: node.Platform, Status: string(node.TrustLevel), ComputerID: node.NodeID, Capabilities: append([]string(nil), node.Capabilities...), UpdatedAt: node.UpdatedAt}
+}
+
+func (s *Server) v1Loads() []Load {
+	values := []Load{}
+	for _, pocket := range s.store.ListPocketViews("") {
+		values = append(values, pocket.Loads...)
+	}
+	return values
+}
+
+func (s *Server) v1Permissions(control *ControlPlane) ([]V1Permission, error) {
+	grants, err := control.ListGrants()
+	if err != nil {
+		return nil, err
+	}
+	pocketGrants, err := control.ListPocketGrants()
+	if err != nil {
+		return nil, err
+	}
+	approvals, err := control.ListPocketApprovals()
+	if err != nil {
+		return nil, err
+	}
+	values := make([]V1Permission, 0, len(grants)+len(pocketGrants)+len(approvals))
+	for _, grant := range grants {
+		values = append(values, V1Permission{ID: "grant:" + grant.ID, Kind: "policy", Name: grant.Name, Status: permissionStatus(grant.Enabled), Subject: "connection:account:" + grant.AccountLinkID, Actions: append([]string(nil), grant.EventTypes...), Approval: string(grant.Approval), UpdatedAt: grant.UpdatedAt})
+	}
+	for _, grant := range pocketGrants {
+		values = append(values, V1Permission{ID: "pocket-grant:" + grant.ID, Kind: "policy", Name: grant.Name, Status: permissionStatus(grant.Enabled), Subject: permissionSubject(grant), Actions: append([]string(nil), grant.Actions...), Approval: string(grant.Approval), UpdatedAt: grant.UpdatedAt})
+	}
+	for _, approval := range approvals {
+		values = append(values, v1PermissionFromApproval(approval))
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].UpdatedAt.After(values[j].UpdatedAt) })
+	return values, nil
+}
+
+func (s *Server) v1Permission(control *ControlPlane, id string) (V1Permission, error) {
+	values, err := s.v1Permissions(control)
+	if err != nil {
+		return V1Permission{}, err
+	}
+	for _, value := range values {
+		if value.ID == id {
+			return value, nil
+		}
+	}
+	return V1Permission{}, ErrRoutingResourceNotFound
+}
+func (s *Server) v1CreatePermission(control *ControlPlane, input v1PermissionInput) (V1Permission, error) {
+	switch input.Kind {
+	case "account":
+		value, err := control.UpsertGrant(GrantInput{Name: input.Name, AccountLinkID: input.AccountLinkID, EventTypes: input.EventTypes, AllowedFields: input.AllowedFields, Approval: input.Approval, Enabled: input.Enabled})
+		if err != nil {
+			return V1Permission{}, err
+		}
+		return V1Permission{ID: "grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: "connection:account:" + value.AccountLinkID, Actions: value.EventTypes, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+	case "pocket":
+		value, err := control.UpsertPocketGrant(PocketGrantInput{Name: input.Name, ServiceID: input.ServiceID, LoadID: input.LoadID, PocketID: input.PocketID, Actions: input.Actions, Approval: input.Approval, Enabled: input.Enabled})
+		if err != nil {
+			return V1Permission{}, err
+		}
+		return V1Permission{ID: "pocket-grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: permissionSubject(value), Actions: value.Actions, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+	default:
+		return V1Permission{}, errors.New("permission kind must be account or pocket")
+	}
+}
+
+func (s *Server) v1UpdatePermission(control *ControlPlane, id string, input v1PermissionInput) (V1Permission, error) {
+	if strings.HasPrefix(id, "grant:") {
+		grantID := strings.TrimPrefix(id, "grant:")
+		values, err := control.ListGrants()
+		if err != nil {
+			return V1Permission{}, err
+		}
+		for _, value := range values {
+			if value.ID != grantID {
+				continue
+			}
+			if input.Name != "" {
+				value.Name = input.Name
+			}
+			if input.AccountLinkID != "" {
+				value.AccountLinkID = input.AccountLinkID
+			}
+			if len(input.EventTypes) > 0 {
+				value.EventTypes = input.EventTypes
+			}
+			if len(input.AllowedFields) > 0 {
+				value.AllowedFields = input.AllowedFields
+			}
+			if input.Approval != "" {
+				value.Approval = input.Approval
+			}
+			enabled := input.Enabled
+			if enabled == nil {
+				current := value.Enabled
+				enabled = &current
+			}
+			value, err = control.UpsertGrant(GrantInput{ID: value.ID, Name: value.Name, AccountLinkID: value.AccountLinkID, EventTypes: value.EventTypes, AllowedFields: value.AllowedFields, Approval: value.Approval, Enabled: enabled})
+			if err != nil {
+				return V1Permission{}, err
+			}
+			return V1Permission{ID: "grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: "connection:account:" + value.AccountLinkID, Actions: value.EventTypes, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+		}
+	}
+	if strings.HasPrefix(id, "pocket-grant:") {
+		grantID := strings.TrimPrefix(id, "pocket-grant:")
+		values, err := control.ListPocketGrants()
+		if err != nil {
+			return V1Permission{}, err
+		}
+		for _, value := range values {
+			if value.ID != grantID {
+				continue
+			}
+			if input.Name != "" {
+				value.Name = input.Name
+			}
+			if len(input.Actions) > 0 {
+				value.Actions = input.Actions
+			}
+			if input.Approval != "" {
+				value.Approval = input.Approval
+			}
+			enabled := input.Enabled
+			if enabled == nil {
+				current := value.Enabled
+				enabled = &current
+			}
+			value, err = control.UpsertPocketGrant(PocketGrantInput{ID: value.ID, Name: value.Name, ServiceID: value.ServiceID, LoadID: value.LoadID, PocketID: value.PocketID, TargetNodeID: value.TargetNodeID, Actions: value.Actions, Approval: value.Approval, Enabled: enabled})
+			if err != nil {
+				return V1Permission{}, err
+			}
+			return V1Permission{ID: "pocket-grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: permissionSubject(value), Actions: value.Actions, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+		}
+	}
+	return V1Permission{}, ErrRoutingResourceNotFound
+}
+func v1PermissionFromApproval(value PocketApproval) V1Permission {
+	return V1Permission{ID: "approval:" + value.ID, Kind: "request", Name: value.Action, Status: string(value.Status), Subject: permissionSubject(LoadGrant{LoadID: value.LoadID, PocketID: value.PocketID, ServiceID: value.ServiceID}), Actions: []string{value.Action}, UpdatedAt: value.UpdatedAt}
+}
+func permissionStatus(enabled bool) string {
+	if enabled {
+		return "active"
+	}
+	return "disabled"
+}
+func permissionSubject(value LoadGrant) string {
+	if value.PocketID != "" {
+		return "pocket:" + value.PocketID
+	}
+	if value.LoadID != "" {
+		return "load:" + value.LoadID
+	}
+	return "service:" + value.ServiceID
+}
+
+func v1Decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		v1Error(w, http.StatusBadRequest, "invalid_request", "invalid request: "+err.Error(), nil)
+		return false
+	}
+	return true
+}
+func v1Write(w http.ResponseWriter, value any, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v1Envelope{Data: value})
+}
+func v1Collection(w http.ResponseWriter, values any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v1CollectionEnvelope{Data: values})
+}
+func v1Error(w http.ResponseWriter, status int, code, message string, details any) {
+	payload := v1ErrorEnvelope{}
+	payload.Error.Code, payload.Error.Message, payload.Error.Details = code, message, details
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+func v1MethodNotAllowed(w http.ResponseWriter) {
+	v1Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed", nil)
+}
+func v1ControlError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrControlPlaneNotConfigured):
+		v1Error(w, http.StatusNotFound, "xallet_not_configured", "create your Xallet before using this resource", nil)
+	case errors.Is(err, ErrOperationNotFound), errors.Is(err, ErrRoutingResourceNotFound):
+		v1Error(w, http.StatusNotFound, "not_found", "resource not found", nil)
+	default:
+		v1Error(w, http.StatusBadRequest, "invalid_request", err.Error(), nil)
+	}
+}

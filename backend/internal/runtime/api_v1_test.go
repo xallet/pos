@@ -1,0 +1,176 @@
+package runtime
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
+	store, _ := newRoutingTestStore(t)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+
+	descriptors := server.InterfacePlugins()
+	if len(descriptors) != 2 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" {
+		t.Fatalf("unexpected default interfaces: %#v", descriptors)
+	}
+
+	legacy := httptest.NewRecorder()
+	server.Routes().ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, "/api/discovery", nil))
+	if legacy.Code != http.StatusOK {
+		t.Fatalf("legacy discovery: %d %s", legacy.Code, legacy.Body.String())
+	}
+
+	server.SetInterfacePlugins(NewV1InterfacePlugin())
+	publicOnly := server.Routes()
+	legacy = httptest.NewRecorder()
+	publicOnly.ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, "/api/discovery", nil))
+	if legacy.Code != http.StatusNotFound {
+		t.Fatalf("legacy API should not be mounted: %d %s", legacy.Code, legacy.Body.String())
+	}
+	v1 := httptest.NewRecorder()
+	publicOnly.ServeHTTP(v1, httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil))
+	if v1.Code != http.StatusOK {
+		t.Fatalf("v1 API should remain mounted: %d %s", v1.Code, v1.Body.String())
+	}
+}
+
+func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	handler := server.Routes()
+
+	request := func(method, path string, body any) *httptest.ResponseRecorder {
+		payload, _ := json.Marshal(body)
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+	decode := func(recorder *httptest.ResponseRecorder, output any) {
+		t.Helper()
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(envelope.Data, output); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	response := request(http.MethodGet, "/v1/openapi.json", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"openapi"`)) {
+		t.Fatalf("openapi: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodPut, "/v1/xallet", EntityInput{ID: "entity-v1", DisplayName: "My Xallet"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("create xallet: %d %s", response.Code, response.Body.String())
+	}
+
+	response = request(http.MethodPost, "/v1/connections", v1ConnectionInput{Kind: "account", AdapterID: "telegram", Provider: "telegram", ProviderAccountID: "personal", Name: "Personal Telegram", Status: AccountActive})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("connection: %d %s", response.Code, response.Body.String())
+	}
+	var connection V1Connection
+	decode(response, &connection)
+	if connection.Kind != "account" || !strings.HasPrefix(connection.ID, "account:") {
+		t.Fatalf("unexpected connection: %#v", connection)
+	}
+
+	response = request(http.MethodGet, "/v1/connections", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("connections: %d %s", response.Code, response.Body.String())
+	}
+	var connectionList []V1Connection
+	decode(response, &connectionList)
+	if len(connectionList) != 1 || connectionList[0].Name != "Personal Telegram" {
+		t.Fatalf("unexpected connections: %#v", connectionList)
+	}
+
+	response = request(http.MethodPatch, "/v1/connections/"+connection.ID, v1ConnectionInput{Name: "Private Telegram"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("patch connection: %d %s", response.Code, response.Body.String())
+	}
+	decode(response, &connection)
+	if connection.Name != "Private Telegram" {
+		t.Fatalf("connection patch did not preserve account identity: %#v", connection)
+	}
+
+	response = request(http.MethodPost, "/v1/permissions", v1PermissionInput{Kind: "account", Name: "Read messages", AccountLinkID: strings.TrimPrefix(connection.ID, "account:"), EventTypes: []string{"message"}, AllowedFields: []string{"text"}, Approval: ApprovalEveryTime})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("permission: %d %s", response.Code, response.Body.String())
+	}
+	var permission V1Permission
+	decode(response, &permission)
+	if permission.Kind != "policy" || permission.Status != "active" {
+		t.Fatalf("unexpected permission: %#v", permission)
+	}
+
+	control.audit("entity-v1", "PRIVATE_TEST", "secret-subject", map[string]any{"secret": "must-not-leak"})
+	response = request(http.MethodGet, "/v1/activity", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("activity: %d %s", response.Code, response.Body.String())
+	}
+	if bytes.Contains(response.Body.Bytes(), []byte("must-not-leak")) {
+		t.Fatalf("activity leaked audit details: %s", response.Body.String())
+	}
+
+	op, err := control.CreateOperation("test", "connection:"+connection.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.UpdateOperation(op.ID, OperationCompleted, "done", map[string]any{"safe": true}); err != nil {
+		t.Fatal(err)
+	}
+	response = request(http.MethodGet, "/v1/operations/"+op.ID, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("operation: %d %s", response.Code, response.Body.String())
+	}
+	var result Operation
+	decode(response, &result)
+	if result.Status != OperationCompleted || result.Result["safe"] != true {
+		t.Fatalf("unexpected operation: %#v", result)
+	}
+}
+
+func TestOperationsPersistAcrossControlPlaneRestart(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), ".xallet", "state.json")
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := store.ControlPlane()
+	if _, err = control.PutEntity(EntityInput{ID: "entity-v1", DisplayName: "My Xallet"}); err != nil {
+		t.Fatal(err)
+	}
+	op, err := control.CreateOperation("load.start", "load:one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.UpdateOperation(op.ID, OperationBlocked, "approval needed", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restored, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.ControlPlane().Close() })
+	value, err := restored.ControlPlane().GetOperation(op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value.Status != OperationBlocked || value.Message != "approval needed" || value.CompletedAt == nil {
+		t.Fatalf("unexpected restored operation: %#v", value)
+	}
+}
