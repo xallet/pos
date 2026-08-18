@@ -74,6 +74,24 @@ func TestScriptLoadTaskAdapterSelectsPlatformVariant(t *testing.T) {
 	}
 }
 
+func TestScriptLoadTaskAdapterSupportsWindowsCMD(t *testing.T) {
+	var shell LoadTaskShell
+	adapter := ScriptLoadTaskAdapter{
+		Platform: "windows",
+		Run: func(_ context.Context, gotShell LoadTaskShell, _ string) ([]byte, error) {
+			shell = gotShell
+			return []byte("installed"), nil
+		},
+	}
+	result, err := adapter.Execute(context.Background(), LoadTask{
+		ID: "install", Action: LoadTaskShellScript,
+		Run: map[string]LoadScriptVariant{"windows": {Shell: LoadShellCMD, Script: "winget install OpenJS.NodeJS"}},
+	})
+	if err != nil || result.Status != LoadTaskReady || shell != LoadShellCMD {
+		t.Fatalf("result=%#v shell=%q err=%v", result, shell, err)
+	}
+}
+
 func TestScriptLoadTaskAdapterHonorsApproval(t *testing.T) {
 	called := false
 	result, err := (ScriptLoadTaskAdapter{Run: func(context.Context, LoadTaskShell, string) ([]byte, error) {

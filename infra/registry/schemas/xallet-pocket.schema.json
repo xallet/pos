@@ -31,48 +31,6 @@
         "capability": {"type": "string"}
       }
     },
-    "package": {
-      "oneOf": [
-        {"type": "string", "minLength": 1},
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["name"],
-          "properties": {
-            "id": {"type": "string", "minLength": 1},
-            "name": {"type": "string", "minLength": 1},
-            "binary": {"type": "string", "minLength": 1},
-            "install": {"$ref": "#/$defs/packageInstall"},
-            "approval": {"enum": ["required", "approved"]}
-          }
-        }
-      ]
-    },
-    "packageInstall": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["command"],
-      "properties": {
-        "command": {"type": "string", "minLength": 1},
-        "args": {"type": "array", "items": {"type": "string"}}
-      }
-    },
-    "manager": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id"],
-      "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "packages": {"type": "array", "items": {"$ref": "#/$defs/package"}}
-      }
-    },
-    "setup": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "managers": {"type": "array", "items": {"$ref": "#/$defs/manager"}}
-      }
-    },
     "composition": {
       "type": "object",
       "additionalProperties": false,
@@ -190,7 +148,8 @@
       "required": ["kind"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
-        "kind": {"enum": ["layer", "container", "virtualizer", "organizer"]},
+        "group": {"enum": ["core", "edge"]},
+        "kind": {"enum": ["network", "storage", "display", "layer", "container", "virtualizer", "organizer"]},
         "name": {"type": "string"},
         "source": {"type": "string"},
         "runner": {"type": "string"},
@@ -203,6 +162,14 @@
         "approval": {"enum": ["required", "automatic"]},
         "replicas": {"type": "integer", "minimum": 1},
         "desiredStatus": {"enum": ["running", "stopped"]},
+        "mode": {"enum": ["private", "shared"]},
+        "class": {"enum": ["local-durable", "engine-local"]},
+        "driver": {"type": "string"},
+        "scope": {"type": "string"},
+        "access": {"type": "string"},
+        "lifecycle": {"enum": ["retain", "application"]},
+        "placement": {"type": "string"},
+        "viewer": {"enum": ["authenticated", "none"]},
         "image": {"type": "string", "minLength": 1},
         "platform": {"type": "string"},
         "command": {"type": "array", "items": {"type": "string"}},
@@ -232,9 +199,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "setup": {"$ref": "#/$defs/setup"},
         "composition": {"$ref": "#/$defs/composition"},
-        "core": {"type": "array", "items": {"$ref": "#/$defs/core"}},
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
       }
     }

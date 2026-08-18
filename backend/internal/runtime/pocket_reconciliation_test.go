@@ -146,36 +146,6 @@ func TestHostLoadTaskAdapterInstallsOnlyAfterApproval(t *testing.T) {
 	}
 }
 
-func TestPocketSetupInstallsPackagesWithoutMaterializingLoads(t *testing.T) {
-	store := NewStore(HostDesktop, NewCatalog(nil))
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
-	adapter := &fakePackageAdapter{}
-	supervisor.SetPackageAdapter(adapter)
-	pocket, err := store.UpsertPocket(PocketInput{ID: "44444444-4444-4444-8444-444444444444", Setup: &PocketSetup{Managers: []PocketManager{{ID: "homebrew", Packages: []PocketPackage{{Name: "ffmpeg"}}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
-		t.Fatal(err)
-	}
-	view, _ := store.GetPocketView(pocket.PocketID)
-	if len(view.Loads) != 0 || view.Setup.Managers[0].Packages[0].Status != PocketPackageApprovalRequired || view.Setup.ManagerStates["homebrew"].Status != PocketManagerStateApprovalRequired || adapter.installed {
-		t.Fatalf("expected package inventory approval state without a Load, view=%+v installed=%t", view, adapter.installed)
-	}
-
-	pocket, err = store.UpsertPocket(PocketInput{ID: pocket.PocketID, Setup: &PocketSetup{Managers: []PocketManager{{ID: "homebrew", Packages: []PocketPackage{{Name: "ffmpeg", Approval: "approved"}}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
-		t.Fatal(err)
-	}
-	view, _ = store.GetPocketView(pocket.PocketID)
-	if view.Setup.Managers[0].Packages[0].Status != PocketPackageInstalled || view.Setup.ManagerStates["homebrew"].Status != PocketManagerStateReady || !adapter.installed || adapter.managerID != "homebrew" {
-		t.Fatalf("expected approved manager package installation, view=%+v adapter=%+v", view, adapter)
-	}
-}
-
 func TestShellManagerUsesExplicitBootstrapCommand(t *testing.T) {
 	var command string
 	var args []string
@@ -198,17 +168,7 @@ func TestShellManagerUsesExplicitBootstrapCommand(t *testing.T) {
 	}
 }
 
-func TestShellManagerRequiresBootstrapCommand(t *testing.T) {
-	store := NewStore(HostDesktop, NewCatalog(nil))
-	_, err := store.UpsertPocket(PocketInput{Setup: &PocketSetup{Managers: []PocketManager{{
-		ID: "shell", Packages: []PocketPackage{{Name: "Homebrew", Binary: "brew"}},
-	}}}})
-	if err == nil || !strings.Contains(err.Error(), "shell manager packages require an install command") {
-		t.Fatalf("expected shell bootstrap validation error, got %v", err)
-	}
-}
-
-func TestPackageDriverIsRejectedOutsidePocketSetup(t *testing.T) {
+func TestPackageDriverIsRejectedOutsideOrganizerServices(t *testing.T) {
 	manifest := Manifest{
 		ID:        "55555555-5555-4555-8555-555555555555",
 		ServiceID: "ffmpeg",

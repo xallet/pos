@@ -761,7 +761,7 @@
       "additionalProperties": false,
       "properties": {
         "shell": {
-          "enum": ["auto", "sh", "bash", "powershell"]
+          "enum": ["auto", "sh", "bash", "zsh", "powershell", "cmd"]
         },
         "script": {
           "type": "string",

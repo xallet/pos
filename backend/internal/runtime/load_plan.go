@@ -41,7 +41,9 @@ const (
 	LoadShellAuto       LoadTaskShell = "auto"
 	LoadShellSH         LoadTaskShell = "sh"
 	LoadShellBash       LoadTaskShell = "bash"
+	LoadShellZsh        LoadTaskShell = "zsh"
 	LoadShellPowerShell LoadTaskShell = "powershell"
+	LoadShellCMD        LoadTaskShell = "cmd"
 )
 
 type LoadScriptVariant struct {
@@ -163,12 +165,16 @@ func runLoadScript(ctx context.Context, shell LoadTaskShell, script string) ([]b
 		command = exec.CommandContext(ctx, "sh", "-eu", "-c", script)
 	case LoadShellBash:
 		command = exec.CommandContext(ctx, "bash", "-euo", "pipefail", "-c", script)
+	case LoadShellZsh:
+		command = exec.CommandContext(ctx, "zsh", "-eu", "-c", script)
 	case LoadShellPowerShell:
 		binary := "pwsh"
 		if _, err := exec.LookPath(binary); err != nil {
 			binary = "powershell"
 		}
 		command = exec.CommandContext(ctx, binary, "-NoProfile", "-NonInteractive", "-Command", script)
+	case LoadShellCMD:
+		command = exec.CommandContext(ctx, "cmd.exe", "/d", "/s", "/c", script)
 	default:
 		return nil, fmt.Errorf("unsupported load shell %q", shell)
 	}

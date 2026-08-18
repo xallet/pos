@@ -12,7 +12,7 @@ import (
 // controller is an implementation detail; the public resource remains one
 // Pocket containing container Items.
 func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
-	composition, err := compositionWithPocketCore(pocket.Composition, pocket.Core)
+	composition, err := compositionWithPocketCore(pocket.Composition, pocketCoreItems(pocket.Items))
 	if err != nil {
 		return PocketSpec{}, true, err
 	}
@@ -27,6 +27,9 @@ func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
 	spec.Extension.Domain = composition.Domain
 	spec.Extension.Placement.Strategy = composition.Placement.Strategy
 	for _, item := range pocket.Items {
+		if item.Materialization == PocketItemMaterializesState {
+			continue
+		}
 		if item.Kind != PocketItemContainer {
 			return PocketSpec{}, true, fmt.Errorf("Pocket composition item %s must be a container", item.ID)
 		}
@@ -38,10 +41,8 @@ func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
 	return spec, true, nil
 }
 
-// compositionWithPocketCore lowers Core network and storage definitions to
-// the existing managed OCI planner only when the Pocket opts into container
-// composition. Core remains the public authoring model; Composition is the
-// executor-facing compatibility contract.
+// compositionWithPocketCore lowers Core Items to the existing managed OCI
+// planner only when the Pocket opts into container composition.
 func compositionWithPocketCore(composition *PocketComposition, core []PocketCore) (*PocketComposition, error) {
 	if composition == nil {
 		return nil, nil
@@ -99,6 +100,7 @@ func coreStorageScope(value PocketCore) string {
 
 func cloneCompositionItem(item PocketItem) PocketItem {
 	item.LoadIDs = nil
+	item.Runtime = nil
 	item.Configuration = clonePocketConfiguration(item.Configuration)
 	item.Uses = clonePocketItemUses(item.Uses)
 	item.Connects = clonePocketItemConnections(item.Connects)
@@ -197,19 +199,73 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 	if err != nil || !composed {
 		return err
 	}
-	if current, getErr := s.store.GetPocketRuntime(spec.Name); getErr == nil && reflect.DeepEqual(current.Spec, spec) {
-		return s.store.BindCompositionPocket(pocket.PocketID, spec.Name)
-	}
+	current, currentErr := s.store.GetPocketRuntime(spec.Name)
+	currentExists := currentErr == nil
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)
 	}
-	plan, err := s.planner.Plan(spec, inventories)
-	if err != nil {
-		return fmt.Errorf("plan Pocket container composition: %w", err)
+	plan := current.Plan
+	if !currentExists || !reflect.DeepEqual(current.Spec, spec) {
+		plan, err = s.planner.Plan(spec, inventories)
+		if err != nil {
+			s.blockPocketContainerFoundations(pocket, "container execution is blocked: "+err.Error())
+			return nil
+		}
+	}
+	if !s.resolvePocketContainerFoundations(pocket, plan) {
+		// A missing Computer Manager or OCI Layer is an expected, recoverable
+		// placement condition. Item runtime state carries the reason and the
+		// Load reconciler keeps any affected Load blocked rather than restarting.
+		return nil
+	}
+	if currentExists && reflect.DeepEqual(current.Spec, spec) {
+		return s.store.BindCompositionPocket(pocket.PocketID, spec.Name)
 	}
 	if _, err := s.store.SavePocket(spec, plan); err != nil {
 		return fmt.Errorf("save Pocket container composition: %w", err)
 	}
 	return s.store.BindCompositionPocket(pocket.PocketID, spec.Name)
+}
+
+// resolvePocketContainerFoundations connects each planner-selected OCI engine
+// to the Computer graph before the composition creates any Container Loads.
+// It deliberately does not add that Computer-specific selection to the Pocket
+// document: the choice is observed runtime state, so the same YAML remains
+// portable across Computers and engines.
+func (s *Supervisor) resolvePocketContainerFoundations(pocket PocketRecord, plan PocketPlan) bool {
+	control := s.store.ControlPlane()
+	if control == nil {
+		// A Store without a control plane is used by the small standalone
+		// runtime; retain its existing local planner behaviour.
+		return true
+	}
+	ready := true
+	for _, planned := range plan.Items {
+		state, err := control.ResolveLocalOCIContainerRuntime(planned.EngineID)
+		if err != nil {
+			state = PocketContainerRuntime{
+				Status:   string(StatusBlocked),
+				Message:  "container execution is blocked: " + err.Error(),
+				EngineID: planned.EngineID,
+			}
+			ready = false
+		}
+		if _, setErr := s.store.SetPocketItemContainerRuntime(pocket.PocketID, planned.ItemID, state); setErr != nil {
+			ready = false
+		}
+	}
+	return ready
+}
+
+func (s *Supervisor) blockPocketContainerFoundations(pocket PocketRecord, message string) {
+	for _, item := range pocket.Items {
+		if item.Kind != PocketItemContainer {
+			continue
+		}
+		_, _ = s.store.SetPocketItemContainerRuntime(pocket.PocketID, item.ID, PocketContainerRuntime{
+			Status:  string(StatusBlocked),
+			Message: message,
+		})
+	}
 }

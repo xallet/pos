@@ -547,6 +547,8 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 			reason = "Use " + runner.Target + " for this runner."
 		}
 		return &Driver{Kind: DriverRemoteControl, Reason: reason}
+	case DriverBrowserContext:
+		return &Driver{Kind: DriverBrowserContext, Commands: append([]string(nil), runner.Commands...)}
 	case DriverVirtualMachine:
 		return &Driver{
 			Kind:        DriverVirtualMachine,
@@ -578,7 +580,7 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 		}
 	case DriverScriptedLoad:
 		return &Driver{
-			Kind: DriverScriptedLoad, Action: runner.Action, Package: runner.Package,
+			Kind: DriverScriptedLoad, Action: runner.Action, Package: runner.Package, Binary: runner.Binary,
 			Permissions: append([]string(nil), runner.Permissions...),
 			Run:         cloneLoadScriptVariants(runner.Run), Tasks: append([]LoadTask(nil), runner.Tasks...),
 		}

@@ -55,6 +55,9 @@ const (
 	DriverNodePod        DriverKind = "nodepod"
 	DriverDeployCommand  DriverKind = "deploy-command"
 	DriverRemoteControl  DriverKind = "remote-control"
+	// DriverBrowserContext is a proxy Load. It represents Xallet's approved
+	// connection to a paired browser context, never the browser process itself.
+	DriverBrowserContext DriverKind = "browser-context"
 	DriverVirtualMachine DriverKind = "virtual-machine"
 	DriverDevContainer   DriverKind = "devcontainer"
 	DriverScriptedLoad   DriverKind = "scripted-load"
@@ -81,6 +84,7 @@ const (
 	StatusFailed           LoadStatus = "failed"
 	StatusUnsupported      LoadStatus = "unsupported"
 	StatusApprovalRequired LoadStatus = "approval-required"
+	StatusBlocked          LoadStatus = "blocked"
 	LoadCreated            LoadStatus = "created"
 	LoadRunning            LoadStatus = StatusRunning
 	LoadStopped            LoadStatus = StatusStopped
@@ -120,22 +124,26 @@ type RestartPolicy struct {
 }
 
 type Driver struct {
-	Kind            DriverKind                 `json:"kind"`
-	Command         string                     `json:"command,omitempty"`
-	Args            []string                   `json:"args,omitempty"`
-	CWD             string                     `json:"cwd,omitempty"`
-	Action          string                     `json:"action,omitempty"`
-	Environment     map[string]string          `json:"environment,omitempty"`
-	Detached        bool                       `json:"detached,omitempty"`
-	TimeoutSeconds  int                        `json:"timeoutSeconds,omitempty"`
-	Reason          string                     `json:"reason,omitempty"`
-	Provider        string                     `json:"provider,omitempty"`
-	Component       string                     `json:"component,omitempty"`
-	PluginVersion   string                     `json:"pluginVersion,omitempty"`
-	Project         string                     `json:"project,omitempty"`
-	RemoveCommand   string                     `json:"removeCommand,omitempty"`
-	RemoveArgs      []string                   `json:"removeArgs,omitempty"`
-	Package         string                     `json:"package,omitempty"`
+	Kind           DriverKind        `json:"kind"`
+	Command        string            `json:"command,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	CWD            string            `json:"cwd,omitempty"`
+	Action         string            `json:"action,omitempty"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	Detached       bool              `json:"detached,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
+	Provider       string            `json:"provider,omitempty"`
+	Component      string            `json:"component,omitempty"`
+	PluginVersion  string            `json:"pluginVersion,omitempty"`
+	Project        string            `json:"project,omitempty"`
+	RemoveCommand  string            `json:"removeCommand,omitempty"`
+	RemoveArgs     []string          `json:"removeArgs,omitempty"`
+	Package        string            `json:"package,omitempty"`
+	// Binary is a privacy-safe executable name used to verify that a scripted
+	// service actually produced the Layer it declares. It is never persisted as
+	// an absolute host path.
+	Binary          string                     `json:"binary,omitempty"`
 	Commands        []string                   `json:"commands,omitempty"`
 	PreviewPort     int                        `json:"previewPort,omitempty"`
 	InstallCommand  string                     `json:"installCommand,omitempty"`
@@ -455,19 +463,25 @@ type NodeDiscovery struct {
 }
 
 type PairingToken struct {
-	Token        string     `json:"token"`
-	EntityID     string     `json:"entityId"`
-	AllowedRoles []NodeRole `json:"allowedRoles"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	ExpiresAt    time.Time  `json:"expiresAt"`
-	UsedAt       time.Time  `json:"usedAt,omitempty"`
-	PairedNodeID string     `json:"pairedNodeId,omitempty"`
+	Token           string     `json:"token"`
+	EntityID        string     `json:"entityId"`
+	AllowedRoles    []NodeRole `json:"allowedRoles"`
+	Purpose         string     `json:"purpose,omitempty"`
+	ParentNodeID    string     `json:"parentNodeId,omitempty"`
+	GuestComputerID string     `json:"guestComputerId,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	ExpiresAt       time.Time  `json:"expiresAt"`
+	UsedAt          time.Time  `json:"usedAt,omitempty"`
+	PairedNodeID    string     `json:"pairedNodeId,omitempty"`
 }
 
 type PairingTokenInput struct {
-	EntityID     string     `json:"entityId"`
-	AllowedRoles []NodeRole `json:"allowedRoles,omitempty"`
-	TTLSeconds   int        `json:"ttlSeconds,omitempty"`
+	EntityID        string     `json:"entityId"`
+	AllowedRoles    []NodeRole `json:"allowedRoles,omitempty"`
+	TTLSeconds      int        `json:"ttlSeconds,omitempty"`
+	Purpose         string     `json:"purpose,omitempty"`
+	ParentNodeID    string     `json:"parentNodeId,omitempty"`
+	GuestComputerID string     `json:"guestComputerId,omitempty"`
 }
 
 type PairingClaimInput struct {
@@ -477,7 +491,31 @@ type PairingClaimInput struct {
 }
 
 type PairingClaimResult struct {
-	Node       NodeRecord    `json:"node"`
-	Discovery  NodeDiscovery `json:"discovery"`
-	SyncCursor string        `json:"syncCursor,omitempty"`
+	Node            NodeRecord    `json:"node"`
+	Discovery       NodeDiscovery `json:"discovery"`
+	SyncCursor      string        `json:"syncCursor,omitempty"`
+	GuestComputerID string        `json:"guestComputerId,omitempty"`
+}
+
+// GuestEnrollmentBootstrap is a one-time secret handoff for a guest image.
+// It is intentionally not part of a Computer inventory, Load state, or
+// manifest. A guest must claim it using its own generated node key.
+type GuestEnrollmentBootstrap struct {
+	Token           string    `json:"token"`
+	EntityID        string    `json:"entityId"`
+	ParentNodeID    string    `json:"parentNodeId"`
+	GuestComputerID string    `json:"guestComputerId"`
+	ClaimURL        string    `json:"claimUrl"`
+	InventoryURL    string    `json:"inventoryUrl"`
+	ExpiresAt       time.Time `json:"expiresAt"`
+}
+
+type GuestEnrollmentInput struct {
+	TTLSeconds int `json:"ttlSeconds,omitempty"`
+}
+
+type GuestInventoryAdmissionInput struct {
+	SourceNodeID string               `json:"sourceNodeId"`
+	Inventory    HostRuntimeInventory `json:"inventory"`
+	Signature    string               `json:"signature"`
 }

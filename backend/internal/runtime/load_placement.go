@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -14,6 +16,9 @@ func (c *ControlPlane) PlanLoadPlacement(
 	driver *Driver,
 	input LoadPlacementInput,
 ) (LoadPlacement, error) {
+	if input.GuestComputerID != "" {
+		return c.PlanGuestLoadPlacement(load, driver, input.GuestComputerID)
+	}
 	entity, err := c.GetEntity()
 	if err != nil {
 		return LoadPlacement{}, err
@@ -95,9 +100,83 @@ func (c *ControlPlane) PlanLoadPlacement(
 		return LoadPlacement{}, err
 	}
 	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
-		"targetNodeId": placement.TargetNodeID,
-		"engineId":     placement.EngineID,
-		"revision":     placement.Revision,
+		"targetNodeId":    placement.TargetNodeID,
+		"guestComputerId": placement.GuestComputerID,
+		"engineId":        placement.EngineID,
+		"revision":        placement.Revision,
+	})
+	c.control("LOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"loadId": load.ID})
+	return placement, nil
+}
+
+// PlanGuestLoadPlacement selects only the trusted host node bound to the
+// requested guest Computer. It does not fall back to another compatible host:
+// choosing a different Computer is a separate placement decision.
+func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, guestComputerID string) (LoadPlacement, error) {
+	if driver == nil || driver.Kind != DriverOCI {
+		return LoadPlacement{}, errors.New("guest placement requires an OCI runtime definition")
+	}
+	guestComputerID = strings.TrimSpace(guestComputerID)
+	if guestComputerID == "" {
+		return LoadPlacement{}, errors.New("guest Computer id is required")
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	guest, guestInventory, err := c.guestComputerInventory(guestComputerID)
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	available := map[EngineID]EngineInventory{}
+	for _, inventory := range guestInventory.Engines {
+		if inventory.Available {
+			available[inventory.EngineID] = cloneEngineInventory(inventory)
+		}
+	}
+	selected, reason, err := selectEngine(PocketItem{
+		Image:     driver.Image,
+		Extension: PocketItemExtension{Engine: cloneEnginePlacement(driver.Engine)},
+	}, available)
+	if err != nil {
+		return LoadPlacement{}, fmt.Errorf("guest Computer OCI placement: %w", err)
+	}
+	resolved, err := resolveOCIContainerRuntime(guestInventory, selected.EngineID)
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	resolved.GuestComputerID = guest.ID
+	node, found := c.store.GetNode(resolved.ComputerNodeID)
+	if !found || node.EntityID != entity.ID || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustTrusted {
+		return LoadPlacement{}, errors.New("guest Computer is not bound to a trusted host in this entity")
+	}
+	now := time.Now().UTC()
+	placement := LoadPlacement{
+		LoadID:          load.ID,
+		PocketID:        c.store.PocketIDForLoad(load.ID),
+		ServiceID:       load.ServiceID,
+		EntityID:        entity.ID,
+		TargetNodeID:    node.NodeID,
+		GuestComputerID: guestComputerID,
+		EngineID:        resolved.EngineID,
+		Revision:        1,
+		Status:          LoadPlacementPlanned,
+		Reason:          "selected trusted guest Computer OCI runtime: " + reason,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if existing, getErr := c.GetLoadPlacement(load.ID); getErr == nil {
+		placement.Revision = existing.Revision + 1
+		placement.CreatedAt = existing.CreatedAt
+	}
+	if err := c.applyLoadPlacement(placement); err != nil {
+		return LoadPlacement{}, err
+	}
+	if pocketID, item, found := c.store.loadPocketContext(load.ID); found && item.Kind == PocketItemContainer {
+		_, _ = c.store.SetPocketItemContainerRuntime(pocketID, item.ID, resolved)
+	}
+	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
+		"targetNodeId": node.NodeID, "guestComputerId": guestComputerID, "engineId": resolved.EngineID, "revision": placement.Revision,
 	})
 	c.control("LOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"loadId": load.ID})
 	return placement, nil
@@ -130,11 +209,12 @@ func (c *ControlPlane) applyLoadPlacement(value LoadPlacement) error {
 		return errors.New("load placement target must be a host node in the entity")
 	}
 	_, err := c.db.Exec(
-		`INSERT INTO load_placements(load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id) DO UPDATE SET service_id=excluded.service_id,entity_id=excluded.entity_id,target_node_id=excluded.target_node_id,engine_id=excluded.engine_id,revision=excluded.revision,status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`,
+		`INSERT INTO load_placements(load_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id) DO UPDATE SET service_id=excluded.service_id,entity_id=excluded.entity_id,target_node_id=excluded.target_node_id,guest_computer_id=excluded.guest_computer_id,engine_id=excluded.engine_id,revision=excluded.revision,status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`,
 		value.LoadID,
 		value.ServiceID,
 		value.EntityID,
 		value.TargetNodeID,
+		value.GuestComputerID,
 		value.EngineID,
 		value.Revision,
 		value.Status,
@@ -149,13 +229,14 @@ func (c *ControlPlane) GetLoadPlacement(loadID string) (LoadPlacement, error) {
 	var value LoadPlacement
 	var created, updated string
 	err := c.db.QueryRow(
-		`SELECT load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements WHERE load_id=?`,
+		`SELECT load_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements WHERE load_id=?`,
 		loadID,
 	).Scan(
 		&value.LoadID,
 		&value.ServiceID,
 		&value.EntityID,
 		&value.TargetNodeID,
+		&value.GuestComputerID,
 		&value.EngineID,
 		&value.Revision,
 		&value.Status,
@@ -172,7 +253,7 @@ func (c *ControlPlane) GetLoadPlacement(loadID string) (LoadPlacement, error) {
 }
 
 func (c *ControlPlane) ListLoadPlacements() ([]LoadPlacement, error) {
-	rows, err := c.db.Query(`SELECT load_id,service_id,entity_id,target_node_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements ORDER BY created_at`)
+	rows, err := c.db.Query(`SELECT load_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +262,7 @@ func (c *ControlPlane) ListLoadPlacements() ([]LoadPlacement, error) {
 	for rows.Next() {
 		var value LoadPlacement
 		var created, updated string
-		if err := rows.Scan(&value.LoadID, &value.ServiceID, &value.EntityID, &value.TargetNodeID, &value.EngineID, &value.Revision, &value.Status, &value.Reason, &created, &updated); err != nil {
+		if err := rows.Scan(&value.LoadID, &value.ServiceID, &value.EntityID, &value.TargetNodeID, &value.GuestComputerID, &value.EngineID, &value.Revision, &value.Status, &value.Reason, &created, &updated); err != nil {
 			return nil, err
 		}
 		value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)

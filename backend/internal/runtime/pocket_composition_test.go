@@ -90,7 +90,7 @@ func TestPocketCompositionRejectsNonContainerItems(t *testing.T) {
 	}
 }
 
-func TestPocketCoreLowersItemUsesForContainerComposition(t *testing.T) {
+func TestCoreItemsLowerItemUsesForContainerComposition(t *testing.T) {
 	input, err := ParsePocketYAML([]byte(`
 apiVersion: xallet.io/v1alpha1
 kind: Pocket
@@ -98,15 +98,16 @@ metadata:
   name: core-backed-container
 spec:
   composition: {}
-  core:
+  items:
     - id: private
+      group: core
       kind: network
       mode: private
     - id: profile
+      group: core
       kind: storage
       class: local-durable
       lifecycle: retain
-  items:
     - id: browser
       kind: container
       image: example/browser:1

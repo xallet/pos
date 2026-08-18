@@ -45,6 +45,12 @@ func pocketOrganizerFromItem(item PocketItem) *PocketOrganizer {
 }
 
 func (s *Supervisor) reconcilePocketOrganizerItem(ctx context.Context, pocket PocketRecord, item PocketItem) error {
+	if isLayerInstallerOrganizer(item) {
+		return s.reconcilePocketLayerInstaller(ctx, pocket, item)
+	}
+	if isPocketCommandOrganizer(item) {
+		return s.reconcilePocketCommandOrganizer(ctx, pocket, item)
+	}
 	organizer := pocketOrganizerFromItem(item)
 	plugin, ok := s.organizerPlugin(organizer)
 	if !ok {
@@ -179,10 +185,16 @@ func (s *Supervisor) organizerPlugin(organizer *PocketOrganizer) (Plugin, bool) 
 }
 
 func (s *Supervisor) invokeOrganizer(ctx context.Context, plugin PluginInvoker, pocket PocketRecord, item PocketItem, organizer *PocketOrganizer, intent json.RawMessage, operation string) (pluginprotocol.Result, error) {
+	load := Manifest{ID: "organizer:" + pocket.PocketID + ":" + item.ID, ServiceID: firstNonEmpty(item.Source, pocket.Name, pocket.PocketID), ApplicationID: pocket.ApplicationID}
+	if len(item.LoadIDs) > 0 {
+		if materialized, found := s.store.GetRuntimeManifest(item.LoadIDs[0]); found {
+			load = materialized
+		}
+	}
 	return plugin.Invoke(ctx, PluginInvocation{
 		Operation: operation,
 		Kind:      pluginprotocol.KindOrganizer,
-		Load:      Manifest{ID: "organizer:" + pocket.PocketID + ":" + item.ID, ServiceID: firstNonEmpty(pocket.Name, pocket.PocketID), ApplicationID: pocket.ApplicationID},
+		Load:      load,
 		Driver:    driverForPocketOrganizer(organizer), PocketID: pocket.PocketID, Intent: append(json.RawMessage(nil), intent...),
 	})
 }

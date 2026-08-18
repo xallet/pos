@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -103,6 +104,7 @@ func (s *Server) SetContainerEngines(engines *ContainerEngineRegistry) {
 
 func (s *Server) SetControlAdvertiseURL(value string) {
 	s.controlAdvertiseURL = strings.TrimRight(strings.TrimSpace(value), "/")
+	s.supervisor.SetGuestEnrollmentURL(s.controlAdvertiseURL)
 }
 
 func (s *Server) Routes() http.Handler {
@@ -144,6 +146,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/pairing/tokens", s.handlePairingTokens)
 	mux.HandleFunc("/api/pairing/claim", s.handlePairingClaim)
 	mux.HandleFunc("/api/sync/events", s.handleSyncEvents)
+	mux.HandleFunc("/api/browser/inbox/poll", s.handleBrowserInboxPoll)
+	mux.HandleFunc("/api/browser/inbox/results", s.handleBrowserInboxResult)
 	mux.HandleFunc("/api/adapters/", s.handleAdapter)
 	mux.HandleFunc("/api/loads", s.handleLoads)
 	mux.HandleFunc("/api/loads/", s.handleLoad)
@@ -180,6 +184,12 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 		// reachable by a paired host even when the local gateway requires an
 		// admin token for ordinary control-plane mutations.
 		if r.Method == http.MethodPost && r.URL.Path == "/api/loads" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Guest enrollment claims and the first signed inventory report use a
+		// one-time claim or the admitted guest node key, respectively.
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/pairing/claim" || isGuestEnrollmentInventoryPath(r.URL)) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -442,7 +452,7 @@ func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.supervisor.WakeReconciler()
-		view, _ := s.store.GetPocketView(pocket.PocketID)
+		view, _ := s.pocketViewWithRuntime(pocket.PocketID)
 		writeJSON(w, view, http.StatusCreated)
 		return
 	}
@@ -537,8 +547,118 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "environment" && r.Method == http.MethodGet {
+	parts := nodePathParts(r.URL)
+	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "enrollment" && r.Method == http.MethodPost {
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		identity, err := s.store.LocalIdentity()
+		if err != nil || identity.NodeID != parts[0] {
+			http.Error(w, "guest enrollment must be managed by the local Computer", http.StatusBadRequest)
+			return
+		}
+		if s.controlAdvertiseURL == "" {
+			http.Error(w, "guest enrollment requires a configured control advertise URL", http.StatusConflict)
+			return
+		}
+		var input GuestEnrollmentInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		token, err := control.CreateLocalGuestEnrollment(parts[3], input.TTLSeconds)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, GuestEnrollmentBootstrap{
+			Token:           token.Token,
+			EntityID:        token.EntityID,
+			ParentNodeID:    token.ParentNodeID,
+			GuestComputerID: token.GuestComputerID,
+			ClaimURL:        s.controlAdvertiseURL + "/api/pairing/claim",
+			InventoryURL:    s.controlAdvertiseURL + "/api/nodes/" + url.PathEscape(token.ParentNodeID) + "/computer/guests/" + url.PathEscape(token.GuestComputerID) + "/inventory",
+			ExpiresAt:       token.ExpiresAt,
+		}, http.StatusCreated)
+		return
+	}
+	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "inventory" && r.Method == http.MethodPost {
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		identity, err := s.store.LocalIdentity()
+		if err != nil || identity.NodeID != parts[0] {
+			http.Error(w, "guest inventory must be submitted to its local parent Computer", http.StatusBadRequest)
+			return
+		}
+		var input GuestInventoryAdmissionInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		node, found := s.store.GetNode(input.SourceNodeID)
+		if !found {
+			http.Error(w, "guest inventory source node not found", http.StatusNotFound)
+			return
+		}
+		if err := verifyGuestInventoryAdmission(node, parts[3], input); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := control.AcceptLocalGuestEnrollmentInventory(parts[3], input.SourceNodeID, input.Inventory); err != nil {
+			routingError(w, err)
+			return
+		}
+		s.supervisor.WakeReconciler()
+		writeJSON(w, map[string]any{"accepted": true, "guestComputerId": parts[3], "nodeId": input.SourceNodeID}, http.StatusAccepted)
+		return
+	}
+	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "bind" && r.Method == http.MethodPost {
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		identity, err := s.store.LocalIdentity()
+		if err != nil || identity.NodeID != parts[0] {
+			http.Error(w, "guest binding must be managed by the local Computer", http.StatusBadRequest)
+			return
+		}
+		var input GuestComputerBindingInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		guest, err := control.BindLocalGuestComputer(parts[3], input.HostNodeID)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		s.supervisor.WakeReconciler()
+		writeJSON(w, guest, http.StatusOK)
+		return
+	}
+	if len(parts) == 6 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "oci" && parts[5] != "" && r.Method == http.MethodGet {
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		identity, err := s.store.LocalIdentity()
+		if err != nil || identity.NodeID != parts[0] {
+			http.Error(w, "guest resolution must be requested from the local Computer", http.StatusBadRequest)
+			return
+		}
+		resolved, err := control.ResolveGuestOCIContainerRuntime(parts[3], EngineID(parts[5]))
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, resolved, http.StatusOK)
+		return
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "computer" && r.Method == http.MethodGet {
 		if _, ok := s.store.GetNode(parts[0]); !ok {
 			http.Error(w, "node not found", http.StatusNotFound)
 			return
@@ -553,7 +673,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			routingError(w, err)
 			return
 		}
-		writeJSON(w, inventory.Environment, http.StatusOK)
+		writeJSON(w, inventory.Computer, http.StatusOK)
 		return
 	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
@@ -676,13 +796,15 @@ func (s *Server) handlePairingClaim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if control := s.store.ControlPlane(); control != nil {
+	control := s.store.ControlPlane()
+	if control != nil {
 		if entity, err := control.GetEntity(); err == nil && entity.ID != input.Node.EntityID {
 			http.Error(w, "pairing entity does not match authoritative entity", http.StatusConflict)
 			return
 		}
 	}
 
+	token, enrollment := s.store.pairingToken(input.Token)
 	node, err := s.store.ClaimPairingToken(input)
 	if err != nil {
 		switch {
@@ -700,10 +822,28 @@ func (s *Server) handlePairingClaim(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	guestComputerID := ""
+	if enrollment && token.Purpose == guestEnrollmentPurpose {
+		token.PairedNodeID = node.NodeID
+		if control == nil {
+			http.Error(w, "guest enrollment requires routing", http.StatusServiceUnavailable)
+			return
+		}
+		guest, err := control.AdmitLocalGuestEnrollment(token, node)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		s.supervisor.ClearVirtualMachineGuestEnrollment(guest.VirtualizerLoadID)
+		node, _ = s.store.GetNode(node.NodeID)
+		guestComputerID = token.GuestComputerID
+		s.supervisor.WakeReconciler()
+	}
 	writeJSON(w, PairingClaimResult{
-		Node:       node,
-		Discovery:  s.discovery(),
-		SyncCursor: node.SyncCursor,
+		Node:            node,
+		Discovery:       s.discovery(),
+		SyncCursor:      node.SyncCursor,
+		GuestComputerID: guestComputerID,
 	}, http.StatusCreated)
 }
 
@@ -790,6 +930,7 @@ func (s *Server) materializeBrowserContextEvents(ctx context.Context, events []C
 				return retryErr
 			}
 		}
+		s.supervisor.WakeReconciler()
 	}
 	return nil
 }
@@ -884,9 +1025,17 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		s.handlePocketItemOrganizer(w, r, parts[0], parts[2], parts[4:])
 		return
 	}
+	if len(parts) >= 4 && parts[1] == "items" && parts[3] == "actions" {
+		s.handlePocketItemActions(w, r, parts[0], parts[2], parts[4:])
+		return
+	}
+	if len(parts) == 3 && parts[1] == "items" && r.Method == http.MethodGet {
+		s.handlePocketItem(w, r, parts[0], parts[2])
+		return
+	}
 	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
 	if len(parts) == 1 && r.Method == http.MethodGet {
-		view, ok := s.store.GetPocketView(parts[0])
+		view, ok := s.pocketViewWithRuntime(parts[0])
 		if !ok {
 			http.Error(w, "pocket not found", http.StatusNotFound)
 			return
@@ -947,6 +1096,145 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.NotFound(w, r)
+}
+
+type pocketItemActionInput struct {
+	Action     string                       `json:"action"`
+	Use        string                       `json:"use,omitempty"`
+	Target     BrowserBindingSelectionInput `json:"target,omitempty"`
+	Capability string                       `json:"capability,omitempty"`
+	Payload    any                          `json:"payload,omitempty"`
+}
+
+func (s *Server) handlePocketItem(w http.ResponseWriter, _ *http.Request, pocketID, itemID string) {
+	view, ok := s.pocketViewWithRuntime(pocketID)
+	if !ok {
+		http.Error(w, "pocket not found", http.StatusNotFound)
+		return
+	}
+	for _, item := range view.Items {
+		if item.ID == itemID {
+			writeJSON(w, map[string]any{"pocketId": pocketID, "item": item}, http.StatusOK)
+			return
+		}
+	}
+	http.Error(w, "pocket Item not found", http.StatusNotFound)
+}
+
+// handlePocketItemActions is the public interaction surface for every typed
+// Item use. Browser is currently the first resolver; no browser-specific API
+// path is part of the Pocket contract.
+func (s *Server) handlePocketItemActions(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
+	if len(parts) != 0 || r.Method != http.MethodPost {
+		http.NotFound(w, r)
+		return
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		http.Error(w, "item use resolution unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input pocketItemActionInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	if input.Use != "browser" {
+		http.Error(w, "unsupported Item use", http.StatusBadRequest)
+		return
+	}
+	var err error
+	switch input.Action {
+	case "select-use":
+		_, err = control.SelectBrowserBinding(pocketID, itemID, input.Target)
+	case "approve-use":
+		_, err = control.DecideBrowserBinding(pocketID, itemID, true)
+	case "reject-use":
+		_, err = control.DecideBrowserBinding(pocketID, itemID, false)
+	case "release-use":
+		err = control.ReleaseBrowserBinding(pocketID, itemID)
+	case "invoke":
+		_, err = control.QueueBrowserInboxCommand(pocketID, itemID, input.Capability, input.Payload)
+	default:
+		http.Error(w, "unsupported Item action", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.supervisor.WakeReconciler()
+	view, _ := s.pocketViewWithRuntime(pocketID)
+	for _, item := range view.Items {
+		if item.ID == itemID {
+			writeJSON(w, map[string]any{"pocketId": pocketID, "item": item}, http.StatusOK)
+			return
+		}
+	}
+	http.Error(w, "pocket Item not found", http.StatusNotFound)
+}
+
+func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
+	view, ok := s.store.GetPocketView(pocketID)
+	if !ok {
+		return PocketView{}, false
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		return view, true
+	}
+	for index := range view.Items {
+		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Layers) == 0 {
+			continue
+		}
+		runtime, err := control.ItemUseRuntime(pocketID, view.Items[index].ID)
+		if err == nil {
+			view.Items[index].Runtime = runtime
+		}
+	}
+	return view, true
+}
+
+func (s *Server) handleBrowserInboxPoll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "browser inbox unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input BrowserInboxPollInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	commands, err := control.PollBrowserInbox(input)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	writeJSON(w, map[string]any{"commands": commands}, http.StatusOK)
+}
+
+func (s *Server) handleBrowserInboxResult(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "browser inbox unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input BrowserInboxResultInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	if err := control.CompleteBrowserInboxCommand(input); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true}, http.StatusOK)
 }
 
 func (s *Server) handlePocketItemOrganizer(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
@@ -1238,6 +1526,9 @@ func validatePairingTokenInput(input PairingTokenInput) error {
 	}
 	if input.TTLSeconds < 0 {
 		return httpError("ttlSeconds must be positive")
+	}
+	if input.Purpose != "" || input.ParentNodeID != "" || input.GuestComputerID != "" {
+		return httpError("guest enrollment metadata is managed through the guest Computer enrollment API")
 	}
 	return nil
 }

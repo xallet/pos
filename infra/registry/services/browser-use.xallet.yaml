@@ -37,7 +37,7 @@ runners:
     message: Built into the browser hub because tabs, page context, scripting, and
       screenshots are default browser link-node capabilities.
   desktop:
-    driver: remote-control
+    driver: browser-context
     target: web-extension
     message: Desktop should control this through the paired browser hub link node.
   cloudflare:

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -41,12 +42,12 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	if inventory.NodeID == "" || len(inventory.Engines) != 1 {
 		t.Fatalf("unexpected runtime inventory: %+v", inventory)
 	}
-	if inventory.Environment.Schema != nodeEnvironmentSchema ||
-		inventory.Environment.Platform != runtime.GOOS ||
-		inventory.Environment.Architecture != runtime.GOARCH ||
-		inventory.Environment.CPUCount < 1 ||
-		inventory.Environment.ObservedAt.IsZero() {
-		t.Fatalf("expected local node environment observation, got %+v", inventory.Environment)
+	if inventory.Computer.Schema != computerSchema ||
+		inventory.Computer.Platform != runtime.GOOS ||
+		inventory.Computer.Architecture != runtime.GOARCH ||
+		inventory.Computer.CPUCount < 1 ||
+		inventory.Computer.ObservedAt.IsZero() {
+		t.Fatalf("expected local node environment observation, got %+v", inventory.Computer)
 	}
 	node, ok := store.GetNode(inventory.NodeID)
 	if !ok || node.TrustLevel != NodeTrustTrusted || !nodeHasRole(node, NodeRoleHost) {
@@ -58,12 +59,20 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	if !nodeHasRole(node, NodeRoleSync) {
 		t.Fatalf("runtime host must retain sync role for peer replication: %+v", node.Roles)
 	}
+	if !containsRuntimeLayer(inventory.Computer.Layers, ociLayerID(EngineDocker), "oci.containers") {
+		t.Fatalf("expected Docker OCI Layer in Computer graph, got %+v", inventory.Computer.Layers)
+	}
+	for _, manager := range inventory.Computer.Managers {
+		if manager.ManagerType == "oci" {
+			t.Fatalf("OCI engines must be represented as runtime Layers, got Manager %+v", manager)
+		}
+	}
 	values, err := store.ControlPlane().ListHostRuntimeInventories()
 	if err != nil || len(values) != 1 {
 		t.Fatalf("list runtime inventories: values=%+v err=%v", values, err)
 	}
-	if values[0].Environment.Schema != nodeEnvironmentSchema || values[0].Environment.Architecture != runtime.GOARCH {
-		t.Fatalf("expected persisted node environment, got %+v", values[0].Environment)
+	if values[0].Computer.Schema != computerSchema || values[0].Computer.Architecture != runtime.GOARCH {
+		t.Fatalf("expected persisted node environment, got %+v", values[0].Computer)
 	}
 	events, _, err := store.ControlPlane().ListReplicationEvents(0, 100)
 	if err != nil {
@@ -80,7 +89,45 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	}
 }
 
-func TestNodeEnvironmentAPIReadsPersistedHostEnvironment(t *testing.T) {
+func TestComputerOCILayersExposeEngineIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	layers := computerOCILayers([]EngineInventory{
+		{EngineID: EnginePodman, Available: true, Version: "5.4.0", Capabilities: []string{"image.oci"}, ObservedAt: now},
+		{EngineID: EngineDocker, Available: false, Error: "not installed", ObservedAt: now},
+	}, now)
+	if len(layers) != 1 || layers[0].ID != ociLayerID(EnginePodman) || layers[0].RuntimeID != EnginePodman || !containsString(layers[0].Capabilities, "oci.containers") {
+		t.Fatalf("unexpected OCI Layers: %+v", layers)
+	}
+}
+
+func containsRuntimeManager(values []HostRuntimeManager, id, managerType string) bool {
+	for _, value := range values {
+		if value.ID == id && value.ManagerType == managerType {
+			return true
+		}
+	}
+	return false
+}
+
+func containsRuntimeLayer(values []HostRuntimeLayer, id, capability string) bool {
+	for _, value := range values {
+		if value.ID == id && containsString(value.Capabilities, capability) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsRuntimeRelation(values []HostRuntimeRelation, from, to, kind string) bool {
+	for _, value := range values {
+		if value.From == from && value.To == to && value.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func TestComputerAPIReadsPersistedHostEnvironment(t *testing.T) {
 	store, err := NewPersistentStore(
 		HostDesktop,
 		NewCatalog(nil),
@@ -98,19 +145,64 @@ func TestNodeEnvironmentAPIReadsPersistedHostEnvironment(t *testing.T) {
 		t.Fatalf("publish runtime inventory: %v", err)
 	}
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
-	request := httptest.NewRequest(http.MethodGet, "/api/nodes/"+inventory.NodeID+"/environment", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/nodes/"+inventory.NodeID+"/computer", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected environment status 200, got %d: %s", response.Code, response.Body.String())
 	}
-	var environment NodeEnvironment
+	var environment Computer
 	if err := json.Unmarshal(response.Body.Bytes(), &environment); err != nil {
 		t.Fatalf("decode environment response: %v", err)
 	}
-	if environment.Schema != nodeEnvironmentSchema || environment.Platform != runtime.GOOS {
+	if environment.Schema != computerSchema || environment.Platform != runtime.GOOS {
 		t.Fatalf("unexpected environment API response: %+v", environment)
 	}
+}
+
+func TestRecordVerifiedServiceLayerPersistsPortableObservation(t *testing.T) {
+	service := Manifest{ID: "service-acme", ServiceID: "xallet.host.acme-cli", Capabilities: []string{"runtime.acme-cli"}, Hosts: map[HostKind]HostTarget{
+		HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverScriptedLoad, Binary: "acme"}},
+	}}
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{service}), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatalf("configure entity: %v", err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("publish runtime inventory: %v", err)
+	}
+	binDir := t.TempDir()
+	binary := filepath.Join(binDir, "acme")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho acme 1.2.3\n"), 0o755); err != nil {
+		t.Fatalf("write service binary: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+	if err := control.RecordVerifiedServiceLayer(context.Background(), "xallet.host.acme-cli", []string{"runtime.acme-cli", "host.package.acme"}, "acme"); err != nil {
+		t.Fatalf("record service layer: %v", err)
+	}
+	if _, err := control.PublishLocalRuntimeInventory(nil); err != nil {
+		t.Fatalf("refresh service layer inventory: %v", err)
+	}
+	updated, err := control.GetHostRuntimeInventory(inventory.NodeID)
+	if err != nil {
+		t.Fatalf("get updated inventory: %v", err)
+	}
+	for _, layer := range updated.Layers {
+		if layer.ID != "layer:service/xallet.host.acme-cli" {
+			continue
+		}
+		if layer.Version != "acme 1.2.3" || len(layer.Capabilities) != 1 || layer.Capabilities[0] != "runtime.acme-cli" || layer.ManagerID != "" {
+			t.Fatalf("unexpected service Layer observation: %+v", layer)
+		}
+		return
+	}
+	t.Fatalf("service Layer not persisted: %+v", updated.Layers)
 }
 
 func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {
@@ -129,6 +221,13 @@ func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {
 	inventory, err := store.ControlPlane().PublishLocalRuntimeInventory(nil)
 	if err != nil {
 		t.Fatalf("publish runtime inventory: %v", err)
+	}
+	inventory.Managers = append(inventory.Managers, HostRuntimeManager{
+		Schema: "xallet.runtime.manager.v1", ID: browserManagerID("google-chrome"), Name: "Google Chrome",
+		ManagerType: "browser", Capabilities: []string{"browser.runtime"}, Ownership: "observed", ObservedAt: time.Now().UTC(),
+	})
+	if err := store.ControlPlane().applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatalf("record browser manager: %v", err)
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
 		NodeID: "browser-link-1", EntityID: "entity-main", Role: NodeRoleLink,
@@ -161,11 +260,11 @@ func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read host environment: %v", err)
 	}
-	if len(updated.Environment.BrowserContexts) != 1 {
-		t.Fatalf("expected one browser context attachment, got %+v", updated.Environment.BrowserContexts)
+	if len(updated.Computer.BrowserContexts) != 1 {
+		t.Fatalf("expected one browser context attachment, got %+v", updated.Computer.BrowserContexts)
 	}
-	context := updated.Environment.BrowserContexts[0]
-	if context.Browser != "chrome" || context.LinkNodeID != "browser-link-1" || context.Status != "available" ||
+	context := updated.Computer.BrowserContexts[0]
+	if context.Browser != "google-chrome" || context.ManagerID != browserManagerID("google-chrome") || context.ComputerNodeID != inventory.NodeID || context.LinkNodeID != "browser-link-1" || context.Status != "available" ||
 		len(context.Capabilities) != 2 || context.Capabilities[0] != "browser.context" || context.Capabilities[1] != "browser.tabs" {
 		t.Fatalf("unexpected browser context attachment: %+v", context)
 	}
@@ -361,6 +460,20 @@ func TestRemoteLoadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 		t.Fatalf("expected idempotent replay status 200, got %d: %s", response.Code, response.Body.String())
 	}
 
+	wrongGuest := input
+	wrongGuest.GuestComputerID = "computer:guest/other-vm"
+	wrongGuest.IdempotencyKey = "remote-command-wrong-guest"
+	wrongGuest.Signature = base64.RawStdEncoding.EncodeToString(
+		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadCommandSigningPayload(wrongGuest))),
+	)
+	body, _ = json.Marshal(wrongGuest)
+	request = httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
+	response = httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected wrong guest Computer command status 400, got %d: %s", response.Code, response.Body.String())
+	}
+
 	input.Signature = "invalid"
 	body, _ = json.Marshal(input)
 	request = httptest.NewRequest(http.MethodPost, "/api/loads", bytes.NewReader(body))
@@ -398,7 +511,7 @@ func TestRemoteLoadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	if dispatched.TargetNodeID != placement.TargetNodeID || dispatched.Status != "desired-recorded" {
 		t.Fatalf("unexpected dispatched command: %+v", dispatched)
 	}
-	if dispatched.LoadID != placement.LoadID || dispatched.PocketID != placement.PocketID {
+	if dispatched.LoadID != placement.LoadID || dispatched.PocketID != placement.PocketID || dispatched.GuestComputerID != placement.GuestComputerID {
 		t.Fatalf("expected canonical remote command identity: %+v", dispatched)
 	}
 	state, ok := store.Get(load.ID)

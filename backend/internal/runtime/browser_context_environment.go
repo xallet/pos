@@ -9,7 +9,7 @@ import (
 )
 
 // ObserveLocalBrowserContext materializes a trusted browser-link availability
-// event as an attachment on the receiving host environment. The link node
+// event as an attachment on the receiving Computer. The link node
 // remains the source of browser actions; the host only learns that a granted
 // browser context is currently reporting availability.
 func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
@@ -40,28 +40,34 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	if err != nil {
 		return err
 	}
+	managerID := browserManagerID(browser)
+	if !computerHasBrowserManager(inventory.Computer, managerID) {
+		return fmt.Errorf("browser manager %q is not observed on this Computer", managerID)
+	}
 	now := c.now()
 	observedAt := event.OccurredAt
 	if observedAt.IsZero() || observedAt.After(now.Add(time.Minute)) {
 		observedAt = now
 	}
-	context := NodeEnvironmentBrowserContext{
-		ID:           browserContextEnvironmentID(source.NodeID),
-		Browser:      browser,
-		LinkNodeID:   source.NodeID,
-		Status:       "available",
-		Capabilities: browserContextCapabilities(source.Capabilities, payloadCapabilities(event.Payload["capabilities"])),
-		ObservedAt:   observedAt,
+	context := ComputerBrowserContext{
+		ID:             browserContextID(source.NodeID, managerID),
+		ComputerNodeID: identity.NodeID,
+		Browser:        browser,
+		ManagerID:      managerID,
+		LinkNodeID:     source.NodeID,
+		Status:         "available",
+		Capabilities:   browserContextCapabilities(source.Capabilities, payloadCapabilities(event.Payload["capabilities"])),
+		ObservedAt:     observedAt,
 	}
-	contexts := inventory.Environment.BrowserContexts[:0]
-	for _, existing := range inventory.Environment.BrowserContexts {
+	contexts := inventory.Computer.BrowserContexts[:0]
+	for _, existing := range inventory.Computer.BrowserContexts {
 		if existing.ID != context.ID {
 			contexts = append(contexts, existing)
 		}
 	}
 	contexts = append(contexts, context)
-	inventory.Environment.BrowserContexts = contexts
-	inventory.Environment.ObservedAt = now
+	inventory.Computer.BrowserContexts = contexts
+	inventory.Computer.ObservedAt = now
 	inventory.ObservedAt = now
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return err
@@ -77,8 +83,8 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	return nil
 }
 
-func browserContextEnvironmentID(linkNodeID string) string {
-	digest := sha256.Sum256([]byte("xallet:browser-context/v1:" + linkNodeID))
+func browserContextID(linkNodeID, managerID string) string {
+	digest := sha256.Sum256([]byte("xallet:browser-context/v1:" + linkNodeID + ":" + managerID))
 	return fmt.Sprintf("browser-context-%x", digest[:12])
 }
 
@@ -92,7 +98,22 @@ func normalizeBrowserContextBrowser(value string) string {
 			return ""
 		}
 	}
+	switch value {
+	case "chrome":
+		return "google-chrome"
+	case "edge":
+		return "microsoft-edge"
+	}
 	return value
+}
+
+func computerHasBrowserManager(computer Computer, managerID string) bool {
+	for _, manager := range computer.Managers {
+		if manager.ID == managerID && manager.ManagerType == "browser" {
+			return true
+		}
+	}
+	return false
 }
 
 func browserContextCapabilities(source, reported []string) []string {

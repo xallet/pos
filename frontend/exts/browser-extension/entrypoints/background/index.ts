@@ -37,6 +37,15 @@ type BrowserUseRequest = {
   payload?: Record<string, unknown>;
 };
 
+type BrowserInboxCommand = {
+  id: string;
+  loadId: string;
+  contextId: string;
+  capability: string;
+  payload: { command?: BrowserUseCommand; payload?: Record<string, unknown> };
+  expiresAt: string;
+};
+
 type BrowserTabView = {
   id?: number;
   title?: string;
@@ -215,6 +224,7 @@ export default defineBackground(() => {
   refreshActiveTab();
   setInterval(() => discoverHost().catch(() => undefined), 15000);
   setInterval(() => flushOutbox().catch(() => undefined), 10000);
+	setInterval(() => pollBrowserInbox().catch(() => undefined), 10000);
   setInterval(() => {
     enqueueBrowserAvailability().then(() => flushOutbox()).catch(() => undefined);
   }, 30000);
@@ -458,6 +468,7 @@ export default defineBackground(() => {
       await discoverHost(pairing?.hostUrl ?? DEFAULT_HOST_URL);
       await enqueueBrowserAvailability();
       await flushOutbox();
+		await pollBrowserInbox();
     } catch (error) {
       applyLinkError(error instanceof Error ? error.message : String(error));
     }
@@ -656,6 +667,56 @@ export default defineBackground(() => {
     return result;
   }
 
+  // The inbox is scoped to the exact approved browser context. It deliberately
+  // does not expose tabs, profiles, or browser-private state while polling.
+  async function pollBrowserInbox() {
+    const pairing = await loadPairing();
+    if (!pairing) return;
+    const identity = await getOrCreateIdentity();
+    const contextId = await browserContextId(identity.nodeId, browserManagerId(detectBrowserPlatform()));
+    const occurredAt = new Date().toISOString();
+    const input = {
+      nodeId: identity.nodeId,
+      contextId,
+      occurredAt,
+      signature: await signBrowserInboxPayload(
+        ['xallet-browser-inbox-poll-v1', identity.nodeId, contextId, occurredAt].join('\n'),
+        identity,
+      ),
+    };
+    const response = await hostJSON<{ commands: BrowserInboxCommand[] }>(pairing.hostUrl, '/api/browser/inbox/poll', input);
+    for (const command of response.commands ?? []) {
+      if (command.contextId !== contextId || new Date(command.expiresAt).getTime() < Date.now()) continue;
+      const operation = command.payload?.command;
+      const payload = command.payload?.payload ?? {};
+      let result: unknown;
+      let success = false;
+      try {
+        result = operation && browserCommandCapability(operation) === command.capability
+          ? await handleBrowserUseCommand({ type: 'BROWSER_USE_COMMAND', command: operation, payload })
+          : { ok: false, error: 'Inbox command capability mismatch' };
+        success = Boolean((result as { ok?: boolean })?.ok);
+      } catch (error) {
+        result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+      const resultJson = JSON.stringify(result);
+      const resultOccurredAt = new Date().toISOString();
+      const digest = await sha256Hex(resultJson);
+      await hostJSON(pairing.hostUrl, '/api/browser/inbox/results', {
+        nodeId: identity.nodeId,
+        contextId,
+        commandId: command.id,
+        success,
+        resultJson,
+        occurredAt: resultOccurredAt,
+        signature: await signBrowserInboxPayload(
+          ['xallet-browser-inbox-result-v1', identity.nodeId, contextId, command.id, String(success), digest, resultOccurredAt].join('\n'),
+          identity,
+        ),
+      });
+    }
+  }
+
   function buildNodeRecordInput(identity: LinkIdentity, entityId: string): XalletNodeRecordInput {
     return {
       nodeId: identity.nodeId,
@@ -694,6 +755,12 @@ export default defineBackground(() => {
   }
 
   async function signPairingClaim(token: string, node: XalletNodeRecordInput, identity: LinkIdentity) {
+		return signBrowserInboxPayload([
+		  'xallet-pairing-v1', token, node.nodeId ?? '', node.entityId, node.role, node.placement, node.platform, node.publicKey ?? '',
+		].join('\n'), identity);
+	}
+
+	async function signBrowserInboxPayload(payload: string, identity: LinkIdentity) {
     const privateKey = await crypto.subtle.importKey(
       'pkcs8',
       base64URLToBytes(identity.privateKey),
@@ -701,17 +768,7 @@ export default defineBackground(() => {
       false,
       ['sign'],
     );
-    const payload = [
-      'xallet-pairing-v1',
-      token,
-      node.nodeId ?? '',
-      node.entityId,
-      node.role,
-      node.placement,
-      node.platform,
-      node.publicKey ?? '',
-    ].join('\n');
-    const signature = await crypto.subtle.sign(
+	    const signature = await crypto.subtle.sign(
       { name: 'Ed25519' } as AlgorithmIdentifier,
       privateKey,
       new TextEncoder().encode(payload),
@@ -820,6 +877,29 @@ export default defineBackground(() => {
     if (userAgent.includes('edg/')) return 'edge';
     if (userAgent.includes('safari') && !userAgent.includes('chrome')) return 'safari';
     return 'chrome';
+  }
+
+  function browserManagerId(browserName: string) {
+    if (browserName === 'chrome') return 'manager:browser/google-chrome';
+    if (browserName === 'edge') return 'manager:browser/microsoft-edge';
+    return `manager:browser/${browserName}`;
+  }
+
+  async function browserContextId(nodeId: string, managerId: string) {
+    const digest = await sha256Hex(`xallet:browser-context/v1:${nodeId}:${managerId}`);
+    return `browser-context-${digest.slice(0, 24)}`;
+  }
+
+  async function sha256Hex(value: string) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, '0')).join('');
+  }
+
+  function browserCommandCapability(command: BrowserUseCommand) {
+    if (command === 'open_url' || command === 'get_active_tab') return 'browser.tabs';
+    if (command === 'observe_page' || command === 'click' || command === 'type' || command === 'extract_text') return 'browser.dom';
+    if (command === 'run_script') return 'browser.scripting';
+    return 'browser.screenshot';
   }
 
   function base64URL(buffer: ArrayBuffer) {

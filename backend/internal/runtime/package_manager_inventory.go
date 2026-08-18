@@ -14,12 +14,34 @@ func discoverPackageManagers(ctx context.Context) ([]HostRuntimeManager, []HostR
 	var packages []HostRuntimePackage
 	var relations []HostRuntimeRelation
 	if runtime.GOOS == "darwin" {
-		managers, packages, relations = appendManager(ctx, managers, packages, relations, "homebrew", "Homebrew", "installer", "brew", []string{"package.list"}, "list", "--versions")
+		managers, packages, relations = appendManager(ctx, managers, packages, relations, "homebrew", "Homebrew", "installer", "brew", []string{"package.list", "package.install"}, "list", "--versions")
 	}
 	if runtime.GOOS == "windows" {
 		managers, packages, relations = appendManager(ctx, managers, packages, relations, "chocolatey", "Chocolatey", "installer", "choco", []string{"package.list"}, "list", "--local-only", "--limit-output")
 	}
+	managers = append(managers, discoverAdditionalInstallerManagers()...)
 	return managers, packages, relations
+}
+
+func discoverAdditionalInstallerManagers() []HostRuntimeManager {
+	type candidate struct{ id, name, binary string }
+	var candidates []candidate
+	switch runtime.GOOS {
+	case "linux":
+		candidates = []candidate{{"apt", "APT", "apt-get"}, {"dnf", "DNF", "dnf"}, {"pacman", "Pacman", "pacman"}}
+	case "windows":
+		candidates = []candidate{{"winget", "WinGet", "winget"}}
+	}
+	now := time.Now().UTC()
+	managers := []HostRuntimeManager{}
+	for _, candidate := range candidates {
+		path, err := exec.LookPath(candidate.binary)
+		if err != nil {
+			continue
+		}
+		managers = append(managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:" + candidate.id, Name: candidate.name, ManagerType: "installer", Binary: path, Capabilities: []string{"package.install"}, Ownership: "observed", ObservedAt: now})
+	}
+	return managers
 }
 
 func appendManager(ctx context.Context, managers []HostRuntimeManager, packages []HostRuntimePackage, relations []HostRuntimeRelation, id, name, kind, binary string, capabilities []string, args ...string) ([]HostRuntimeManager, []HostRuntimePackage, []HostRuntimeRelation) {

@@ -46,11 +46,8 @@ func main() {
 		log.Fatalf("vm adapters: %v", vmAdaptersErr)
 	}
 	supervisor.ConfigureVMAdapters(vmAdapters...)
-	supervisor.ReconcileProcesses()
-	supervisor.ReconcileVirtualMachines()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	supervisor.StartReconciler(ctx, catalog, 0)
 	server := runtime.NewServer(host, catalog, store, supervisor)
 	reconcileContext, cancelReconcile := context.WithTimeout(ctx, 2*time.Minute)
 	for _, reconcileErr := range server.ReconcileOCIDisplaySessions(reconcileContext) {
@@ -79,6 +76,31 @@ func main() {
 		"XALLET_ADVERTISE_URL",
 		advertiseScheme+"://"+net.JoinHostPort(advertiseHost, bindPort),
 	))
+	bootstrapPath := os.Getenv("XALLET_GUEST_ENROLLMENT_FILE")
+	if bootstrapPath == "" {
+		if _, statErr := os.Stat(runtime.QEMUGuestEnrollmentFirmwarePath); statErr == nil {
+			bootstrapPath = runtime.QEMUGuestEnrollmentFirmwarePath
+		}
+	}
+	if bootstrapPath != "" {
+		bootstrapBody, readErr := os.ReadFile(bootstrapPath)
+		if readErr != nil {
+			log.Fatalf("read guest enrollment bootstrap: %v", readErr)
+		}
+		bootstrap, parseErr := runtime.ParseGuestEnrollmentBootstrap(bootstrapBody)
+		if parseErr != nil {
+			log.Fatalf("parse guest enrollment bootstrap: %v", parseErr)
+		}
+		enrollmentContext, cancelEnrollment := context.WithTimeout(ctx, 30*time.Second)
+		_, enrollmentErr := server.ClaimGuestEnrollment(enrollmentContext, bootstrap)
+		cancelEnrollment()
+		if enrollmentErr != nil {
+			log.Fatalf("claim guest enrollment: %v", enrollmentErr)
+		}
+		if removeErr := os.Remove(bootstrapPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			log.Printf("remove consumed guest enrollment bootstrap: %v", removeErr)
+		}
+	}
 	if ip := net.ParseIP(hostName); hostName != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		if err := server.RequireAdminToken(os.Getenv("XALLET_ADMIN_TOKEN")); err != nil {
 			log.Fatal(err)
@@ -111,6 +133,12 @@ func main() {
 		}()
 		controlPlane.StartWorker()
 	}
+	// Reconciliation begins only after the control URL is known. A QEMU guest
+	// launched during recovery can then receive its one-time enrollment
+	// bootstrap before the VM process starts.
+	supervisor.ReconcileProcesses()
+	supervisor.ReconcileVirtualMachines()
+	supervisor.StartReconciler(ctx, catalog, 0)
 
 	log.Printf("xalletd listening on %s for host=%s root=%s state=%s\n", bind, host, root, statePath)
 	httpServer := &http.Server{

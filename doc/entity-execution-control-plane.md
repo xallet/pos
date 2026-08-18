@@ -154,7 +154,7 @@ portable authoring form is a Kubernetes-shaped YAML resource with
 it to `POST /api/pockets` or `PUT /api/pockets/{pocketId}` as
 `application/yaml`. The desktop console and programmatic clients may continue
 to send the existing flat JSON Pocket input as `application/json`. Both forms
-normalize into the same Pocket setup, Items, per-organizer-Item state, and live Loads.
+normalize into the same Pocket Items, per-organizer-Item state, and live Loads.
 
 The YAML resource does not carry a `$schema` field. The optional schema at
 `infra/registry/schemas/xallet-pocket.schema.json` supports editor completion
@@ -189,16 +189,15 @@ The inventory should record at least:
 - process IDs or runtime IDs, health, start time, exit reason, and resource
   observations when available.
 
-This lets future package managers report an active installed application
-running on a host computer while keeping package setup separate from scheduled
-Items and their live Load observations.
+This lets future package managers report installed applications and their
+provenance while keeping Computer inventory separate from Pocket Items and
+their live Load observations.
 
 Xallet should expose one Load lifecycle regardless of the substrate:
 
 ```text
 resolve Pocket intent
 → select eligible node
-→ reconcile setup managers and packages
 → reconcile organizer when configured
 → select compatible Item runner
 → materialize Item Load
@@ -207,16 +206,15 @@ resolve Pocket intent
 → restart, retry, migrate, or quarantine
 ```
 
-For manager packages in `spec.setup`, verification is always observable and
-installation is an explicit approved task. The host package adapter translates
-that task to the selected local manager (Homebrew, apt/dnf/pacman, or winget)
-without passing package names through a shell. The package is recorded as
-manager inventory state, not as a Load.
+Organizer provisioning is always observable and approval-gated. A
+registry-backed Organizer selects a local manager through its Service runner;
+the `xallet.shell` Organizer executes explicitly declared platform commands.
+Both paths refresh and verify Computer inventory after the change.
 
 Pocket Items accept `layer`, `container`, `virtualizer`, and `organizer`.
-The first three materialize Loads; an Organizer reconciles an external desired
-state and records Organizer state instead. Managers remain in `spec.setup`,
-where they prepare and observe packages without becoming Items or Loads.
+The first three materialize Loads; an Organizer reconciles desired state and
+records Organizer state instead. Managers remain Computer-owned inventory and
+never become Pocket setup records.
 Xallet rejects legacy package, process, and capability Item kinds rather than
 silently translating them.
 

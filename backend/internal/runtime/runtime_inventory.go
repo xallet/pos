@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os/exec"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -19,7 +22,16 @@ func (c *ControlPlane) PublishLocalRuntimeInventory(engines []EngineInventory) (
 	if err != nil {
 		return HostRuntimeInventory{}, err
 	}
+	observedAt := time.Now().UTC()
+	layers := discoverComputerToolchainLayers(context.Background(), observedAt)
+	previous, hadPrevious := c.GetHostRuntimeInventory(identity.NodeID)
+	if hadPrevious == nil {
+		layers = append(layers, c.reobserveServiceLayers(context.Background(), previous.Layers, observedAt)...)
+	}
 	capabilities := []string{"runtime.oci"}
+	for _, layer := range layers {
+		capabilities = append(capabilities, layer.Capabilities...)
+	}
 	displayProbe := probeHostRuntimeDisplay()
 	capabilities = append(capabilities, displayProbe.NodeCapabilities()...)
 	roles := []NodeRole{NodeRoleHost, NodeRoleSync}
@@ -57,27 +69,75 @@ func (c *ControlPlane) PublishLocalRuntimeInventory(engines []EngineInventory) (
 	}); err != nil {
 		return HostRuntimeInventory{}, err
 	}
-	observedAt := time.Now().UTC()
 	value := HostRuntimeInventory{
 		Schema:       "xallet.runtime.inventory.v1",
 		NodeID:       identity.NodeID,
 		EntityID:     entity.ID,
-		Environment:  probeNodeEnvironment(observedAt),
+		Computer:     probeComputer(observedAt),
 		Engines:      cloneEngineInventories(engines),
 		Objects:      discoverHostRuntimeObjects(context.Background()),
+		Layers:       layers,
 		DisplayProbe: displayProbe,
 		ObservedAt:   observedAt,
 	}
 	var managerRelations []HostRuntimeRelation
 	value.Managers, value.Packages, managerRelations = discoverPackageManagers(context.Background())
+	value.Managers = append(value.Managers, computerBrowserManagers(observedAt)...)
 	value.Managers = append(value.Managers, displayRuntimeManagers(displayProbe, observedAt)...)
+	value.Layers = append(value.Layers, computerOCILayers(engines, observedAt)...)
+	virtualizerManagers, virtualizerLayers, virtualizerRelations := computerVirtualizerManagers(observedAt)
+	value.Managers = append(value.Managers, virtualizerManagers...)
+	value.Layers = append(value.Layers, virtualizerLayers...)
 	value.Relations = append(value.Relations, managerRelations...)
+	value.Relations = append(value.Relations, virtualizerRelations...)
+	value.Relations = append(value.Relations, browserManagerPackageRelations(value.Managers, value.Packages, observedAt)...)
+	value.Layers, managerRelations = linkToolchainLayers(value.Layers, value.Packages, observedAt)
+	value.Relations = append(value.Relations, managerRelations...)
+	if hadPrevious == nil {
+		value.Computer.BrowserContexts = append([]ComputerBrowserContext(nil), previous.Computer.BrowserContexts...)
+		value.Computer.GuestComputers = cloneComputerGuests(previous.Computer.GuestComputers)
+		value.Relations = append(value.Relations, guestComputerRelations(previous.Relations)...)
+	}
+	syncComputerInventory(&value)
 	if err := c.applyHostRuntimeInventory(value); err != nil {
 		return HostRuntimeInventory{}, err
 	}
 	c.audit(entity.ID, "HOST_RUNTIME_INVENTORY_UPDATED", identity.NodeID, map[string]any{"engineCount": len(engines)})
 	c.control("HOST_RUNTIME_INVENTORY_UPDATED", entity.ID, map[string]any{"nodeId": identity.NodeID})
 	return cloneHostRuntimeInventory(value), nil
+}
+
+func (c *ControlPlane) reobserveServiceLayers(ctx context.Context, previous []HostRuntimeLayer, observedAt time.Time) []HostRuntimeLayer {
+	layers := []HostRuntimeLayer{}
+	for _, layer := range previous {
+		if !strings.HasPrefix(layer.ID, "layer:service/") {
+			continue
+		}
+		serviceID := strings.TrimPrefix(layer.ID, "layer:service/")
+		service, found := c.store.catalog.GetByServiceID(serviceID)
+		if !found {
+			continue
+		}
+		target, supported := service.Hosts[c.store.host]
+		if !supported || !target.Enabled || target.Driver == nil || strings.TrimSpace(target.Driver.Binary) == "" {
+			continue
+		}
+		if _, err := exec.LookPath(target.Driver.Binary); err != nil {
+			continue
+		}
+		version := ""
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if output, err := exec.CommandContext(probeCtx, target.Driver.Binary, "--version").CombinedOutput(); err == nil {
+			version = normalizeToolchainVersion(string(output))
+		}
+		cancel()
+		capabilities := runtimeAndBuildCapabilities(service.Capabilities)
+		if len(capabilities) == 0 {
+			continue
+		}
+		layers = append(layers, HostRuntimeLayer{Schema: "xallet.runtime.layer.v1", ID: layer.ID, Name: serviceID, Kind: "service", Version: version, Capabilities: capabilities, ObservedAt: observedAt})
+	}
+	return layers
 }
 
 func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) error {
@@ -88,6 +148,7 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if value.EntityID == "" || node.EntityID != value.EntityID || !nodeHasRole(node, NodeRoleHost) {
 		return errors.New("runtime inventory must belong to a host node in the entity")
 	}
+	syncComputerInventory(&value)
 	payload, err := json.Marshal(value.Engines)
 	if err != nil {
 		return err
@@ -116,7 +177,7 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
-	environmentPayload, err := json.Marshal(value.Environment)
+	environmentPayload, err := json.Marshal(value.Computer)
 	if err != nil {
 		return err
 	}
@@ -136,6 +197,70 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	return err
 }
 
+// RecordVerifiedServiceLayer adds a Layer supplied by a registry scripted-load
+// service after its declared binary has been found locally. The binary path is
+// intentionally discarded; Computer inventory records only portable identity
+// and an observed version.
+func (c *ControlPlane) RecordVerifiedServiceLayer(ctx context.Context, serviceID string, capabilities []string, binary string) error {
+	serviceID = strings.TrimSpace(serviceID)
+	binary = strings.TrimSpace(binary)
+	if serviceID == "" || binary == "" {
+		return errors.New("service id and binary are required to verify a service Layer")
+	}
+	provided := runtimeAndBuildCapabilities(capabilities)
+	if len(provided) == 0 {
+		return fmt.Errorf("service %s does not provide a runtime or build Layer", serviceID)
+	}
+	if _, err := exec.LookPath(binary); err != nil {
+		return fmt.Errorf("service binary %q is not available: %w", binary, err)
+	}
+	version := ""
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	if output, err := exec.CommandContext(probeCtx, binary, "--version").CombinedOutput(); err == nil {
+		version = normalizeToolchainVersion(string(output))
+	}
+	cancel()
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	inventory, err := c.GetHostRuntimeInventory(identity.NodeID)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	layerID := "layer:service/" + serviceID
+	layers := make([]HostRuntimeLayer, 0, len(inventory.Layers)+1)
+	for _, layer := range inventory.Layers {
+		if layer.ID != layerID {
+			layers = append(layers, layer)
+		}
+	}
+	layers = append(layers, HostRuntimeLayer{
+		Schema: "xallet.runtime.layer.v1", ID: layerID, Name: serviceID, Kind: "service",
+		Version: version, Capabilities: provided, ObservedAt: now,
+	})
+	sort.Slice(layers, func(i, j int) bool { return layers[i].ID < layers[j].ID })
+	inventory.Layers = layers
+	inventory.ObservedAt = now
+	if err := c.applyHostRuntimeInventory(inventory); err != nil {
+		return err
+	}
+	c.audit(inventory.EntityID, "SERVICE_LAYER_VERIFIED", identity.NodeID, map[string]any{"serviceId": serviceID, "capabilities": provided})
+	return nil
+}
+
+func runtimeAndBuildCapabilities(capabilities []string) []string {
+	provided := make([]string, 0, len(capabilities))
+	for _, capability := range capabilities {
+		capability = strings.TrimSpace(capability)
+		if strings.HasPrefix(capability, "runtime.") || strings.HasPrefix(capability, "build.") {
+			provided = append(provided, capability)
+		}
+	}
+	return uniqueSortedStrings(provided)
+}
+
 func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInventory, error) {
 	var value HostRuntimeInventory
 	var environment, engines, objects, layers, relations, managers, packages, displayPayload, observed string
@@ -147,7 +272,7 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 		return value, err
 	}
 	if environment != "" {
-		if err := json.Unmarshal([]byte(environment), &value.Environment); err != nil {
+		if err := json.Unmarshal([]byte(environment), &value.Computer); err != nil {
 			return HostRuntimeInventory{}, err
 		}
 	}
@@ -172,6 +297,7 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 		value.Schema = "xallet.runtime.inventory.v1"
 	}
 	value.ObservedAt = parseTime(observed)
+	syncComputerInventory(&value)
 	return value, nil
 }
 
@@ -189,7 +315,7 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 			return nil, err
 		}
 		if environment != "" {
-			if err := json.Unmarshal([]byte(environment), &value.Environment); err != nil {
+			if err := json.Unmarshal([]byte(environment), &value.Computer); err != nil {
 				return nil, err
 			}
 		}
@@ -214,6 +340,7 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 			value.Schema = "xallet.runtime.inventory.v1"
 		}
 		value.ObservedAt = parseTime(observed)
+		syncComputerInventory(&value)
 		values = append(values, value)
 	}
 	return values, rows.Err()
@@ -234,19 +361,55 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 	}
 	display := value.DisplayProbe
 	display.Capabilities = append([]string{}, value.DisplayProbe.Capabilities...)
-	environment := value.Environment
-	environment.Browsers = append([]NodeEnvironmentBrowser(nil), value.Environment.Browsers...)
-	environment.BrowserContexts = append([]NodeEnvironmentBrowserContext(nil), value.Environment.BrowserContexts...)
-	for index := range environment.BrowserContexts {
-		environment.BrowserContexts[index].Capabilities = append([]string(nil), value.Environment.BrowserContexts[index].Capabilities...)
+	computer := value.Computer
+	computer.BrowserContexts = append([]ComputerBrowserContext(nil), value.Computer.BrowserContexts...)
+	for index := range computer.BrowserContexts {
+		computer.BrowserContexts[index].Capabilities = append([]string(nil), value.Computer.BrowserContexts[index].Capabilities...)
 	}
+	computer.GuestComputers = cloneComputerGuests(value.Computer.GuestComputers)
 	value.Engines = cloneEngineInventories(value.Engines)
 	value.Objects = append([]HostRuntimeObject(nil), value.Objects...)
-	value.Layers = append([]HostRuntimeLayer(nil), value.Layers...)
+	value.Layers = cloneHostRuntimeLayers(value.Layers)
 	value.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
-	value.Environment = environment
+	value.Computer = computer
 	value.DisplayProbe = display
 	return value
+}
+
+func cloneComputerGuests(values []ComputerGuest) []ComputerGuest {
+	return append([]ComputerGuest(nil), values...)
+}
+
+func guestComputerRelations(values []HostRuntimeRelation) []HostRuntimeRelation {
+	result := make([]HostRuntimeRelation, 0)
+	for _, value := range values {
+		if value.Kind == "creates-computer" && strings.HasPrefix(value.To, "computer:guest/") {
+			value.Evidence = append([]string(nil), value.Evidence...)
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func syncComputerInventory(value *HostRuntimeInventory) {
+	if value == nil {
+		return
+	}
+	value.Computer.Engines = cloneEngineInventories(value.Engines)
+	value.Computer.Managers = append([]HostRuntimeManager(nil), value.Managers...)
+	value.Computer.Packages = append([]HostRuntimePackage(nil), value.Packages...)
+	value.Computer.Objects = append([]HostRuntimeObject(nil), value.Objects...)
+	value.Computer.Layers = cloneHostRuntimeLayers(value.Layers)
+	value.Computer.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
+	value.Computer.DisplayProbe = value.DisplayProbe
+}
+
+func cloneHostRuntimeLayers(values []HostRuntimeLayer) []HostRuntimeLayer {
+	cloned := append([]HostRuntimeLayer(nil), values...)
+	for index := range cloned {
+		cloned[index].Capabilities = append([]string(nil), values[index].Capabilities...)
+	}
+	return cloned
 }
 
 func (s *Server) handleRuntimeInventories(w http.ResponseWriter, r *http.Request) {

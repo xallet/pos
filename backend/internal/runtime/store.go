@@ -186,15 +186,7 @@ func containsPocketString(values []string, target string) bool {
 }
 
 func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
-	core, err := normalizePocketCore(input.Core)
-	if err != nil {
-		return PocketRecord{}, err
-	}
-	items, err := normalizePocketItems(input.Items, core)
-	if err != nil {
-		return PocketRecord{}, err
-	}
-	setup, err := normalizePocketSetup(input.Setup)
+	items, err := normalizePocketItems(input.Items, nil)
 	if err != nil {
 		return PocketRecord{}, err
 	}
@@ -215,12 +207,6 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	if input.Composition != nil {
 		pocket.Composition = composition
 	}
-	if input.Core != nil {
-		pocket.Core = core
-	}
-	if input.Setup != nil {
-		pocket.Setup = preservePocketSetupState(pocket.Setup, setup)
-	}
 	if input.Items != nil {
 		previousItems := make(map[string]PocketItem, len(pocket.Items))
 		for _, previous := range pocket.Items {
@@ -232,6 +218,9 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 				if previous.Kind == PocketItemOrganizer && items[index].Kind == PocketItemOrganizer && previous.OrganizerState != nil {
 					state := clonePocketOrganizerState(*previous.OrganizerState)
 					items[index].OrganizerState = &state
+				}
+				if previous.Runtime != nil {
+					items[index].Runtime = clonePocketItemRuntime(previous.Runtime)
 				}
 				if pocketItemsEquivalent(previous, items[index]) {
 					items[index].LoadIDs = append([]string(nil), previous.LoadIDs...)
@@ -287,14 +276,14 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	}
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
 func pocketItemsEquivalent(previous, next PocketItem) bool {
 	previous.LoadIDs = nil
 	next.LoadIDs = nil
+	previous.Runtime = nil
+	next.Runtime = nil
 	// Replica count is reconciled independently so scaling preserves the
 	// identities of existing replicas and only creates or retires the delta.
 	previous.Replicas = 0
@@ -428,8 +417,6 @@ func (s *Store) ListPocketRecords() []PocketRecord {
 	for _, pocket := range s.pockets {
 		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 		pocket.Items = clonePocketItems(pocket.Items)
-		pocket.Setup = clonePocketSetup(pocket.Setup)
-		pocket.Core = clonePocketCore(pocket.Core)
 		values = append(values, pocket)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].PocketID < values[j].PocketID })
@@ -445,8 +432,6 @@ func (s *Store) GetPocketRecord(pocketID string) (PocketRecord, bool) {
 	}
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, true
 }
 
@@ -477,28 +462,102 @@ func (s *Store) SetPocketItemOrganizerState(pocketID, itemID string, state Pocke
 	}
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
-func (s *Store) SetPocketSetup(pocketID string, setup PocketSetup) (PocketRecord, error) {
+func (s *Store) SetPocketItemState(pocketID, itemID string, state PocketItemState) (PocketRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pocket, ok := s.pockets[pocketID]
 	if !ok {
 		return PocketRecord{}, ErrPocketNotFound
 	}
-	pocket.Setup = clonePocketSetup(setup)
-	s.pockets[pocketID] = pocket
-	if err := s.persistLocked(); err != nil {
-		return PocketRecord{}, err
+	for index := range pocket.Items {
+		if pocket.Items[index].ID != itemID {
+			continue
+		}
+		copy := state
+		pocket.Items[index].State = &copy
+		s.pockets[pocketID] = pocket
+		if err := s.persistLocked(); err != nil {
+			return PocketRecord{}, err
+		}
+		pocket.Items = clonePocketItems(pocket.Items)
+		return pocket, nil
 	}
-	pocket.Items = clonePocketItems(pocket.Items)
-	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Core = clonePocketCore(pocket.Core)
-	return pocket, nil
+	return PocketRecord{}, errors.New("pocket item not found")
+}
+
+// SetPocketItemContainerRuntime records the selected Computer execution
+// foundation for a container Item. This is runtime observation, not authored
+// Pocket intent, so it does not replace or re-identify its materialized Loads.
+func (s *Store) SetPocketItemContainerRuntime(pocketID, itemID string, state PocketContainerRuntime) (PocketRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket, ok := s.pockets[pocketID]
+	if !ok {
+		return PocketRecord{}, ErrPocketNotFound
+	}
+	for index := range pocket.Items {
+		item := &pocket.Items[index]
+		if item.ID != itemID || item.Kind != PocketItemContainer {
+			continue
+		}
+		if item.Runtime == nil {
+			item.Runtime = &PocketItemRuntime{}
+		}
+		if item.Runtime.Container != nil && reflect.DeepEqual(*item.Runtime.Container, state) {
+			pocket.Items = clonePocketItems(pocket.Items)
+			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+			return pocket, nil
+		}
+		copy := state
+		item.Runtime.Container = &copy
+		s.pockets[pocketID] = pocket
+		if err := s.persistLocked(); err != nil {
+			return PocketRecord{}, err
+		}
+		pocket.Items = clonePocketItems(pocket.Items)
+		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		return pocket, nil
+	}
+	return PocketRecord{}, errors.New("container Pocket item not found")
+}
+
+// SetPocketItemVirtualizerRuntime records the local Manager selection and the
+// observed guest Computer for a virtualizer Item. Neither is portable Pocket
+// intent and neither exposes guest-private connection data.
+func (s *Store) SetPocketItemVirtualizerRuntime(pocketID, itemID string, state PocketVirtualizerRuntime) (PocketRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pocket, ok := s.pockets[pocketID]
+	if !ok {
+		return PocketRecord{}, ErrPocketNotFound
+	}
+	for index := range pocket.Items {
+		item := &pocket.Items[index]
+		if item.ID != itemID || item.Kind != PocketItemVirtualizer {
+			continue
+		}
+		if item.Runtime == nil {
+			item.Runtime = &PocketItemRuntime{}
+		}
+		if item.Runtime.Virtualizer != nil && reflect.DeepEqual(*item.Runtime.Virtualizer, state) {
+			pocket.Items = clonePocketItems(pocket.Items)
+			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+			return pocket, nil
+		}
+		copy := state
+		item.Runtime.Virtualizer = &copy
+		s.pockets[pocketID] = pocket
+		if err := s.persistLocked(); err != nil {
+			return PocketRecord{}, err
+		}
+		pocket.Items = clonePocketItems(pocket.Items)
+		pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+		return pocket, nil
+	}
+	return PocketRecord{}, errors.New("virtualizer Pocket item not found")
 }
 
 func (s *Store) DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID string, approve bool) (PocketRecord, error) {
@@ -540,8 +599,6 @@ func (s *Store) DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID s
 	}
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-	pocket.Setup = clonePocketSetup(pocket.Setup)
-	pocket.Core = clonePocketCore(pocket.Core)
 	return pocket, nil
 }
 
@@ -1038,11 +1095,14 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 		return PairingToken{}, err
 	}
 	token := PairingToken{
-		Token:        tokenValue,
-		EntityID:     input.EntityID,
-		AllowedRoles: allowedRoles,
-		CreatedAt:    now,
-		ExpiresAt:    now.Add(ttl),
+		Token:           tokenValue,
+		EntityID:        input.EntityID,
+		AllowedRoles:    allowedRoles,
+		Purpose:         strings.TrimSpace(input.Purpose),
+		ParentNodeID:    strings.TrimSpace(input.ParentNodeID),
+		GuestComputerID: strings.TrimSpace(input.GuestComputerID),
+		CreatedAt:       now,
+		ExpiresAt:       now.Add(ttl),
 	}
 	s.pairingTokens[token.Token] = token
 	if err := s.persistLocked(); err != nil {
@@ -1050,6 +1110,19 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 		return PairingToken{}, err
 	}
 	return clonePairingToken(token), nil
+}
+
+// pairingToken returns an active token only for internal claim processing.
+// The public API never lists tokens, since their value is the enrollment
+// secret itself.
+func (s *Store) pairingToken(value string) (PairingToken, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	token, found := s.pairingTokens[value]
+	if !found || !token.UsedAt.IsZero() || !token.ExpiresAt.After(time.Now().UTC()) {
+		return PairingToken{}, false
+	}
+	return clonePairingToken(token), true
 }
 
 func (s *Store) ClaimPairingToken(input PairingClaimInput) (NodeRecord, error) {

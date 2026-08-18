@@ -282,11 +282,11 @@ type HostRuntimeInventory struct {
 	Schema   string `json:"schema"`
 	NodeID   string `json:"nodeId"`
 	EntityID string `json:"entityId"`
-	// Environment describes privacy-safe facts observed from the node itself.
+	// Computer describes privacy-safe facts observed from the node itself.
 	// It does not contain host names, addresses, browser profiles, cookies, or
 	// any other account/session material. Node identity and declared
 	// capabilities remain separate from this current observation.
-	Environment  NodeEnvironment       `json:"environment"`
+	Computer     Computer              `json:"computer"`
 	Engines      []EngineInventory     `json:"engines"`
 	Objects      []HostRuntimeObject   `json:"objects"`
 	Layers       []HostRuntimeLayer    `json:"layers"`
@@ -297,57 +297,74 @@ type HostRuntimeInventory struct {
 	ObservedAt   time.Time             `json:"observedAt"`
 }
 
-// NodeEnvironment is the observed execution environment of a node. It is
+// Computer is the observed execution environment of a node. It is
 // deliberately narrower than a device fingerprint: it captures only the
 // facts Xallet needs for safe runtime placement and capability selection.
 // Browser entries report installed browser runtimes, not browser profiles or
 // extension sessions. A connected browser context remains an explicit link
 // capability and must be granted independently.
-type NodeEnvironment struct {
-	Schema        string                   `json:"schema"`
-	Platform      string                   `json:"platform"`
-	Architecture  string                   `json:"architecture"`
-	Runtime       string                   `json:"runtime"`
-	CPUCount      int                      `json:"cpuCount,omitempty"`
-	Containerized bool                     `json:"containerized,omitempty"`
-	Network       NodeEnvironmentNetwork   `json:"network"`
-	Browsers      []NodeEnvironmentBrowser `json:"browsers,omitempty"`
+type Computer struct {
+	Schema        string                `json:"schema"`
+	Platform      string                `json:"platform"`
+	Architecture  string                `json:"architecture"`
+	Runtime       string                `json:"runtime"`
+	CPUCount      int                   `json:"cpuCount,omitempty"`
+	Containerized bool                  `json:"containerized,omitempty"`
+	Network       ComputerNetwork       `json:"network"`
+	Engines       []EngineInventory     `json:"engines,omitempty"`
+	Managers      []HostRuntimeManager  `json:"managers,omitempty"`
+	Packages      []HostRuntimePackage  `json:"packages,omitempty"`
+	Objects       []HostRuntimeObject   `json:"objects,omitempty"`
+	Layers        []HostRuntimeLayer    `json:"layers,omitempty"`
+	Relations     []HostRuntimeRelation `json:"relations,omitempty"`
+	DisplayProbe  HostRuntimeDisplay    `json:"displayProbe,omitempty"`
+	// GuestComputers are virtualized execution environments owned by this
+	// Computer. They intentionally contain no guest network address, account,
+	// or disk path. A guest's own Xallet host inventory remains authoritative
+	// for its Managers and Layers once it is paired.
+	GuestComputers []ComputerGuest `json:"guestComputers,omitempty"`
 	// BrowserContexts are consented, paired browser-link attachments. Unlike
 	// Browsers, these say that an Xallet browser capability is currently being
 	// reported by a trusted link node; they never identify a browser profile.
-	BrowserContexts []NodeEnvironmentBrowserContext `json:"browserContexts,omitempty"`
-	ObservedAt      time.Time                       `json:"observedAt"`
+	BrowserContexts []ComputerBrowserContext `json:"browserContexts,omitempty"`
+	ObservedAt      time.Time                `json:"observedAt"`
 }
 
-// NodeEnvironmentNetwork reports routing-relevant network shape without
+// ComputerNetwork reports routing-relevant network shape without
 // copying private addresses, interface names, MAC addresses, or DNS state
 // into the entity control plane.
-type NodeEnvironmentNetwork struct {
+type ComputerNetwork struct {
 	InterfaceCount int  `json:"interfaceCount,omitempty"`
 	Online         bool `json:"online"`
 	PrivateNetwork bool `json:"privateNetwork"`
 }
 
-// NodeEnvironmentBrowser is an installed browser runtime. Installed does not
-// imply that the browser exposes an Xallet extension, a profile, or any
-// browser automation capability.
-type NodeEnvironmentBrowser struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Available  bool      `json:"available"`
-	ObservedAt time.Time `json:"observedAt"`
-}
-
-// NodeEnvironmentBrowserContext is a paired link-node attachment to a host
+// ComputerBrowserContext is a paired link-node attachment to a host
 // environment. Its capabilities are an observed subset of the link node's
 // declared browser capabilities, so an event cannot grant new authority.
-type NodeEnvironmentBrowserContext struct {
-	ID           string    `json:"id"`
-	Browser      string    `json:"browser"`
-	LinkNodeID   string    `json:"linkNodeId"`
-	Status       string    `json:"status"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	ObservedAt   time.Time `json:"observedAt"`
+type ComputerBrowserContext struct {
+	ID             string    `json:"id"`
+	ComputerNodeID string    `json:"computerNodeId"`
+	Browser        string    `json:"browser"`
+	ManagerID      string    `json:"managerId"`
+	LinkNodeID     string    `json:"linkNodeId"`
+	Status         string    `json:"status"`
+	Capabilities   []string  `json:"capabilities,omitempty"`
+	ObservedAt     time.Time `json:"observedAt"`
+}
+
+// ComputerGuest is the parent Computer's privacy-safe observation of a
+// virtualized Computer. ID is Xallet-owned and derives from the virtualizer
+// Load; HostNodeID is filled only after a trusted guest xalletd is explicitly
+// bound to this guest environment.
+type ComputerGuest struct {
+	ID                   string    `json:"id"`
+	VirtualizerLoadID    string    `json:"virtualizerLoadId"`
+	VirtualizerManagerID string    `json:"virtualizerManagerId"`
+	Hypervisor           string    `json:"hypervisor"`
+	HostNodeID           string    `json:"hostNodeId,omitempty"`
+	Status               string    `json:"status"`
+	ObservedAt           time.Time `json:"observedAt"`
 }
 
 const (
@@ -379,12 +396,15 @@ type HostRuntimeObject struct {
 }
 
 type HostRuntimeLayer struct {
-	Schema     string    `json:"schema"`
-	ID         string    `json:"id"`
-	Name       string    `json:"name,omitempty"`
-	Kind       string    `json:"kind"`
-	ManagerID  string    `json:"managerId,omitempty"`
-	ObservedAt time.Time `json:"observedAt"`
+	Schema       string    `json:"schema"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name,omitempty"`
+	Kind         string    `json:"kind"` // interpreter, compiler, toolchain, runtime, oci
+	Version      string    `json:"version,omitempty"`
+	ManagerID    string    `json:"managerId,omitempty"`
+	RuntimeID    EngineID  `json:"runtimeId,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	ObservedAt   time.Time `json:"observedAt"`
 }
 
 type HostRuntimeRelation struct {
@@ -457,21 +477,23 @@ const (
 )
 
 type LoadPlacement struct {
-	LoadID       string              `json:"loadId"`
-	PocketID     string              `json:"pocketId,omitempty"`
-	ServiceID    string              `json:"serviceId"`
-	EntityID     string              `json:"entityId"`
-	TargetNodeID string              `json:"targetNodeId"`
-	EngineID     EngineID            `json:"engineId"`
-	Revision     int                 `json:"revision"`
-	Status       LoadPlacementStatus `json:"status"`
-	Reason       string              `json:"reason"`
-	CreatedAt    time.Time           `json:"createdAt"`
-	UpdatedAt    time.Time           `json:"updatedAt"`
+	LoadID          string              `json:"loadId"`
+	PocketID        string              `json:"pocketId,omitempty"`
+	ServiceID       string              `json:"serviceId"`
+	EntityID        string              `json:"entityId"`
+	TargetNodeID    string              `json:"targetNodeId"`
+	GuestComputerID string              `json:"guestComputerId,omitempty"`
+	EngineID        EngineID            `json:"engineId"`
+	Revision        int                 `json:"revision"`
+	Status          LoadPlacementStatus `json:"status"`
+	Reason          string              `json:"reason"`
+	CreatedAt       time.Time           `json:"createdAt"`
+	UpdatedAt       time.Time           `json:"updatedAt"`
 }
 
 type LoadPlacementInput struct {
 	PreferredNodeID string   `json:"preferredNodeId,omitempty"`
+	GuestComputerID string   `json:"guestComputerId,omitempty"`
 	ExcludeNodeID   string   `json:"-"`
 	ExcludeNodeIDs  []string `json:"-"`
 }
@@ -647,6 +669,7 @@ type RemoteLoadCommandInput struct {
 	SourceNodeID      string     `json:"sourceNodeId"`
 	LoadID            string     `json:"loadId"`
 	PocketID          string     `json:"pocketId,omitempty"`
+	GuestComputerID   string     `json:"guestComputerId,omitempty"`
 	PlacementRevision int        `json:"placementRevision"`
 	DesiredStatus     LoadStatus `json:"desiredStatus"`
 	ApprovalID        string     `json:"approvalId,omitempty"`
@@ -660,6 +683,7 @@ type RemoteLoadCommandRecord struct {
 	TargetNodeID      string     `json:"targetNodeId"`
 	LoadID            string     `json:"loadId"`
 	PocketID          string     `json:"pocketId,omitempty"`
+	GuestComputerID   string     `json:"guestComputerId,omitempty"`
 	ServiceID         string     `json:"serviceId"`
 	EngineID          EngineID   `json:"engineId"`
 	PlacementRevision int        `json:"placementRevision"`

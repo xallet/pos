@@ -33,7 +33,7 @@ organizers merely because they participate in a display session.
 | Display concern | Xallet representation |
 | --- | --- |
 | OCI compositor, target app/browser, interaction provider, VNC/WebRTC gateway, long-running recorder | a service-backed **Container Item** that materializes a **Load**; a host process implementation uses a **Layer Item** instead |
-| Host prerequisites such as X11/Wayland packages, PipeWire/PulseAudio, native OS permissions, or a host display engine | a **Manager** in Pocket setup; it reports readiness and does not materialize a Load by itself |
+| Host prerequisites such as X11/Wayland packages, PipeWire/PulseAudio, native OS permissions, or a host display engine | a Computer **Manager** selected by an approval-gated Organizer; its verified outcome is reported in Organizer State, not as a Load |
 | Guest desktop | a **Virtualizer Item** that materializes a Virtualizer Load |
 | Terraform, Kubernetes, or another external desired-state controller for a display environment | an **Organizer Item** with approval and durable organizer state |
 | Surface, viewer session, grants, input, capture, recordings | Xallet control-plane resources attached to the Pocket and its Loads |

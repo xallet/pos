@@ -17,18 +17,27 @@ import (
 
 var ErrHypervisorUnavailable = errors.New("no adapter available for the requested hypervisor")
 
+// QEMUGuestEnrollmentFirmwarePath is the Linux fw_cfg sysfs file exposed by
+// qemu's opt/xallet/guest-enrollment entry. A guest xalletd reads it only when
+// an explicit environment override was not supplied.
+const QEMUGuestEnrollmentFirmwarePath = "/sys/firmware/qemu_fw_cfg/by_name/opt/xallet/guest-enrollment/raw"
+
 type VMSpec struct {
-	LoadID         string
-	Image          string
-	Disk           string
-	Hypervisor     VMHypervisor
-	Graphics       string
-	Cpus           string
-	Memory         string
-	Environment    map[string]string
-	Directory      string
-	TimeoutSeconds int
-	Endpoints      map[string]EndpointSpec
+	LoadID      string
+	Image       string
+	Disk        string
+	Hypervisor  VMHypervisor
+	Graphics    string
+	Cpus        string
+	Memory      string
+	Environment map[string]string
+	Directory   string
+	// GuestEnrollmentPath is a host-only file containing a one-time guest
+	// bootstrap. QEMU exposes it through fw_cfg; the secret itself never enters
+	// the VM command line, environment, or persisted Load state.
+	GuestEnrollmentPath string
+	TimeoutSeconds      int
+	Endpoints           map[string]EndpointSpec
 }
 
 // VirtualMachine is the supervised VM handle, mirroring ManagedProcess for
@@ -216,6 +225,9 @@ func qemuRuntimeArgs(spec VMSpec, arch string) ([]string, error) {
 
 	if dir := spec.Directory; dir != "" {
 		args = append(args, "-qmp", "unix:"+qemuQMPSocket(dir)+",server=on,wait=off")
+	}
+	if path := strings.TrimSpace(spec.GuestEnrollmentPath); path != "" {
+		args = append(args, "-fw_cfg", "name=opt/xallet/guest-enrollment,file="+path)
 	}
 
 	switch {

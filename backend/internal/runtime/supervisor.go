@@ -43,6 +43,8 @@ type Supervisor struct {
 	plugins               *PluginRegistry
 	pocketController      *PocketController
 	endpointAdvertiseHost string
+	guestEnrollmentURL    string
+	guestEnrollmentMu     sync.RWMutex
 	planner               PocketPlanner
 	processMu             sync.Mutex
 	reconcileMu           sync.Mutex
@@ -95,6 +97,15 @@ func (s *Supervisor) SetEndpointAdvertiseHost(host string) {
 	}
 }
 
+// SetGuestEnrollmentURL supplies the parent control URL used only while
+// launching a virtualized guest. It is not a workload setting and is never
+// copied into a registry manifest.
+func (s *Supervisor) SetGuestEnrollmentURL(value string) {
+	s.guestEnrollmentMu.Lock()
+	s.guestEnrollmentURL = strings.TrimRight(strings.TrimSpace(value), "/")
+	s.guestEnrollmentMu.Unlock()
+}
+
 func (s *Supervisor) SetDesired(load Manifest, desired LoadStatus) (State, error) {
 	if desired != StatusRunning && desired != StatusStopped {
 		return State{}, fmt.Errorf("desired status must be running or stopped")
@@ -132,7 +143,7 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	if !ok {
 		return fmt.Errorf("pocket %s not found", pocketID)
 	}
-	if err := s.reconcilePocketSetup(ctx, pocket); err != nil {
+	if err := s.reconcilePocketCoreItems(pocket); err != nil {
 		return err
 	}
 	pocket, _ = s.store.GetPocketRecord(pocketID)
@@ -165,6 +176,19 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		s.reconcileLoad(probeContext, load, driver)
 		cancel()
+	}
+	return nil
+}
+
+func (s *Supervisor) reconcilePocketCoreItems(pocket PocketRecord) error {
+	for _, item := range pocket.Items {
+		if !isPocketCoreItemKind(item.Kind) {
+			continue
+		}
+		state := PocketItemState{Status: "ready", Message: string(item.Kind) + " core Item is declared", UpdatedAt: s.now()}
+		if _, err := s.store.SetPocketItemState(pocket.PocketID, item.ID, state); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -243,6 +267,10 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 		return state, fmt.Errorf("load is managed by organizer; update the Pocket Item instead")
 	}
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
+	if !s.reconcileLoadLayers(load) {
+		state, _ := s.store.Get(load.ID)
+		return state, nil
+	}
 	if !s.organizerAllowsLoad(load) {
 		state, _ := s.store.Get(load.ID)
 		return state, fmt.Errorf("organizer Item is not applied")
@@ -267,6 +295,11 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	}
 	if driver.Kind == DriverDeployCommand {
 		return s.startVirtualizerLoad(ctx, load, driver)
+	}
+	if driver.Kind == DriverBrowserContext {
+		s.reconcileBrowserContextLoad(load)
+		state, _ := s.store.Get(load.ID)
+		return state, nil
 	}
 
 	s.store.SetStatus(load.ID, StatusStarting, "starting load")
@@ -326,6 +359,9 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 	}
 	if driver.Kind == DriverDeployCommand {
 		return s.stopVirtualizerLoad(ctx, load, driver)
+	}
+	if driver.Kind == DriverBrowserContext {
+		return s.store.SetStatus(load.ID, StatusStopped, "browser proxy load stopped"), nil
 	}
 	if driver.Kind == DriverProcess {
 		return s.store.SetStatus(load.ID, StatusStopped, "one-shot process is not running"), nil
@@ -672,6 +708,11 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 		Directory:   s.root,
 		Endpoints:   cloneEndpointSpecs(driver.Endpoints),
 	}
+	if bootstrapPath, bootstrapErr := s.prepareVirtualMachineGuestEnrollment(load, driver); bootstrapErr != nil {
+		s.store.AppendLog(loadID, "prepare guest enrollment bootstrap: %v", bootstrapErr)
+	} else {
+		spec.GuestEnrollmentPath = bootstrapPath
+	}
 
 	machine, err := manager.Start(ctx, spec, stdout, stderr)
 	if err != nil {
@@ -702,6 +743,7 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 		state = s.store.SetStatus(loadID, StatusStarting, "virtual machine started; waiting for health probe")
 	}
 	s.store.AppendLog(loadID, "virtual machine started with pid %d", machine.PID())
+	s.observeVirtualMachineGuest(load, driver, state.Status)
 	go s.monitorVirtualMachine(load, machine, stdout, stderr)
 	return state, nil
 }
@@ -709,7 +751,11 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 func (s *Supervisor) stopVirtualMachine(ctx context.Context, loadID string, driver *Driver) (State, error) {
 	machine := s.lookupVirtualMachine(loadID)
 	if machine == nil || !machine.Alive() {
-		return s.store.SetVirtualMachineExited(loadID, StatusStopped, "virtual machine is not running", nil), nil
+		state := s.store.SetVirtualMachineExited(loadID, StatusStopped, "virtual machine is not running", nil)
+		if load, found := s.store.GetRuntimeManifest(loadID); found {
+			s.observeVirtualMachineGuest(load, driver, StatusStopped)
+		}
+		return state, nil
 	}
 
 	s.store.SetStatus(loadID, StatusStopping, "stopping virtual machine")
@@ -723,7 +769,11 @@ func (s *Supervisor) stopVirtualMachine(ctx context.Context, loadID string, driv
 	}
 	s.removeVirtualMachine(loadID, machine)
 	s.store.AppendLog(loadID, "virtual machine stopped")
-	return s.store.SetVirtualMachineExited(loadID, StatusStopped, "virtual machine stopped", nil), nil
+	state := s.store.SetVirtualMachineExited(loadID, StatusStopped, "virtual machine stopped", nil)
+	if load, found := s.store.GetRuntimeManifest(loadID); found {
+		s.observeVirtualMachineGuest(load, driver, StatusStopped)
+	}
+	return state, nil
 }
 
 func (s *Supervisor) lookupVirtualMachine(loadID string) VirtualMachine {

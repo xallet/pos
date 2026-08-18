@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -77,6 +78,9 @@ func (s *Server) dispatchRemoteLoadCommand(
 	if err != nil {
 		return RemoteLoadCommandRecord{}, err
 	}
+	if err := control.ValidateGuestLoadPlacement(placement); err != nil {
+		return RemoteLoadCommandRecord{}, fmt.Errorf("guest execution is unavailable: %w", err)
+	}
 	endpoints, err := control.ListEndpoints(placement.TargetNodeID)
 	if err != nil {
 		return RemoteLoadCommandRecord{}, err
@@ -103,10 +107,11 @@ func (s *Server) dispatchRemoteLoadCommand(
 		SourceNodeID:      identity.NodeID,
 		LoadID:            placement.LoadID,
 		PocketID:          placement.PocketID,
+		GuestComputerID:   placement.GuestComputerID,
 		PlacementRevision: placement.Revision,
 		DesiredStatus:     desired,
 		ApprovalID:        approvalID,
-		IdempotencyKey:    remoteLoadIdempotencyKey(loadID, placement.Revision, desired, approvalID),
+		IdempotencyKey:    remoteLoadIdempotencyKey(loadID, placement.GuestComputerID, placement.Revision, desired, approvalID),
 	}
 	command.Signature = base64.RawStdEncoding.EncodeToString(
 		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadCommandSigningPayload(command))),
@@ -503,6 +508,7 @@ func (s *Server) acceptRemoteLoadCommand(
 	if existing, err := control.GetRemoteLoadCommand(input.IdempotencyKey); err == nil {
 		if existing.SourceNodeID != input.SourceNodeID ||
 			existing.LoadID != input.LoadID ||
+			existing.GuestComputerID != input.GuestComputerID ||
 			existing.PlacementRevision != input.PlacementRevision ||
 			existing.DesiredStatus != input.DesiredStatus ||
 			existing.ApprovalID != input.ApprovalID {
@@ -529,7 +535,8 @@ func (s *Server) acceptRemoteLoadCommand(
 	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
 		placement.Revision != input.PlacementRevision ||
 		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
-		(input.PocketID != "" && input.PocketID != placement.PocketID) {
+		(input.PocketID != "" && input.PocketID != placement.PocketID) ||
+		input.GuestComputerID != placement.GuestComputerID {
 		return RemoteLoadCommandRecord{}, false, errors.New("remote load command does not match the current local placement")
 	}
 	manifest, ok := s.catalog.GetByServiceID(placement.ServiceID)
@@ -573,6 +580,7 @@ func (s *Server) acceptRemoteLoadCommand(
 		TargetNodeID:      identity.NodeID,
 		LoadID:            placement.LoadID,
 		PocketID:          placement.PocketID,
+		GuestComputerID:   placement.GuestComputerID,
 		ServiceID:         placement.ServiceID,
 		EngineID:          placement.EngineID,
 		PlacementRevision: placement.Revision,
@@ -588,6 +596,7 @@ func (s *Server) acceptRemoteLoadCommand(
 	control.audit(entity.ID, "REMOTE_LOAD_COMMAND_ACCEPTED", record.ID, map[string]any{
 		"loadId":            record.LoadID,
 		"pocketId":          record.PocketID,
+		"guestComputerId":   record.GuestComputerID,
 		"sourceNodeId":      record.SourceNodeID,
 		"targetNodeId":      record.TargetNodeID,
 		"placementRevision": record.PlacementRevision,
@@ -696,6 +705,7 @@ func remoteLoadCommandSigningPayload(input RemoteLoadCommandInput) string {
 		"xallet-remote-load-v1",
 		input.SourceNodeID,
 		input.LoadID,
+		input.GuestComputerID,
 	}
 	if input.LoadID != "" || input.PocketID != "" {
 		parts = append(parts, input.LoadID, input.PocketID)
@@ -709,8 +719,8 @@ func remoteLoadCommandSigningPayload(input RemoteLoadCommandInput) string {
 	return strings.Join(parts, "\n")
 }
 
-func remoteLoadIdempotencyKey(loadID string, revision int, desired LoadStatus, approvalID string) string {
-	return "remote-load:" + loadID + ":" + strconv.Itoa(revision) + ":" + string(desired) + ":" + approvalID
+func remoteLoadIdempotencyKey(loadID, guestComputerID string, revision int, desired LoadStatus, approvalID string) string {
+	return "remote-load:" + loadID + ":" + guestComputerID + ":" + strconv.Itoa(revision) + ":" + string(desired) + ":" + approvalID
 }
 
 func remoteLoadAction(desired LoadStatus) string {
@@ -727,12 +737,13 @@ func manifestWithID(value Manifest, loadID string) Manifest {
 
 func (c *ControlPlane) SaveRemoteLoadCommand(value RemoteLoadCommandRecord) error {
 	_, err := c.db.Exec(
-		`INSERT INTO remote_load_commands(id,source_node_id,target_node_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO remote_load_commands(id,source_node_id,target_node_id,load_id,pocket_id,guest_computer_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		value.ID,
 		value.SourceNodeID,
 		value.TargetNodeID,
 		value.LoadID,
 		value.PocketID,
+		value.GuestComputerID,
 		value.ServiceID,
 		value.EngineID,
 		value.PlacementRevision,
@@ -749,7 +760,7 @@ func (c *ControlPlane) GetRemoteLoadCommand(idempotencyKey string) (RemoteLoadCo
 	var value RemoteLoadCommandRecord
 	var accepted string
 	err := c.db.QueryRow(
-		`SELECT id,source_node_id,target_node_id,load_id,pocket_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_load_commands WHERE idempotency_key=?`,
+		`SELECT id,source_node_id,target_node_id,load_id,pocket_id,guest_computer_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_load_commands WHERE idempotency_key=?`,
 		idempotencyKey,
 	).Scan(
 		&value.ID,
@@ -757,6 +768,7 @@ func (c *ControlPlane) GetRemoteLoadCommand(idempotencyKey string) (RemoteLoadCo
 		&value.TargetNodeID,
 		&value.LoadID,
 		&value.PocketID,
+		&value.GuestComputerID,
 		&value.ServiceID,
 		&value.EngineID,
 		&value.PlacementRevision,

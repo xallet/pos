@@ -1,0 +1,103 @@
+package runtime
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestPocketCommandOrganizerRequiresApprovalThenVerifiesLayer(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatalf("put entity: %v", err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("publish inventory: %v", err)
+	}
+	// Hide the already observed Go runtime so the first reconciliation proves
+	// that the command is approval-gated. A subsequent refresh re-observes it.
+	inventory.Layers = nil
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatalf("apply inventory: %v", err)
+	}
+	pocketID := "550e8400-e29b-41d4-a716-446655440099"
+	pocket, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{{
+		ID: "prepare-go", Kind: PocketItemOrganizer, Source: shellOrganizerID, DesiredStatus: string(StatusRunning),
+		Configuration: map[string]any{
+			"commands": []any{map[string]any{
+				"id": "prepare", "run": map[string]any{"default": map[string]any{"shell": "sh", "script": "printf prepared"}},
+			}},
+			"verify": map[string]any{"layers": []any{"runtime.go"}},
+		},
+	}}})
+	if err != nil {
+		t.Fatalf("upsert command organizer: %v", err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
+		t.Fatalf("reconcile pending command organizer: %v", err)
+	}
+	view, _ := store.GetPocketView(pocketID)
+	state := organizerItemState(view, "prepare-go")
+	if state.Status != StatusApprovalRequired || state.ApprovalAction != "execute" || state.ApprovalStatus != OrganizerApprovalPending || state.ComputerNodeID == "" || len(state.ManagerIDs) != 0 {
+		t.Fatalf("expected approval-gated Computer command state, got %+v", state)
+	}
+	if _, err := store.DecidePocketItemOrganizerApproval(pocketID, "prepare-go", state.ApprovalID, true); err != nil {
+		t.Fatalf("approve command organizer: %v", err)
+	}
+	if err := supervisor.ReconcilePocket(context.Background(), pocketID); err != nil {
+		t.Fatalf("reconcile approved command organizer: %v", err)
+	}
+	view, _ = store.GetPocketView(pocketID)
+	state = organizerItemState(view, "prepare-go")
+	if state.Status != StatusRunning || state.Observation.ReadyCount != 1 || len(state.ManagerIDs) != 0 {
+		t.Fatalf("expected verified command organizer state, got %+v", state)
+	}
+	entries, err := control.ListAudit()
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Kind == "POCKET_ORGANIZER_COMMANDS_EXECUTED" && entry.ResourceID == pocketID {
+			return
+		}
+	}
+	t.Fatalf("missing command execution audit: %+v", entries)
+}
+
+func TestPocketCommandOrganizerRejectsMissingVerificationAndUnknownShell(t *testing.T) {
+	for _, configuration := range []map[string]any{
+		{"commands": []any{map[string]any{"id": "run", "run": map[string]any{"default": map[string]any{"shell": "sh", "script": "true"}}}}},
+		{"commands": []any{map[string]any{"id": "run", "run": map[string]any{"default": map[string]any{"shell": "fish", "script": "true"}}}}, "verify": map[string]any{"layers": []any{"runtime.go"}}},
+	} {
+		if _, err := parsePocketCommandOrganizerConfiguration(configuration); err == nil {
+			t.Fatalf("expected invalid command configuration to be rejected: %+v", configuration)
+		}
+	}
+}
+
+func TestPocketCommandOrganizerAcceptsWindowsCMD(t *testing.T) {
+	configuration, err := parsePocketCommandOrganizerConfiguration(map[string]any{
+		"commands": []any{map[string]any{"id": "install", "run": map[string]any{"windows": map[string]any{"shell": "cmd", "script": "winget install OpenJS.NodeJS"}}}},
+		"verify":   map[string]any{"layers": []any{"runtime.node"}},
+	})
+	if err != nil || configuration.Commands[0].Run["windows"].Shell != LoadShellCMD {
+		t.Fatalf("expected cmd Organizer variant, configuration=%+v err=%v", configuration, err)
+	}
+}
+
+func TestPocketCommandOrganizerDoesNotTreatShellAsManager(t *testing.T) {
+	plan, managerIDs, err := pocketCommandOrganizerPlan("pocket", "item", pocketCommandOrganizerConfiguration{
+		Commands: []pocketCommandOrganizerCommand{{ID: "command", Run: map[string]LoadScriptVariant{currentHostPlatform(): {Shell: LoadShellZsh, Script: "true"}}}},
+		Verify:   pocketCommandOrganizerVerify{Layers: []PocketLayerRequirement{{Capability: "runtime.go"}}},
+	}, nil)
+	if err != nil || len(plan.Tasks) != 1 || len(managerIDs) != 0 {
+		t.Fatalf("shell Organizer plan should not require a Manager: plan=%+v managers=%v err=%v", plan, managerIDs, err)
+	}
+}

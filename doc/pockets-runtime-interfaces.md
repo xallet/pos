@@ -5,9 +5,10 @@ Status: active runtime contract
 ## Purpose
 
 Xallet needs a stable unit for the user's complete execution intent. That unit
-is a **Pocket**. A Pocket contains one or more declared **Items**. Each Item
-is a directly schedulable execution layer, container, or virtualizer.
-Manager-owned packages belong to Pocket setup rather than the Item list.
+is a **Pocket**. A Pocket contains one or more declared **Items**. Items
+declare executable work, Computer foundations, or Organizer-driven desired
+state. Provisioning belongs to an Organizer Item, either registry-backed or
+through explicit approved Pocket commands; `spec.setup` does not exist.
 
 When an Item is materialized on a node, Xallet creates a live **Load**. A Load
 is the observed runtime realization of an Item: an active execution layer, a
@@ -46,8 +47,9 @@ The rules are:
 2. A Pocket selects exactly one runtime adapter for all of its containers when
    the Items are container-based; heterogeneous Items may use compatible
    adapters within the same Pocket.
-3. A Pocket can contain heterogeneous Items, such as a layer Item, a container
-   Item, and a virtualizer Item. Package prerequisites belong to `spec.setup`.
+3. A Pocket can contain heterogeneous Items, such as an organizer Item, a
+   layer Item, a container Item, and a virtualizer Item. Prerequisites are
+   declared through an Organizer Item and verified against the Computer.
 4. An Item replica normally compiles to one Load. Three replicas produce three
    Load UUIDs under the same Item and Pocket.
 5. Init containers and sidecars can later share the Pocket's network and
@@ -68,9 +70,7 @@ requests therefore share one runtime path.
 
 ```text
 Pocket = user-defined execution intent
-  ├── Setup = Manager-owned package preparation and inventory
-  ├── Organizer = optional Pocket-level reconciler
-  └── Item = scheduled layer, container, or virtualizer
+  └── Item = organizer, foundation, layer, container, or virtualizer
         └── Load = live runtime realization on a node
 ```
 
@@ -89,8 +89,8 @@ Pocket: customer-support
     Load: vz-instance-1  state=running
   Item: telegram-app     kind=container
     Load: container-1    state=running
-  Setup: homebrew
-    Package: node        state=installed
+  Item: prepare-node     kind=organizer
+    State: ready
 ```
 
 For provider-backed cloud targets, the Pocket carries organizer Items alongside
@@ -114,24 +114,20 @@ kind: Pocket
 metadata:
   name: customer-support
 spec:
-  setup:
-    managers:
-      - id: shell
-        packages:
-          - name: Homebrew
-            binary: brew
-            approval: approved
-            install:
-              command: /bin/bash
-              args:
-                - -lc
-                - 'curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh | /bin/bash'
-      - id: homebrew
-        packages:
-          - node
-          - name: ffmpeg
-            approval: approved
   items:
+    - id: prepare-node
+      kind: organizer
+      source: xallet.shell
+      approval: required
+      configuration:
+        commands:
+          - id: install-node
+            run:
+              darwin: { shell: zsh, script: brew install node }
+              linux: { shell: bash, script: sudo apt-get install -y nodejs }
+              windows: { shell: cmd, script: winget install OpenJS.NodeJS }
+        verify:
+          layers: [runtime.node]
     - id: terraform
       kind: organizer
       plugin:
@@ -161,12 +157,8 @@ with `Content-Type: application/json`:
 ```json
 {
   "name": "customer-support",
-  "setup": {
-    "managers": [
-      { "id": "homebrew", "packages": ["node", { "name": "ffmpeg", "approval": "approved" }] }
-    ]
-  },
   "items": [
+    { "id": "prepare-node", "kind": "organizer", "source": "xallet.shell", "approval": "required", "configuration": { "commands": [{ "id": "install-node", "run": { "darwin": { "shell": "zsh", "script": "brew install node" } } }], "verify": { "layers": ["runtime.node"] } } },
     { "id": "terraform", "kind": "organizer", "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" }, "cwd": "infra/customer-support" },
     { "id": "support-api", "kind": "container", "source": "support-api", "organizer": "terraform", "desiredStatus": "running" }
   ]
@@ -175,14 +167,14 @@ with `Content-Type: application/json`:
 
 YAML is the portable, versioned authoring format. The flat JSON form remains
 the compatibility and programmatic-client API; it is not a second Pocket
-model. Both forms create the same persisted Pocket setup, Items, and live
-Loads.
+model. Both forms create the same persisted Pocket Items, Organizer State, and
+live Loads.
 
-### Pocket Core and Item uses
+### Core Items and Item uses
 
-`spec.core` defines the named runtime foundations of a Pocket. Network,
-storage, and display Core entries are desired environment capabilities, not
-Items or Loads. An Item declares only the Core capabilities it consumes. This
+`spec.items` contains the named runtime foundations of a Pocket. Network,
+storage, and display Items use `group: core` and produce State, not Loads. An
+edge Item declares only the Core Item capabilities it consumes. This
 keeps a browser, virtualizer, or other runtime separate from its private
 network, persistent profile, and display surface.
 
@@ -192,19 +184,21 @@ kind: Pocket
 metadata:
   name: jangolova-browser-workspace
 spec:
-  core:
+  items:
     - id: private
+      group: core
       kind: network
       mode: private
     - id: browser-profile
+      group: core
       kind: storage
       class: local-durable
       lifecycle: retain
     - id: desktop
+      group: core
       kind: display
       placement: oci-x11
       viewer: authenticated
-  items:
     - id: browser
       kind: container
       source: xallet.chromium-target.oci
@@ -229,7 +223,7 @@ spec:
 ```
 
 Jangolova is a container Item because its registered provider is an OCI Load.
-It consumes the private Core network and connects to the Xallet-owned browser
+It consumes the private network Core Item and connects to the Xallet-owned browser
 endpoint; it does not own the browser, display, or storage. `uses.network` and
 `uses.storage` lower to the existing OCI network and logical-volume planner
 when `spec.composition` is selected. `uses.display` remains a typed display
@@ -321,10 +315,11 @@ what runtime record it materializes:
 | `layer`, `container`, `virtualizer` | `Load` | A schedulable live package, container, or virtualizer runtime. |
 | `organizer` | `State` | A control-plane observation and approval state; it never becomes a Load. |
 
-Pocket setup Managers follow the same state boundary. A manager verifies and
-installs its declared packages, then publishes `setup.managerStates` with
-readiness, approval, failure, and package-count observations. Manager package
-state is preparation state for the Pocket; it is never a Load or an Item.
+Organizer Items own provisioning state. A registry-backed organizer selects a
+Computer Manager through its Service runner; `xallet.shell` executes an
+explicit, approved Pocket command plan using a declared shell variant. Both
+record the selected Computer, any explicitly selected Manager, approval,
+audit, and verified Layer observations in Organizer State.
 
 A Load has its own identity, provider-native identity, placement, lifecycle,
 health, and resource observations. An organizer State has plugin/provider
@@ -515,25 +510,11 @@ The existing logical-volume planner, UUID records, attachment inventory, usage
 reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
 form the first XSI implementation.
 
-### Manager Package Setup and Approval
-
-Packages in `spec.setup.managers` reconcile through a `PackageAdapter`.
-Verification is always safe. If a binary is missing, its manager package record
-reports `approval-required` unless the package explicitly sets
-`approval: approved`. Only then may the adapter install it; Xallet verifies the
-binary again and records `installed` or `failed`. Package setup never creates a
-Load, so it remains auditable preparation rather than an implicit runtime.
-
-`shell` is the bootstrap manager available on a host. Its packages must provide
-an explicit `install.command` and optional argument list, so it can install a
-package manager such as Homebrew before that manager installs normal packages.
-The command recipe is always approval-gated, retained in Pocket setup state,
-and executed as a command plus arguments rather than by interpolating a package
-name into a shell string.
+### Organizer Provisioning and Approval
 
 `kind: package`, `kind: process`, and `kind: capability` are not valid Pocket
-Item kinds. Package runtime drivers are rejected as well; use `spec.setup`
-instead. The only valid Item kinds are `layer`, `container`, and `virtualizer`.
+Item kinds. Package runtime drivers are rejected. Use a registry-backed
+Organizer or `xallet.shell` for explicit, approval-gated Computer changes.
 
 ## Pocket Compilation
 
@@ -656,8 +637,8 @@ The first Pocket runtime boundary is now active in `xalletd`:
   materializes provider-neutral Load records with independent UUIDs;
 - each Load exposes a `LoadSpec` and `LoadObservation`, while provider
   manifests remain internal adapter definitions;
-- the reconciler prepares manager packages, then discovers materialized Items
-  and routes them to layer, OCI, or virtualizer adapters; and
+- the reconciler runs Organizer state, then discovers materialized Items and
+  routes them to layer, OCI, or virtualizer adapters; and
 - Item `loadIds` and runtime observations survive persistence and restart.
 
 The completed runtime work includes:
@@ -667,8 +648,8 @@ The completed runtime work includes:
 - deterministic Item/Load identities that preserve unchanged replicas while
   creating replacement Loads for changed Items;
 - replica scale-up and scale-down with stopped retired Loads; and
-- manager package setup reconciliation with an explicit approval gate and
-  post-install verification, without package Loads.
+- registry and Pocket-command Organizer provisioning with explicit approval,
+  audit, and post-execution Layer verification, without package Loads.
 - Organizer Item plugins for Cloudflare Workers and Vercel projects,
   plus a Terraform organizer that can use Terraform provider ecosystems.
 - standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,

@@ -40,10 +40,8 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		if ctx.Err() != nil {
 			return
 		}
+		_ = s.reconcilePocketCoreItems(pocket)
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-		_ = s.reconcilePocketSetup(probeContext, pocket)
-		cancel()
-		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketComposition(probeContext, pocket)
 		cancel()
 		pocket, _ = s.store.GetPocketRecord(pocket.PocketID)
@@ -154,6 +152,9 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 	if state.DesiredStatus == "" {
 		state.DesiredStatus = StatusStopped
 	}
+	if state.DesiredStatus == StatusRunning && !s.reconcileLoadLayers(load) {
+		return
+	}
 
 	switch driver.Kind {
 	case DriverProcess:
@@ -171,7 +172,101 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 		s.reconcileVirtualMachine(ctx, load, driver)
 	case DriverDeployCommand:
 		s.reconcileVirtualizerLoad(ctx, load, driver, state)
+	case DriverBrowserContext:
+		s.reconcileBrowserContextLoad(load)
 	}
+}
+
+func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
+	pocketID, item, found := s.store.loadPocketContext(load.ID)
+	if !found || pocketID == "" || load.ItemID == "" {
+		return true
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		return true
+	}
+	available, message := control.RequiredLayersAvailable(pocketID, load.ItemID)
+	if !available {
+		if message == "" {
+			message = "required Computer Layer is unavailable"
+		}
+		s.store.SetStatus(load.ID, StatusBlocked, message)
+		return false
+	}
+	if item.Kind != PocketItemContainer {
+		if item.Kind != PocketItemVirtualizer {
+			return true
+		}
+		driver, err := s.driverFor(load)
+		if err != nil || driver == nil || driver.Kind != DriverVirtualMachine {
+			return true
+		}
+		virtualizer, resolveErr := control.ResolveLocalVirtualizerRuntime(driver.Hypervisor)
+		if resolveErr != nil {
+			_, _ = s.store.SetPocketItemVirtualizerRuntime(pocketID, item.ID, PocketVirtualizerRuntime{
+				Status: string(StatusBlocked), Message: "virtualizer execution is blocked: " + resolveErr.Error(), Hypervisor: string(driver.Hypervisor),
+			})
+			s.store.SetStatus(load.ID, StatusBlocked, "virtualizer execution is blocked: "+resolveErr.Error())
+			return false
+		}
+		_, _ = s.store.SetPocketItemVirtualizerRuntime(pocketID, item.ID, virtualizer)
+		return true
+	}
+	if item.Runtime == nil || item.Runtime.Container == nil {
+		s.store.SetStatus(load.ID, StatusBlocked, "container execution foundation is unresolved")
+		return false
+	}
+	container := item.Runtime.Container
+	if container.Status != "ready" {
+		message := container.Message
+		if message == "" {
+			message = "container execution foundation is unavailable"
+		}
+		s.store.SetStatus(load.ID, StatusBlocked, message)
+		return false
+	}
+	return true
+}
+
+// reconcileBrowserContextLoad observes the consented binding rather than
+// starting a browser application. Losing the browser is blocked, not failed.
+func (s *Supervisor) reconcileBrowserContextLoad(load Manifest) {
+	state, ok := s.store.Get(load.ID)
+	if !ok {
+		return
+	}
+	if state.DesiredStatus == StatusStopped {
+		s.store.SetStatus(load.ID, StatusStopped, "browser proxy load stopped")
+		return
+	}
+	pocketID := s.store.PocketIDForLoad(load.ID)
+	if pocketID == "" || load.ItemID == "" {
+		s.store.SetStatus(load.ID, StatusBlocked, "browser proxy load has no Pocket Item binding")
+		return
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		s.store.SetStatus(load.ID, StatusBlocked, "browser binding control plane is unavailable")
+		return
+	}
+	binding, found, err := control.GetBrowserBinding(pocketID, load.ItemID)
+	if err != nil || !found || binding.Status == BrowserBindingReleased || binding.Status == BrowserBindingRejected {
+		s.store.SetStatus(load.ID, StatusBlocked, "browser context binding is required")
+		return
+	}
+	if binding.Status == BrowserBindingPending {
+		s.store.SetStatus(load.ID, StatusApprovalRequired, "browser context binding awaits approval")
+		return
+	}
+	if !control.BrowserBindingHealthy(binding) {
+		s.store.SetStatus(load.ID, StatusBlocked, "bound browser context is unavailable")
+		return
+	}
+	if state.Status != StatusRunning {
+		s.store.SetStatus(load.ID, StatusStarting, "starting browser context proxy")
+	}
+	s.store.SetStatus(load.ID, StatusRunning, "browser context proxy connected")
 }
 
 // reconcileApplicationLoad makes the canonical application service Loads the
@@ -243,6 +338,7 @@ func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, load Manifest,
 		return
 	}
 	if alive {
+		s.observeVirtualMachineGuest(load, driver, StatusRunning)
 		s.observeVMGuestHealth(ctx, load.ID, driver)
 		return
 	}
