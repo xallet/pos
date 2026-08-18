@@ -96,6 +96,14 @@ matches the Computer's current placement revision, is direct local execution
 without a distributed placement, or is historical. It deliberately excludes
 Load messages, process data, VM details, and logs.
 
+Before creating or moving an OCI placement, an operator can use
+`GET /api/loads/{loadId}/placement/candidates`. It is read-only and evaluates
+the same trusted Computer inventories, runtime readiness, resource capacity,
+and Pocket XNI/XSI anchors as the placement planner. Each candidate reports
+only its Computer identity, selected runtime identity when eligible, and a
+safe reason when blocked. It gives an actionable answer to “why cannot this
+Load run there?” without exposing runtime-native or workload-private data.
+
 `PUT /api/inventories/local` is an explicit refresh action. Once the probe is
 persisted, Xallet wakes Pocket reconciliation immediately, so Items blocked on
 an OCI engine, Manager, Layer, or display foundation are reevaluated without

@@ -393,6 +393,10 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		s.handleLoadPlacementDispatch(w, r, load)
 		return
 	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "candidates" {
+		s.handleLoadPlacementCandidates(w, r, load)
+		return
+	}
 	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "logs" {
 		s.handleLoadPlacementLogs(w, r, load)
 		return

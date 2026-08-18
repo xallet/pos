@@ -27,6 +27,143 @@ var ErrCrossComputerStoragePlacement = errors.New("cross-Computer storage placem
 // engines on one Computer; an entity-wide peer tunnel is a later XNI driver.
 var ErrCrossComputerNetworkPlacement = errors.New("cross-Computer network placement is not supported")
 
+// AssessLoadPlacement is the planner's read-only Computer view. It evaluates
+// the same fresh inventory, trust, capacity, runtime, and Pocket-Core
+// boundaries used by placement, but never writes a placement record.
+func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input LoadPlacementInput) (LoadPlacementAssessment, error) {
+	assessment := LoadPlacementAssessment{LoadID: load.ID, Candidates: []LoadPlacementCandidate{}, CheckedAt: c.now()}
+	if driver == nil || driver.Kind != DriverOCI {
+		assessment.BlockedReason = "Load does not have an OCI runtime definition"
+		return assessment, nil
+	}
+	if input.GuestComputerID != "" {
+		assessment.BlockedReason = "guest Computer placement requires an explicit guest Computer selection"
+		return assessment, nil
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return assessment, err
+	}
+	inventories, err := c.ListHostRuntimeInventories()
+	if err != nil {
+		return assessment, err
+	}
+	type candidate struct {
+		view           LoadPlacementCandidate
+		trust          NodeTrustLevel
+		lastSeen       time.Time
+		cpuPercent     float64
+		memoryBytes    uint64
+		metrics        bool
+		cpuCapacity    float64
+		memoryCapacity uint64
+	}
+	eligible := []candidate{}
+	for _, inventory := range inventories {
+		if inventory.EntityID != entity.ID {
+			continue
+		}
+		view := LoadPlacementCandidate{ComputerNodeID: inventory.NodeID}
+		if !runtimeInventoryObservedFresh(inventory.ObservedAt, assessment.CheckedAt) {
+			view.Reason = "runtime inventory is stale"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		node, found := c.store.GetNode(inventory.NodeID)
+		if !found || !nodeHasRole(node, NodeRoleHost) {
+			view.Reason = "node is not an eligible host Computer"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted {
+			view.Reason = "host Computer is not paired or trusted"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if input.PreferredNodeID != "" && node.NodeID != input.PreferredNodeID {
+			view.Reason = "not the requested Computer"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if loadPlacementNodeExcluded(node.NodeID, input) {
+			view.Reason = "Computer is excluded from this placement"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if capacityErr := validateComputerResourceCapacity(driver.Resources, inventory.Computer); capacityErr != nil {
+			view.Reason = capacityErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		available := map[EngineID]EngineInventory{}
+		for _, engine := range inventory.Engines {
+			if engine.Available {
+				available[engine.EngineID] = cloneEngineInventory(engine)
+			}
+		}
+		engine, reason, selectErr := selectEngine(ociPlacementItem(driver), available)
+		if selectErr != nil {
+			view.Reason = selectErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		view.EngineID = engine.EngineID
+		if constraintErr := c.validateLoadPlacementCoreAnchors(load.ID, node.NodeID, engine.EngineID, ""); constraintErr != nil {
+			view.Reason = constraintErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		view.Eligible = true
+		view.Reason = reason
+		assessment.Candidates = append(assessment.Candidates, view)
+		eligible = append(eligible, candidate{
+			view: view, trust: node.TrustLevel, lastSeen: node.LastSeen,
+			cpuPercent:  inventory.Computer.Health.ManagedCPUPercent + inventory.Computer.Health.ExternalCPUPercent,
+			memoryBytes: inventory.Computer.Health.ManagedMemoryBytes + inventory.Computer.Health.ExternalMemoryBytes,
+			metrics:     inventory.Computer.Health.ResourcePressureKnown, cpuCapacity: computerCPUCapacity(inventory.Computer),
+			memoryCapacity: inventory.Computer.MemoryCapacityBytes,
+		})
+	}
+	if len(eligible) == 0 {
+		assessment.BlockedReason = "no trusted host has a fresh compatible runtime inventory"
+		return assessment, nil
+	}
+	sort.Slice(eligible, func(i, j int) bool {
+		left, right := eligible[i], eligible[j]
+		if left.trust != right.trust {
+			return left.trust == NodeTrustTrusted
+		}
+		if left.metrics != right.metrics {
+			return left.metrics
+		}
+		if left.metrics {
+			if left.cpuCapacity > 0 && right.cpuCapacity > 0 {
+				leftCPU, rightCPU := left.cpuPercent/left.cpuCapacity, right.cpuPercent/right.cpuCapacity
+				if leftCPU != rightCPU {
+					return leftCPU < rightCPU
+				}
+			} else if left.cpuPercent != right.cpuPercent {
+				return left.cpuPercent < right.cpuPercent
+			}
+			if left.memoryCapacity > 0 && right.memoryCapacity > 0 {
+				leftMemory, rightMemory := float64(left.memoryBytes)/float64(left.memoryCapacity), float64(right.memoryBytes)/float64(right.memoryCapacity)
+				if leftMemory != rightMemory {
+					return leftMemory < rightMemory
+				}
+			} else if left.memoryBytes != right.memoryBytes {
+				return left.memoryBytes < right.memoryBytes
+			}
+		}
+		if !left.lastSeen.Equal(right.lastSeen) {
+			return left.lastSeen.After(right.lastSeen)
+		}
+		return left.view.ComputerNodeID < right.view.ComputerNodeID
+	})
+	selected := eligible[0].view
+	assessment.Selected = &selected
+	return assessment, nil
+}
+
 func (c *ControlPlane) PlanLoadPlacement(
 	load Manifest,
 	driver *Driver,
@@ -663,6 +800,29 @@ func (s *Server) handleLoadPlacement(w http.ResponseWriter, r *http.Request, loa
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handleLoadPlacementCandidates(w http.ResponseWriter, r *http.Request, load Manifest) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	driver, err := s.supervisor.driverFor(load)
+	if err != nil || driver.Kind != DriverOCI {
+		http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+		return
+	}
+	assessment, err := control.AssessLoadPlacement(load, driver, LoadPlacementInput{PreferredNodeID: strings.TrimSpace(r.URL.Query().Get("preferredNodeId"))})
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	writeJSON(w, assessment, http.StatusOK)
 }
 
 func (s *Server) handleLoadObservations(w http.ResponseWriter, r *http.Request, load Manifest) {

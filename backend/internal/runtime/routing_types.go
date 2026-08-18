@@ -598,6 +598,27 @@ type LoadPlacementInput struct {
 	ExcludeNodeIDs  []string `json:"-"`
 }
 
+// LoadPlacementCandidate is a privacy-safe explanation of one Computer's
+// suitability for an OCI Load. It never exposes engine sockets, native object
+// IDs, paths, or raw probe output.
+type LoadPlacementCandidate struct {
+	ComputerNodeID string   `json:"computerNodeId"`
+	EngineID       EngineID `json:"engineId,omitempty"`
+	Eligible       bool     `json:"eligible"`
+	Reason         string   `json:"reason"`
+}
+
+// LoadPlacementAssessment lets an operator inspect placement before changing
+// durable placement state. It makes "why is this Load blocked?" answerable
+// from the same Computer inventory the planner will use.
+type LoadPlacementAssessment struct {
+	LoadID        string                   `json:"loadId"`
+	Candidates    []LoadPlacementCandidate `json:"candidates"`
+	Selected      *LoadPlacementCandidate  `json:"selected,omitempty"`
+	CheckedAt     time.Time                `json:"checkedAt"`
+	BlockedReason string                   `json:"blockedReason,omitempty"`
+}
+
 type LoadReplicaMember struct {
 	Ordinal   int           `json:"ordinal"`
 	LoadID    string        `json:"loadId"`
