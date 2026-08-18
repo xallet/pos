@@ -42,14 +42,14 @@ export async function pairMobileLinkHost(
   const identity = await getNativeLinkIdentity();
   const transport = new XalletHostTransport(input.hostUrl);
   const discovery = await transport.discover();
-  if (!discovery.roles.includes('link') || !discovery.placements.includes('device')) {
+  if (!discovery.peerRoles.includes('link') || !discovery.placements.includes('device')) {
     throw new Error('This Xallet host does not accept mobile link nodes.');
   }
 
   const node: XalletNodeRecordInput = {
     nodeId: identity.nodeId,
     entityId,
-    role: 'link',
+    peerRole: 'link',
     placement: 'device',
     platform: Platform.OS,
     capabilities: MOBILE_LINK_CAPABILITIES,

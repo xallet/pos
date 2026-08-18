@@ -24,7 +24,7 @@ From there, the entity controls:
 - which state stays local and which state can move to a cloud runtime.
 
 The user's chat, command, desktop, browser, or mobile surface is a controller or
-node for this wallet. It should let the user inspect connected accounts, approve
+Link peer for this wallet. It should let the user inspect connected accounts, approve
 actions, change routes, and trigger capabilities. It should not make Xallet an
 agent runtime.
 
@@ -87,24 +87,24 @@ perform capabilities for Xallet.
 
 Examples:
 
-- desktop device `host` node with runtime capabilities
-- remote `sync` node
-- browser extension device `link` node
-- iOS device `link` node
+- Host Node with a local Main peer and runtime capabilities
+- Guest Node with a remote or local Sync peer
+- browser extension Link peer
+- iOS Link peer
 - local script runner
 - cloud worker
 - local model runtime
 - headless browser runtime
 
-Nodes expose capabilities, heartbeat presence, receive invocations, and return
-results. Roles define the operating mode: `host`, `link`, or `sync`.
-Capabilities define whether a node can run the Xallet shell, link
+Peers expose capabilities, heartbeat presence, receive invocations, and return
+results. Node kind names the Computer-level home; peer role defines whether a
+participant is `main`, `sync`, or `link`. Capabilities define whether a peer can run the Xallet shell, link
 browser/mobile context, supervise workloads, prompt for approval, or store and
 forward sync data.
 
 ### Host Node
 
-A host node runs `xalletd`, the Xallet shell/backend runtime.
+A Host Node's Main peer runs `xalletd`, the Xallet shell/backend runtime.
 
 Examples:
 
@@ -114,14 +114,14 @@ Examples:
 - remote/cloud `xalletd` for webhooks, public APIs, background routes, and sync
   relay.
 
-Host nodes can make decisions about identity, grants, routes, audit, and sync
-when they have the right capabilities and grants. Device host nodes are
-preferred for private account sessions and local files. Remote host nodes are
-preferred for durable integrations and reachability.
+The Main peer can make decisions about identity, grants, routes, audit, and
+sync when it has the right capabilities and grants. Its Host Node is preferred
+for private account sessions and local files. Guest Nodes are the remote or
+secondary execution homes for durable integrations and reachability.
 
-### Link Node
+### Link Peer
 
-A link node exposes narrower browser/mobile/provider capabilities without
+A Link peer exposes narrower browser/mobile/provider capabilities without
 owning the whole wallet control plane.
 
 Examples:
@@ -131,23 +131,23 @@ Examples:
 - Safari extension;
 - iOS app.
 
-Link nodes can send events, heartbeat state, capability updates, and approval
-decisions to host or sync nodes. They receive approved commands back through
+Link peers can send events, heartbeat state, capability updates, and approval
+decisions to Main or Sync peers. They receive approved commands back through
 the entity graph.
 
 ### Entity Node Graph
 
-An entity can have many nodes at once:
+An entity can have many Nodes and peers at once:
 
-- one or more device host nodes;
-- zero or more remote host or sync nodes;
-- browser and mobile link nodes.
+- one Host Node with its Main peer;
+- zero or more Guest Nodes with Sync peers;
+- desktop, browser, mobile, and provider Link peers attached through a Node.
 
-Each node should have a stable `node_id`, `entity_id`, role, placement,
-capabilities, public key, trust level, `last_seen`, and `sync_cursor`. Device and
-remote nodes should sync through append-only control-plane events so both can be
-running and still converge on the entity's account, grant, route, and audit
-state.
+Each peer has a stable `node_id`, `entity_id`, `node_kind`, `peer_role`,
+`parent_node_id`, placement, capabilities, public key, trust level,
+`last_seen`, and `sync_cursor`. Main and Sync peers exchange append-only
+control-plane events so Nodes can converge on the entity's account, grant,
+route, and audit state.
 
 ### Hook
 

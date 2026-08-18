@@ -371,7 +371,7 @@ function App() {
             {gatewayStatus && <p className="gateway-status">{gatewayStatus}</p>}
             {profile && (
               <p className="gateway-status">
-                <span className={`node-pill node-role-${profile.nodeRole}`}>{profile.nodeRole} node</span>{' '}
+                <span className="node-pill node-role-link">{profile.peerRole} peer</span>{' '}
                 <span className="profile-features">{profile.features}</span>
               </p>
             )}
@@ -561,12 +561,11 @@ function App() {
                     <input value={pairingEntity} onChange={(event) => setPairingEntity(event.target.value)} />
                   </label>
                   <label>
-                    <span>Role</span>
+                    <span>Peer type</span>
                     <select value={pairingRole} onChange={(event) => setPairingRole(event.target.value)}>
                       <option value="link">link</option>
                       <option value="sync">sync</option>
-                      <option value="host">host</option>
-					  <option value="host,sync">host + sync</option>
+                      <option value="main">main</option>
                     </select>
                   </label>
                   <button type="button" onClick={createPairingToken} disabled={busyKey !== null}>
@@ -596,7 +595,7 @@ function App() {
                       <strong>{node.nodeId}</strong>
                       <span>{node.platform} / {node.placement}</span>
                     </div>
-					<span className="node-pill">{(node.roles?.length ? node.roles : [node.role]).join(' + ')}</span>
+					<span className="node-pill">{node.nodeKind ? `${node.nodeKind} / ` : ''}{node.peerRole}</span>
                     <span className={`node-pill trust-${node.trustLevel}`}>{node.trustLevel}</span>
                     <span>{node.syncCursor || 'no cursor'}</span>
                     <span>{formatDate(node.lastSeen)}</span>

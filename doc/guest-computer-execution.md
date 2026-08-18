@@ -16,7 +16,7 @@ parent Computer
   └─ Virtualizer Manager
        ├─ creates-computer → guest Computer
        └─ controls-computer → guest Computer
-            └─ trusted guest xalletd host node
+            └─ trusted guest xalletd Sync peer on a Guest Node
                  └─ guest OCI runtime → Container Loads
 ```
 
@@ -29,9 +29,9 @@ process access to guest-private state.
 
 - A guest Computer ID is Xallet-owned and deterministic:
   `computer:guest/<virtualizerLoadId>`.
-- A guest Computer has no entity UUID of its own. Its parent Computer is owned
-  by the parent host node; the guest `xalletd` later appears as a separate,
-  trusted **host node** in the same entity.
+- A guest Computer has no entity UUID of its own. Its parent Computer belongs
+  to the parent Host Node; the guest `xalletd` later appears as a separate,
+  trusted **Sync peer on a Guest Node** in the same Entity.
 - `ComputerGuest.HostNodeID` is empty until enrollment completes. It is never
   guessed from a VM address or process ID.
 - The parent records only the virtualizer Load, Manager, hypervisor, lifecycle
@@ -52,7 +52,7 @@ When a QEMU virtual-machine Load starts and the parent has a configured control
 advertise URL, `xalletd`:
 
 1. observes the guest as `starting`;
-2. creates a one-time, host-only guest enrollment token (ten-minute TTL);
+2. creates a one-time, Sync-peer guest enrollment token (ten-minute TTL);
 3. writes the JSON bootstrap with mode `0600` at
    `loads/virtual-machines/<loadId>/guest-enrollment.json`;
 4. passes only that **file path** to QEMU through:
@@ -74,7 +74,7 @@ claim. It does not receive or reuse the parent node key.
 
 ### Admission result
 
-The parent verifies the token, claim signature, entity, host-only role, and
+The parent verifies the token, claim signature, entity, Guest Node / Sync peer topology, and
 the exact guest/parent identifiers. It then:
 
 1. promotes the claimed node from `paired` to `trusted`;
@@ -92,11 +92,11 @@ Guest IDs must be URL path-escaped because their normal form contains `/`.
 | API | Owner | Purpose |
 | --- | --- | --- |
 | `POST /api/nodes/{parent}/computer/guests/{guest}/enrollment` | parent | Create and return a one-time bootstrap. |
-| `POST /api/pairing/claim` | guest | Submit the signed host-node enrollment claim. |
+| `POST /api/pairing/claim` | guest | Submit the signed Guest Node / Sync peer enrollment claim. |
 | `POST /api/nodes/{parent}/computer/guests/{guest}/inventory` | guest | Submit signed observed guest inventory after admission. |
-| `POST /api/nodes/{parent}/computer/guests/{guest}/bind` | parent | Explicit/manual binding path for a pre-existing trusted guest host. |
+| `POST /api/nodes/{parent}/computer/guests/{guest}/bind` | parent | Explicit/manual binding path for a pre-existing trusted guest Sync peer. |
 | `GET /api/nodes/{parent}/computer/guests/{guest}/oci/{engine}` | parent | Explain guest OCI resolution without starting a Load. |
-| `PUT /api/loads/{load}/placement` with `guestComputerId` | parent | Pin an OCI Load to that guest’s trusted host and selected engine. |
+| `PUT /api/loads/{load}/placement` with `guestComputerId` | parent | Pin an OCI Load to that guest’s trusted Sync peer and selected engine. |
 | `POST /api/loads/{load}/desired` | parent | Run or stop the already placed Load through normal signed remote command delivery. |
 
 The enrollment claim and signed inventory endpoints are allowed through the

@@ -1,11 +1,20 @@
 # Xallet Node Runtime Architecture
 
-Xallet runs as one entity graph made of syncable nodes. Every node can combine
-the `host`, `link`, and `sync` roles. The legacy singular `role` field remains
-as the primary role for older clients; `roles` is canonical.
+Xallet runs as one Entity graph made of **Nodes** and their **Peers**. A Node
+is a Computer-level home; its Peers are the separately identified runtimes and
+client boundaries attached to it.
 
-`xalletd` is the Xallet shell/runtime capability. A desktop app or remote
-provider can run that shell as a `host + sync` node in the entity graph.
+- A **Host Node** has an `xalletd` **Main peer**. It is the Entity's primary
+  local control-plane authority.
+- A **Guest Node** has an `xalletd` **Sync peer**. It synchronizes with its
+  parent Node and may safely offer its local capabilities for authorized work.
+- A **Link peer** is a client boundary such as Xallet Desktop, a browser
+  extension, or a mobile app. It can be attached through a Host or Guest Node
+  even when it runs on another physical device.
+
+`xalletd` is the Xallet shell/runtime capability. The topology is expressed
+only through `nodeKind`, `peerRole`, and `parentNodeId`; the old flat
+`role`/`roles` model is not accepted or persisted.
 
 A virtualized guest is a child Computer with its own host-node executor; it is
 not a browser/mobile link node. The parent Computer owns guest lifecycle and
@@ -13,25 +22,34 @@ delegated execution through its Virtualizer Manager. See
 [Guest Computer Execution](guest-computer-execution.md) for the enforced
 binding, enrollment, and command-delivery protocol.
 
-## Node Model
+## Node and Peer Model
 
-Placement describes where the node lives:
+Placement describes where the peer's capability actually lives:
 
 - **device:** a node running on a user's device, including desktop apps, browser
   extensions, and mobile apps.
 - **remote:** a node running outside the user's device, including a sync
   provider, webhook worker, or server runtime.
 
-Capabilities describe what the node can do:
+Peer roles describe how it participates:
 
-- **Host role:** runs workloads and route execution for the entity. Expected
+- **Main peer:** the `xalletd` process anchoring a Host Node.
+- **Sync peer:** the `xalletd` process anchoring a Guest Node. It syncs with
+  its parent and is the gateway for Links attached through that Guest.
+- **Link peer:** a user-facing or provider-facing client boundary. Its
+  `parentNodeId` names the Xallet Node through which it routes; its
+  `placement` and `platform` describe where it actually executes.
+
+Runtime authority follows the peer topology:
+
+- **Main peer:** runs workloads and route execution for its Host Node. Expected
   capabilities include `core.runtime`, `workload.supervision`, `local.secrets`,
   `approval.authority`, `route.execution`.
-- **Link role:** exposes browser, mobile, or provider context without acting as
+- **Link peer:** exposes browser, mobile, or provider context without acting as
   the durable runtime. Expected capabilities include `browser.context`,
   `browser.tabs`, `browser.scripting`, `browser.index`, `link.outbox`,
   `mobile.shareSheet`, `approval.prompt`.
-- **Sync role:** stores, forwards, and retries delivery between nodes. Expected
+- **Sync peer:** stores, forwards, and retries delivery between nodes. Expected
   capabilities include `sync.storeForward`, `sync.presenceWatch`,
   `sync.deliveryRetry`.
 
@@ -43,10 +61,10 @@ capabilities. For example, a policy-index service can advertise
 
 ## Computer Inventory
 
-Identity, declared capabilities, and observed environment are distinct:
+Identity, topology, declared capabilities, and observed environment are distinct:
 
-- a **node record** identifies an entity member, its role, trust, and declared
-  capabilities;
+- a **peer record** identifies an entity member, its Node attachment, peer
+  role, trust, and declared capabilities;
 - a **Computer** reports privacy-safe facts observed from its host node at
   a point in time; and
 - an **effective capability** is usable only when the environment currently
@@ -167,26 +185,33 @@ they are not browser-specific Pocket API resources.
 
 Examples:
 
-- macOS desktop app: `roles=[host,sync]`, `placement=device`, `platform=macos`,
-  capabilities include `core.runtime` and `workload.supervision`.
-- Chrome extension: `role=link`, `placement=device`, `platform=chrome`,
+- primary macOS `xalletd`: `nodeKind=host`, `peerRole=main`,
+  `placement=device`, capabilities include
+  `core.runtime` and `workload.supervision`.
+- Chrome extension attached locally: `peerRole=link`,
+  `parentNodeId=<host-node>`, `placement=device`, `platform=chrome`,
   capabilities include `browser.context` and `browser.index`.
-- iOS app: `role=link`, `placement=device`, `platform=ios`, capabilities
+- Chrome extension routed through a remote Guest: `peerRole=link`,
+  `parentNodeId=<guest-node>`, `placement=device`, `platform=chrome`. It
+  performs browser actions locally while the Guest Sync peer is its gateway.
+- iOS app: `peerRole=link`, `placement=device`, `platform=ios`, capabilities
   include `mobile.shareSheet` and `approval.prompt`.
-- Cloud runtime: `roles=[host,sync]`, `placement=remote`, `platform=cloud`,
-  capabilities include `route.execution` and `sync.storeForward`.
-- Third-party sync provider: `roles=[sync]`, `placement=remote`,
+- Guest `xalletd`: `nodeKind=guest`, `peerRole=sync`,
+  `parentNodeId=<host-node>`, `placement=remote` or `device`.
+- Third-party sync provider: `peerRole=sync`, `placement=remote`,
   `platform=<provider>`, capabilities include `sync.storeForward`.
 
 ## Entity Node Graph
 
-Every node belongs to an entity graph.
+Every Node and Peer belongs to an Entity graph.
 
-Minimum node record:
+Minimum peer record:
 
 - `node_id`
 - `entity_id`
-- `roles`: any valid combination of `host`, `link`, and `sync`
+- `node_kind`: `host` or `guest` for an anchoring Main or Sync peer
+- `peer_role`: `main`, `sync`, or `link`
+- `parent_node_id`: the attachment/gateway Node for Guest and Link peers
 - `placement`: `device` or `remote`
 - `platform`: `macos`, `windows`, `linux`, `chrome`, `firefox`, `safari`,
   `ios`, a sync provider key, or another future platform key
@@ -199,18 +224,18 @@ Minimum node record:
 The product rule is:
 
 ```text
-One entity, many syncable nodes.
-Roles name the node's operating modes.
+One Entity, many Nodes, and many attached peers.
+Node kind names where a peer belongs; peer role names its responsibility.
 Capabilities define specific behavior.
 Grants define authority.
-Sync nodes can store and forward sealed data until target nodes are online.
+Sync peers can store and forward sealed data until target peers are online.
 ```
 
 ## Sync Model
 
-The durable sync model is append-only, signed, and cursor-based. Host/sync peers
-exchange full control-plane mutations through registered `sync.control`
-endpoints and apply deterministic last-writer conflict resolution. Link nodes
+The durable sync model is append-only, signed, and cursor-based. Main and Sync
+peers exchange full control-plane mutations through registered `sync.control`
+endpoints and apply deterministic last-writer conflict resolution. Link peers
 can still contribute browser/mobile events without storing the whole wallet.
 
 The runtime API supports two directions:
@@ -228,28 +253,30 @@ The runtime API supports two directions:
 The runtime supports API-level discovery before network-level discovery:
 
 - `GET /.well-known/xallet-node` and `GET /api/discovery` return the runtime's
-  supported roles, placements, primitive capabilities, and endpoint paths.
+  supported node kinds, peer roles, placements, primitive capabilities, and endpoint paths.
 - `GET /api/identity` returns the runtime's durable local node identity public
   key. The private key is stored only in local `.xallet/state.json`.
 - `POST /api/pairing/tokens` creates a short-lived pairing token scoped to an
-  entity and optional allowed roles.
-- `POST /api/pairing/claim` lets another node submit the token with its node
-  descriptor and an Ed25519 signature. A successful claim registers that node as
-  `trustLevel=paired`.
+  entity and optional allowed peer roles.
+- `POST /api/pairing/claim` lets another peer submit the token with its
+  descriptor and an Ed25519 signature. A successful Link claim is attached to
+  the gateway that issued its token (`parentNodeId=<gateway-node>`), then
+  registered as `trustLevel=paired`.
 
 Pairing claims sign this newline-delimited payload with the joining node's
 private key:
 
 ```text
-xallet-pairing-v1
+xallet-pairing-v2
 <token>
 <nodeId>
 <entityId>
-<role>
+<nodeKind>
+<peerRole>
+<parentNodeId>
 <placement>
 <platform>
 <publicKey>
-[<comma-separated roles when the joining client uses the roles field>]
 ```
 
 This supports local probing by browser extensions and configured remote probing
@@ -277,9 +304,11 @@ sealed envelopes: encrypted payloads with routing metadata and delivery state.
 
 ### Desktop Application
 
-The desktop app is a device `host` node with runtime capabilities. It should launch,
-embed, or supervise local `xalletd`, then talk to it through the local gateway
-API.
+The desktop app is a device **Link peer**. In a host build it launches,
+embeds, or supervises the local `xalletd` **Main peer**, then registers itself
+under that Host Node through the local gateway API. The two processes share a
+trusted operating-system user boundary but remain separately visible in the
+Entity graph.
 
 The current desktop console exposes the local node identity, creates scoped
 pairing tokens, lists registered nodes, and shows the recent control-plane sync
@@ -295,26 +324,28 @@ It owns the UX for:
 
 ### Browser Extensions
 
-Browser extensions are device `link` nodes with browser capabilities. They
-should work locally when no host node is online, queue safe link events, and
-register or flush through a host or sync node when one becomes reachable.
+Browser extensions are device **Link peers** with browser capabilities. They
+should work locally when no Main or Sync peer is online, queue safe link events,
+and register or flush through a Host or Guest gateway when one becomes
+reachable.
 
-The browser hub keeps a stable local Ed25519 node identity, discovers the
-desktop host, submits signed pairing claims, and flushes queued browser-context
-control events after pairing. Browser-use is a built-in hub capability because
-tabs, page context, scripting, DOM extraction, and screenshots are inherent to a
-browser link node. Its visible interface is an extension-action popup focused
-on peer state and pairing, not a page-injected floating panel.
+The browser hub keeps a stable local Ed25519 peer identity, discovers a desktop
+or Guest gateway, submits signed pairing claims, and flushes queued
+browser-context control events after pairing. Browser-use is a built-in hub
+capability because tabs, page context, scripting, DOM extraction, and
+screenshots are inherent to a browser Link peer. Its visible interface is an
+extension-action popup focused on peer state and pairing, not a page-injected
+floating panel.
 
 ### iOS App
 
-The iOS app is a device `link` node with mobile capabilities. It should provide
+The iOS app is a device **Link peer** with mobile capabilities. It should provide
 share-sheet actions, Safari extension surfaces, approval prompts, notification
 interactions, camera/files access when granted, and device presence.
 
 ### Sync Providers
 
-Sync providers are remote `sync` nodes with store-and-forward capabilities.
-They can hold data for delivery to another node when that node is offline. They should
+Sync providers are remote **Sync peers** with store-and-forward capabilities.
+They can hold data for delivery to another peer when that peer is offline. They should
 not need broad access to raw private data; encrypted envelopes are the preferred
 shape for anything sensitive.

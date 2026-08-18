@@ -533,8 +533,8 @@ func TestServerExposesNodeDiscovery(t *testing.T) {
 	if discovery.Endpoints["pairingClaim"] != "/api/pairing/claim" {
 		t.Fatalf("expected pairing claim endpoint, got %v", discovery.Endpoints)
 	}
-	if !containsRole(discovery.Roles, NodeRoleLink) {
-		t.Fatalf("expected link role in discovery roles %v", discovery.Roles)
+	if !containsPeerRole(discovery.PeerRoles, PeerRoleLink) {
+		t.Fatalf("expected link peer role in discovery roles %v", discovery.PeerRoles)
 	}
 	if !containsString(discovery.Capabilities, "core.runtime") {
 		t.Fatalf("expected core.runtime capability in %v", discovery.Capabilities)
@@ -610,9 +610,9 @@ func TestPersistentStoreRestoresActivePairingToken(t *testing.T) {
 		t.Fatalf("create persistent store: %v", err)
 	}
 	token, err := store.CreatePairingToken(PairingTokenInput{
-		EntityID:     "entity-main",
-		AllowedRoles: []NodeRole{NodeRoleLink},
-		TTLSeconds:   600,
+		EntityID:         "entity-main",
+		AllowedPeerRoles: []PeerRole{PeerRoleLink},
+		TTLSeconds:       600,
 	})
 	if err != nil {
 		t.Fatalf("create pairing token: %v", err)
@@ -630,7 +630,7 @@ func TestPersistentStoreRestoresActivePairingToken(t *testing.T) {
 	claim := signedPairingClaim(t, token.Token, key, NodeRecordInput{
 		NodeID:    "link-after-restart",
 		EntityID:  "entity-main",
-		Role:      NodeRoleLink,
+		PeerRole:  PeerRoleLink,
 		Placement: NodePlacementDevice,
 		Platform:  "ios",
 		PublicKey: key.publicKey,
@@ -655,9 +655,9 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 
 	tokenPayload := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
-		EntityID:     "entity-ada",
-		AllowedRoles: []NodeRole{NodeRoleLink},
-		TTLSeconds:   60,
+		EntityID:         "entity-ada",
+		AllowedPeerRoles: []PeerRole{PeerRoleLink},
+		TTLSeconds:       60,
 	}); err != nil {
 		t.Fatalf("encode token payload: %v", err)
 	}
@@ -678,8 +678,8 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	if token.EntityID != "entity-ada" {
 		t.Fatalf("expected token entity entity-ada, got %s", token.EntityID)
 	}
-	if len(token.AllowedRoles) != 1 || token.AllowedRoles[0] != NodeRoleLink {
-		t.Fatalf("expected link-only token, got %v", token.AllowedRoles)
+	if len(token.AllowedPeerRoles) != 1 || token.AllowedPeerRoles[0] != PeerRoleLink {
+		t.Fatalf("expected link-only token, got %v", token.AllowedPeerRoles)
 	}
 
 	nodeKey := newTestNodeKey(t)
@@ -687,7 +687,7 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	claimInput := signedPairingClaim(t, token.Token, nodeKey, NodeRecordInput{
 		NodeID:       "chrome-link-1",
 		EntityID:     "entity-ada",
-		Role:         NodeRoleLink,
+		PeerRole:     PeerRoleLink,
 		Placement:    NodePlacementDevice,
 		Platform:     "chrome",
 		Capabilities: []string{"browser.context", "browser.tabs"},
@@ -713,6 +713,9 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	if claim.Node.TrustLevel != NodeTrustPaired {
 		t.Fatalf("expected paired trust after claim, got %s", claim.Node.TrustLevel)
 	}
+	if claim.Node.PeerRole != PeerRoleLink || claim.Node.ParentNodeID != token.GatewayNodeID {
+		t.Fatalf("expected Link peer attached to pairing gateway %q, got %+v", token.GatewayNodeID, claim.Node)
+	}
 	if claim.Node.PublicKey != nodeKey.publicKey {
 		t.Fatalf("expected paired node public key to persist")
 	}
@@ -732,7 +735,7 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	reuseInput := signedPairingClaim(t, token.Token, newTestNodeKey(t), NodeRecordInput{
 		NodeID:       "chrome-link-2",
 		EntityID:     "entity-ada",
-		Role:         NodeRoleLink,
+		PeerRole:     PeerRoleLink,
 		Placement:    NodePlacementDevice,
 		Platform:     "chrome",
 		Capabilities: []string{"browser.context"},
@@ -782,7 +785,7 @@ func TestServerRejectsUnsignedPairingClaim(t *testing.T) {
 		Node: NodeRecordInput{
 			NodeID:       "chrome-link-unsigned",
 			EntityID:     "entity-ada",
-			Role:         NodeRoleLink,
+			PeerRole:     PeerRoleLink,
 			Placement:    NodePlacementDevice,
 			Platform:     "chrome",
 			Capabilities: []string{"browser.context"},
@@ -810,8 +813,8 @@ func TestServerRejectsPairingRoleOutsideTokenScope(t *testing.T) {
 
 	tokenPayload := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
-		EntityID:     "entity-ada",
-		AllowedRoles: []NodeRole{NodeRoleLink},
+		EntityID:         "entity-ada",
+		AllowedPeerRoles: []PeerRole{PeerRoleLink},
 	}); err != nil {
 		t.Fatalf("encode token payload: %v", err)
 	}
@@ -831,9 +834,9 @@ func TestServerRejectsPairingRoleOutsideTokenScope(t *testing.T) {
 	if err := json.NewEncoder(claimPayload).Encode(PairingClaimInput{
 		Token: token.Token,
 		Node: NodeRecordInput{
-			NodeID:       "remote-host-1",
-			EntityID:     "entity-ada",
-			Role:         NodeRoleHost,
+			NodeID:   "remote-host-1",
+			EntityID: "entity-ada",
+			NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 			Placement:    NodePlacementRemote,
 			Platform:     "linux",
 			Capabilities: []string{"core.runtime"},
@@ -945,7 +948,7 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 	payload := strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
@@ -971,8 +974,8 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 	if node.EntityID != "entity-ada" {
 		t.Fatalf("expected entity entity-ada, got %s", node.EntityID)
 	}
-	if node.Role != NodeRoleLink {
-		t.Fatalf("expected link role, got %s", node.Role)
+	if node.PeerRole != PeerRoleLink {
+		t.Fatalf("expected link peer role, got %s", node.PeerRole)
 	}
 	if node.Placement != NodePlacementDevice {
 		t.Fatalf("expected device placement, got %s", node.Placement)
@@ -1026,7 +1029,7 @@ func TestServerListsNodeControlEventsWithCursor(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context", "browser.tabs"],
@@ -1067,7 +1070,7 @@ func TestServerListsNodeControlEventsWithCursor(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodPost, "/api/nodes/chrome-peer-1", strings.NewReader(`{
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
@@ -1116,7 +1119,7 @@ func TestServerIngestsTrustedSyncEventsAndDeduplicates(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "sync-node-1",
 		"entityId": "entity-ada",
-		"role": "sync",
+		"peerRole": "sync",
 		"placement": "remote",
 		"platform": "sync-provider",
 		"capabilities": ["sync.storeForward", "sync.deliveryRetry"],
@@ -1217,7 +1220,7 @@ func TestServerRejectsUntrustedSyncEventSource(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "link-node-1",
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context"],
@@ -1262,7 +1265,7 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context", "browser.tabs"],
@@ -1313,7 +1316,7 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodPost, "/api/nodes/chrome-peer-1", strings.NewReader(`{
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "device",
 		"platform": "chrome",
 		"capabilities": ["browser.context", "browser.tabs", "page.capture", "browser.index", "link.outbox"],
@@ -1366,7 +1369,7 @@ func TestPersistentStoreRestoresIngestedSyncEvents(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "sync-node-1",
 		"entityId": "entity-ada",
-		"role": "sync",
+		"peerRole": "sync",
 		"placement": "remote",
 		"platform": "sync-provider",
 		"capabilities": ["sync.storeForward"],
@@ -1440,75 +1443,7 @@ func TestPersistentStoreRejectsCorruptState(t *testing.T) {
 	}
 }
 
-func TestPersistentStoreNormalizesLegacyNodeRoleAndPlacement(t *testing.T) {
-	root := writeTestRegistry(t)
-	catalog, err := NewCatalogFromRegistry(root)
-	if err != nil {
-		t.Fatalf("load registry catalog: %v", err)
-	}
-	statePath := filepath.Join(t.TempDir(), "state.json")
-	legacyState := `{
-		"version": 1,
-		"syncSeq": 1,
-		"nodes": [{
-			"nodeId": "legacy-chrome",
-			"entityId": "entity-ada",
-			"role": "peer",
-			"placement": "browser",
-			"platform": "chrome",
-			"capabilities": ["browser.context"],
-			"trustLevel": "trusted",
-			"lastSeen": "2026-07-13T00:00:00Z",
-			"registeredAt": "2026-07-13T00:00:00Z",
-			"updatedAt": "2026-07-13T00:00:00Z"
-		}],
-		"controlEvents": [{
-			"id": "ctl_000000000001",
-			"entityId": "entity-ada",
-			"nodeId": "legacy-chrome",
-			"kind": "NODE_REGISTERED",
-			"payload": {
-				"role": "peer",
-				"placement": "browser",
-				"platform": "chrome",
-				"capabilities": ["browser.context"]
-			},
-			"occurredAt": "2026-07-13T00:00:00Z"
-		}]
-	}`
-	if err := os.WriteFile(statePath, []byte(legacyState), 0o644); err != nil {
-		t.Fatalf("write legacy state: %v", err)
-	}
-
-	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
-	if err != nil {
-		t.Fatalf("restore legacy persistent store: %v", err)
-	}
-
-	node, ok := store.GetNode("legacy-chrome")
-	if !ok {
-		t.Fatal("expected legacy node to restore")
-	}
-	if node.Role != NodeRoleLink {
-		t.Fatalf("expected legacy role to normalize to link, got %s", node.Role)
-	}
-	if node.Placement != NodePlacementDevice {
-		t.Fatalf("expected legacy browser placement to normalize to device, got %s", node.Placement)
-	}
-
-	events := store.ListControlEvents("", 10)
-	if len(events) != 1 {
-		t.Fatalf("expected one restored control event, got %d", len(events))
-	}
-	if events[0].Payload["role"] != NodeRoleLink {
-		t.Fatalf("expected legacy control event role to normalize to link, got %v", events[0].Payload["role"])
-	}
-	if events[0].Payload["placement"] != NodePlacementDevice {
-		t.Fatalf("expected legacy control event placement to normalize to device, got %v", events[0].Payload["placement"])
-	}
-}
-
-func TestServerAcceptsNodeRoles(t *testing.T) {
+func TestServerAcceptsNodePeerTopology(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -1520,15 +1455,17 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 	tests := []struct {
 		name         string
 		nodeID       string
-		role         NodeRole
+		nodeKind     NodeKind
+		peerRole     PeerRole
 		placement    NodePlacement
 		platform     string
 		capabilities string
 	}{
 		{
-			name:         "host",
+			name:         "main",
 			nodeID:       "macos-host-1",
-			role:         NodeRoleHost,
+			nodeKind:     NodeKindHost,
+			peerRole:     PeerRoleMain,
 			placement:    NodePlacementDevice,
 			platform:     "macos",
 			capabilities: `"core.runtime", "load.supervision"`,
@@ -1536,7 +1473,7 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 		{
 			name:         "link",
 			nodeID:       "chrome-link-1",
-			role:         NodeRoleLink,
+			peerRole:     PeerRoleLink,
 			placement:    NodePlacementDevice,
 			platform:     "chrome",
 			capabilities: `"browser.context", "link.outbox"`,
@@ -1544,7 +1481,8 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 		{
 			name:         "sync",
 			nodeID:       "provider-sync-1",
-			role:         NodeRoleSync,
+			nodeKind:     NodeKindGuest,
+			peerRole:     PeerRoleSync,
 			placement:    NodePlacementRemote,
 			platform:     "sync-provider",
 			capabilities: `"sync.storeForward", "sync.deliveryRetry"`,
@@ -1556,7 +1494,8 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 				"nodeId": "`+test.nodeID+`",
 				"entityId": "entity-ada",
-				"role": "`+string(test.role)+`",
+				"nodeKind": "`+string(test.nodeKind)+`",
+				"peerRole": "`+string(test.peerRole)+`",
 				"placement": "`+string(test.placement)+`",
 				"platform": "`+test.platform+`",
 				"capabilities": [`+test.capabilities+`],
@@ -1566,15 +1505,15 @@ func TestServerAcceptsNodeRoles(t *testing.T) {
 			server.Routes().ServeHTTP(res, req)
 
 			if res.Code != http.StatusCreated {
-				t.Fatalf("expected %s node status 201, got %d: %s", test.role, res.Code, res.Body.String())
+				t.Fatalf("expected %s peer status 201, got %d: %s", test.peerRole, res.Code, res.Body.String())
 			}
 
 			var node NodeRecord
 			if err := json.NewDecoder(res.Body).Decode(&node); err != nil {
-				t.Fatalf("decode %s node response: %v", test.role, err)
+				t.Fatalf("decode %s peer response: %v", test.peerRole, err)
 			}
-			if node.Role != test.role {
-				t.Fatalf("expected role %s, got %s", test.role, node.Role)
+			if node.NodeKind != test.nodeKind || node.PeerRole != test.peerRole {
+				t.Fatalf("expected topology %s/%s, got %s/%s", test.nodeKind, test.peerRole, node.NodeKind, node.PeerRole)
 			}
 			if node.Placement != test.placement {
 				t.Fatalf("expected placement %s, got %s", test.placement, node.Placement)
@@ -1594,7 +1533,7 @@ func TestServerRejectsInvalidNode(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"entityId": "entity-ada",
-		"role": "host",
+		"peerRole": "main",
 		"placement": "device",
 		"platform": "chrome",
 		"trustLevel": "root"
@@ -1643,7 +1582,7 @@ func TestServerRejectsBrowserPlacementForNewNode(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"entityId": "entity-ada",
-		"role": "link",
+		"peerRole": "link",
 		"placement": "browser",
 		"platform": "chrome",
 		"capabilities": ["browser.context"],
@@ -1734,7 +1673,7 @@ func containsHost(hosts []HostKind, target HostKind) bool {
 	return false
 }
 
-func containsRole(roles []NodeRole, target NodeRole) bool {
+func containsPeerRole(roles []PeerRole, target PeerRole) bool {
 	for _, role := range roles {
 		if role == target {
 			return true

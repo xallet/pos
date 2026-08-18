@@ -47,8 +47,8 @@ func TestPlanLoadPlacementRejectsComputerWithoutRequiredOCIContract(t *testing.T
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "contract-capable-computer", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "contract-capable-computer", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)
@@ -89,8 +89,8 @@ func TestPlanLoadPlacementIncludesObservedExternalContainerPressure(t *testing.T
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "external-low-pressure", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "external-low-pressure", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)
@@ -127,8 +127,8 @@ func TestPlanLoadPlacementNormalizesPressureByComputerCapacity(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "higher-capacity-computer", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "higher-capacity-computer", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)
@@ -165,8 +165,8 @@ func TestPlanLoadPlacementRejectsComputerWithoutRequestedResourceCapacity(t *tes
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "sized-computer", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "sized-computer", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)

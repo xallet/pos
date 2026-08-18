@@ -175,7 +175,7 @@ func (c *ControlPlane) verifyBrowserInboxPoll(input BrowserInboxPollInput) error
 		return errors.New("invalid browser inbox poll")
 	}
 	node, ok := c.store.GetNode(input.NodeID)
-	if !ok || node.TrustLevel == NodeTrustUntrusted || !nodeHasRole(node, NodeRoleLink) {
+	if !ok || node.TrustLevel == NodeTrustUntrusted || !isLinkPeer(node) {
 		return ErrNodeNotTrusted
 	}
 	return verifyBrowserInboxSignature(node, input.Signature, browserInboxPollSigningPayload(input))
@@ -186,7 +186,7 @@ func (c *ControlPlane) verifyBrowserInboxResult(input BrowserInboxResultInput) e
 		return errors.New("invalid browser inbox result")
 	}
 	node, ok := c.store.GetNode(input.NodeID)
-	if !ok || node.TrustLevel == NodeTrustUntrusted || !nodeHasRole(node, NodeRoleLink) {
+	if !ok || node.TrustLevel == NodeTrustUntrusted || !isLinkPeer(node) {
 		return ErrNodeNotTrusted
 	}
 	return verifyBrowserInboxSignature(node, input.Signature, browserInboxResultSigningPayload(input))

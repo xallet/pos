@@ -28,7 +28,7 @@ The VM runtime owns:
 - VM process supervision, guest reachability, and health observation;
 - guest networking and endpoint publication through the existing ingress
   model; and
-- placement across trusted host nodes via the cross-host placement machinery.
+- placement across trusted Main or Sync peers via the cross-Node placement machinery.
 
 Hypervisor-specific behavior remains replaceable adapters. Supported adapters
 in priority order: QEMU, Apple Virtualization framework (`vz`), UTM, Lima, and

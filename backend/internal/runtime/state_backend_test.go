@@ -54,7 +54,7 @@ func roundTripPersist(t *testing.T, backend StateBackend) {
 		t.Fatalf("backend %s: expected a control plane", backend)
 	}
 	if _, err := first.UpsertNode(NodeRecordInput{
-		NodeID: "node-b", Role: NodeRoleHost, EntityID: "ent-1",
+		NodeID: "node-b", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, EntityID: "ent-1",
 	}); err != nil {
 		t.Fatalf("upsert node: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestStateBackendSQLiteSingleFile(t *testing.T) {
 		t.Fatalf("open sqlite store: %v", err)
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: "n1", Role: NodeRoleHost, EntityID: "ent-1",
+		NodeID: "n1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, EntityID: "ent-1",
 	}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestStateBackendMemoryIsEphemeral(t *testing.T) {
 		t.Fatalf("open memory store: %v", err)
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: "node-x", Role: NodeRoleHost, EntityID: "ent-1",
+		NodeID: "node-x", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, EntityID: "ent-1",
 	}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}

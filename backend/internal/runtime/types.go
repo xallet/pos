@@ -14,12 +14,24 @@ const (
 	HostMobile       HostKind = "mobile"
 )
 
-type NodeRole string
+// NodeKind describes the place in an Entity's computer topology. A Host Node
+// is the Entity's primary computer; a Guest Node is connected to that Entity
+// through a Host or another Guest. Link peers are attached to a Node and do
+// not create another Node by themselves.
+type NodeKind string
 
 const (
-	NodeRoleHost NodeRole = "host"
-	NodeRoleLink NodeRole = "link"
-	NodeRoleSync NodeRole = "sync"
+	NodeKindHost  NodeKind = "host"
+	NodeKindGuest NodeKind = "guest"
+)
+
+// PeerRole describes the function of one runtime participant beneath a Node.
+type PeerRole string
+
+const (
+	PeerRoleMain PeerRole = "main"
+	PeerRoleSync PeerRole = "sync"
+	PeerRoleLink PeerRole = "link"
 )
 
 type NodePlacement string
@@ -389,8 +401,9 @@ type ChannelEventInput struct {
 type NodeRecord struct {
 	NodeID       string         `json:"nodeId"`
 	EntityID     string         `json:"entityId"`
-	Role         NodeRole       `json:"role"` // Legacy primary role; use Roles for capability composition.
-	Roles        []NodeRole     `json:"roles"`
+	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
+	PeerRole     PeerRole       `json:"peerRole,omitempty"`
+	ParentNodeID string         `json:"parentNodeId,omitempty"`
 	Placement    NodePlacement  `json:"placement"`
 	Platform     string         `json:"platform"`
 	Capabilities []string       `json:"capabilities"`
@@ -496,8 +509,9 @@ type ComputerLoadView struct {
 type NodeRecordInput struct {
 	NodeID       string         `json:"nodeId,omitempty"`
 	EntityID     string         `json:"entityId"`
-	Role         NodeRole       `json:"role,omitempty"`
-	Roles        []NodeRole     `json:"roles,omitempty"`
+	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
+	PeerRole     PeerRole       `json:"peerRole,omitempty"`
+	ParentNodeID string         `json:"parentNodeId,omitempty"`
 	Placement    NodePlacement  `json:"placement"`
 	Platform     string         `json:"platform"`
 	Capabilities []string       `json:"capabilities,omitempty"`
@@ -547,32 +561,34 @@ type NodeDiscovery struct {
 	Service      string            `json:"service"`
 	Host         HostKind          `json:"host"`
 	Version      string            `json:"version"`
-	Roles        []NodeRole        `json:"roles"`
+	NodeKinds    []NodeKind        `json:"nodeKinds,omitempty"`
+	PeerRoles    []PeerRole        `json:"peerRoles,omitempty"`
 	Placements   []NodePlacement   `json:"placements"`
 	Capabilities []string          `json:"capabilities"`
 	Endpoints    map[string]string `json:"endpoints"`
 }
 
 type PairingToken struct {
-	Token           string     `json:"token"`
-	EntityID        string     `json:"entityId"`
-	AllowedRoles    []NodeRole `json:"allowedRoles"`
-	Purpose         string     `json:"purpose,omitempty"`
-	ParentNodeID    string     `json:"parentNodeId,omitempty"`
-	GuestComputerID string     `json:"guestComputerId,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	ExpiresAt       time.Time  `json:"expiresAt"`
-	UsedAt          time.Time  `json:"usedAt,omitempty"`
-	PairedNodeID    string     `json:"pairedNodeId,omitempty"`
+	Token            string     `json:"token"`
+	EntityID         string     `json:"entityId"`
+	AllowedPeerRoles []PeerRole `json:"allowedPeerRoles"`
+	Purpose          string     `json:"purpose,omitempty"`
+	ParentNodeID     string     `json:"parentNodeId,omitempty"`
+	GuestComputerID  string     `json:"guestComputerId,omitempty"`
+	GatewayNodeID    string     `json:"gatewayNodeId,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	ExpiresAt        time.Time  `json:"expiresAt"`
+	UsedAt           time.Time  `json:"usedAt,omitempty"`
+	PairedNodeID     string     `json:"pairedNodeId,omitempty"`
 }
 
 type PairingTokenInput struct {
-	EntityID        string     `json:"entityId"`
-	AllowedRoles    []NodeRole `json:"allowedRoles,omitempty"`
-	TTLSeconds      int        `json:"ttlSeconds,omitempty"`
-	Purpose         string     `json:"purpose,omitempty"`
-	ParentNodeID    string     `json:"parentNodeId,omitempty"`
-	GuestComputerID string     `json:"guestComputerId,omitempty"`
+	EntityID         string     `json:"entityId"`
+	AllowedPeerRoles []PeerRole `json:"allowedPeerRoles,omitempty"`
+	TTLSeconds       int        `json:"ttlSeconds,omitempty"`
+	Purpose          string     `json:"purpose,omitempty"`
+	ParentNodeID     string     `json:"parentNodeId,omitempty"`
+	GuestComputerID  string     `json:"guestComputerId,omitempty"`
 }
 
 type PairingClaimInput struct {

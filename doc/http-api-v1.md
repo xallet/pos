@@ -11,6 +11,15 @@ boundary. The plugin only presents product resources through a narrow internal
 facade; it cannot access an engine socket, the control-plane database, a
 provider credential, or an unredacted host observation.
 
+## Computers and peers
+
+At the runtime boundary, a Computer-level Node can have an `xalletd` Main peer
+(Host Node) or Sync peer (Guest Node). Desktop, browser, and mobile clients are
+Link peers attached through a Node. `/v1` deliberately presents these as
+Computers, Connections, Capabilities, and Activity—not as provider mechanics.
+The low-level Node/Peer registration protocol remains documented in the
+[standalone `/api` reference](http-api.md).
+
 The machine-readable contract is available from every daemon at:
 
 ```text

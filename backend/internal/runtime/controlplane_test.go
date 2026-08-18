@@ -64,7 +64,7 @@ func TestRoutingApprovalRedactionSignatureAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node, err := store.UpsertNode(NodeRecordInput{NodeID: "node-z", EntityID: "entity-1", Role: NodeRoleHost, Placement: NodePlacementDevice, Platform: "test", Capabilities: []string{"message.receive"}, TrustLevel: NodeTrustTrusted})
+	node, err := store.UpsertNode(NodeRecordInput{NodeID: "node-z", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "test", Capabilities: []string{"message.receive"}, TrustLevel: NodeTrustTrusted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestRoutingRetriesTransientFailure(t *testing.T) {
 	control.now = func() time.Time { return clock }
 	_, _ = control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Ada"})
 	account, _ := control.UpsertAccount(AccountLinkInput{AdapterID: "telegram", Provider: "telegram", ProviderAccountID: "acct", Label: "A", Status: AccountActive})
-	node, _ := store.UpsertNode(NodeRecordInput{NodeID: "node-1", EntityID: "entity-1", Role: NodeRoleHost, Placement: NodePlacementDevice, Platform: "test", TrustLevel: NodeTrustPaired})
+	node, _ := store.UpsertNode(NodeRecordInput{NodeID: "node-1", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "test", TrustLevel: NodeTrustPaired})
 	control.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Body: io.NopCloser(strings.NewReader("busy")), Header: make(http.Header)}, nil
 	})
@@ -171,8 +171,8 @@ func TestLegacyMultipleEntitiesAreRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = store.UpsertNode(NodeRecordInput{NodeID: "a", EntityID: "one", Role: NodeRoleHost, Placement: NodePlacementDevice, Platform: "test"})
-	_, _ = store.UpsertNode(NodeRecordInput{NodeID: "b", EntityID: "two", Role: NodeRoleLink, Placement: NodePlacementDevice, Platform: "test"})
+	_, _ = store.UpsertNode(NodeRecordInput{NodeID: "a", EntityID: "one", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "test"})
+	_, _ = store.UpsertNode(NodeRecordInput{NodeID: "b", EntityID: "two", PeerRole: PeerRoleLink, Placement: NodePlacementDevice, Platform: "test"})
 	_ = store.ControlPlane().Close()
 	_, err = NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
 	if err == nil {

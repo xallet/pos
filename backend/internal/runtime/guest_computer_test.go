@@ -44,7 +44,7 @@ func TestGuestComputerBindsTrustedHostAndResolvesGuestOCI(t *testing.T) {
 	}
 
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: "guest-host-1", EntityID: "entity-main", Role: NodeRoleHost, Placement: NodePlacementDevice,
+		NodeID: "guest-host-1", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice,
 		Platform: "linux", TrustLevel: NodeTrustTrusted,
 	}); err != nil {
 		t.Fatalf("register trusted guest host: %v", err)
@@ -175,7 +175,7 @@ func TestGuestLifecycleDoesNotRefreshParentComputerInventory(t *testing.T) {
 		t.Fatalf("update guest: %v", err)
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: "guest-host-1", EntityID: "entity-main", Role: NodeRoleHost,
+		NodeID: "guest-host-1", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, TrustLevel: NodeTrustTrusted,
 	}); err != nil {
 		t.Fatalf("register guest host: %v", err)

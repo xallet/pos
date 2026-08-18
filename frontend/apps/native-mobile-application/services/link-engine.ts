@@ -58,18 +58,19 @@ export async function signNativePairingClaim(
   if (!NativeLinkEngine) {
     throw new Error('The native Xallet link identity is unavailable.');
   }
-  if (!node.nodeId || !node.role || !node.publicKey) {
-    throw new Error('The pairing node requires nodeId, role, and publicKey.');
+  if (!node.nodeId || !node.peerRole || !node.publicKey) {
+	throw new Error('The pairing node requires nodeId, peerRole, and publicKey.');
   }
   return NativeLinkEngine.signPairingClaim(
     token,
     node.nodeId,
     node.entityId,
-    node.role,
+    node.nodeKind ?? '',
+    node.peerRole,
+	 node.parentNodeId ?? '',
     node.placement,
     node.platform,
     node.publicKey,
-    node.roles ?? [],
   );
 }
 

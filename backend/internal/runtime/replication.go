@@ -163,7 +163,7 @@ func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (Replicati
 	if source.EntityID != entityID {
 		return result, errors.New("replication source belongs to another entity")
 	}
-	if !nodeHasRole(source, NodeRoleSync) {
+	if !isSynchronizingPeer(source) {
 		return result, errors.New("replication source does not have the sync role")
 	}
 	if err = verifyReplicationBatch(source, input); err != nil {
@@ -264,7 +264,7 @@ func (c *ControlPlane) VerifyReplicationPull(nodeID, after, signatureValue strin
 	if err != nil {
 		return err
 	}
-	if node.EntityID != entityID || !nodeHasRole(node, NodeRoleSync) || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
+	if node.EntityID != entityID || !isSynchronizingPeer(node) || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
 		return ErrNodeNotTrusted
 	}
 	publicKey, err := base64.RawStdEncoding.DecodeString(node.PublicKey)
@@ -278,14 +278,10 @@ func (c *ControlPlane) VerifyReplicationPull(nodeID, after, signatureValue strin
 	return nil
 }
 
-func nodeHasRole(node NodeRecord, target NodeRole) bool {
-	for _, role := range node.Roles {
-		if role == target {
-			return true
-		}
-	}
-	return node.Role == target
-}
+func isMainPeer(peer NodeRecord) bool { return peer.NodeKind == NodeKindHost && peer.PeerRole == PeerRoleMain }
+func isRuntimePeer(peer NodeRecord) bool { return peer.NodeKind == NodeKindHost || peer.NodeKind == NodeKindGuest }
+func isSynchronizingPeer(peer NodeRecord) bool { return peer.PeerRole == PeerRoleMain || peer.PeerRole == PeerRoleSync }
+func isLinkPeer(peer NodeRecord) bool { return peer.PeerRole == PeerRoleLink }
 
 func (c *ControlPlane) replicationWins(event ReplicationEvent) (bool, error) {
 	var occurred, origin string
@@ -429,8 +425,6 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		_, err := c.store.upsertNodeLocked(NodeRecordInput{
 			NodeID:       value.NodeID,
 			EntityID:     value.EntityID,
-			Role:         value.Role,
-			Roles:        value.Roles,
 			Placement:    value.Placement,
 			Platform:     value.Platform,
 			Capabilities: value.Capabilities,
@@ -589,7 +583,7 @@ func (c *ControlPlane) syncReplicationPeers(ctx context.Context) error {
 		return err
 	}
 	for _, node := range nodes {
-		if node.NodeID == identity.NodeID || !nodeHasRole(node, NodeRoleSync) || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
+		if node.NodeID == identity.NodeID || !isSynchronizingPeer(node) || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
 			continue
 		}
 		endpoints, endpointErr := c.ListEndpoints(node.NodeID)

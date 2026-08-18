@@ -80,14 +80,14 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 		t.Fatalf("expected local memory capacity observation on %s, got %+v", runtime.GOOS, inventory.Computer)
 	}
 	node, ok := store.GetNode(inventory.NodeID)
-	if !ok || node.TrustLevel != NodeTrustTrusted || !nodeHasRole(node, NodeRoleHost) {
-		t.Fatalf("expected trusted local host node, got %+v", node)
+	if !ok || node.TrustLevel != NodeTrustTrusted || !isMainPeer(node) {
+		t.Fatalf("expected trusted local main peer, got %+v", node)
 	}
 	if !containsString(node.Capabilities, "runtime.oci.docker") {
 		t.Fatalf("expected docker runtime capability, got %v", node.Capabilities)
 	}
-	if !nodeHasRole(node, NodeRoleSync) {
-		t.Fatalf("runtime host must retain sync role for peer replication: %+v", node.Roles)
+	if !isSynchronizingPeer(node) {
+		t.Fatalf("runtime main peer must synchronize control-plane state: %+v", node)
 	}
 	if !containsRuntimeLayer(inventory.Computer.Layers, ociLayerID(EngineDocker), "oci.containers") {
 		t.Fatalf("expected Docker OCI Layer in Computer graph, got %+v", inventory.Computer.Layers)
@@ -153,7 +153,7 @@ func TestCoordinatorMaterializesAndReplicatesStaleComputerHealth(t *testing.T) {
 	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main", CoordinatorNodeID: identity.NodeID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "remote-computer", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: time.Now().UTC()}); err != nil {
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "remote-computer", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -398,9 +398,9 @@ func TestComputerMonitorAPIListsFreshStaleAndUnknownHosts(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for _, input := range []NodeRecordInput{
-		{NodeID: "host-stale", EntityID: "entity-main", Role: NodeRoleHost, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "host-unknown", EntityID: "entity-main", Role: NodeRoleHost, Placement: NodePlacementDevice, Platform: "windows", TrustLevel: NodeTrustPaired, LastSeen: now},
-		{NodeID: "link-ignored", EntityID: "entity-main", Role: NodeRoleLink, Placement: NodePlacementDevice, Platform: "chrome", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "host-stale", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "host-unknown", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "windows", TrustLevel: NodeTrustPaired, LastSeen: now},
+		{NodeID: "link-ignored", EntityID: "entity-main", PeerRole: PeerRoleLink, Placement: NodePlacementDevice, Platform: "chrome", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(input); err != nil {
 			t.Fatalf("register node %s: %v", input.NodeID, err)
@@ -651,7 +651,7 @@ func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {
 		t.Fatalf("record browser manager: %v", err)
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: "browser-link-1", EntityID: "entity-main", Role: NodeRoleLink,
+		NodeID: "browser-link-1", EntityID: "entity-main", PeerRole: PeerRoleLink,
 		Placement: NodePlacementDevice, Platform: "chrome",
 		Capabilities: []string{"browser.context", "browser.tabs", "browser.scripting"},
 		TrustLevel:   NodeTrustPaired,
@@ -844,8 +844,8 @@ func TestPlanLoadPlacementPrefersLowerManagedComputerPressure(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "remote-low-pressure", EntityID: "entity-main", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "remote-low-pressure", EntityID: "entity-main", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)

@@ -169,9 +169,9 @@ func TestSnapshotHandoffUsesTrustedTargetAndSignedNearbyReceiverIntent(t *testin
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-handoff", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "target-computer", EntityID: "entity-handoff", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "target-nearby", EntityID: "entity-handoff", Roles: []NodeRole{NodeRoleLink}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustPaired, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-handoff", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "target-computer", EntityID: "entity-handoff", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "target-nearby", EntityID: "entity-handoff", PeerRole: PeerRoleLink, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustPaired, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)

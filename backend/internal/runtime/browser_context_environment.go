@@ -24,7 +24,7 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	if source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted {
 		return ErrNodeNotTrusted
 	}
-	if !nodeHasRole(source, NodeRoleLink) || !containsStringValue(source.Capabilities, "browser.context") {
+	if !isLinkPeer(source) || !containsStringValue(source.Capabilities, "browser.context") {
 		return errors.New("browser context source must be a paired browser link node")
 	}
 	browser := normalizeBrowserContextBrowser(stringValue(event.Payload["browser"]))

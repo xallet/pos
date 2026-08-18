@@ -235,7 +235,7 @@ func (s *Server) healthyIngressTargets(control *ControlPlane, capability string)
 	now := control.now()
 	targets := []ingressTarget{}
 	for _, node := range s.store.ListNodes() {
-		if !nodeHasRole(node, NodeRoleHost) ||
+		if !isRuntimePeer(node) ||
 			(node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
 			continue
 		}

@@ -432,7 +432,7 @@ func (c *ControlPlane) PutEntity(input EntityInput) (Entity, error) {
 	}
 	if input.CoordinatorNodeID != "" {
 		node, ok := c.store.GetNode(input.CoordinatorNodeID)
-		if !ok || node.EntityID != input.ID || !nodeHasRole(node, NodeRoleHost) {
+		if !ok || node.EntityID != input.ID || !isMainPeer(node) {
 			return Entity{}, errors.New("coordinator must be a host node belonging to the entity")
 		}
 	}
@@ -1275,7 +1275,7 @@ func (c *ControlPlane) deliverNext(ctx context.Context) (bool, error) {
 	if entity.CoordinatorNodeID == "" {
 		hostCount := 0
 		for _, node := range c.store.ListNodes() {
-			if node.EntityID == entity.ID && nodeHasRole(node, NodeRoleHost) && (node.TrustLevel == NodeTrustPaired || node.TrustLevel == NodeTrustTrusted) {
+			if node.EntityID == entity.ID && isRuntimePeer(node) && (node.TrustLevel == NodeTrustPaired || node.TrustLevel == NodeTrustTrusted) {
 				hostCount++
 			}
 		}

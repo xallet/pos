@@ -1056,12 +1056,13 @@ func (s *Store) upsertNodeLocked(input NodeRecordInput) (NodeRecord, error) {
 		eventKind = ControlEventNodeSeen
 	}
 
-	roles := normalizeNodeRoles(input.Role, input.Roles, input.Capabilities)
+	nodeKind, peerRole, parentNodeID := normalizeNodeTopology(input.NodeKind, input.PeerRole, input.ParentNodeID)
 	node := NodeRecord{
 		NodeID:       nodeID,
 		EntityID:     input.EntityID,
-		Role:         roles[0],
-		Roles:        roles,
+		NodeKind:     nodeKind,
+		PeerRole:     peerRole,
+		ParentNodeID: parentNodeID,
 		Placement:    normalizeNodePlacement(input.Placement),
 		Platform:     input.Platform,
 		Capabilities: append([]string(nil), input.Capabilities...),
@@ -1078,8 +1079,9 @@ func (s *Store) upsertNodeLocked(input NodeRecordInput) (NodeRecord, error) {
 		NodeID:   node.NodeID,
 		Kind:     eventKind,
 		Payload: map[string]any{
-			"role":         node.Role,
-			"roles":        append([]NodeRole(nil), node.Roles...),
+			"nodeKind":     node.NodeKind,
+			"peerRole":     node.PeerRole,
+			"parentNodeId": node.ParentNodeID,
 			"placement":    node.Placement,
 			"platform":     node.Platform,
 			"capabilities": append([]string(nil), node.Capabilities...),
@@ -1096,9 +1098,9 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	allowedRoles := append([]NodeRole(nil), input.AllowedRoles...)
-	if len(allowedRoles) == 0 {
-		allowedRoles = []NodeRole{NodeRoleHost, NodeRoleLink, NodeRoleSync}
+	allowedPeerRoles := append([]PeerRole(nil), input.AllowedPeerRoles...)
+	if len(allowedPeerRoles) == 0 {
+		allowedPeerRoles = []PeerRole{PeerRoleMain, PeerRoleSync, PeerRoleLink}
 	}
 	ttl := time.Duration(input.TTLSeconds) * time.Second
 	if ttl <= 0 {
@@ -1113,14 +1115,17 @@ func (s *Store) CreatePairingToken(input PairingTokenInput) (PairingToken, error
 		return PairingToken{}, err
 	}
 	token := PairingToken{
-		Token:           tokenValue,
-		EntityID:        input.EntityID,
-		AllowedRoles:    allowedRoles,
-		Purpose:         strings.TrimSpace(input.Purpose),
-		ParentNodeID:    strings.TrimSpace(input.ParentNodeID),
-		GuestComputerID: strings.TrimSpace(input.GuestComputerID),
-		CreatedAt:       now,
-		ExpiresAt:       now.Add(ttl),
+		Token:            tokenValue,
+		EntityID:         input.EntityID,
+		AllowedPeerRoles: allowedPeerRoles,
+		Purpose:          strings.TrimSpace(input.Purpose),
+		ParentNodeID:     strings.TrimSpace(input.ParentNodeID),
+		GuestComputerID:  strings.TrimSpace(input.GuestComputerID),
+		CreatedAt:        now,
+		ExpiresAt:        now.Add(ttl),
+	}
+	if s.localIdentity != nil {
+		token.GatewayNodeID = s.localIdentity.NodeID
 	}
 	s.pairingTokens[token.Token] = token
 	if err := s.persistLocked(); err != nil {
@@ -1159,11 +1164,24 @@ func (s *Store) ClaimPairingToken(input PairingClaimInput) (NodeRecord, error) {
 		if input.Node.EntityID != token.EntityID {
 			return NodeRecord{}, ErrPairingEntityMismatch
 		}
-		if !nodeRolesAllowed(normalizeNodeRoles(input.Node.Role, input.Node.Roles, input.Node.Capabilities), token.AllowedRoles) {
+		if input.Node.PeerRole == "" {
+			return NodeRecord{}, ErrPairingRoleNotAllowed
+		}
+		if !peerRoleAllowed(input.Node.PeerRole, token.AllowedPeerRoles) {
 			return NodeRecord{}, ErrPairingRoleNotAllowed
 		}
 		if err := verifyPairingClaimSignature(input); err != nil {
 			return NodeRecord{}, err
+		}
+		if token.Purpose == guestEnrollmentPurpose {
+			input.Node.NodeKind = NodeKindGuest
+			input.Node.PeerRole = PeerRoleSync
+			input.Node.ParentNodeID = token.ParentNodeID
+		} else if input.Node.PeerRole == "" || input.Node.PeerRole == PeerRoleLink {
+			input.Node.PeerRole = PeerRoleLink
+			if input.Node.ParentNodeID == "" {
+				input.Node.ParentNodeID = token.GatewayNodeID
+			}
 		}
 
 		input.Node.TrustLevel = NodeTrustPaired
@@ -1399,44 +1417,26 @@ func verifyPairingClaimSignature(input PairingClaimInput) error {
 
 func pairingClaimSigningPayload(token string, node NodeRecordInput) string {
 	return strings.Join([]string{
-		"xallet-pairing-v1",
+		"xallet-pairing-v2",
 		token,
 		node.NodeID,
 		node.EntityID,
-		string(node.Role),
+		string(node.NodeKind),
+		string(node.PeerRole),
+		node.ParentNodeID,
 		string(node.Placement),
 		node.Platform,
 		node.PublicKey,
-	}, "\n") + pairingRolesSuffix(node.Roles)
+	}, "\n")
 }
 
-func pairingRolesSuffix(roles []NodeRole) string {
-	if len(roles) == 0 {
-		return ""
-	}
-	values := make([]string, len(roles))
-	for index, role := range roles {
-		values[index] = string(role)
-	}
-	return "\n" + strings.Join(values, ",")
-}
-
-func nodeRoleAllowed(role NodeRole, allowed []NodeRole) bool {
+func peerRoleAllowed(role PeerRole, allowed []PeerRole) bool {
 	for _, allowedRole := range allowed {
 		if role == allowedRole {
 			return true
 		}
 	}
 	return false
-}
-
-func nodeRolesAllowed(roles, allowed []NodeRole) bool {
-	for _, role := range roles {
-		if !nodeRoleAllowed(role, allowed) {
-			return false
-		}
-	}
-	return len(roles) > 0
 }
 
 func (s *Store) ensure(loadID string) State {
@@ -1515,7 +1515,6 @@ func cloneEvent(event ChannelEvent) ChannelEvent {
 
 func cloneNode(node NodeRecord) NodeRecord {
 	node.Capabilities = append([]string(nil), node.Capabilities...)
-	node.Roles = append([]NodeRole(nil), node.Roles...)
 	return node
 }
 
@@ -1525,7 +1524,7 @@ func cloneControlEvent(event ControlEvent) ControlEvent {
 }
 
 func clonePairingToken(token PairingToken) PairingToken {
-	token.AllowedRoles = append([]NodeRole(nil), token.AllowedRoles...)
+	token.AllowedPeerRoles = append([]PeerRole(nil), token.AllowedPeerRoles...)
 	return token
 }
 

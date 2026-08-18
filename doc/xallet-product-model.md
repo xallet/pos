@@ -202,22 +202,23 @@ Key behaviors:
 
 ---
 
-## Your Devices: Nodes
+## Your Devices: Nodes and Peers
 
-Xallet runs on multiple devices. Each running instance is a **Node**.
+Xallet runs across Computer-level **Nodes** and the separately identified
+**Peers** attached to them.
 
-| Node | Role | Placement | What it does |
+| Computer / peer | Topology | Placement | What it does |
 |------|------|-----------|---------------|
-| MacBook (desktop app) | `host` | `device` | Runs containers, processes, VMs; primary control |
-| Chrome extension | `link` | `device` | Browser automation, spoke adapters |
-| iPhone (iOS app) | `link` | `device` | WhatsApp/Telegram via app extensions |
-| Cloud server | `host` | `remote` | Always-on workloads, webhooks |
-| Sync node | `sync` | `remote` | Replicates entity state across devices |
+| MacBook / `xalletd` | Host Node / Main peer | `device` | Runs containers, processes, VMs; primary control |
+| MacBook / Desktop | Link peer on the Host Node | `device` | Gateway console and approval surface |
+| Chrome extension | Link peer | `device` | Browser automation, spoke adapters |
+| iPhone (iOS app) | Link peer | `device` | Share, keyboard, and browser capabilities |
+| Cloud server / `xalletd` | Guest Node / Sync peer | `remote` | Always-on workloads, webhooks, and synchronization |
 
 ### Node pairing
 
-New nodes must be **paired** with your entity. Pairing uses one-time claim tokens
-and ed25519 signatures, so only devices you authorize can join your entity.
+New Nodes and peers must be **paired** with your entity. Pairing uses one-time
+claim tokens and Ed25519 signatures, so only devices you authorize can join your entity.
 
 ### What you can do with it
 

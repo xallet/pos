@@ -74,7 +74,7 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 		if !ok {
 			return LoadGrant{}, ErrNodeNotFound
 		}
-		if node.EntityID != entity.ID || !nodeHasRole(node, NodeRoleHost) {
+		if node.EntityID != entity.ID || !isRuntimePeer(node) {
 			return LoadGrant{}, errors.New("load grant target must be a host node in the entity")
 		}
 	}

@@ -5,16 +5,14 @@ node graph.
 
 ## Target Shape
 
-`xalletd` should run as the same shell capability on device and remote `host`
-nodes.
-Every node belongs to an entity graph and can exchange append-only
-control-plane events with trusted nodes. Browser extensions and the iOS app are
-device `link` nodes with browser/mobile capabilities. Third-party sync
-providers are remote `sync` nodes with store-and-forward capabilities.
+`xalletd` runs as a Main peer on a Host Node and as a Sync peer on a Guest
+Node. Every Node belongs to an entity graph and Main/Sync peers exchange
+append-only control-plane events. Browser extensions and the iOS app are Link
+peers with browser/mobile capabilities, attached through a Host or Guest Node.
 
 The first implementation should stay small:
 
-1. Register host, link, and sync nodes through the local runtime API.
+1. Register Main, Sync, and Link peers through the local runtime API.
 2. Record node lifecycle changes in an append-only control-plane event log.
 3. Let another trusted node read those events using a cursor.
 4. Let a trusted node post control-plane events back through the sync API.
@@ -43,17 +41,18 @@ The first implementation should stay small:
   traces.
 - Continue using JSON until the durable profile/account storage layer is ready.
 
-### 3. Device/Remote Placement Normalization
+### 3. Node/Peer Topology
 
-- Treat `role` as one of `host`, `link`, or `sync`.
+- Treat `nodeKind` as `host` or `guest` for anchoring runtime peers.
+- Treat `peerRole` as `main`, `sync`, or `link`.
+- A Main peer anchors a Host Node; a Sync peer anchors a Guest Node; a Link
+  peer attaches through `parentNodeId`.
 - Use only `placement=device` and `placement=remote`.
 - Model browser, mobile, runtime, and sync behavior as capabilities layered on
-  top of role and placement.
-- Reject new `role=peer` writes.
-- Normalize legacy persisted `role=peer` to `host`, `link`, or `sync` from
-  capabilities.
-- Normalize legacy persisted `placement=browser` and `placement=mobile` to
-  `device`.
+  top of topology and placement.
+- Reject the retired `role`, `roles`, and `allowedRoles` fields.
+- Reject persisted state that predates the Node/Peer topology; Xallet must be
+  reset and paired again rather than silently rewriting identity semantics.
 
 ### 4. Inbound Sync Ingestion
 
@@ -69,12 +68,12 @@ The first implementation should stay small:
 ### 5. Discovery And Pairing Tokens
 
 - Expose `GET /.well-known/xallet-node` and `GET /api/discovery` so local,
-  extension, or configured remote clients can discover supported roles,
+  extension, or configured remote clients can discover supported peer roles,
   placements, capabilities, and endpoint paths.
 - Persist a durable local Ed25519 node identity in `.xallet/state.json`.
 - Expose `GET /api/identity` for the local node ID and public key.
 - Expose `POST /api/pairing/tokens` to mint short-lived pairing tokens scoped to
-  an entity and optional allowed roles.
+  an entity and optional allowed peer roles.
 - Expose `POST /api/pairing/claim` so a node can claim a token with its node
   descriptor and Ed25519 signature, then be registered as `trustLevel=paired`.
 - Keep pairing tokens ephemeral and in memory; the durable result is the paired

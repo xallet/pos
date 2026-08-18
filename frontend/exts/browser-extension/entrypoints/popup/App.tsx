@@ -79,7 +79,7 @@ export default function App() {
             <article key={peer.nodeId} className="peer-row">
               <div>
                 <strong>{peer.nodeId}</strong>
-                <span>{peer.role} / {peer.placement} / {peer.platform}</span>
+                <span>{peer.nodeKind ? `${peer.nodeKind} / ` : ''}{peer.peerRole} / {peer.placement} / {peer.platform}</span>
               </div>
               <em>{peer.trustLevel}</em>
             </article>

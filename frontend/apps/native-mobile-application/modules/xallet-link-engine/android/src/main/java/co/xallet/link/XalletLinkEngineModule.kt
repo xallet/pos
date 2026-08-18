@@ -111,27 +111,30 @@ class XalletLinkEngineModule : Module() {
       token: String,
       nodeId: String,
       entityId: String,
-      role: String,
+      nodeKind: String,
+      peerRole: String,
+      parentNodeId: String,
       placement: String,
       platform: String,
       publicKey: String,
-      roles: List<String> ->
+      ->
       val identity = identity(null)
       require(nodeId == identity["nodeId"] && publicKey == identity["publicKey"]) {
         "The pairing claim does not match this device identity"
       }
-      require(role == "link" && placement == "device" && platform == "android" && roles.all { it == "link" }) {
+      require(nodeKind.isEmpty() && peerRole == "link" && parentNodeId.isEmpty() && placement == "device" && platform == "android") {
         "The mobile link engine can only sign Android device link-node claims"
       }
       val payload = pairingSigningPayload(
         token,
         nodeId,
         entityId,
-        role,
+        nodeKind,
+        peerRole,
+        parentNodeId,
         placement,
         platform,
         publicKey,
-        roles,
       )
       sign(payload)
     }
@@ -417,23 +420,26 @@ class XalletLinkEngineModule : Module() {
     token: String,
     nodeId: String,
     entityId: String,
-    role: String,
+    nodeKind: String,
+    peerRole: String,
+    parentNodeId: String,
     placement: String,
     platform: String,
     publicKey: String,
-    roles: List<String>,
   ): String {
     val base = listOf(
-      "xallet-pairing-v1",
+      "xallet-pairing-v2",
       token,
       nodeId,
       entityId,
-      role,
+      nodeKind,
+      peerRole,
+      parentNodeId,
       placement,
       platform,
       publicKey,
     ).joinToString("\n")
-    return if (roles.isEmpty()) base else "$base\n${roles.joinToString(",")}"
+    return base
   }
 
   private fun pairingView(
@@ -508,7 +514,7 @@ class XalletLinkEngineModule : Module() {
   private fun snapshot(nodeId: String): Map<String, Any?> = mapOf(
     "protocolVersion" to PROTOCOL_VERSION,
     "nodeId" to nodeId,
-    "role" to "link",
+    "peerRole" to "link",
     "platform" to "android",
     "state" to state,
     "capabilities" to listOf(

@@ -40,7 +40,7 @@ func TestScaleLoadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testing.T)
 		}
 		_, err := store.UpsertNode(NodeRecordInput{
 			NodeID: nodeID, EntityID: "entity-1",
-			Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+			NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 			Placement: NodePlacementDevice, Platform: "host",
 			PublicKey: publicKey, TrustLevel: NodeTrustTrusted,
 			LastSeen: time.Now().UTC().Add(time.Duration(index) * time.Millisecond),

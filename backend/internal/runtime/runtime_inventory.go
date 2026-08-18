@@ -62,7 +62,9 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	}
 	displayProbe := probeHostRuntimeDisplayContext(ctx)
 	capabilities = append(capabilities, displayProbe.NodeCapabilities()...)
-	roles := []NodeRole{NodeRoleHost, NodeRoleSync}
+	nodeKind := NodeKindHost
+	peerRole := PeerRoleMain
+	parentNodeID := ""
 	placement := NodePlacementDevice
 	platform := runtime.GOOS
 	syncCursor := ""
@@ -76,7 +78,9 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			return HostRuntimeInventory{}, errors.New("local node belongs to another entity")
 		}
 		capabilities = append(capabilities, existing.Capabilities...)
-		roles = append(roles, existing.Roles...)
+		nodeKind = existing.NodeKind
+		peerRole = existing.PeerRole
+		parentNodeID = existing.ParentNodeID
 		placement = existing.Placement
 		if existing.Platform != "" {
 			platform = existing.Platform
@@ -86,8 +90,9 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	if _, err := c.store.UpsertNode(NodeRecordInput{
 		NodeID:       identity.NodeID,
 		EntityID:     entity.ID,
-		Role:         NodeRoleHost,
-		Roles:        roles,
+		NodeKind:     nodeKind,
+		PeerRole:     peerRole,
+		ParentNodeID: parentNodeID,
 		Placement:    placement,
 		Platform:     platform,
 		Capabilities: uniqueSortedStrings(capabilities),
@@ -215,7 +220,7 @@ func (c *ControlPlane) ownsComputerHealthMonitoring(entity Entity, localNodeID s
 	}
 	hostCount := 0
 	for _, node := range c.store.ListNodes() {
-		if node.EntityID == entity.ID && nodeHasRole(node, NodeRoleHost) && (node.TrustLevel == NodeTrustPaired || node.TrustLevel == NodeTrustTrusted) {
+		if node.EntityID == entity.ID && isRuntimePeer(node) && (node.TrustLevel == NodeTrustPaired || node.TrustLevel == NodeTrustTrusted) {
 			hostCount++
 		}
 	}
@@ -313,7 +318,7 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if !ok {
 		return ErrNodeNotFound
 	}
-	if value.EntityID == "" || node.EntityID != value.EntityID || !nodeHasRole(node, NodeRoleHost) {
+	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
 		return errors.New("runtime inventory must belong to a host node in the entity")
 	}
 	if err := validateContainerOwnership(value.Objects); err != nil {
@@ -582,7 +587,7 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 	}
 	entries := []ComputerMonitorEntry{}
 	for _, node := range c.store.ListNodes() {
-		if node.EntityID != entity.ID || !nodeHasRole(node, NodeRoleHost) {
+		if node.EntityID != entity.ID || !isRuntimePeer(node) {
 			continue
 		}
 		entry := ComputerMonitorEntry{

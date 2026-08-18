@@ -60,9 +60,9 @@ observations and payload CIDs.
 
 ## Multiple hosts and provider bindings
 
-Nodes have composable roles. A desktop or cloud runtime can be both `host` and
-`sync`; extensions and mobile devices can combine `link` and `sync` where they
-store and forward control state. One entity may nominate any host node as its
+Each Computer Node has one anchoring peer: `main` for a Host Node and `sync`
+for a Guest Node. Extensions and mobile devices are Link peers attached to a
+Node. One entity may nominate any Main peer as its
 delivery coordinator. Other hosts retain the same routing configuration and
 can host workloads or provider sessions without issuing duplicate deliveries.
 

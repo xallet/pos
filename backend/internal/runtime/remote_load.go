@@ -426,7 +426,7 @@ func (s *Server) validateRemoteLoadSource(
 	if !ok {
 		return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, ErrNodeNotFound
 	}
-	if source.EntityID != entity.ID || !nodeHasRole(source, NodeRoleHost) ||
+	if source.EntityID != entity.ID || !isMainPeer(source) ||
 		(source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted) {
 		return NodeRecord{}, Entity{}, LocalNodeIdentityView{}, ErrNodeNotTrusted
 	}
@@ -512,7 +512,7 @@ func (s *Server) acceptRemoteLoadCommand(
 	if !ok {
 		return RemoteLoadCommandRecord{}, false, ErrNodeNotFound
 	}
-	if source.EntityID != entity.ID || !nodeHasRole(source, NodeRoleHost) ||
+	if source.EntityID != entity.ID || !isMainPeer(source) ||
 		(source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted) {
 		return RemoteLoadCommandRecord{}, false, ErrNodeNotTrusted
 	}
@@ -720,7 +720,7 @@ func engineAvailable(inventories []EngineInventory, engineID EngineID) bool {
 func trustedHostCount(nodes []NodeRecord, entityID string) int {
 	count := 0
 	for _, node := range nodes {
-		if node.EntityID == entityID && nodeHasRole(node, NodeRoleHost) &&
+		if node.EntityID == entityID && isRuntimePeer(node) &&
 			(node.TrustLevel == NodeTrustPaired || node.TrustLevel == NodeTrustTrusted) {
 			count++
 		}

@@ -2,10 +2,9 @@
 
 ## Implemented baseline
 
-Xallet currently gives one entity a signed graph of trusted nodes. Desktop and
-cloud runtimes can both be `host` and `sync` nodes; browser extensions and
-mobile applications join as device/link nodes and advertise narrower
-capabilities.
+Xallet currently gives one entity a signed graph of trusted Nodes and peers. A
+Host Node is anchored by a Main peer, a Guest Node by a Sync peer, and browser,
+desktop, and mobile clients join as Link peers with narrower capabilities.
 
 The control plane persists entities, logical provider accounts, node-local
 account bindings, grants, routes, approvals, deliveries, quarantine, audit,

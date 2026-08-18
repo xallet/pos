@@ -44,8 +44,8 @@ the Computer or that a Container is a kind of Layer.
 
 ### Computer
 
-A Computer is the privacy-safe observed execution environment owned by a host
-node. It has no separate entity identity: its owner is the host node. It
+A Computer is the privacy-safe observed execution environment owned by a Host
+or Guest Node. It has no separate entity identity: its owner is the Node. It
 contains platform, architecture, CPU count, total memory capacity where the
 host can report it safely, display, redacted network shape, and the runtime
 facilities that are currently usable.
@@ -76,7 +76,7 @@ current reasons distinguish stale inventory, no discovered OCI runtime, and
 discovered runtimes that are not safe for new placement.
 
 `GET /api/computers` is the compact entity-wide operator view. It lists every
-host node in the active entity with its trust, last-seen, Computer health,
+runtime Node in the active entity with its trust, last-seen, Computer health,
 inventory observation time, and safe Manager/Layer/browser-context/guest
 counts. Its `loads` summary separately counts current-placement, unplanned
 local, and historical observations, as well as fresh and stale observations.
@@ -392,14 +392,14 @@ For a guest, the path is deliberately explicit:
 ```text
 parent Computer
   └─ Virtualizer Manager ─creates-computer, controls-computer→ guest Computer
-       └─ trusted guest xalletd host node
+       └─ trusted guest xalletd Sync peer on a Guest Node
             └─ guest OCI runtime Layer ─creates→ guest Container
 ```
 
 The guest binding is an API action, not a guessed network relationship:
 
 - `POST /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/bind`
-  binds `{ "hostNodeId": "..." }` after the guest host is trusted; and
+  binds `{ "hostNodeId": "..." }` after the guest Sync peer is trusted; and
 - `GET /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/oci/{engine}`
   explains the guest OCI resolution without starting a container.
 

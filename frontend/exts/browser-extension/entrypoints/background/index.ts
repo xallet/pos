@@ -721,7 +721,7 @@ export default defineBackground(() => {
     return {
       nodeId: identity.nodeId,
       entityId,
-      role: 'link',
+      peerRole: 'link',
       placement: 'device',
       platform: detectBrowserPlatform(),
       capabilities: HUB_BROWSER_CAPABILITIES,
@@ -756,7 +756,7 @@ export default defineBackground(() => {
 
   async function signPairingClaim(token: string, node: XalletNodeRecordInput, identity: LinkIdentity) {
 		return signBrowserInboxPayload([
-		  'xallet-pairing-v1', token, node.nodeId ?? '', node.entityId, node.role, node.placement, node.platform, node.publicKey ?? '',
+		  'xallet-pairing-v2', token, node.nodeId ?? '', node.entityId, node.nodeKind ?? '', node.peerRole ?? '', node.parentNodeId ?? '', node.placement, node.platform, node.publicKey ?? '',
 		].join('\n'), identity);
 	}
 

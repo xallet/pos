@@ -36,7 +36,7 @@ func TestEntityIngressRoutesOnlyToFreshHealthyLoadEndpoint(t *testing.T) {
 	identity, _ := store.LocalIdentity()
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: identity.NodeID, EntityID: "entity-1",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop",
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 	})

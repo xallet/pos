@@ -128,7 +128,7 @@ owned by Xallet and is not delegated to another orchestration parser.
   behavior.
 - Keep engine-specific operations behind replaceable adapters.
 - Make cross-engine access visible in policy and audit.
-- Leave a path from same-device execution to multiple Xallet host nodes.
+- Leave a path from same-device execution to a Host Node plus Guest Nodes.
 
 ## Non-goals for the MVP
 

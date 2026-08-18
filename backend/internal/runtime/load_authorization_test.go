@@ -33,7 +33,7 @@ func TestOffDeviceLoadActionRequiresGrantAndApproval(t *testing.T) {
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
 		NodeID: identity.NodeID, EntityID: "entity-main",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop",
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 	}); err != nil {
@@ -41,7 +41,7 @@ func TestOffDeviceLoadActionRequiresGrantAndApproval(t *testing.T) {
 	}
 	if _, err := store.UpsertNode(NodeRecordInput{
 		NodeID: "remote-host", EntityID: "entity-main",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementRemote, Platform: "linux",
 		TrustLevel: NodeTrustPaired,
 	}); err != nil {
@@ -137,13 +137,13 @@ func TestAutomaticLoadGrantAuthorizesMatchingPlacement(t *testing.T) {
 	identity, _ := store.LocalIdentity()
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: identity.NodeID, EntityID: "entity-1",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop",
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 	})
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: "cloud", EntityID: "entity-1",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementRemote, Platform: "cloud",
 		TrustLevel: NodeTrustTrusted,
 	})
@@ -197,13 +197,13 @@ func TestRemoteLoadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 	identity, _ := store.LocalIdentity()
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: identity.NodeID, EntityID: "entity-main",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementRemote, Platform: "linux",
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 	})
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: "coordinator", EntityID: "entity-main",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop",
 		PublicKey:  base64.RawStdEncoding.EncodeToString(sourcePublic),
 		TrustLevel: NodeTrustTrusted,

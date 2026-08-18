@@ -61,7 +61,7 @@ characteristics, background loops, or cryptographic primitives.
 
 ### Mobile node identity
 
-Mobile link nodes use Ed25519 identities compatible with the xalletd pairing
+Mobile Link peers use Ed25519 identities compatible with the xalletd pairing
 claim contract. React Native receives only the node ID, raw public key encoded
 as unpadded base64url, creation time, and storage description.
 
@@ -70,8 +70,8 @@ as unpadded base64url, creation time, and storage description.
 - Android generates a 32-byte Ed25519 seed, encrypts it with AES-GCM, and
   stores the non-exportable AES wrapping key in Android Keystore. This keeps
   Ed25519 available below API 33 without persisting plaintext private material.
-- Native code signs the structured `xallet-pairing-v1` claim directly. It
-  refuses claims whose node ID, public key, role, placement, or platform do not
+- Native code signs the structured `xallet-pairing-v2` claim directly. It
+  refuses claims whose node ID, public key, node kind, peer role, parent, placement, or platform do not
   match the current device.
 - Non-secret host, entity, cursor, and pairing-time metadata is kept in native
   platform preferences so pairing survives React Native reloads.
@@ -87,7 +87,7 @@ Version 1 envelopes are defined in
 
 Every implementation must preserve:
 
-- stable node IDs and explicit `role=link`;
+- stable peer IDs and explicit `peerRole=link`;
 - protocol version negotiation;
 - unique message and idempotency IDs;
 - capability-oriented commands and events;
@@ -144,7 +144,7 @@ wire protocol grows.
 
 The React Native-to-native bridge is not itself the wire protocol. It is a
 local typed facade whose operations map to native capabilities. Protocol
-envelopes are used when a link node communicates with another Xallet node.
+envelopes are used when a Link peer communicates with another Xallet peer.
 
 The mobile runtime can probe a development or deployed host at startup when
 `EXPO_PUBLIC_XALLET_HOST_URL` is configured. Host URLs and pairing choices must
@@ -187,7 +187,7 @@ frontend/apps/native-mobile-application/
 frontend/exts/
   ios-share-extension/          native share-sheet app-extension Swift sources
   ios-keyboard-extension/       native keyboard app-extension Swift sources
-  browser-extension/            the Xallet browser link node (web)
+  browser-extension/            the Xallet browser Link peer (web)
 
 frontend/libs/runtime-core/
   src/types.ts                  shared TypeScript protocol models

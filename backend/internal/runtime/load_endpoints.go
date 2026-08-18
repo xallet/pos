@@ -66,13 +66,13 @@ func (s *Store) PublishLoadEndpoints(
 	if exists && node.EntityID != entity.ID {
 		return nil, errors.New("local node belongs to another entity")
 	}
-	roles := []NodeRole{NodeRoleHost, NodeRoleSync}
+	nodeKind, peerRole, parentNodeID := NodeKindHost, PeerRoleMain, ""
 	placement := NodePlacementDevice
 	platform := runtime.GOOS
 	syncCursor := ""
 	if exists {
 		capabilities = append(capabilities, node.Capabilities...)
-		roles = append(roles, node.Roles...)
+		nodeKind, peerRole, parentNodeID = node.NodeKind, node.PeerRole, node.ParentNodeID
 		placement = node.Placement
 		if node.Platform != "" {
 			platform = node.Platform
@@ -83,8 +83,9 @@ func (s *Store) PublishLoadEndpoints(
 	if _, err := s.UpsertNode(NodeRecordInput{
 		NodeID:       identity.NodeID,
 		EntityID:     entity.ID,
-		Role:         NodeRoleHost,
-		Roles:        roles,
+		NodeKind:     nodeKind,
+		PeerRole:     peerRole,
+		ParentNodeID: parentNodeID,
 		Placement:    placement,
 		Platform:     platform,
 		Capabilities: capabilities,

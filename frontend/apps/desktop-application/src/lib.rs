@@ -885,7 +885,6 @@ fn get_gateway_status(state: State<'_, DesktopState>) -> String {
 
 #[tauri::command]
 fn get_desktop_profile(state: State<'_, DesktopState>) -> Value {
-    let node_role = if state.features.host { "host" } else { "link" };
     let mut capabilities = vec![
         "desktop.runtime".to_string(),
         "desktop.ui".to_string(),
@@ -900,14 +899,51 @@ fn get_desktop_profile(state: State<'_, DesktopState>) -> Value {
     if state.features.macos_virtualization && cfg!(target_os = "macos") {
         capabilities.push("vm.virtualization".to_string());
     }
+    let parent_node_id = ensure_desktop_link_peer(&state.features, &capabilities);
     json!({
-        "nodeRole": node_role,
+        "peerRole": "link",
+        "parentNodeId": parent_node_id,
         "features": state.features.summary(),
         "host": state.features.host,
         "macosVirtualization": state.features.macos_virtualization,
         "capabilities": capabilities,
         "gatewayUrl": GATEWAY_URL,
     })
+}
+
+// The desktop UI is a Link peer even when it launches the local xalletd Main
+// peer. The deterministic peer ID is appropriate here because both processes
+// share one trusted operating-system user boundary.
+fn ensure_desktop_link_peer(features: &DesktopFeatures, capabilities: &[String]) -> Option<String> {
+    if !features.host {
+        return None;
+    }
+    let identity = gateway_request(reqwest::Method::GET, "/api/identity", None).ok()?;
+    let parent_node_id = identity.get("nodeId")?.as_str()?.trim().to_string();
+    if parent_node_id.is_empty() {
+        return None;
+    }
+    let entity = gateway_request(reqwest::Method::GET, "/api/entity", None).ok()?;
+    let entity_id = entity.get("id")?.as_str()?.trim();
+    if entity_id.is_empty() {
+        return Some(parent_node_id);
+    }
+    let peer_id = format!("desktop-link-{parent_node_id}");
+    let _ = gateway_request(
+        reqwest::Method::POST,
+        "/api/nodes",
+        Some(json!({
+            "nodeId": peer_id,
+            "entityId": entity_id,
+            "peerRole": "link",
+            "parentNodeId": parent_node_id,
+            "placement": "device",
+            "platform": std::env::consts::OS,
+            "capabilities": capabilities,
+            "trustLevel": "trusted",
+        })),
+    );
+    Some(parent_node_id)
 }
 
 #[tauri::command]
@@ -932,11 +968,11 @@ fn get_runtime_inventories() -> Result<Vec<DesktopRuntimeInventory>, String> {
 }
 
 #[tauri::command]
-fn create_pairing_token(entity_id: String, role: String) -> Result<Value, String> {
+fn create_pairing_token(entity_id: String, peer_role: String) -> Result<Value, String> {
     if entity_id.trim().is_empty() {
         return Err("entity id is required".into());
     }
-    let roles: Vec<_> = role
+    let peer_roles: Vec<_> = peer_role
         .split(',')
         .map(str::trim)
         .filter(|value| !value.is_empty() && *value != "any")
@@ -947,7 +983,7 @@ fn create_pairing_token(entity_id: String, role: String) -> Result<Value, String
         Some(json!({
             "entityId": entity_id.trim(),
             "ttlSeconds": 600,
-            "allowedRoles": roles
+            "allowedPeerRoles": peer_roles
         })),
     )
 }

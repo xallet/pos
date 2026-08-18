@@ -18,8 +18,8 @@ func TestPlanLoadPlacementDoesNotSilentlyMoveLocalPocketNetwork(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "other-computer", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "other-computer", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)

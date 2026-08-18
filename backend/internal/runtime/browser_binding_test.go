@@ -31,7 +31,7 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate browser link identity: %v", err)
 	}
-	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "browser-link", EntityID: "entity-main", Role: NodeRoleLink, Placement: NodePlacementDevice, Platform: "chrome", Capabilities: []string{"browser.context", "browser.tabs"}, PublicKey: base64.RawStdEncoding.EncodeToString(publicKey), TrustLevel: NodeTrustPaired}); err != nil {
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "browser-link", EntityID: "entity-main", PeerRole: PeerRoleLink, Placement: NodePlacementDevice, Platform: "chrome", Capabilities: []string{"browser.context", "browser.tabs"}, PublicKey: base64.RawStdEncoding.EncodeToString(publicKey), TrustLevel: NodeTrustPaired}); err != nil {
 		t.Fatalf("upsert browser link: %v", err)
 	}
 	if err := control.ObserveLocalBrowserContext(ControlEvent{Kind: ControlEventBrowserContextAvailable, NodeID: "browser-link", SourceNodeID: "browser-link", Payload: map[string]any{"browser": "chrome", "capabilities": []string{"browser.context", "browser.tabs"}}, OccurredAt: time.Now().UTC()}); err != nil {
@@ -151,7 +151,7 @@ func TestBrowserHeartbeatDoesNotRefreshComputerInventory(t *testing.T) {
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "browser-link", EntityID: "entity-main", Role: NodeRoleLink, Placement: NodePlacementDevice, Platform: "chrome", Capabilities: []string{"browser.context"}, TrustLevel: NodeTrustPaired}); err != nil {
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "browser-link", EntityID: "entity-main", PeerRole: PeerRoleLink, Placement: NodePlacementDevice, Platform: "chrome", Capabilities: []string{"browser.context"}, TrustLevel: NodeTrustPaired}); err != nil {
 		t.Fatal(err)
 	}
 	if err := control.ObserveLocalBrowserContext(ControlEvent{Kind: ControlEventBrowserContextAvailable, NodeID: "browser-link", SourceNodeID: "browser-link", Payload: map[string]any{"browser": "chrome", "capabilities": []string{"browser.context"}}, OccurredAt: time.Now().UTC()}); err != nil {

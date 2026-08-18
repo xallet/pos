@@ -17,15 +17,15 @@ import (
 	"time"
 )
 
-func TestNodeSupportsComposableHostAndSyncRoles(t *testing.T) {
+func TestMainPeerSynchronizesControlPlaneMutations(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	_ = control
-	node, err := store.UpsertNode(NodeRecordInput{NodeID: "desktop", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted})
+	node, err := store.UpsertNode(NodeRecordInput{NodeID: "desktop", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if node.Role != NodeRoleHost || !nodeHasRole(node, NodeRoleSync) {
-		t.Fatalf("unexpected roles: primary=%s roles=%v", node.Role, node.Roles)
+	if !isMainPeer(node) || !isSynchronizingPeer(node) {
+		t.Fatalf("unexpected peer topology: %#v", node)
 	}
 }
 
@@ -36,8 +36,8 @@ func TestHostSyncPeersExchangeSignedControlPlaneMutations(t *testing.T) {
 	identityB, _ := storeB.LocalIdentity()
 	_, _ = controlA.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"})
 	_, _ = controlB.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"})
-	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "cloud-a", TrustLevel: NodeTrustPaired, PublicKey: identityA.PublicKey}
-	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "cloud-b", TrustLevel: NodeTrustPaired, PublicKey: identityB.PublicKey}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "cloud-a", TrustLevel: NodeTrustPaired, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "cloud-b", TrustLevel: NodeTrustPaired, PublicKey: identityB.PublicKey}
 	_, _ = storeA.UpsertNode(nodeA)
 	peerB, _ := storeA.UpsertNode(nodeB)
 	_, _ = storeB.UpsertNode(nodeB)
@@ -84,8 +84,8 @@ func TestReplicatedComputerInventoryWakesPocketReconciliation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
-	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
 	for _, entry := range []struct {
 		store *Store
 		nodes []NodeRecordInput
@@ -172,8 +172,8 @@ func TestSignedReplicationAppliesPortablePocketIntentInertly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
-	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
 	for _, entry := range []struct {
 		store *Store
 		nodes []NodeRecordInput
@@ -234,8 +234,8 @@ func TestCoordinatorDispatchesPocketLoadToFreshTargetWithoutReplicationRace(t *t
 	storeA.catalog, storeB.catalog = catalog, catalog
 	identityA, _ := storeA.LocalIdentity()
 	identityB, _ := storeB.LocalIdentity()
-	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
-	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
 	for _, entry := range []struct {
 		store *Store
 		nodes []NodeRecordInput
@@ -337,11 +337,11 @@ func TestAccountBindingsDeduplicateProviderEventAndSelectPriority(t *testing.T) 
 	if sameAccount.ID != account.ID {
 		t.Fatalf("different adapters must resolve to one logical account: %s != %s", sameAccount.ID, account.ID)
 	}
-	desktop, err := store.UpsertNode(NodeRecordInput{NodeID: "desktop", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted})
+	desktop, err := store.UpsertNode(NodeRecordInput{NodeID: "desktop", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cloud, err := store.UpsertNode(NodeRecordInput{NodeID: "cloud", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "cloud", TrustLevel: NodeTrustTrusted})
+	cloud, err := store.UpsertNode(NodeRecordInput{NodeID: "cloud", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "cloud", TrustLevel: NodeTrustTrusted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestSignedReplicationAppliesAccountMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.UpsertNode(NodeRecordInput{NodeID: "cloud", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "cloud", TrustLevel: NodeTrustPaired, PublicKey: base64.RawStdEncoding.EncodeToString(publicKey)})
+	_, err = store.UpsertNode(NodeRecordInput{NodeID: "cloud", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "cloud", TrustLevel: NodeTrustPaired, PublicKey: base64.RawStdEncoding.EncodeToString(publicKey)})
 	if err != nil {
 		t.Fatal(err)
 	}

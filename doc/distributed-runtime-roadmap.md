@@ -2,7 +2,7 @@
 
 ## Goal
 
-Xallet should treat every paired `host` node as a possible runtime placement,
+Xallet should treat every paired Main or Sync peer as a possible runtime placement,
 while preserving local-first execution and explicit user authority. A service
 definition remains portable YAML. A workload is a UUID-addressed runtime
 instance placed on one host. Peers exchange desired and observed state through
@@ -12,7 +12,7 @@ the entity control plane rather than invoking an OCI engine directly.
 
 The backend already has:
 
-- signed node identities, pairing, roles, trust, capabilities, and endpoints;
+- signed peer identities, Node/Peer topology, pairing, trust, capabilities, and endpoints;
 - signed control-plane replication with cursors and conflict resolution;
 - grants, approvals, audited deliveries, retries, and execution leases;
 - Docker, Podman, Apple Container, and custom OCI engine adapters;
@@ -38,7 +38,7 @@ route drivers; they do not grant peers direct access to a provider engine.
    runtime instance.
 2. Peers never receive direct Docker or Podman access. They submit desired
    state to the target `xalletd`.
-3. Placement requires a paired or trusted `host` and compatible engine
+3. Placement requires a paired or trusted Main or Sync peer and compatible engine
    capabilities. Starting, stopping, reading logs, or executing on a different
    host requires an explicit workload grant.
 4. Secrets remain on the selected host. Replication carries secret references,
@@ -69,12 +69,12 @@ routes, and logical-volume identity.
   bootstrap secrets.
 - Persist unexpired pairing tokens so a daemon restart does not invalidate an
   active pairing flow.
-- Continue requiring signed pairing claims and role/entity validation.
+- Continue requiring signed pairing claims and peer-role/entity validation.
 
 ### Phase 2 — workload endpoint publication
 
 - Add an optional capability to declared workload endpoints.
-- Register running, published HTTP endpoints against the local host node.
+- Register running, published HTTP endpoints against the local runtime Node.
 - Disable their node endpoint records when the workload stops.
 - Replicate endpoint records through the existing signed replication stream.
 - Require `XALLET_ADVERTISE_HOST` for entity-visible endpoints.
@@ -88,7 +88,7 @@ container port is not assumed to understand Xallet delivery envelopes.
   limitations.
 - Add a placement record containing workload UUID, definition ID, revision,
   target node, desired state, and an idempotency key.
-- Select only trusted host nodes satisfying engine and capability requirements.
+- Select only trusted Main or Sync peers satisfying engine and capability requirements.
 - Require approval when a placement leaves the initiating device unless a
   standing grant allows it.
 

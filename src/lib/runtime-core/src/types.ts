@@ -4,7 +4,8 @@ export type XalletServiceCategory = string;
 
 export type XalletCapability = string;
 
-export type XalletNodeRole = 'host' | 'link' | 'sync';
+export type XalletNodeKind = 'host' | 'guest';
+export type XalletPeerRole = 'main' | 'sync' | 'link';
 
 export type XalletNodePlacement = 'device' | 'remote';
 
@@ -320,8 +321,9 @@ export type XalletReplicationPeerState = {
 export type XalletNodeRecord = {
   nodeId: string;
   entityId: string;
-  role: XalletNodeRole;
-  roles: XalletNodeRole[];
+  nodeKind?: XalletNodeKind;
+  peerRole?: XalletPeerRole;
+  parentNodeId?: string;
   placement: XalletNodePlacement;
   platform: string;
   capabilities: string[];
@@ -335,11 +337,12 @@ export type XalletNodeRecord = {
 
 export type XalletNodeRecordInput = Omit<
   XalletNodeRecord,
-	'nodeId' | 'role' | 'roles' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
+  'nodeId' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
 > & {
   nodeId?: string;
-	role?: XalletNodeRole;
-	roles?: XalletNodeRole[];
+	nodeKind?: XalletNodeKind;
+	peerRole?: XalletPeerRole;
+	parentNodeId?: string;
   capabilities?: string[];
   trustLevel?: XalletNodeTrustLevel;
   lastSeen?: string;
@@ -392,7 +395,8 @@ export type XalletNodeDiscovery = {
   service: string;
   host: XalletHostKind;
   version: string;
-  roles: XalletNodeRole[];
+  nodeKinds?: XalletNodeKind[];
+  peerRoles?: XalletPeerRole[];
   placements: XalletNodePlacement[];
   capabilities: string[];
   endpoints: Record<string, string>;
@@ -401,7 +405,8 @@ export type XalletNodeDiscovery = {
 export type XalletPairingToken = {
   token: string;
   entityId: string;
-  allowedRoles: XalletNodeRole[];
+  allowedPeerRoles: XalletPeerRole[];
+  gatewayNodeId?: string;
   createdAt: string;
   expiresAt: string;
   usedAt?: string;
@@ -410,7 +415,7 @@ export type XalletPairingToken = {
 
 export type XalletPairingTokenInput = {
   entityId: string;
-  allowedRoles?: XalletNodeRole[];
+  allowedPeerRoles?: XalletPeerRole[];
   ttlSeconds?: number;
 };
 
@@ -456,7 +461,7 @@ export type XalletLinkEngineConfiguration = {
 export type XalletLinkEngineSnapshot = {
   protocolVersion: XalletLinkProtocolVersion;
   nodeId: string;
-  role: 'link';
+  peerRole: 'link';
   platform: 'ios' | 'android';
   state: XalletLinkEngineState;
   capabilities: string[];

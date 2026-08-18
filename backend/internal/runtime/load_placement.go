@@ -70,7 +70,7 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 			continue
 		}
 		node, found := c.store.GetNode(inventory.NodeID)
-		if !found || !nodeHasRole(node, NodeRoleHost) {
+		if !found || !isRuntimePeer(node) {
 			view.Reason = "node is not an eligible host Computer"
 			assessment.Candidates = append(assessment.Candidates, view)
 			continue
@@ -202,7 +202,7 @@ func (c *ControlPlane) PlanLoadPlacement(
 			continue
 		}
 		node, ok := c.store.GetNode(inventory.NodeID)
-		if !ok || !nodeHasRole(node, NodeRoleHost) ||
+		if !ok || !isRuntimePeer(node) ||
 			(node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
 			continue
 		}
@@ -416,7 +416,7 @@ func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, gue
 	}
 	resolved.GuestComputerID = guest.ID
 	node, found := c.store.GetNode(resolved.ComputerNodeID)
-	if !found || node.EntityID != entity.ID || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustTrusted {
+	if !found || node.EntityID != entity.ID || !isRuntimePeer(node) || node.TrustLevel != NodeTrustTrusted {
 		return LoadPlacement{}, errors.New("guest Computer is not bound to a trusted host in this entity")
 	}
 	if err := c.validateLoadPlacementCoreAnchors(load.ID, node.NodeID, resolved.EngineID, guestComputerID); err != nil {
@@ -700,7 +700,7 @@ func (c *ControlPlane) applyLoadPlacement(value LoadPlacement) error {
 	if !ok {
 		return ErrNodeNotFound
 	}
-	if value.EntityID == "" || node.EntityID != value.EntityID || !nodeHasRole(node, NodeRoleHost) {
+	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
 		return errors.New("load placement target must be a host node in the entity")
 	}
 	_, err := c.db.Exec(

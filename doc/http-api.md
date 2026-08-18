@@ -106,20 +106,22 @@ or taking control of unrelated operating-system processes.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET`, `PUT` | `/api/entity` | Read or establish the one Entity this Computer serves. |
-| `GET`, `POST` | `/api/nodes` | List or register Entity nodes. |
-| `GET`, `PATCH` | `/api/nodes/{nodeId}` | Read or update a node record. |
+| `GET`, `POST` | `/api/nodes` | List or register Entity peers and their Node topology. |
+| `GET`, `PATCH` | `/api/nodes/{nodeId}` | Read or update a peer record. |
 | `GET`, `POST` | `/api/nodes/{nodeId}/endpoints` | Manage capability endpoints for a node. |
 | `GET` | `/api/nodes/{nodeId}/loads` | Show safe Load views materialized on a Computer. |
-| `POST` | `/api/pairing/tokens` | Create a time-limited pairing token for an allowed node role. |
-| `POST` | `/api/pairing/claim` | Claim a pairing token using a signed node record. |
+| `POST` | `/api/pairing/tokens` | Create a time-limited pairing token for allowed peer roles. |
+| `POST` | `/api/pairing/claim` | Claim a pairing token using a signed peer record. |
 | `POST` | `/api/nodes/{nodeId}/computer/guests/{guestId}/enrollment` | Create guest-Computer enrollment material. |
 | `POST` | `/api/nodes/{nodeId}/computer/guests/{guestId}/inventory` | Submit a signed guest-Computer inventory. |
 | `GET` | `/api/sync/events` | Read local node/control events for a sync client. |
 | `GET`, `POST` | `/api/replication/events` | Signed pull/push protocol between trusted Xallet nodes. |
 | `GET` | `/api/replication/peers` | Peer replication health and cursors. |
 
-Pairing is how another Computer, browser, mobile link, or sync node joins an
-existing Entity. It is not how a user creates a second Entity.
+Pairing is how another Computer Node or Link peer joins an existing Entity. It
+is not how a user creates a second Entity. Pairing requests use
+`allowedPeerRoles`; a signed claim contains `nodeKind`, `peerRole`, and
+`parentNodeId`. Retired `role`, `roles`, and `allowedRoles` fields are rejected.
 
 ### Provider identity, consent, and routing
 

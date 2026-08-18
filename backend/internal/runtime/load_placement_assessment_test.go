@@ -17,9 +17,9 @@ func TestAssessLoadPlacementExplainsComputerEligibility(t *testing.T) {
 	now := time.Now().UTC()
 	control.now = func() time.Time { return now }
 	for _, input := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "stale-computer", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "untrusted-computer", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustUntrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "stale-computer", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "untrusted-computer", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustUntrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(input); err != nil {
 			t.Fatal(err)

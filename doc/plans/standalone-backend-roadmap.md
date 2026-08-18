@@ -139,7 +139,7 @@ Deliverables:
 - clients publish `nearby.file.send` and `nearby.file.receive` endpoints only
   while their platform transport is available;
 - grants and approvals authorize transfer intents;
-- routes select an eligible trusted link node;
+- routes select an eligible trusted Link peer;
 - clients enforce file, session, peer, address, and expiry limits; and
 - Xallet persists only safe intent/status metadata and audit records, never
   file bytes or bootstrap secrets.
@@ -201,7 +201,7 @@ Extend application placement from one host's engines to the entity node graph.
 Deliverables:
 
 - publish host engine inventory and workload capacity;
-- match service requirements to trusted host nodes;
+- match service requirements to trusted Main or Sync peers;
 - produce a deterministic cross-host placement plan;
 - send signed, idempotent workload commands to selected hosts;
 - track per-host leases, rollout state, and failure recovery; and

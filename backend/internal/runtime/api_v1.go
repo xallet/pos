@@ -811,7 +811,7 @@ func v1ConnectionFromAccount(account AccountLink) V1Connection {
 }
 func v1ConnectionFromNode(node NodeRecord) V1Connection {
 	kind := "device"
-	if nodeHasRole(node, NodeRoleHost) {
+	if isRuntimePeer(node) {
 		kind = "computer"
 	}
 	return V1Connection{ID: kind + ":" + node.NodeID, Kind: kind, Name: node.Platform, Status: string(node.TrustLevel), ComputerID: node.NodeID, Capabilities: append([]string(nil), node.Capabilities...), UpdatedAt: node.UpdatedAt}

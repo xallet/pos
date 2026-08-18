@@ -193,7 +193,7 @@ func (c *ControlPlane) applyLoadObservation(value LoadObservation) error {
 	if !ok {
 		return ErrNodeNotFound
 	}
-	if value.EntityID == "" || node.EntityID != value.EntityID || !nodeHasRole(node, NodeRoleHost) {
+	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
 		return errors.New("load observation must belong to a host node in the entity")
 	}
 	health, err := json.Marshal(value.Health)

@@ -44,11 +44,12 @@ export type NativeLinkEngineModule = {
     token: string,
     nodeId: string,
     entityId: string,
-    role: string,
+    nodeKind: string,
+    peerRole: string,
+    parentNodeId: string,
     placement: string,
     platform: string,
     publicKey: string,
-    roles: string[],
   ): Promise<string>;
   savePairing(
     hostUrl: string,

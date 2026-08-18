@@ -106,7 +106,9 @@ func (s *Server) ClaimGuestEnrollment(ctx context.Context, bootstrap GuestEnroll
 	nodeInput := NodeRecordInput{
 		NodeID:       identity.NodeID,
 		EntityID:     bootstrap.EntityID,
-		Role:         NodeRoleHost,
+		NodeKind:     NodeKindGuest,
+		PeerRole:     PeerRoleSync,
+		ParentNodeID: bootstrap.ParentNodeID,
 		Placement:    NodePlacementDevice,
 		Platform:     runtime.GOOS,
 		Capabilities: []string{"core.runtime", "load.supervision", "load.replication"},
@@ -156,8 +158,9 @@ func (s *Server) ClaimGuestEnrollment(ctx context.Context, bootstrap GuestEnroll
 	if _, err := s.store.UpsertNode(NodeRecordInput{
 		NodeID:       result.Node.NodeID,
 		EntityID:     result.Node.EntityID,
-		Role:         result.Node.Role,
-		Roles:        result.Node.Roles,
+		NodeKind:     result.Node.NodeKind,
+		PeerRole:     result.Node.PeerRole,
+		ParentNodeID: result.Node.ParentNodeID,
 		Placement:    result.Node.Placement,
 		Platform:     result.Node.Platform,
 		Capabilities: result.Node.Capabilities,
@@ -226,20 +229,20 @@ func (c *ControlPlane) CreateLocalGuestEnrollment(guestID string, ttlSeconds int
 			return PairingToken{}, errors.New("guest Computer is already bound to a host node")
 		}
 		return c.store.CreatePairingToken(PairingTokenInput{
-			EntityID:        entity.ID,
-			AllowedRoles:    []NodeRole{NodeRoleHost},
-			TTLSeconds:      ttlSeconds,
-			Purpose:         guestEnrollmentPurpose,
-			ParentNodeID:    identity.NodeID,
-			GuestComputerID: guestID,
+			EntityID:         entity.ID,
+			AllowedPeerRoles: []PeerRole{PeerRoleSync},
+			TTLSeconds:       ttlSeconds,
+			Purpose:          guestEnrollmentPurpose,
+			ParentNodeID:     identity.NodeID,
+			GuestComputerID:  guestID,
 		})
 	}
 	return PairingToken{}, errors.New("guest Computer not found")
 }
 
-// AdmitLocalGuestEnrollment promotes the host produced by a valid guest
-// enrollment claim and binds it to its parent Computer. The one-time token is
-// the explicit user-authorized proof of this association.
+// AdmitLocalGuestEnrollment promotes the Sync peer produced by a valid guest
+// enrollment claim and binds its Guest Node to the parent Computer. The
+// one-time token is the explicit user-authorized proof of this association.
 func (c *ControlPlane) AdmitLocalGuestEnrollment(token PairingToken, node NodeRecord) (ComputerGuest, error) {
 	if token.Purpose != guestEnrollmentPurpose || token.ParentNodeID == "" || token.GuestComputerID == "" {
 		return ComputerGuest{}, errors.New("pairing token is not a guest enrollment")
@@ -251,8 +254,8 @@ func (c *ControlPlane) AdmitLocalGuestEnrollment(token PairingToken, node NodeRe
 	if token.ParentNodeID != identity.NodeID {
 		return ComputerGuest{}, errors.New("guest enrollment belongs to another parent Computer")
 	}
-	if node.NodeID == "" || node.NodeID != token.PairedNodeID || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustPaired {
-		return ComputerGuest{}, errors.New("guest enrollment did not produce the expected paired host")
+	if node.NodeID == "" || node.NodeID != token.PairedNodeID || !isRuntimePeer(node) || node.PeerRole != PeerRoleSync || node.TrustLevel != NodeTrustPaired {
+		return ComputerGuest{}, errors.New("guest enrollment did not produce the expected paired sync peer")
 	}
 	entity, err := c.GetEntity()
 	if err != nil {
@@ -264,8 +267,9 @@ func (c *ControlPlane) AdmitLocalGuestEnrollment(token PairingToken, node NodeRe
 	trusted, err := c.store.UpsertNode(NodeRecordInput{
 		NodeID:       node.NodeID,
 		EntityID:     node.EntityID,
-		Role:         node.Role,
-		Roles:        node.Roles,
+		NodeKind:     node.NodeKind,
+		PeerRole:     node.PeerRole,
+		ParentNodeID: node.ParentNodeID,
 		Placement:    node.Placement,
 		Platform:     node.Platform,
 		Capabilities: node.Capabilities,
@@ -318,7 +322,7 @@ func (c *ControlPlane) AcceptLocalGuestEnrollmentInventory(guestID, sourceNodeID
 		return errors.New("guest inventory source is not the active bound guest host")
 	}
 	node, found := c.store.GetNode(sourceNodeID)
-	if !found || node.EntityID != entity.ID || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustTrusted {
+	if !found || node.EntityID != entity.ID || !isRuntimePeer(node) || node.TrustLevel != NodeTrustTrusted {
 		return ErrNodeNotTrusted
 	}
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {

@@ -29,8 +29,8 @@ func TestFailoverPreservesDesiredRunningStateAndRequestsRestoreApproval(t *testi
 	identity, _ := store.LocalIdentity()
 	now := time.Now().UTC()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
-		{NodeID: "recovery-host", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "recovery-host", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, LastSeen: now},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)
@@ -82,7 +82,7 @@ func TestLoadPlacementPersistsPocketIdentityInsteadOfReconstructingItLocally(t *
 	}
 	identity, _ := store.LocalIdentity()
 	if _, err := store.UpsertNode(NodeRecordInput{
-		NodeID: identity.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost},
+		NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted,
 	}); err != nil {
 		t.Fatal(err)
@@ -109,8 +109,8 @@ func TestPlacementReplicationRejectsOlderRevisionRegardlessOfTimestamp(t *testin
 	}
 	identity, _ := store.LocalIdentity()
 	for _, node := range []NodeRecordInput{
-		{NodeID: identity.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted},
-		{NodeID: "previous-host", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted},
+		{NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted},
+		{NodeID: "previous-host", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted},
 	} {
 		if _, err := store.UpsertNode(node); err != nil {
 			t.Fatal(err)
@@ -140,7 +140,7 @@ func TestObservationReplicationRejectsOlderPlacementRevision(t *testing.T) {
 	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "target-host", EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted}); err != nil {
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "target-host", EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -170,14 +170,14 @@ func TestLoadLeasePreventsDuplicateExecutionAndAllowsStaleHostFailover(t *testin
 	identity, _ := store.LocalIdentity()
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: identity.NodeID, EntityID: "entity-1",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementDevice, Platform: "desktop",
 		PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted,
 		LastSeen: time.Now().UTC(),
 	})
 	_, _ = store.UpsertNode(NodeRecordInput{
 		NodeID: "replacement", EntityID: "entity-1",
-		Roles:     []NodeRole{NodeRoleHost, NodeRoleSync},
+		NodeKind: NodeKindHost, PeerRole: PeerRoleMain,
 		Placement: NodePlacementRemote, Platform: "linux",
 		TrustLevel: NodeTrustTrusted, LastSeen: time.Now().UTC(),
 	})

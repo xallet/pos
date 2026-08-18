@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 8
+const persistedStateVersion = 9
 
 type persistedRuntimeState struct {
 	Version          int                   `json:"version"`
@@ -54,6 +54,9 @@ func (s *Store) loadPersistedState() error {
 	}
 	if persisted.Version < 0 || persisted.Version > persistedStateVersion {
 		return fmt.Errorf("unsupported xallet runtime state version %d", persisted.Version)
+	}
+	if persisted.Version < persistedStateVersion && len(persisted.Nodes) > 0 {
+		return fmt.Errorf("xallet runtime state version %d predates the Node/Peer topology; reset local state and pair this Xallet again", persisted.Version)
 	}
 
 	s.mu.Lock()
@@ -362,86 +365,64 @@ func controlEventSequence(id string) int64 {
 }
 
 func normalizePersistedNode(node NodeRecord) NodeRecord {
-	node.Roles = normalizeNodeRoles(node.Role, node.Roles, node.Capabilities)
-	node.Role = node.Roles[0]
+	node.NodeKind, node.PeerRole, node.ParentNodeID = normalizeNodeTopology(node.NodeKind, node.PeerRole, node.ParentNodeID)
 	node.Placement = normalizeNodePlacement(node.Placement)
 	return node
 }
 
-func normalizeNodeRoles(role NodeRole, roles []NodeRole, capabilities []string) []NodeRole {
-	seen := map[NodeRole]bool{}
-	out := []NodeRole{}
-	add := func(value NodeRole) {
-		switch value {
-		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-			if !seen[value] {
-				seen[value] = true
-				out = append(out, value)
+func payloadCapabilities(raw any) []string {
+	if values, ok := raw.([]string); ok {
+		return append([]string(nil), values...)
+	}
+	if values, ok := raw.([]any); ok {
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if text, ok := value.(string); ok {
+				out = append(out, text)
 			}
 		}
+		return out
 	}
-	add(role)
-	for _, value := range roles {
-		add(value)
+	return nil
+}
+
+func normalizeNodeTopology(kind NodeKind, peerRole PeerRole, parentNodeID string) (NodeKind, PeerRole, string) {
+	switch kind {
+	case NodeKindHost, NodeKindGuest:
+	default:
+		kind = ""
 	}
-	if len(out) == 0 {
-		add(inferNodeRole(capabilities))
+	switch peerRole {
+	case PeerRoleMain, PeerRoleSync, PeerRoleLink:
+	default:
+		peerRole = ""
 	}
-	return out
+
+	if peerRole == "" {
+		peerRole = PeerRoleLink
+	}
+	if kind == "" {
+		switch peerRole {
+		case PeerRoleMain:
+			kind = NodeKindHost
+		case PeerRoleSync:
+			kind = NodeKindGuest
+		}
+	}
+	if peerRole == PeerRoleMain {
+		kind = NodeKindHost
+		parentNodeID = ""
+	}
+	return kind, peerRole, strings.TrimSpace(parentNodeID)
 }
 
 func normalizePersistedControlEvent(event ControlEvent) ControlEvent {
 	payload := clonePayload(event.Payload)
-	if rawRole, ok := payload["role"].(string); ok {
-		payload["role"] = normalizeNodeRole(NodeRole(rawRole), payloadCapabilities(payload["capabilities"]))
-	}
 	if rawPlacement, ok := payload["placement"].(string); ok {
 		payload["placement"] = normalizeNodePlacement(NodePlacement(rawPlacement))
 	}
 	event.Payload = payload
 	return event
-}
-
-func normalizeNodeRole(role NodeRole, capabilities []string) NodeRole {
-	switch role {
-	case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-		return role
-	default:
-		return inferNodeRole(capabilities)
-	}
-}
-
-func inferNodeRole(capabilities []string) NodeRole {
-	for _, capability := range capabilities {
-		switch capability {
-		case "sync.storeForward", "sync.presenceWatch", "sync.deliveryRetry":
-			return NodeRoleSync
-		}
-	}
-	for _, capability := range capabilities {
-		switch capability {
-		case "core.runtime", "load.supervision", "local.secrets", "approval.authority", "route.execution":
-			return NodeRoleHost
-		}
-	}
-	return NodeRoleLink
-}
-
-func payloadCapabilities(raw any) []string {
-	switch capabilities := raw.(type) {
-	case []string:
-		return append([]string(nil), capabilities...)
-	case []any:
-		out := make([]string, 0, len(capabilities))
-		for _, capability := range capabilities {
-			if value, ok := capability.(string); ok {
-				out = append(out, value)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
 }
 
 func normalizeNodePlacement(placement NodePlacement) NodePlacement {

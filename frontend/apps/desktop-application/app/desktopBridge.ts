@@ -52,7 +52,8 @@ export type BrowserLinksState = {
 };
 
 export type DesktopProfile = {
-  nodeRole: 'host' | 'link';
+  peerRole: 'link';
+  parentNodeId?: string;
   features: string;
   host: boolean;
   macosVirtualization: boolean;
@@ -96,7 +97,7 @@ export type NativeApp = {
   GetGatewayStatus: () => Promise<string>;
   GetNodeIdentity: () => Promise<XalletLocalNodeIdentity>;
   GetNodes: () => Promise<XalletNodeRecord[]>;
-  CreatePairingToken: (entityId: string, role: string) => Promise<XalletPairingToken>;
+  CreatePairingToken: (entityId: string, peerRole: string) => Promise<XalletPairingToken>;
   GetSyncEvents: () => Promise<XalletControlEvent[]>;
   StartNearbySession: () => Promise<XalletNearbySession>;
   StopNearbySession: () => Promise<void>;
@@ -127,8 +128,8 @@ const tauriApp: NativeApp = {
   GetGatewayStatus: () => invoke('get_gateway_status'),
   GetNodeIdentity: () => invoke('get_node_identity'),
   GetNodes: () => invoke('get_nodes'),
-  CreatePairingToken: (entityId, role) =>
-    invoke('create_pairing_token', { entityId, role }),
+  CreatePairingToken: (entityId, peerRole) =>
+    invoke('create_pairing_token', { entityId, peerRole }),
   GetSyncEvents: () => invoke('get_sync_events'),
   StartNearbySession: () => invoke('start_nearby_session'),
   StopNearbySession: () => invoke('stop_nearby_session'),

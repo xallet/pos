@@ -373,13 +373,13 @@ Xallet is a **multi-node system**. A user's identity spans multiple devices and 
 | `web-extension` | Browser extension (hub) |
 | `mobile` | iOS app (via share/keyboard extensions) |
 
-### NodeRoles
+### Node kinds and peer roles
 
-| Role | Description |
+| Node kind / peer role | Description |
 |------|-------------|
-| `host` | Runs workloads (desktop/cloud runtime) |
-| `link` | Browser/iOS link nodes, command-only |
-| `sync` | Sync providers (remote state replication) |
+| Host Node / `main` | The primary xalletd runtime; runs workloads and anchors the Entity. |
+| Guest Node / `sync` | A guest xalletd runtime that synchronizes through its parent Node and can run authorized work. |
+| `link` | Desktop, browser, mobile, or provider client peer attached to a Node. |
 
 ### NodePlacement
 
@@ -394,8 +394,9 @@ Xallet is a **multi-node system**. A user's identity spans multiple devices and 
 type NodeRecord struct {
     NodeID       string         // stable unique id
     EntityID     string         // owning entity
-    Role         NodeRole       // primary role (legacy)
-    Roles        []NodeRole     // capability composition
+    NodeKind     NodeKind       // host | guest for an anchoring runtime
+    PeerRole     PeerRole       // main | sync | link
+    ParentNodeID string         // gateway Node for guest and link peers
     Placement    NodePlacement  // device | remote
     Platform     string         // darwin | linux | windows | ios | ...
     Capabilities []string       // e.g. browser.cdp, telegram.send

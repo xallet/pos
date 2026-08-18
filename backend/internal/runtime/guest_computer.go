@@ -162,7 +162,7 @@ func (c *ControlPlane) BindLocalGuestComputer(guestID, hostNodeID string) (Compu
 		return ComputerGuest{}, err
 	}
 	node, found := c.store.GetNode(hostNodeID)
-	if !found || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustTrusted || node.EntityID != inventory.EntityID {
+	if !found || !isRuntimePeer(node) || node.TrustLevel != NodeTrustTrusted || node.EntityID != inventory.EntityID {
 		return ComputerGuest{}, errors.New("guest host node must be a trusted host in this entity")
 	}
 	for index := range inventory.Computer.GuestComputers {
@@ -248,7 +248,7 @@ func (c *ControlPlane) guestComputerInventory(guestID string) (ComputerGuest, Ho
 		return ComputerGuest{}, HostRuntimeInventory{}, errors.New("guest Computer has no trusted Xallet host binding")
 	}
 	node, found := c.store.GetNode(guest.HostNodeID)
-	if !found || !nodeHasRole(node, NodeRoleHost) || node.TrustLevel != NodeTrustTrusted || node.EntityID != parent.EntityID {
+	if !found || !isRuntimePeer(node) || node.TrustLevel != NodeTrustTrusted || node.EntityID != parent.EntityID {
 		return ComputerGuest{}, HostRuntimeInventory{}, errors.New("guest Computer binding no longer targets a trusted host")
 	}
 	guestInventory, err := c.GetHostRuntimeInventory(guest.HostNodeID)

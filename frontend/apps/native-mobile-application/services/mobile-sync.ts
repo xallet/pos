@@ -93,8 +93,7 @@ export async function reportNodeSeen(): Promise<void> {
   const node: XalletNodeRecordInput = {
     nodeId: runtime.identity.nodeId,
     entityId: runtime.pairing.entityId,
-    role: 'link',
-    roles: ['link'],
+    peerRole: 'link',
     placement: 'device',
     platform: Platform.OS,
     capabilities: MOBILE_LINK_CAPABILITIES,

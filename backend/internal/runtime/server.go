@@ -566,7 +566,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "node not found", http.StatusNotFound)
 			return
 		}
-		if !nodeHasRole(node, NodeRoleHost) {
+		if !isRuntimePeer(node) {
 			http.Error(w, "node is not a Computer host", http.StatusUnprocessableEntity)
 			return
 		}
@@ -750,7 +750,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "node not found", http.StatusNotFound)
 				return
 			}
-			if !nodeHasRole(node, NodeRoleHost) {
+			if !isRuntimePeer(node) {
 				writeJSON(w, detail, http.StatusOK)
 				return
 			}
@@ -1531,30 +1531,23 @@ func validateNodeInput(input NodeRecordInput) error {
 	if input.EntityID == "" {
 		return httpError("entityId is required")
 	}
-	roles := normalizeNodeRoles(input.Role, input.Roles, input.Capabilities)
-	if input.Role == "" && len(input.Roles) == 0 {
-		return httpError("role or roles is required")
+	if input.NodeKind != "" && input.NodeKind != NodeKindHost && input.NodeKind != NodeKindGuest {
+		return httpError("nodeKind must be host or guest")
 	}
-	for _, role := range roles {
-		switch role {
-		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-		default:
-			return httpError("roles must contain only host, link, or sync")
-		}
+	if input.PeerRole != "" && input.PeerRole != PeerRoleMain && input.PeerRole != PeerRoleSync && input.PeerRole != PeerRoleLink {
+		return httpError("peerRole must be main, sync, or link")
 	}
-	for _, role := range input.Roles {
-		switch role {
-		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-		default:
-			return httpError("roles must contain only host, link, or sync")
-		}
+	if input.PeerRole == PeerRoleMain && input.ParentNodeID != "" {
+		return httpError("a main peer cannot have a parentNodeId")
 	}
-	if input.Role != "" {
-		switch input.Role {
-		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
-		default:
-			return httpError("role must be host, link, or sync")
-		}
+	if input.NodeKind == NodeKindHost && input.PeerRole != "" && input.PeerRole != PeerRoleMain {
+		return httpError("a host node must have a main peer")
+	}
+	if input.NodeKind == NodeKindGuest && input.PeerRole != "" && input.PeerRole != PeerRoleSync {
+		return httpError("a guest node must have a sync peer")
+	}
+	if input.PeerRole == "" {
+		return httpError("peerRole is required")
 	}
 	switch input.Placement {
 	case NodePlacementDevice, NodePlacementRemote:
@@ -1576,11 +1569,11 @@ func validatePairingTokenInput(input PairingTokenInput) error {
 	if input.EntityID == "" {
 		return httpError("entityId is required")
 	}
-	for _, role := range input.AllowedRoles {
+	for _, role := range input.AllowedPeerRoles {
 		switch role {
-		case NodeRoleHost, NodeRoleLink, NodeRoleSync:
+		case PeerRoleMain, PeerRoleLink, PeerRoleSync:
 		default:
-			return httpError("allowedRoles must contain only host, link, or sync")
+			return httpError("allowedPeerRoles must contain only main, sync, or link")
 		}
 	}
 	if input.TTLSeconds < 0 {
@@ -1597,7 +1590,8 @@ func (s *Server) discovery() NodeDiscovery {
 		Service:    "xalletd",
 		Host:       s.host,
 		Version:    "0.1",
-		Roles:      []NodeRole{NodeRoleHost, NodeRoleLink, NodeRoleSync},
+		NodeKinds:  []NodeKind{NodeKindHost, NodeKindGuest},
+		PeerRoles:  []PeerRole{PeerRoleMain, PeerRoleSync, PeerRoleLink},
 		Placements: []NodePlacement{NodePlacementDevice, NodePlacementRemote},
 		Capabilities: []string{
 			"core.runtime",

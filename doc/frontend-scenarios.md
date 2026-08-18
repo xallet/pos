@@ -2,23 +2,25 @@
 
 Xallet surfaces a wallet for digital life across three families of frontend
 surfaces: native-mobile, native-desktop, and web-browser. Each surface is a
-node in the entity graph with its own role, placement, and capabilities. This
+peer in the entity graph with its own Node attachment, peer role, placement,
+and capabilities. This
 document enumerates the scenarios each surface must cover and how those
 scenarios map back to the core use cases in [USECASES.md](./USECASES.md).
 
-Node semantics:
+Topology semantics:
 
-- `role=host`: desktop/cloud runtimes that run the shell and decide grants,
-  routes, audit, and sync.
-- `role=link`: browser extensions and iOS/mobile app extensions expose narrow
+- A Host Node is anchored by an `xalletd` Main peer; it runs the shell and
+  decides grants, routes, audit, and sync.
+- A Guest Node is anchored by an `xalletd` Sync peer; it synchronizes through
+  its parent Node and can provide authorized runtime capabilities.
+- Desktop, browser, and mobile clients are Link peers. They expose narrow
   browser/device/provider capabilities without owning the wallet control plane.
-- `role=sync`: remote store-and-forward nodes for sync and relay.
 
 ## 1. Native-Mobile Surface
 
 `frontend/apps/native-mobile-application` (Expo + React Native). iOS and
-Android app. It is a `link`-role node: it links the phone's browser, clipboard,
-share, and keyboard context back to the entity's host node.
+Android app. It is a Link peer: it links the phone's browser, clipboard, share,
+and keyboard context back to its attached Node.
 
 Tabs: **Browser** (default on iOS/Android), **Home**, **Nearby**, **Link**,
 **Incoming**.
@@ -44,17 +46,17 @@ Scenario walkthrough: *User opens Xallet mobile, taps Browser, types a query.
 `XalletBrowserView`, and the popup from the web surface or a service can later
 request "open this URL on my phone."*
 
-### 1.2 Link Surface: Pair With a Host Node and Sync the Link Node
+### 1.2 Link Surface: Pair With a Node and Sync the Link Peer
 
 The Link tab (`link.tsx`) is the mobile link-node onboarding and lifecycle view:
 - existing pairing form with `hostUrl` (default `http://127.0.0.1:8090`) and
   `entityId` (default `entity-local`); sign the pairing claim via
   `signNativePairingClaim` / `pairMobileLinkHost`.
-- `link-engine.ts` `startNativeLinkEngine` creates the native link node session:
+- `link-engine.ts` `startNativeLinkEngine` creates the native Link peer session:
   it returns a snapshot with the local node identity, capability Inbox, and
   pairing claim. When the host is unreachable, the link keeps a resync-only UX.
 - Sync: `mobile-sync.ts` runs `runMobileSync`, `pushPendingCapabilities`,
-  `reportNodeSeen`, `syncWhenAvailable` so the mobile link node can store-and-
+  `reportNodeSeen`, `syncWhenAvailable` so the mobile Link peer can store-and-
   forward events when the phone comes back online/reaches the host *without
   duplicating identity*.
 - `mobile-link-runtime.ts` lifecycles the runtime snapshot state
@@ -94,9 +96,9 @@ keyboard into a Xallet context (see `mobile-extensions.ts`,
 
 ## 2. Native-Desktop
 
-`frontend/apps/desktop-application` (Tauri + Rust + React/Vite). A `host`-role
-node that runs the Xallet shell control plane, services, and runtimes, and
-provides the gateway console UI.
+`frontend/apps/desktop-application` (Tauri + Rust + React/Vite). A Link peer
+that runs beside the local `xalletd` Main peer on a Host Node and provides the
+gateway console UI.
 
 ### 2.1 Gateway Console
 
@@ -150,7 +152,7 @@ Two kinds of web-browser surfaces:
 - **mods** in `frontend/mods/*`, independent, stand-alone spokes distributed
   separately from the hub.
 
-### 3.1 Browser Extension Hub (link role)
+### 3.1 Browser Extension Hub (Link peer)
 
 The hub background (`entrypoints/background/index.ts`) builds a
 `HubRuntimeState` for the extension: `linkNode` (local identity), `browserUse`,
@@ -197,20 +199,20 @@ Concrete spokes:
 - **xallet-web-container-runtime**: lightweight container/lab runtime inside
   the browser extension (`runtime-ui` entrypoint).
 
-All spokes are link-role nodes: they present local/browser capability but do
+All spokes are Link peers: they present local/browser capability but do
 not own the control plane; they route commands and events through the hub /
 host via `@xallet/browser-ext-sdk`.
 
 ## Cross-Surface Mapping
 
-The table, across all surfaces, shows which scenarios matter per node role.
+The table, across all surfaces, shows which scenarios matter per peer type.
 Secrets stay device-browser / device-mobile local; peers only expose
 scoped capabilities and sync cursors (see USECASES.md § 6).
 
 | Scenario category | native-mobile | native-desktop | web-browser (hub + spokes) |
 | --- | --- | --- | --- |
 | Browse + open URLs | Browser tab, default-browser role | auto on browser launch | `open_url` + active tab |
-| Pair with host node | Link tab pairing claims | auto-launch | pairing form in popup |
+| Pair with a Node gateway | Link tab pairing claims | auto-launch | pairing form in popup |
 | Read scoped browser state | capability Inbox | portal (gateway state) | `observe_page` `extract_text` |
 | Command/action | share/share-ext + keyboard ext | console, windows, nodes | `BROWSER_USE_COMMAND` |
 | Boundary/capability | inbox / pending capability events | nodes, targets, grants routes | hub state peers/cap-heads |

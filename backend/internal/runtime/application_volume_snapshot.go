@@ -406,7 +406,7 @@ func validateSnapshotHandoffNode(node NodeRecord, entityID string, requireHost b
 	if node.EntityID != entityID || (node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted) {
 		return ErrNodeNotTrusted
 	}
-	if requireHost && !nodeHasRole(node, NodeRoleHost) {
+	if requireHost && !isRuntimePeer(node) {
 		return errors.New("snapshot hand-off target must be a host Computer")
 	}
 	return nil

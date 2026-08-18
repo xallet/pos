@@ -103,19 +103,20 @@ public final class XalletLinkEngineModule: Module {
         token: String,
         nodeID: String,
         entityID: String,
-        role: String,
+        nodeKind: String,
+        peerRole: String,
+        parentNodeID: String,
         placement: String,
         platform: String,
         publicKey: String,
-        roles: [String]
       ) throws -> String in
       let identity = try self.requireIdentity(nil)
       let view = try self.identityView(identity)
       guard nodeID == identity.nodeID, publicKey == view["publicKey"] as? String else {
         throw LinkEngineException.identityMismatch
       }
-      guard role == "link", placement == "device", platform == "ios",
-            roles.allSatisfy({ $0 == "link" }) else {
+      guard nodeKind.isEmpty, peerRole == "link", parentNodeID.isEmpty,
+            placement == "device", platform == "ios" else {
         throw LinkEngineException.invalidPairingNode
       }
 
@@ -123,11 +124,12 @@ public final class XalletLinkEngineModule: Module {
         token: token,
         nodeID: nodeID,
         entityID: entityID,
-        role: role,
+        nodeKind: nodeKind,
+        peerRole: peerRole,
+        parentNodeID: parentNodeID,
         placement: placement,
         platform: platform,
         publicKey: publicKey,
-        roles: roles
       )
       let privateKey = try self.privateKey(identity)
       let signature = try privateKey.signature(for: Data(payload.utf8))
@@ -357,23 +359,26 @@ public final class XalletLinkEngineModule: Module {
     token: String,
     nodeID: String,
     entityID: String,
-    role: String,
+    nodeKind: String,
+    peerRole: String,
+    parentNodeID: String,
     placement: String,
     platform: String,
     publicKey: String,
-    roles: [String]
   ) -> String {
     let base = [
-      "xallet-pairing-v1",
+      "xallet-pairing-v2",
       token,
       nodeID,
       entityID,
-      role,
+      nodeKind,
+      peerRole,
+      parentNodeID,
       placement,
       platform,
       publicKey,
     ].joined(separator: "\n")
-    return roles.isEmpty ? base : "\(base)\n\(roles.joined(separator: ","))"
+    return base
   }
 
   private func base64URL(_ data: Data) -> String {
@@ -422,7 +427,7 @@ public final class XalletLinkEngineModule: Module {
     return [
       "protocolVersion": Self.protocolVersion,
       "nodeId": nodeID,
-      "role": "link",
+      "peerRole": "link",
       "platform": "ios",
       "state": state,
       "capabilities": capabilities,

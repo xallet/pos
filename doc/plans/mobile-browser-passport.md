@@ -9,7 +9,7 @@ for consented browser-to-browser transfer. Android uses an Xallet-owned WebView
 profile and encrypted passport store; the platform does not expose a public
 cross-browser transfer API equivalent to BrowserKit.
 
-The Mobile application remains a `role=link`, `placement=device` node. Browser
+The Mobile application remains a Link peer (`peerRole=link`, `placement=device`). Browser
 Passport does not turn the phone into an always-on Xallet host and does not
 move browser data to `xalletd` without an explicit user grant.
 
