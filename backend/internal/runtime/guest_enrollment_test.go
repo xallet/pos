@@ -72,7 +72,7 @@ func TestGuestEnrollmentClaimsBindsAndPublishesInventory(t *testing.T) {
 	}
 	defer guestStore.ControlPlane().Close()
 	guestSupervisor := NewSupervisor(t.TempDir(), HostDesktop, guestStore, &fakeRunner{})
-	podman := EngineInventory{EngineID: EnginePodman, Available: true, Capabilities: []string{"image.oci"}, ObservedAt: now}
+	podman := EngineInventory{EngineID: EnginePodman, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}, ObservedAt: now}
 	guestSupervisor.SetOCIRuntime(NewEngineRegistry(staticEngineProbe{inventory: podman}), NewContainerEngineRegistry())
 	guestServer := NewServer(HostDesktop, NewCatalog(nil), guestStore, guestSupervisor)
 	guestNode, err := guestServer.ClaimGuestEnrollment(context.Background(), bootstrap)

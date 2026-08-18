@@ -46,7 +46,7 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	}
 	now := c.now()
 	observedAt := event.OccurredAt
-	if observedAt.IsZero() || observedAt.After(now.Add(time.Minute)) {
+	if observedAt.IsZero() || observedAtTooFarFuture(observedAt, now) {
 		observedAt = now
 	}
 	context := ComputerBrowserContext{
@@ -67,8 +67,10 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	}
 	contexts = append(contexts, context)
 	inventory.Computer.BrowserContexts = contexts
-	inventory.Computer.ObservedAt = now
-	inventory.ObservedAt = now
+	// A browser-link heartbeat proves only this external attachment is alive.
+	// It must not make the whole Computer inventory look fresh: it says
+	// nothing about OCI engines, display facilities, packages, or layers.
+	// The per-context ObservedAt field is the attachment's freshness clock.
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return err
 	}
@@ -81,6 +83,58 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	})
 	c.recordReplicationValue("HOST_RUNTIME_INVENTORY_UPDATED", identity.NodeID, entity.ID, inventory)
 	return nil
+}
+
+// MarkLocalStaleBrowserContexts materializes the expiry of live browser-link
+// attachments in Computer inventory. BrowserBindingHealthy already treats an
+// overdue heartbeat as unavailable, but recording `stale` gives operators and
+// peer replicas the same explicit observed state. It does not alter the
+// Computer inventory timestamp: attachment health is not Computer health.
+func (c *ControlPlane) MarkLocalStaleBrowserContexts() (HostRuntimeInventory, bool, error) {
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return HostRuntimeInventory{}, false, err
+	}
+	inventory, err := c.GetHostRuntimeInventory(identity.NodeID)
+	if err != nil {
+		return HostRuntimeInventory{}, false, err
+	}
+	now := c.now()
+	staleIDs := markStaleBrowserContexts(&inventory, now)
+	if len(staleIDs) == 0 {
+		return inventory, false, nil
+	}
+	if err := c.applyHostRuntimeInventory(inventory); err != nil {
+		return HostRuntimeInventory{}, false, err
+	}
+	entity, entityErr := c.GetEntity()
+	if entityErr == nil {
+		for _, contextID := range staleIDs {
+			c.audit(entity.ID, "BROWSER_CONTEXT_STALE", contextID, nil)
+		}
+		c.recordReplicationValue("HOST_RUNTIME_INVENTORY_UPDATED", identity.NodeID, entity.ID, inventory)
+		c.control("BROWSER_CONTEXT_HEALTH_CHANGED", entity.ID, map[string]any{"nodeId": identity.NodeID, "staleContextCount": len(staleIDs)})
+	}
+	return cloneHostRuntimeInventory(inventory), true, nil
+}
+
+// markStaleBrowserContexts changes only the attachment state carried by an
+// inventory value. Both a host and its elected entity coordinator use this
+// shared transition; the caller owns persistence, audit, and replication.
+func markStaleBrowserContexts(inventory *HostRuntimeInventory, now time.Time) []string {
+	if inventory == nil {
+		return nil
+	}
+	staleIDs := []string{}
+	for index := range inventory.Computer.BrowserContexts {
+		context := &inventory.Computer.BrowserContexts[index]
+		if context.Status != "available" || browserContextObservedFresh(context.ObservedAt, now) {
+			continue
+		}
+		context.Status = "stale"
+		staleIDs = append(staleIDs, context.ID)
+	}
+	return staleIDs
 }
 
 func browserContextID(linkNodeID, managerID string) string {

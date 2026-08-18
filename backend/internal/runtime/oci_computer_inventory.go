@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -64,24 +65,51 @@ func (c *ControlPlane) ResolveLocalOCIContainerRuntime(engine EngineID) (PocketC
 	if err != nil {
 		return PocketContainerRuntime{}, err
 	}
+	if !inventory.Computer.Health.InventoryFresh {
+		return PocketContainerRuntime{}, errors.New("Computer inventory is stale; OCI runtime cannot be resolved")
+	}
 	return resolveOCIContainerRuntime(inventory, engine)
 }
 
+// ValidateLocalOCIResourceCapacity applies the same known-capacity boundary
+// used for distributed placement to a locally materialized Container Item.
+// Unknown capacity remains eligible; a known impossible request is blocked
+// before an OCI engine receives a start command.
+func (c *ControlPlane) ValidateLocalOCIResourceCapacity(resources ResourceSpec) error {
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	inventory, err := c.GetHostRuntimeInventory(identity.NodeID)
+	if err != nil {
+		return err
+	}
+	if !inventory.Computer.Health.InventoryFresh {
+		return errors.New("Computer inventory is stale; resource capacity cannot be resolved")
+	}
+	return validateComputerResourceCapacity(resources, inventory.Computer)
+}
+
 func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID) (PocketContainerRuntime, error) {
-	available := false
+	var runtime EngineInventory
+	found := false
 	observedAt := inventory.ObservedAt
 	for _, candidate := range inventory.Engines {
 		if candidate.EngineID != engine {
 			continue
 		}
-		available = candidate.Available
+		runtime = candidate
+		found = true
 		if candidate.ObservedAt.After(observedAt) {
 			observedAt = candidate.ObservedAt
 		}
 		break
 	}
-	if !available {
+	if !found || !runtime.Available {
 		return PocketContainerRuntime{}, fmt.Errorf("OCI engine %s is not available on this Computer", engine)
+	}
+	if !engineReadyForPlacement(runtime) {
+		return PocketContainerRuntime{}, fmt.Errorf("OCI engine %s is not ready on this Computer: %s", engine, enginePlacementHealth(runtime))
 	}
 	layerID := ociLayerID(engine)
 	layerFound := false

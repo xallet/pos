@@ -106,6 +106,35 @@ func TestReconcilerRestartsAfterHealthFailureThreshold(t *testing.T) {
 	}
 }
 
+func TestReconcilerDoesNotRestartWhenRecoveryPolicyIsNever(t *testing.T) {
+	load := managedProcessTestLoad()
+	load.Health = &HealthCheck{URL: "http://localhost/health"}
+	load.Restart = RestartPolicy{
+		Mode:               "never",
+		UnhealthyThreshold: 1,
+	}
+	catalog := NewCatalog([]Manifest{load})
+	store := NewStore(HostDesktop, catalog)
+	manager := newFakeProcessManager()
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetProcessManager(manager)
+	supervisor.SetHealthProber(&fakeHealthProber{results: []HealthProbeResult{
+		{Configured: true, Healthy: false, Message: "not ready"},
+	}})
+
+	if _, err := supervisor.Start(context.Background(), load); err != nil {
+		t.Fatalf("start managed process: %v", err)
+	}
+	supervisor.ReconcileOnce(context.Background(), catalog)
+	state, _ := store.Get(load.ID)
+	if state.Status != StatusFailed || state.Reconcile.RestartAttempts != 0 || state.Reconcile.NextRestartAt != nil {
+		t.Fatalf("expected never policy to fail without scheduling recovery, got %+v", state)
+	}
+	if len(manager.starts) != 1 {
+		t.Fatalf("expected only the requested start, got %d starts", len(manager.starts))
+	}
+}
+
 func TestReconcilerRestartsMissingManagedOCILoad(t *testing.T) {
 	load := Manifest{
 		ID:   "oci-test",
@@ -138,6 +167,7 @@ func TestReconcilerRestartsMissingManagedOCILoad(t *testing.T) {
 	supervisor.SetOCIRuntime(NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
 		EngineID:     EngineDocker,
 		Available:    true,
+		Health:       "healthy",
 		Capabilities: []string{"image.oci"},
 	}}), containers)
 	supervisor.SetHealthProber(&fakeHealthProber{results: []HealthProbeResult{
@@ -153,6 +183,46 @@ func TestReconcilerRestartsMissingManagedOCILoad(t *testing.T) {
 	state, _ = store.Get(load.ID)
 	if state.Status != StatusRunning || state.Health.Status != HealthNotConfigured {
 		t.Fatalf("expected observed managed OCI load running, got %+v", state)
+	}
+}
+
+func TestReconcilerBlocksManagedOCILoadWhenRuntimeIsDegraded(t *testing.T) {
+	load := Manifest{
+		ID:   "oci-degraded-runtime-test",
+		Name: "OCI Degraded Runtime Test",
+		Hosts: map[HostKind]HostTarget{
+			HostDesktop: {Enabled: true, Driver: &Driver{
+				Kind: DriverOCI, Image: "ghcr.io/example/api:1", Engine: EnginePlacement{Pin: EngineDocker},
+			}},
+		},
+	}
+	catalog := NewCatalog([]Manifest{load})
+	store := NewStore(HostDesktop, catalog)
+	store.SetDesiredStatus(load.ID, StatusRunning)
+	operations := &[]string{}
+	mu := &sync.Mutex{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{EngineID: EngineDocker, Available: true, Health: "degraded", Capabilities: []string{"image.oci"}}}),
+		NewContainerEngineRegistry(&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations}),
+	)
+
+	supervisor.ReconcileOnce(context.Background(), catalog)
+	state, _ := store.Get(load.ID)
+	if state.Status != StatusBlocked || state.Reconcile.RestartAttempts != 0 {
+		t.Fatalf("expected degraded runtime to block without restart loop, state=%+v", state)
+	}
+	if len(*operations) != 0 {
+		t.Fatalf("expected no container operations while runtime is degraded, got %v", *operations)
+	}
+	supervisor.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}),
+		NewContainerEngineRegistry(&fakeContainerEngine{id: EngineDocker, mu: mu, ops: operations}),
+	)
+	supervisor.ReconcileOnce(context.Background(), catalog)
+	state, _ = store.Get(load.ID)
+	if state.Status != StatusStarting {
+		t.Fatalf("expected healthy runtime observation to resume start, state=%+v", state)
 	}
 }
 
@@ -182,6 +252,7 @@ func TestDesiredStateWakesManagedOCIReconciler(t *testing.T) {
 		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
 			EngineID:     EngineDocker,
 			Available:    true,
+			Health:       "healthy",
 			Capabilities: []string{"image.oci"},
 		}}),
 		NewContainerEngineRegistry(&fakeContainerEngine{
@@ -227,6 +298,7 @@ func TestReconcilerConvergesStandaloneApplicationDesiredState(t *testing.T) {
 	inventory := EngineInventory{
 		EngineID:     EngineDocker,
 		Available:    true,
+		Health:       "healthy",
 		Capabilities: []string{"image.oci"},
 	}
 	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{inventory})

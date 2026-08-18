@@ -12,6 +12,11 @@ Linux server, or a guest environment created by a virtualizer. `xalletd` runs
 on a Computer. It is therefore the local control plane for that Computer, not
 an external service which merely points at one.
 
+Computer observation is bounded as one operation: toolchain, package, display,
+and host-object checks share the caller's deadline (or a short local default).
+A stalled local manager command therefore yields a partial observation rather
+than stalling Pocket reconciliation or an inventory refresh indefinitely.
+
 The model is deliberately small:
 
 ```text
@@ -41,8 +46,185 @@ the Computer or that a Container is a kind of Layer.
 
 A Computer is the privacy-safe observed execution environment owned by a host
 node. It has no separate entity identity: its owner is the host node. It
-contains platform, architecture, CPU, display, redacted network shape, and the
-runtime facilities that are currently usable.
+contains platform, architecture, CPU count, total memory capacity where the
+host can report it safely, display, redacted network shape, and the runtime
+facilities that are currently usable.
+
+Computer process monitoring is aggregate only: a status, count, and observation
+time show whether the host-process scan is usable. Process names, PIDs, parent
+relationships, arguments, and executable paths never enter the Computer
+record, replication stream, or Pocket placement view.
+
+Every Computer also has a derived health summary: `healthy`, `degraded`, or
+`stale`. It records whether inventory is fresh, available runtime, managed
+container, and externally observed-container counts; unhealthy managed and
+external-container counts; aggregate managed and external CPU/memory use; and
+safe reasons. This is the operator's compact view; detailed inventory remains
+available for planning.
+
+The summary separately reports `readyRuntimeCount` and `placementReady`.
+`availableRuntimeCount` means an engine was discovered; it does not mean new
+work may start there. `placementReady` is true only when the Computer is fresh
+and at least one observed OCI engine satisfies the same readiness rule used by
+placement (not unavailable, failed, unhealthy, or degraded). This lets an
+operator distinguish a healthy general-purpose Computer from one that can
+accept a new container Load.
+
+When placement is not ready, `placementReasons` says why without copying an
+engine command error, socket path, address, or other host-private detail. The
+current reasons distinguish stale inventory, no discovered OCI runtime, and
+discovered runtimes that are not safe for new placement.
+
+`GET /api/computers` is the compact entity-wide operator view. It lists every
+host node in the active entity with its trust, last-seen, Computer health,
+inventory observation time, and safe Manager/Layer/browser-context/guest
+counts. Its `loads` summary separately counts current-placement, unplanned
+local, and historical observations, as well as fresh and stale observations.
+Desired-running, running, starting, blocked, failed, and unhealthy totals cover
+current placements and local unplanned Loads that the Computer is actually
+operating. Historical records remain visible for diagnosis after a Load moves
+but are not presented as work currently assigned to that Computer. A host that
+has not yet published inventory is shown as `unknown`, not silently omitted.
+`GET /api/nodes/{nodeId}`
+remains the full privacy-safe Computer inspection endpoint; `GET /api/inventories`
+remains the detailed planning/diagnostic representation.
+
+`GET /api/nodes/{nodeId}/loads` is the corresponding safe Load drill-down. It
+returns Load/Pocket/Item identity, desired and current state, health status,
+instance count, observation time, freshness, and whether the observation
+matches the Computer's current placement revision, is direct local execution
+without a distributed placement, or is historical. It deliberately excludes
+Load messages, process data, VM details, and logs.
+
+`PUT /api/inventories/local` is an explicit refresh action. Once the probe is
+persisted, Xallet wakes Pocket reconciliation immediately, so Items blocked on
+an OCI engine, Manager, Layer, or display foundation are reevaluated without
+waiting for the periodic monitor interval.
+
+The same wake occurs after a trusted peer's `HOST_RUNTIME_INVENTORY_UPDATED`
+replication event is applied. This makes remote Computer changes useful to
+placement and reconciliation immediately, while unrelated replicated records
+do not wake the Pocket loop.
+The local reconciler refreshes this monitor every 30 seconds and on explicit
+inventory refresh requests. A health-status transition is audited and emitted
+to the control plane as `COMPUTER_HEALTH_CHANGED`.
+
+In a multi-Computer entity, the elected coordinator also materializes elapsed
+time for peer inventories. When a peer's report crosses the freshness limit,
+the coordinator persists the `stale` state, audits it, and replicates the
+updated Computer record. A renewed inventory similarly persists and audits
+recovery. Without an elected coordinator, multi-host members do not compete to
+make that entity-wide decision; a sole host monitors itself.
+
+That coordinator pass also expires remote browser attachments by their own
+90-second heartbeat deadline. A peer Computer can therefore never keep showing
+an `available` browser context merely because its last replicated inventory is
+still stored; the context becomes a durable, audited `stale` observation too.
+
+Browser contexts have a separate, shorter-lived attachment clock. A paired
+extension reports availability every 30 seconds; after 90 seconds without a
+heartbeat its Computer attachment is materialized as `stale`, audited, and any
+bound Browser Use proxy Load becomes `blocked`. A browser heartbeat refreshes
+only that attachment. It never refreshes the Computer inventory timestamp or
+masks stale OCI, Manager, Layer, display, or package observations.
+
+Managed-container telemetry is similarly scoped. It updates the safe health,
+resource, and lifecycle observations of Xallet-owned containers, but it does
+not refresh the full Computer inventory timestamp. Only an actual Computer
+probe may make an engine, Manager, Layer, display, or package observation
+fresh again.
+
+Guest Computer lifecycle is scoped in the same way. Starting, stopping,
+updating, or binding a guest changes that guest attachment and its parent
+relationship; it cannot make the parent Computer's inventory fresh. Direct
+local OCI and virtualizer resolution reject a stale Computer inventory before
+they can authorize new execution.
+
+The same freshness boundary applies to Pocket foundations. A remembered OCI
+engine, OCI display surface, or virtualizer Manager does not remain usable once
+the Computer inventory becomes stale: dependent Core Items turn `blocked` and
+their consuming Loads do not start until a fresh inventory confirms the
+foundation again.
+
+Portable Layer requirements follow that rule as well. A cached
+`runtime.*`, `build.*`, `oci.*`, or `virtualization.*` Layer may describe the
+last known Computer state, but cannot satisfy a Load while the inventory is
+stale. The resolver returns `blocked` until a fresh probe confirms the Layer.
+
+Core diagnostics keep this distinguishable from a real capability failure. A
+`blocked` Item explicitly says when its Computer inventory is stale; only a
+fresh observation that lacks a usable engine, display, or Manager reports that
+the foundation itself is unavailable. This lets an operator choose between
+refreshing the Computer monitor and changing Pocket requirements.
+
+When trusted Computers are otherwise compatible for an OCI placement, Xallet
+prefers one with complete, fresh CPU-and-memory container-resource metrics, then lower
+aggregate managed-and-external container CPU pressure and memory use, before
+using last-seen time as a tie-breaker. Total host memory capacity gives the
+operator useful context for that aggregate without exposing process details.
+When both candidate Computers report capacity, CPU use is compared per logical
+CPU and memory use as a share of total memory; otherwise Xallet retains the
+conservative raw-metric comparison rather than inventing a denominator.
+Declared OCI CPU and memory limits are also an eligibility boundary: if a
+Computer reports capacity and the request exceeds it, Xallet rejects that
+Computer with the exact resource reason. A missing capacity observation does
+not become a fabricated limit. The same check runs before a local OCI Load or
+Pocket composition reaches an engine adapter, so local materialization cannot
+bypass the distributed placement rule.
+
+On Linux, CPU and memory capacity are cgroup-aware: when xalletd runs in a
+container with a CPU quota or memory limit, Xallet uses the lower effective
+cgroup budget rather than the physical host total. Logical CPU count remains
+topology information; effective CPU capacity can be fractional (for example
+`1.5`) and is the scheduling/limit boundary. This keeps a containerized
+Computer from advertising capacity it cannot actually allocate.
+
+Resource strings themselves are validated at Pocket planning time: CPU must
+be a positive number, memory a positive byte size, and `pidsLimit` nonnegative.
+Xallet therefore returns a portable manifest error instead of deferring a
+malformed limit to whichever OCI CLI happens to run the Load.
+
+An available OCI runtime is not automatically a placement target: `unknown`,
+missing, `degraded`, `unhealthy`, `failed`, and `unavailable` runtime health
+exclude new placement and remote command activation until a fresh healthy
+observation is reported.
+For a desired-running local OCI Load, this is a `blocked` condition rather than
+a failed-start/restart loop; reconciliation resumes the Load when the Computer
+reports a ready runtime again.
+After the affected Load's execution lease expires, the explicit failover action
+may also move it away from a freshly reported degraded or missing runtime; a
+live lease always prevents that move.
+
+Storage is a deliberate exception to that portability. When a Pocket Item uses
+an XSI Storage Core, its first placement anchors `local-durable` storage to the
+selected Computer and `engine-local` storage to that Computer's selected OCI
+runtime identity. A later placement, guest change, or failover that would cross
+that anchor returns a conflict explaining the Pocket, Item, storage Core, and
+current Computer. Xallet does not silently recreate or copy the data. An
+operator must keep it in place until a future XSI export/import or replication
+operation, with an explicit consistency policy, has completed.
+
+Networking has the equivalent boundary. Native OCI networks are anchored to a
+Computer and runtime; the current Xallet gateway and `.xt` names can bridge
+engines only on that same Computer. A Pocket Item using either network form
+cannot fail over or be replanned to another Computer until an explicit
+entity-wide XNI tunnel is available. The failover assessment reports that
+constraint before an operator attempts recovery.
+
+Recovery remains portable intent: a Load's `restart.mode: never` is honored as
+an absolute no-automatic-restart policy. A health failure is recorded as
+`failed` with its diagnostic message and requires an explicit operator action;
+it does not become a backoff/restart loop.
+
+`GET /api/loads/{loadId}/placement/failover` provides this decision as a
+read-only assessment before `POST`ing the same path to make a new placement.
+When the Load is desired-running, that `POST` also attempts to restore it on
+the replacement Computer. Off-device restoration remains grant and
+approval-gated: a pending or unavailable authorization is returned alongside
+the durable replacement placement instead of starting work without consent.
+Entity ingress uses the same invariant: it selects a target only when that
+Computer has a fresh healthy observation for the current placement revision.
+An old target is excluded immediately after a replacement placement is made.
 
 A virtualizer can create a guest Computer. That guest is a distinct execution
 environment, with its own Managers, Layers, and potentially Containers.
@@ -66,13 +248,12 @@ Manager types include:
   paired, a live browser context;
 - **virtualizer** — OrbStack, WSL, Docker Desktop's virtual-machine facility;
   supplies virtualized execution environments.
-- **OCI runtime** — Podman, Docker Engine/Desktop, containerd, Apple Container;
-  creates Containers and provides an OCI execution Layer.
 
-An OCI engine is therefore a Manager application/control surface; the
-`oci.containers` Layer is the reusable capability it provides. Likewise sh,
-bash, zsh, PowerShell, and Windows `cmd.exe` are not Managers: they are shell
-execution variants used by the `xallet.shell` Organizer.
+OCI engines—Podman, Docker Engine/Desktop, containerd, and Apple Container—
+are **runtime identities** that implement the `oci.containers` Layer. They are
+not Computer Managers. Likewise sh, bash, zsh, PowerShell, and Windows
+`cmd.exe` are not Managers: they are shell execution variants used by the
+`xallet.shell` Organizer.
 
 The type describes the Manager's role, not who installed it. For example,
 Homebrew may install Chrome, but Chrome remains a Browser Manager and Homebrew
@@ -92,7 +273,7 @@ Examples:
 - `oci.containers`.
 
 A Layer records which Manager supplied or verified it when known. OCI Layers
-instead record the runtime that implements them. The same Layer may be
+instead record the runtime identity that implements them. The same Layer may be
 supplied by different Managers on different Computers: Python can come from
 Homebrew, Apt, Nix, or the operating system.
 
@@ -105,14 +286,93 @@ A Container is a concrete isolated application environment created from an OCI
 image. It has processes, configuration, mounts, networks, and a lifecycle. It
 consumes the `oci.containers` Layer. It is not itself a Layer.
 
-Only an OCI runtime Manager creates Containers through its engine adapter. A
-virtualizer can provide the guest environment in which that Manager/Layer
-operates, but does not by itself create application Containers.
+Computer monitoring reports Xallet-managed Containers and, where an engine
+supports it, other externally owned Containers. External Containers are
+strictly observed: they receive a separate opaque observation ID and can
+contribute safe aggregate resource pressure when both CPU and memory samples succeed,
+but Xallet never controls,
+restarts, removes, prunes, or treats them as Loads. Their unhealthy state does
+not mark Xallet's runtime degraded. Neither kind replicates an engine-native
+container ID, environment, name, labels, logs, or mount path.
+
+The same ownership boundary applies to OCI Networks and Volumes. Xallet lists
+Xallet-managed resources for lifecycle work, while the Computer monitor may
+also expose opaque, read-only observations of externally-owned Networks and
+Volumes. Their names, labels, mount paths, and engine-native IDs never enter
+the Computer record, and observation alone never makes them available to XNI,
+XSI, pruning, or lifecycle operations.
+
+Computer health includes separate managed and external counts for Containers,
+Networks, and Volumes. Those counts describe environmental shape only; external
+resources never affect Xallet workload health or grant control authority.
+
+A Computer is placement-ready only when its inventory is fresh and at least
+one OCI runtime is explicitly observed as `healthy`. An available runtime with
+unknown, missing, degraded, failed, or unavailable health remains visible for
+diagnosis but cannot start new Loads. Container pressure is used for placement
+only when every available OCI runtime has completed its container scan and
+every running Container has both CPU and memory samples; otherwise pressure is deliberately
+shown as unknown rather than reported as zero.
+
+When a Pocket Item cannot be placed, Xallet returns the per-engine reasons in
+the placement result: for example, an unknown runtime health, a degraded
+engine, or the capability the otherwise healthy runtime is missing. This keeps
+the Computer operator view actionable without assuming a replacement runtime.
+
+Runtime diagnostics in the Computer record are normalized categories such as
+`runtime connection is unavailable` or `runtime probe timed out`. Raw OCI CLI
+output is not stored there, because it can reveal local socket addresses,
+filesystem paths, user names, or registry endpoints.
+
+`POST /api/engines/probe` is an explicit operator refresh. It returns success
+only after the engine result and OCI resource observation are persisted to the
+local Computer record, then wakes Pocket reconciliation. A persistence failure
+is reported as an error rather than presenting a transient CLI probe as a
+monitor update.
+
+Observed timestamps tolerate up to one minute of trusted-Computer clock skew.
+An observation further in the future is invalid: it cannot make a Computer
+placement-ready, keep a Load fresh, postpone failover, or keep a browser
+context eligible. This prevents a skewed or malformed peer timestamp from
+freezing operational state indefinitely.
+
+Container CPU and memory pressure is considered only when the scan is both
+complete and fresh. A later Computer inventory update cannot make an older
+container sample look current; until a new scan succeeds, placement treats
+resource pressure as unknown. The Computer health record gives the reason:
+incomplete scan, stale/future scan, or a running Container with incomplete CPU
+or memory metrics. Those explanations carry no native IDs, names, paths, or
+process data.
+
+The `ociResourceObservation.engines` field makes an incomplete scan actionable:
+each available runtime reports separate safe outcomes for Container, Network,
+and Volume enumeration—`complete`, `partial`, `unavailable`, `unsupported`,
+or `timed-out`—plus an observation timestamp. It deliberately carries neither
+CLI failure text nor engine-native resource identities. The full engine record
+remains the separate place for its normalized runtime diagnostic.
+
+`ociResourceObservation.complete` means all three resource classes completed
+for every available runtime. Its `containerComplete`, `networkComplete`, and
+`volumeComplete` fields keep those boundaries explicit. Placement pressure uses
+only fresh `containerComplete` telemetry: a host must not pretend its Network
+or Volume view is complete, but an unavailable external-volume scan does not
+discard otherwise complete Container CPU and memory samples.
+
+Engine discovery is independently bounded as well. If one OCI adapter ignores
+cancellation or stalls, its result becomes `unavailable` with a timeout
+diagnostic while the rest of the Computer inventory remains available to the
+operator and Pocket reconciler. Xallet keeps that adapter single-flight while
+it is still stuck, so repeated monitor ticks do not accumulate background
+probes; they report that the prior probe is still running.
+
+Only an OCI runtime Layer creates Containers through its engine adapter. A
+virtualizer can provide the guest environment in which that runtime operates,
+but does not by itself create application Containers.
 
 ```text
 Docker Desktop Virtualizer Manager
   └─ supplies virtualization.linux
-Docker OCI runtime Manager
+Docker OCI runtime identity
   └─ provides oci.containers Layer ─creates→ Telegram Container
 ```
 
@@ -144,7 +404,10 @@ An OCI load can then explicitly select that guest at placement time:
 - Normal desired-state dispatch then sends the signed, approval-gated command
   only to that target host. The guest Computer ID is part of the signed command
   and idempotency identity, so the command is rejected if it does not match the
-  current placement.
+  current placement. The command also carries the coordinator-signed complete
+  placement, allowing the target to admit that exact revision before ordinary
+  placement replication arrives; an older or conflicting local revision is
+  rejected.
 
 This controls the `xalletd` running inside the guest; it does not try to reach
 the guest OCI daemon through the parent virtualizer process.
@@ -224,6 +487,43 @@ A Pocket must never embed a host path, browser profile, secret value, or an
 engine-specific private identifier. Platform-specific commands are allowed
 only as explicit Organizer intent, comparable to a reviewed CI workflow—not
 as an unstructured escape hatch in a general workload Item.
+
+Across trusted peers, Xallet replicates a Pocket's portable intent—its
+identity, composition, Items, and declared desired intent—and a privacy-safe
+Load observation: Load state, desired state, health status, instance count,
+placement revision, and freshness timestamp. It does not replicate host-local
+diagnostic messages, runtime-native identifiers, process or VM details,
+organizer progress, or a selected runtime. A receiving Computer materializes
+compatible Loads stopped and only executes one after accepting a signed
+placement command. Replication makes a Pocket definition available across the
+entity; it is not a replica count or an automatic deployment instruction.
+
+For a real Pocket Item, the stable Load ID derived from its Pocket ID, Item
+configuration, and replica ordinal is also the command boundary. A remote
+command carries the matching portable intent and signed placement together,
+so the target can establish the exact Item context even when background
+replication is late. Legacy standalone Loads keep their normal direct command
+path; Xallet does not pretend their implicit compatibility Pocket is portable
+user intent.
+
+An off-device command also carries its exact approved authorization inside the
+same coordinator signature. The target persists and validates that approval
+against the Load, action, and placement revision before activation, so a first
+command never waits for ordinary approval replication or bypasses consent.
+
+Every placement persists its `pocketId` as part of its control-plane record;
+it is never reconstructed from a receiving Computer's local runtime map. This
+keeps approvals, leases, observations, and remote command idempotency bound to
+the same Pocket across peers.
+
+Placement revision is monotonic across replication. A delayed earlier revision
+cannot overwrite a later failover based on wall-clock time, and conflicting
+same-revision records are ignored until the coordinator issues a new revision.
+Route leases use the same monotonic revision rule for routing changes, while
+allowing normal expiry renewals from the same source and target.
+Observed Load status is ordered by placement revision as well, so a delayed
+failure report from a former Computer cannot replace a newer target's health
+or running state.
 
 Examples:
 

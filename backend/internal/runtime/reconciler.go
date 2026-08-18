@@ -35,13 +35,26 @@ func (s *Supervisor) StartReconciler(ctx context.Context, catalog Catalog, inter
 func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	_ = s.refreshLocalComputerInventory(ctx)
+	if control := s.store.ControlPlane(); control != nil {
+		// The coordinator turns stale peer observations into durable entity
+		// state. Local-only hosts do the same; multi-host entities without an
+		// elected coordinator deliberately avoid competing monitors.
+		_ = control.RefreshObservedComputerHealth()
+		// Browser attachment expiry is independent of the slower Computer
+		// inventory monitor. Mark it on every reconciliation so a bound proxy
+		// Load transitions to blocked promptly and the operator can see why.
+		_, _, _ = control.MarkLocalStaleBrowserContexts()
+	}
 	_ = s.store.MaterializePocketItems()
 	for _, pocket := range s.store.ListPocketRecords() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.reconcilePocketCoreItems(pocket)
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_ = s.reconcilePocketCoreItems(probeContext, pocket)
+		cancel()
+		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketComposition(probeContext, pocket)
 		cancel()
 		pocket, _ = s.store.GetPocketRecord(pocket.PocketID)
@@ -55,9 +68,11 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 			return
 		}
 		if !s.organizerAllowsLoad(load) {
+			s.publishLoadObservation(load.ID)
 			continue
 		}
 		if s.loadManagedByOrganizer(load) {
+			s.publishLoadObservation(load.ID)
 			continue
 		}
 		driver, err := s.driverFor(load)
@@ -67,18 +82,33 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		s.reconcileLoad(probeContext, load, driver)
 		cancel()
-		if control := s.store.ControlPlane(); control != nil {
-			if state, ok := s.store.Get(load.ID); ok {
-				_, _, _ = control.PublishLocalLoadObservation(state)
-				if state.DesiredStatus == StatusRunning {
-					_, _, _ = control.AcquireLoadLease(load.ID)
-				} else if state.Status == StatusStopped {
-					_ = control.ReleaseLoadLease(load.ID)
-				}
-			}
-		}
+		s.publishReconciledLoadState(load.ID)
 	}
 	s.reconcileOrphans(ctx)
+}
+
+const computerMonitorInterval = 30 * time.Second
+
+// refreshLocalComputerInventory keeps the Computer monitor current as part of
+// normal reconciliation. It is deliberately best-effort: a transient monitor
+// failure must not prevent an already-known Pocket from reconciling.
+func (s *Supervisor) refreshLocalComputerInventory(ctx context.Context) error {
+	control := s.store.ControlPlane()
+	if control == nil {
+		return nil
+	}
+	now := s.now()
+	if !s.lastComputerRefresh.IsZero() && now.Sub(s.lastComputerRefresh) < computerMonitorInterval {
+		return nil
+	}
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
+		return err
+	}
+	if _, err := control.ObserveLocalOCIResources(ctx, s.containerEngines); err != nil {
+		return err
+	}
+	s.lastComputerRefresh = now
+	return nil
 }
 
 // organizerAllowsLoad ensures the organizer Item selected by a live Item has
@@ -181,6 +211,12 @@ func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
 	pocketID, item, found := s.store.loadPocketContext(load.ID)
 	if !found || pocketID == "" || load.ItemID == "" {
 		return true
+	}
+	if pocket, found := s.store.GetPocketRecord(pocketID); found {
+		if ready, message := pocketItemCoreUsesReady(pocket, item); !ready {
+			s.store.SetStatus(load.ID, StatusBlocked, message)
+			return false
+		}
 	}
 	control := s.store.ControlPlane()
 	if control == nil {
@@ -411,6 +447,9 @@ func (s *Supervisor) reconcileOCI(
 		return
 	}
 	if _, startErr := s.startOCILoad(ctx, load, driver); startErr != nil {
+		if errors.Is(startErr, ErrOCIExecutionBlocked) {
+			return
+		}
 		s.scheduleRestart(load, "restart managed OCI load: "+startErr.Error())
 		return
 	}
@@ -466,7 +505,8 @@ func (s *Supervisor) observeHealth(
 
 func (s *Supervisor) restartAllowed(load Manifest, state State) bool {
 	policy := effectiveRestartPolicy(load)
-	if policy.Mode == "never" && state.Status == StatusFailed {
+	if policy.Mode == "never" {
+		s.store.SetStatus(load.ID, StatusFailed, "automatic restart disabled by recovery policy")
 		return false
 	}
 	if policy.MaxAttempts > 0 && state.Reconcile.RestartAttempts >= policy.MaxAttempts {

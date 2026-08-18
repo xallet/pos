@@ -137,7 +137,7 @@ func (s *Supervisor) reconcilePocketLayerInstaller(ctx context.Context, pocket P
 			return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "install "+step.Requirement.Capability+": "+err.Error())
 		}
 	}
-	if _, err := control.PublishLocalRuntimeInventory(s.engines.ProbeAll(ctx)); err != nil {
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after installation: "+err.Error())
 	}
 	for _, step := range plan {

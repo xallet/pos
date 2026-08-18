@@ -49,6 +49,13 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 	case "LOAD_PLACEMENT_UPDATED":
 		resourceID = stringValue(payload["loadId"])
 		value, err = c.GetLoadPlacement(resourceID)
+	case "POCKET_INTENT_UPDATED":
+		resourceID = stringValue(payload["pocketId"])
+		if pocket, ok := c.store.GetPocketRecord(resourceID); ok {
+			value = pocketIntentFromRecord(pocket)
+		} else {
+			err = ErrPocketNotFound
+		}
 	case "ROUTE_LEASE_UPDATED":
 		resourceID = stringValue(payload["routeLeaseId"])
 		value, err = c.GetRouteLease(resourceID)
@@ -178,7 +185,7 @@ func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (Replicati
 			result.Duplicates = append(result.Duplicates, event.ID)
 			continue
 		}
-		apply, versionErr := c.replicationWins(event)
+		apply, versionErr := c.replicationEventWins(event)
 		if versionErr != nil {
 			return result, versionErr
 		}
@@ -293,6 +300,95 @@ func (c *ControlPlane) replicationWins(event ReplicationEvent) (bool, error) {
 	return incoming > occurred || (incoming == occurred && event.OriginNodeID > origin), nil
 }
 
+// replicationEventWins adds resource-specific ordering where a timestamp is
+// insufficient. Load placement revision is an explicit coordinator decision:
+// a delayed revision must never move work back to a prior Computer.
+func (c *ControlPlane) replicationEventWins(event ReplicationEvent) (bool, error) {
+	switch event.Kind {
+	case "LOAD_OBSERVATION_UPDATED":
+		return c.loadObservationReplicationWins(event)
+	case "ROUTE_LEASE_UPDATED":
+		return c.routeLeaseReplicationWins(event)
+	case "LOAD_PLACEMENT_UPDATED":
+		return c.loadPlacementReplicationWins(event)
+	default:
+		return c.replicationWins(event)
+	}
+}
+
+func (c *ControlPlane) loadObservationReplicationWins(event ReplicationEvent) (bool, error) {
+	var incoming LoadObservation
+	if err := json.Unmarshal(event.Body, &incoming); err != nil {
+		return false, err
+	}
+	if incoming.LoadID == "" || incoming.NodeID == "" || event.ResourceID != loadObservationResourceID(incoming.LoadID, incoming.NodeID) {
+		return false, errors.New("load observation replication resource does not match payload")
+	}
+	if err := validateReplicatedLoadObservation(incoming); err != nil {
+		return false, err
+	}
+	current, err := c.GetLoadObservation(incoming.LoadID, incoming.NodeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if incoming.PlacementRevision != current.PlacementRevision {
+		return incoming.PlacementRevision > current.PlacementRevision, nil
+	}
+	return c.replicationWins(event)
+}
+
+func (c *ControlPlane) loadPlacementReplicationWins(event ReplicationEvent) (bool, error) {
+	var incoming LoadPlacement
+	if err := json.Unmarshal(event.Body, &incoming); err != nil {
+		return false, err
+	}
+	if incoming.LoadID == "" || incoming.LoadID != event.ResourceID {
+		return false, errors.New("load placement replication resource does not match payload")
+	}
+	current, err := c.GetLoadPlacement(incoming.LoadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if incoming.Revision != current.Revision {
+		return incoming.Revision > current.Revision, nil
+	}
+	// A placement revision is immutable. An identical replay is harmless, but
+	// a same-revision conflict must not be resolved by arbitrary wall-clock
+	// ordering from peers.
+	return false, nil
+}
+
+func (c *ControlPlane) routeLeaseReplicationWins(event ReplicationEvent) (bool, error) {
+	var incoming RouteLease
+	if err := json.Unmarshal(event.Body, &incoming); err != nil {
+		return false, err
+	}
+	if incoming.ID == "" || incoming.ID != event.ResourceID {
+		return false, errors.New("route lease replication resource does not match payload")
+	}
+	current, err := c.GetRouteLease(incoming.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if incoming.Revision != current.Revision {
+		return incoming.Revision > current.Revision, nil
+	}
+	if incoming.PocketID != current.PocketID || incoming.RouteKey != current.RouteKey ||
+		incoming.SourceNodeID != current.SourceNodeID || incoming.TargetNodeID != current.TargetNodeID {
+		return false, nil
+	}
+	return c.replicationWins(event)
+}
+
 func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 	switch event.Kind {
 	case "ENTITY_UPDATED":
@@ -360,13 +456,32 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyHostRuntimeInventory(value)
+		previous, previousErr := c.persistedComputerHealth(value.NodeID)
+		err := c.applyHostRuntimeInventory(value)
+		if err != nil || previousErr != nil {
+			return err
+		}
+		current, currentErr := c.persistedComputerHealth(value.NodeID)
+		if currentErr != nil {
+			return currentErr
+		}
+		if entity, entityErr := c.GetEntity(); entityErr == nil {
+			c.recordComputerHealthTransition(entity.ID, value.NodeID, previous, current)
+		}
+		return nil
 	case "LOAD_PLACEMENT_UPDATED":
 		var value LoadPlacement
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
 		return c.applyLoadPlacement(value)
+	case "POCKET_INTENT_UPDATED":
+		var value PocketIntent
+		if err := json.Unmarshal(event.Body, &value); err != nil {
+			return err
+		}
+		_, err := c.store.ApplyReplicatedPocketIntent(value)
+		return err
 	case "ROUTE_LEASE_UPDATED":
 		var value RouteLease
 		if err := json.Unmarshal(event.Body, &value); err != nil {
@@ -390,7 +505,7 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		return c.applyLoadObservation(value)
+		return c.applyReplicatedLoadObservation(value)
 	case "LOAD_REPLICA_SET_UPDATED":
 		var value LoadReplicaSet
 		if err := json.Unmarshal(event.Body, &value); err != nil {

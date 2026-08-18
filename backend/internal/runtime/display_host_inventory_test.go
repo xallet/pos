@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,11 +91,14 @@ func TestProbeHostRuntimeDisplayLinuxPaths(t *testing.T) {
 	if !probe.X11.Available || !probe.Wayland.Available {
 		t.Fatalf("expected both backends to be available: %#v", probe)
 	}
-	if probe.X11.Socket != x11Socket {
-		t.Fatalf("expected x11 socket %q, got %q", x11Socket, probe.X11.Socket)
+	payload, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if probe.Wayland.Socket != waylandSocket {
-		t.Fatalf("expected wayland socket %q, got %q", waylandSocket, probe.Wayland.Socket)
+	for _, privateValue := range []string{x11Socket, waylandSocket, runtimeDir, ":42", "xallet-wayland-0"} {
+		if strings.Contains(string(payload), privateValue) {
+			t.Fatalf("Computer display observation leaked %q: %s", privateValue, payload)
+		}
 	}
 }
 

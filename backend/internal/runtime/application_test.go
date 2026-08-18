@@ -175,6 +175,21 @@ func TestApplicationPlannerRejectsUnavailablePinnedEngine(t *testing.T) {
 	}
 }
 
+func TestSelectEngineExplainsUnhealthyAndCapabilityBlockedCandidates(t *testing.T) {
+	_, _, err := selectEngine(PocketItem{Resources: ResourceSpec{CPUs: "1"}}, map[EngineID]EngineInventory{
+		EngineDocker: {EngineID: EngineDocker, Available: true, Health: "unknown"},
+		EnginePodman: {EngineID: EnginePodman, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}},
+	})
+	if err == nil {
+		t.Fatal("expected unavailable placement")
+	}
+	for _, reason := range []string{"engine docker is unknown", "engine podman is missing capabilities: resource.limits"} {
+		if !strings.Contains(err.Error(), reason) {
+			t.Fatalf("placement error must explain %q: %v", reason, err)
+		}
+	}
+}
+
 func TestApplicationPlannerRejectsNonXTDomain(t *testing.T) {
 	spec := testFederatedApplicationSpec()
 	spec.Extension.Domain = "dev.mixed-runtime-demo.xallet"
@@ -193,6 +208,28 @@ func TestApplicationPlannerRejectsMissingCapability(t *testing.T) {
 	_, err := (PocketPlanner{}).Plan(spec, testEngineInventories())
 	if err == nil || !strings.Contains(err.Error(), "network.magic") {
 		t.Fatalf("expected missing capability error, got %v", err)
+	}
+}
+
+func TestApplicationPlannerRejectsInvalidResourceLimits(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		apply func(*PocketItem)
+		want  string
+	}{
+		{name: "cpu", apply: func(item *PocketItem) { item.Resources.CPUs = "many" }, want: "resource cpus"},
+		{name: "memory", apply: func(item *PocketItem) { item.Resources.Memory = "lots" }, want: "resource memory"},
+		{name: "pids", apply: func(item *PocketItem) { item.Resources.PIDsLimit = -1 }, want: "pidsLimit"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := testFederatedApplicationSpec()
+			api := spec.Items["api"]
+			test.apply(&api)
+			spec.Items["api"] = api
+			if _, err := (PocketPlanner{}).Plan(spec, testEngineInventories()); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("invalid resource limit must be rejected with %q, err=%v", test.want, err)
+			}
+		})
 	}
 }
 
@@ -529,9 +566,9 @@ func testEngineInventories() []EngineInventory {
 		"volume.named",
 	}
 	return []EngineInventory{
-		{EngineID: EngineDocker, Available: true, Platform: "linux/arm64", Capabilities: capabilities},
-		{EngineID: EnginePodman, Available: true, Platform: "linux/arm64", Capabilities: capabilities},
-		{EngineID: EngineAppleContainer, Available: true, Platform: "linux/arm64", Capabilities: capabilities},
+		{EngineID: EngineDocker, Available: true, Health: "healthy", Platform: "linux/arm64", Capabilities: capabilities},
+		{EngineID: EnginePodman, Available: true, Health: "healthy", Platform: "linux/arm64", Capabilities: capabilities},
+		{EngineID: EngineAppleContainer, Available: true, Health: "healthy", Platform: "linux/arm64", Capabilities: capabilities},
 	}
 }
 

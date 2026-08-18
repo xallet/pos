@@ -186,6 +186,10 @@ func containsPocketString(values []string, target string) bool {
 }
 
 func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
+	return s.upsertPocket(input, false)
+}
+
+func (s *Store) upsertPocket(input PocketInput, replicated bool) (PocketRecord, error) {
 	items, err := normalizePocketItems(input.Items, nil)
 	if err != nil {
 		return PocketRecord{}, err
@@ -224,12 +228,14 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 				}
 				if pocketItemsEquivalent(previous, items[index]) {
 					items[index].LoadIDs = append([]string(nil), previous.LoadIDs...)
-					for _, loadID := range previous.LoadIDs {
-						if state, exists := s.states[loadID]; exists {
-							state.DesiredStatus = itemDesiredStatus(items[index])
-							state.Message = "desired state follows pocket item"
-							state.UpdatedAt = time.Now().UTC()
-							s.states[loadID] = state
+					if !replicated {
+						for _, loadID := range previous.LoadIDs {
+							if state, exists := s.states[loadID]; exists {
+								state.DesiredStatus = itemDesiredStatus(items[index])
+								state.Message = "desired state follows pocket item"
+								state.UpdatedAt = time.Now().UTC()
+								s.states[loadID] = state
+							}
 						}
 					}
 				} else {
@@ -267,7 +273,7 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	for index := range pocket.Items {
 		pocket.Items[index].LoadIDs = append([]string(nil), pocket.Items[index].LoadIDs...)
 	}
-	if err := s.materializePocketItemsLocked(&pocket); err != nil {
+	if err := s.materializePocketItemsLocked(&pocket, replicated); err != nil {
 		return PocketRecord{}, err
 	}
 	s.pockets[pocketID] = pocket
@@ -277,6 +283,18 @@ func (s *Store) UpsertPocket(input PocketInput) (PocketRecord, error) {
 	pocket.Items = clonePocketItems(pocket.Items)
 	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
 	return pocket, nil
+}
+
+// ApplyReplicatedPocketIntent accepts only portable Pocket declaration from a
+// peer. It preserves the declared desired state on the Item, but holds the
+// receiving Computer's materialized Loads stopped until a signed placement
+// command authorizes execution on that Computer.
+func (s *Store) ApplyReplicatedPocketIntent(intent PocketIntent) (PocketRecord, error) {
+	input, err := pocketInputFromIntent(intent)
+	if err != nil {
+		return PocketRecord{}, err
+	}
+	return s.upsertPocket(input, true)
 }
 
 func pocketItemsEquivalent(previous, next PocketItem) bool {
@@ -304,7 +322,7 @@ func (s *Store) MaterializePocketItems() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for pocketID, pocket := range s.pockets {
-		if err := s.materializePocketItemsLocked(&pocket); err != nil {
+		if err := s.materializePocketItemsLocked(&pocket, false); err != nil {
 			return err
 		}
 		s.pockets[pocketID] = pocket

@@ -35,18 +35,16 @@ func discoverAdditionalInstallerManagers() []HostRuntimeManager {
 	now := time.Now().UTC()
 	managers := []HostRuntimeManager{}
 	for _, candidate := range candidates {
-		path, err := exec.LookPath(candidate.binary)
-		if err != nil {
+		if _, err := exec.LookPath(candidate.binary); err != nil {
 			continue
 		}
-		managers = append(managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:" + candidate.id, Name: candidate.name, ManagerType: "installer", Binary: path, Capabilities: []string{"package.install"}, Ownership: "observed", ObservedAt: now})
+		managers = append(managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:" + candidate.id, Name: candidate.name, ManagerType: "installer", Capabilities: []string{"package.install"}, Ownership: "observed", ObservedAt: now})
 	}
 	return managers
 }
 
 func appendManager(ctx context.Context, managers []HostRuntimeManager, packages []HostRuntimePackage, relations []HostRuntimeRelation, id, name, kind, binary string, capabilities []string, args ...string) ([]HostRuntimeManager, []HostRuntimePackage, []HostRuntimeRelation) {
-	path, err := exec.LookPath(binary)
-	if err != nil {
+	if _, err := exec.LookPath(binary); err != nil {
 		return managers, packages, relations
 	}
 	version := ""
@@ -54,7 +52,7 @@ func appendManager(ctx context.Context, managers []HostRuntimeManager, packages 
 		version = strings.TrimSpace(string(output))
 	}
 	now := time.Now().UTC()
-	managers = append(managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:" + id, Name: name, ManagerType: kind, Version: version, Binary: path, Capabilities: capabilities, Ownership: "observed", ObservedAt: now})
+	managers = append(managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:" + id, Name: name, ManagerType: kind, Version: version, Capabilities: capabilities, Ownership: "observed", ObservedAt: now})
 	output, err := exec.CommandContext(ctx, binary, args...).Output()
 	if err != nil {
 		return managers, packages, relations

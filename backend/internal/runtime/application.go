@@ -121,12 +121,16 @@ type VolumeSpec struct {
 	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
-// PocketVolumeSpec declares logical storage owned by Xallet. The map key
-// in PocketSpec.Volumes is its manifest-facing ID; Xallet assigns the
-// durable runtime UUID when the Pocket is saved.
+// PocketVolumeSpec declares logical storage consumed through XSI. The map key
+// in PocketSpec.Volumes is its manifest-facing ID; Xallet assigns the durable
+// runtime UUID when the Pocket is saved. External storage retains provider
+// ownership and is never treated as Xallet-owned bytes.
 type PocketVolumeSpec struct {
 	Driver    string `json:"driver,omitempty"`
 	Scope     string `json:"scope,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	Reference string `json:"reference,omitempty"`
+	Transfer  string `json:"transfer,omitempty"`
 	Access    string `json:"access,omitempty"`
 	Lifecycle string `json:"lifecycle,omitempty"`
 }
@@ -154,6 +158,9 @@ type PlannedVolume struct {
 	ID        string               `json:"id"`
 	Driver    string               `json:"driver"`
 	Scope     string               `json:"scope"`
+	Provider  string               `json:"provider,omitempty"`
+	Reference string               `json:"reference,omitempty"`
+	Transfer  string               `json:"transfer,omitempty"`
 	Access    string               `json:"access"`
 	Lifecycle string               `json:"lifecycle"`
 	Mounts    []PlannedVolumeMount `json:"mounts,omitempty"`
@@ -581,6 +588,19 @@ func validatePocketSpec(spec PocketSpec) error {
 		if service.Replicas < 0 || service.Replicas > 100 {
 			return fmt.Errorf("service %s replicas must be between 0 and 100", serviceID)
 		}
+		if service.Resources.CPUs != "" {
+			if _, valid := parseResourceCPUCount(service.Resources.CPUs); !valid {
+				return fmt.Errorf("service %s resource cpus must be a positive number", serviceID)
+			}
+		}
+		if service.Resources.Memory != "" {
+			if _, valid := parseResourceMemoryBytes(service.Resources.Memory); !valid {
+				return fmt.Errorf("service %s resource memory must be a positive byte size", serviceID)
+			}
+		}
+		if service.Resources.PIDsLimit < 0 {
+			return fmt.Errorf("service %s resource pidsLimit must not be negative", serviceID)
+		}
 		for secretName, secret := range service.Secrets {
 			if strings.TrimSpace(secretName) == "" {
 				return fmt.Errorf("service %s has an empty secret environment key", serviceID)
@@ -773,6 +793,13 @@ func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (E
 		if !ok {
 			return EngineInventory{}, "", fmt.Errorf("pinned engine %s is unavailable", placement.Pin)
 		}
+		if !engineReadyForPlacement(inventory) {
+			return EngineInventory{}, "", fmt.Errorf(
+				"pinned engine %s is %s",
+				placement.Pin,
+				enginePlacementHealth(inventory),
+			)
+		}
 		if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
 			return EngineInventory{}, "", fmt.Errorf(
 				"pinned engine %s is missing capabilities: %s",
@@ -785,13 +812,32 @@ func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (E
 
 	candidates := make([]EngineInventory, 0, len(available))
 	for _, inventory := range available {
-		if len(missingCapabilities(inventory, requirements)) == 0 {
+		if engineReadyForPlacement(inventory) && len(missingCapabilities(inventory, requirements)) == 0 {
 			candidates = append(candidates, inventory)
 		}
 	}
 	if len(candidates) == 0 {
+		reasons := make([]string, 0, len(available))
+		ids := make([]EngineID, 0, len(available))
+		for id := range available {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		for _, id := range ids {
+			inventory := available[id]
+			if !engineReadyForPlacement(inventory) {
+				reasons = append(reasons, "engine "+string(id)+" is "+enginePlacementHealth(inventory))
+				continue
+			}
+			if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
+				reasons = append(reasons, "engine "+string(id)+" is missing capabilities: "+strings.Join(missing, ", "))
+			}
+		}
+		if len(reasons) > 0 {
+			return EngineInventory{}, "", fmt.Errorf("no healthy available engine satisfies the workload: %s", strings.Join(reasons, "; "))
+		}
 		return EngineInventory{}, "", fmt.Errorf(
-			"no available engine satisfies capabilities: %s",
+			"no healthy available engine satisfies capabilities: %s",
 			strings.Join(requirements, ", "),
 		)
 	}
@@ -819,6 +865,21 @@ func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (E
 		reason = "avoided engine selected because no compatible alternative is available"
 	}
 	return candidates[0], reason, nil
+}
+
+// engineReadyForPlacement distinguishes a discoverable runtime from one that
+// is safe to start new work on. A runtime can remain available for inspection
+// while its health observation says that new placement should avoid it.
+func engineReadyForPlacement(inventory EngineInventory) bool {
+	return inventory.Available && enginePlacementHealth(inventory) == "healthy"
+}
+
+func enginePlacementHealth(inventory EngineInventory) string {
+	health := strings.ToLower(strings.TrimSpace(inventory.Health))
+	if health == "" {
+		return "unknown"
+	}
+	return health
 }
 
 func platformCapability(platform string) (string, error) {

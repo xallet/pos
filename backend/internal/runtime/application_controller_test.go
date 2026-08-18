@@ -841,6 +841,7 @@ func TestApplicationControllerStartsRequestedReplicas(t *testing.T) {
 	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
 		EngineID:     EngineDocker,
 		Available:    true,
+		Health:       "healthy",
 		Capabilities: []string{"image.oci"},
 	}})
 	if err != nil {
@@ -881,7 +882,7 @@ func TestApplicationControllerNeverPullPolicyUsesLocalImage(t *testing.T) {
 		},
 	}
 	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
-		EngineID: EngineDocker, Available: true,
+		EngineID: EngineDocker, Available: true, Health: "healthy",
 		Capabilities: []string{"image.oci"},
 	}})
 	if err != nil {
@@ -920,6 +921,7 @@ func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevisio
 	inventory := []EngineInventory{{
 		EngineID:     EngineDocker,
 		Available:    true,
+		Health:       "healthy",
 		Capabilities: []string{"image.oci", "network.user"},
 	}}
 	plan, err := (PocketPlanner{}).Plan(spec, inventory)

@@ -152,7 +152,7 @@ context events, so it never needs to disclose a tab URL or title merely to
 prove that browser automation is available.
 
 Refresh the local observation with `PUT /api/inventories/local`; inspect any
-host's Computer with `GET /api/nodes/{nodeId}/computer`. This lets a browser
+host's identity and Computer with `GET /api/nodes/{nodeId}`. This lets a browser
 be an observed app on a desktop, mobile, or cloud Computer rather than
 requiring it to be modeled as a node by default.
 

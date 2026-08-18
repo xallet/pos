@@ -237,6 +237,7 @@ func TestApplicationPlannerAcceptsRegisteredCustomEngineID(t *testing.T) {
 	plan, err := (PocketPlanner{}).Plan(spec, []EngineInventory{{
 		EngineID:     EngineID("crun-host"),
 		Available:    true,
+		Health:       "healthy",
 		Capabilities: []string{"image.oci"},
 	}})
 	if err != nil {

@@ -49,10 +49,50 @@ func (s *Server) handleReplication(w http.ResponseWriter, r *http.Request) {
 			routingError(w, err)
 			return
 		}
+		if replicationAffectsPocketReconciliation(input.Events, result.Applied) {
+			// A peer Computer, portable Pocket intent, or placement decision has
+			// changed. Wake now so locally materialized Pocket state and
+			// placement checks use it rather than waiting for the periodic
+			// supervisor pass. Reconciliation still obeys desired state and the
+			// existing grant/approval path, so intent replication alone is inert.
+			s.supervisor.WakeReconciler()
+		}
 		writeJSON(w, result, 201)
 	default:
 		http.Error(w, "method not allowed", 405)
 	}
+}
+
+func replicationAppliedKind(events []ReplicationEvent, applied []string, kind string) bool {
+	if len(events) == 0 || len(applied) == 0 {
+		return false
+	}
+	appliedIDs := make(map[string]struct{}, len(applied))
+	for _, id := range applied {
+		appliedIDs[id] = struct{}{}
+	}
+	for _, event := range events {
+		if event.Kind == kind {
+			if _, ok := appliedIDs[event.ID]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func replicationAffectsPocketReconciliation(events []ReplicationEvent, applied []string) bool {
+	for _, kind := range []string{
+		"HOST_RUNTIME_INVENTORY_UPDATED",
+		"POCKET_INTENT_UPDATED",
+		"LOAD_PLACEMENT_UPDATED",
+		"LOAD_REPLICA_SET_UPDATED",
+	} {
+		if replicationAppliedKind(events, applied, kind) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleReplicationPeers(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +129,7 @@ func routingError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, ErrNodeNotTrusted):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, ErrControlPlaneNotConfigured), errors.Is(err, ErrInvalidDeliveryTransition):
+	case errors.Is(err, ErrControlPlaneNotConfigured), errors.Is(err, ErrInvalidDeliveryTransition), errors.Is(err, ErrCrossComputerStoragePlacement), errors.Is(err, ErrCrossComputerNetworkPlacement):
 		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -467,6 +507,20 @@ func (s *Server) handleNodeEndpoints(w http.ResponseWriter, r *http.Request, nod
 	control, ok := s.routing()
 	if !ok {
 		http.Error(w, "routing unavailable", 503)
+		return
+	}
+	node, found := s.store.GetNode(nodeID)
+	if !found {
+		http.Error(w, "node not found", http.StatusNotFound)
+		return
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	if node.EntityID != entity.ID {
+		http.Error(w, "node not found", http.StatusNotFound)
 		return
 	}
 	if len(parts) == 2 {

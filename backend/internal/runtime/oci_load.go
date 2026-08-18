@@ -9,11 +9,12 @@ import (
 
 const ociLoadServiceID = "main"
 
+// ErrOCIExecutionBlocked marks an expected, recoverable Computer-runtime
+// condition. Reconciliation must leave the Load blocked and wait for the next
+// inventory observation instead of treating it as a failing container start.
+var ErrOCIExecutionBlocked = errors.New("OCI execution is blocked")
+
 func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Driver) (State, error) {
-	s.store.ResetRestart(load.ID)
-	if err := s.runInitializeCommands(ctx, load, driver); err != nil {
-		return s.failOCILoad(load.ID, "devcontainer initialize", err)
-	}
 	spec, err := resolveManagedPocketSpec(load, driver, s.containerEngines, s.runner)
 	if err != nil {
 		return s.failOCILoad(load.ID, "resolve managed application spec", err)
@@ -30,7 +31,17 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 	}
 	plan, err := s.planner.Plan(spec, inventories)
 	if err != nil {
+		if strings.Contains(err.Error(), "no healthy available engine") || strings.Contains(err.Error(), "pinned engine") && strings.Contains(err.Error(), " is ") {
+			return s.blockOCILoad(load.ID, "plan managed application", err)
+		}
 		return s.failOCILoad(load.ID, "plan managed application", err)
+	}
+	if err := s.verifyOCIExecutionFoundation(spec, plan); err != nil {
+		return s.blockOCILoad(load.ID, "resolve Computer OCI runtime", err)
+	}
+	s.store.ResetRestart(load.ID)
+	if err := s.runInitializeCommands(ctx, load, driver); err != nil {
+		return s.failOCILoad(load.ID, "devcontainer initialize", err)
 	}
 	if _, err := s.store.SavePocket(spec, plan); err != nil {
 		return s.failOCILoad(load.ID, "save managed application", err)
@@ -54,6 +65,24 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 		return s.store.SetStatus(load.ID, StatusStarting, "managed application started; waiting for health probe"), nil
 	}
 	return s.store.SetStatus(load.ID, StatusRunning, "managed application running"), nil
+}
+
+func (s *Supervisor) verifyOCIExecutionFoundation(spec PocketSpec, plan PocketPlan) error {
+	control := s.store.ControlPlane()
+	if control == nil {
+		return nil
+	}
+	for _, item := range plan.Items {
+		if _, err := control.ResolveLocalOCIContainerRuntime(item.EngineID); err != nil {
+			return err
+		}
+		if declared, found := spec.Items[item.ItemID]; found {
+			if err := control.ValidateLocalOCIResourceCapacity(declared.Resources); err != nil {
+				return fmt.Errorf("Container Item %s resource capacity: %w", item.ItemID, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Supervisor) stopOCILoad(ctx context.Context, load Manifest) (State, error) {
@@ -151,6 +180,12 @@ func (s *Supervisor) failOCILoad(loadID, action string, cause error) (State, err
 	err := fmt.Errorf("%s: %w", action, cause)
 	s.store.AppendLog(loadID, "%v", err)
 	return s.store.SetStatus(loadID, StatusFailed, err.Error()), err
+}
+
+func (s *Supervisor) blockOCILoad(loadID, action string, cause error) (State, error) {
+	err := fmt.Errorf("%w: %s: %v", ErrOCIExecutionBlocked, action, cause)
+	s.store.AppendLog(loadID, "%v", err)
+	return s.store.SetStatus(loadID, StatusBlocked, err.Error()), err
 }
 
 func ociPocketSpec(load Manifest, driver *Driver) PocketSpec {

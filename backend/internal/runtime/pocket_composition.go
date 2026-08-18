@@ -65,7 +65,7 @@ func compositionWithPocketCore(composition *PocketComposition, core []PocketCore
 			if _, exists := merged.Volumes[value.ID]; exists {
 				return nil, fmt.Errorf("Pocket Core storage %q conflicts with composition volume", value.ID)
 			}
-			merged.Volumes[value.ID] = PocketVolumeSpec{Driver: coreStorageDriver(value), Scope: coreStorageScope(value), Access: value.Access, Lifecycle: value.Lifecycle}
+			merged.Volumes[value.ID] = PocketVolumeSpec{Driver: coreStorageDriver(value), Scope: coreStorageScope(value), Provider: value.Provider, Reference: value.Reference, Transfer: coreStorageTransfer(value), Access: value.Access, Lifecycle: value.Lifecycle}
 		}
 	}
 	return merged, nil
@@ -96,6 +96,16 @@ func coreStorageScope(value PocketCore) string {
 		return "engine"
 	}
 	return "host"
+}
+
+// coreStorageTransfer records an explicit mobility contract. A transferable
+// local Core remains local until a future XSI snapshot export/import operation
+// completes; the marker must never be treated as live replication.
+func coreStorageTransfer(value PocketCore) string {
+	if value.Class == "transferable-local" {
+		return "snapshot"
+	}
+	return ""
 }
 
 func cloneCompositionItem(item PocketItem) PocketItem {
@@ -199,6 +209,15 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 	if err != nil || !composed {
 		return err
 	}
+	for _, item := range pocket.Items {
+		if item.Materialization == PocketItemMaterializesState {
+			continue
+		}
+		if ready, message := pocketItemCoreUsesReady(pocket, item); !ready {
+			s.blockPocketContainerFoundations(pocket, message)
+			return nil
+		}
+	}
 	current, currentErr := s.store.GetPocketRuntime(spec.Name)
 	currentExists := currentErr == nil
 	inventories := s.engines.List()
@@ -243,6 +262,14 @@ func (s *Supervisor) resolvePocketContainerFoundations(pocket PocketRecord, plan
 	ready := true
 	for _, planned := range plan.Items {
 		state, err := control.ResolveLocalOCIContainerRuntime(planned.EngineID)
+		if err == nil {
+			for _, item := range pocket.Items {
+				if item.ID == planned.ItemID {
+					err = control.ValidateLocalOCIResourceCapacity(item.Resources)
+					break
+				}
+			}
+		}
 		if err != nil {
 			state = PocketContainerRuntime{
 				Status:   string(StatusBlocked),

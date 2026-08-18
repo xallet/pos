@@ -1,12 +1,37 @@
 package runtime
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestRouteLeaseReplicationRejectsOlderRevision(t *testing.T) {
+	_, control := newRoutingTestStore(t)
+	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	current := RouteLease{ID: "rlease_revision", EntityID: "entity-1", PocketID: "pocket-1", RouteKey: "route-1", SourceNodeID: "node-a", TargetNodeID: "node-b", FromService: "web", ToService: "api", Endpoint: "http", Protocol: "http", Revision: 2, Status: RouteLeaseActive, ExpiresAt: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}
+	if err := control.UpsertRouteLease(current); err != nil {
+		t.Fatal(err)
+	}
+	older := current
+	older.Revision = 1
+	older.TargetNodeID = "previous-node"
+	older.UpdatedAt = now.Add(time.Hour)
+	body, err := json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wins, err := control.replicationEventWins(ReplicationEvent{Kind: "ROUTE_LEASE_UPDATED", ResourceID: current.ID, Body: body, OccurredAt: older.UpdatedAt})
+	if err != nil || wins {
+		t.Fatalf("older route lease must not win on timestamp: wins=%t err=%v", wins, err)
+	}
+}
 
 func TestRouteLeasePersistsRenewsReleasesAndReplicates(t *testing.T) {
 	store, err := NewPersistentStore(

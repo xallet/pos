@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 type probeResult struct {
@@ -23,6 +24,80 @@ func (f fakeProbeRunner) Run(_ context.Context, name string, args ...string) ([]
 		return nil, errors.New("unexpected probe command: " + key)
 	}
 	return []byte(result.output), result.err
+}
+
+type blockingProbeRunner struct{}
+
+func (blockingProbeRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+type nonCooperativeEngineProbe struct {
+	id       EngineID
+	release  <-chan struct{}
+	finished chan<- struct{}
+}
+
+func (p nonCooperativeEngineProbe) ID() EngineID { return p.id }
+
+func (p nonCooperativeEngineProbe) Probe(context.Context) EngineInventory {
+	<-p.release
+	if p.finished != nil {
+		p.finished <- struct{}{}
+	}
+	return EngineInventory{EngineID: p.id, Available: true, Health: "healthy"}
+}
+
+func TestCLIEngineProbeAppliesItsOwnDeadline(t *testing.T) {
+	probe := NewCLIEngineProbe(EnginePodman, blockingProbeRunner{})
+	probe.probeTimeout = time.Millisecond
+
+	inventory := probe.Probe(context.Background())
+	if inventory.Available {
+		t.Fatal("expected timed-out probe to report an unavailable engine")
+	}
+	if inventory.Error != "runtime probe timed out" {
+		t.Fatalf("expected redacted timeout error, got %q", inventory.Error)
+	}
+}
+
+func TestEngineRequiresExplicitHealthyObservationForPlacement(t *testing.T) {
+	for _, inventory := range []EngineInventory{
+		{EngineID: EngineDocker, Available: true},
+		{EngineID: EngineDocker, Available: true, Health: "unknown"},
+		{EngineID: EngineDocker, Available: true, Health: "degraded"},
+	} {
+		if engineReadyForPlacement(inventory) {
+			t.Fatalf("engine %+v must not be placement-ready", inventory)
+		}
+	}
+	if !engineReadyForPlacement(EngineInventory{EngineID: EngineDocker, Available: true, Health: "healthy"}) {
+		t.Fatal("explicitly healthy engine must be placement-ready")
+	}
+}
+
+func TestEngineRegistryDoesNotBlockOnNonCooperativeProbe(t *testing.T) {
+	release := make(chan struct{})
+	finished := make(chan struct{}, 1)
+	registry := NewEngineRegistry(nonCooperativeEngineProbe{id: EnginePodman, release: release, finished: finished})
+	registry.probeLimit = time.Millisecond
+
+	inventories := registry.ProbeAll(context.Background())
+	if len(inventories) != 1 || inventories[0].EngineID != EnginePodman || inventories[0].Available || inventories[0].Health != "unavailable" || inventories[0].Error != "runtime probe timed out" {
+		t.Fatalf("non-cooperative probe must become a bounded unavailable observation: %+v", inventories)
+	}
+	again := registry.ProbeAll(context.Background())
+	if len(again) != 1 || again[0].Error != "runtime probe is still running" {
+		t.Fatalf("non-cooperative probe must remain single-flight: %+v", again)
+	}
+	close(release)
+	select {
+	case <-finished:
+		// Ensure the test does not leave a background probe behind.
+	case <-time.After(time.Second):
+		t.Fatal("non-cooperative probe did not finish after release")
+	}
 }
 
 func TestDockerProbeParsesInventory(t *testing.T) {
@@ -117,10 +192,28 @@ func TestFailedProbeReturnsUnavailableInventory(t *testing.T) {
 	if inventory.Health != "unavailable" || len(inventory.Interfaces) != 3 {
 		t.Fatalf("expected unavailable provider descriptor, got health=%q interfaces=%v", inventory.Health, inventory.Interfaces)
 	}
-	if !strings.Contains(inventory.Error, "cannot connect") {
+	if inventory.Error != "runtime connection is unavailable" {
 		t.Fatalf("expected actionable probe error, got %q", inventory.Error)
 	}
 	if inventory.Capabilities == nil {
 		t.Fatal("expected empty capabilities array, not null")
+	}
+}
+
+func TestEngineProbeErrorDoesNotPersistEndpointOrPath(t *testing.T) {
+	runner := fakeProbeRunner{results: map[string]probeResult{
+		"podman info --format json": {
+			output: "Cannot connect to Podman at tcp://127.0.0.1:57266 from /Users/example/.config/containers",
+			err:    errors.New("exit status 125"),
+		},
+	}}
+	inventory := NewCLIEngineProbe(EnginePodman, runner).Probe(context.Background())
+	if inventory.Error != "runtime connection is unavailable" {
+		t.Fatalf("unexpected redacted error %q", inventory.Error)
+	}
+	for _, privateValue := range []string{"127.0.0.1", "57266", "/Users/example"} {
+		if strings.Contains(inventory.Error, privateValue) {
+			t.Fatalf("engine error leaked %q: %q", privateValue, inventory.Error)
+		}
 	}
 }

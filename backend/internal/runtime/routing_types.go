@@ -304,20 +304,29 @@ type HostRuntimeInventory struct {
 // extension sessions. A connected browser context remains an explicit link
 // capability and must be granted independently.
 type Computer struct {
-	Schema        string                `json:"schema"`
-	Platform      string                `json:"platform"`
-	Architecture  string                `json:"architecture"`
-	Runtime       string                `json:"runtime"`
-	CPUCount      int                   `json:"cpuCount,omitempty"`
-	Containerized bool                  `json:"containerized,omitempty"`
-	Network       ComputerNetwork       `json:"network"`
-	Engines       []EngineInventory     `json:"engines,omitempty"`
-	Managers      []HostRuntimeManager  `json:"managers,omitempty"`
-	Packages      []HostRuntimePackage  `json:"packages,omitempty"`
-	Objects       []HostRuntimeObject   `json:"objects,omitempty"`
-	Layers        []HostRuntimeLayer    `json:"layers,omitempty"`
-	Relations     []HostRuntimeRelation `json:"relations,omitempty"`
-	DisplayProbe  HostRuntimeDisplay    `json:"displayProbe,omitempty"`
+	Schema              string                     `json:"schema"`
+	Platform            string                     `json:"platform"`
+	Architecture        string                     `json:"architecture"`
+	Runtime             string                     `json:"runtime"`
+	CPUCount            int                        `json:"cpuCount,omitempty"`
+	CPUCapacity         float64                    `json:"cpuCapacity,omitempty"`
+	MemoryCapacityBytes uint64                     `json:"memoryCapacityBytes,omitempty"`
+	Containerized       bool                       `json:"containerized,omitempty"`
+	Network             ComputerNetwork            `json:"network"`
+	Processes           ComputerProcessObservation `json:"processes,omitempty"`
+	Engines             []EngineInventory          `json:"engines,omitempty"`
+	Managers            []HostRuntimeManager       `json:"managers,omitempty"`
+	Packages            []HostRuntimePackage       `json:"packages,omitempty"`
+	Objects             []HostRuntimeObject        `json:"objects,omitempty"`
+	// OCIResourceObservation describes the completeness of the most recent
+	// read-only OCI Container, Network, and Volume enumeration. It is separate
+	// from Computer inventory freshness: telemetry cannot make engine or Manager
+	// state fresh.
+	OCIResourceObservation ComputerOCIResourceObservation `json:"ociResourceObservation,omitempty"`
+	Layers                 []HostRuntimeLayer             `json:"layers,omitempty"`
+	Relations              []HostRuntimeRelation          `json:"relations,omitempty"`
+	DisplayProbe           HostRuntimeDisplay             `json:"displayProbe,omitempty"`
+	Health                 ComputerHealth                 `json:"health"`
 	// GuestComputers are virtualized execution environments owned by this
 	// Computer. They intentionally contain no guest network address, account,
 	// or disk path. A guest's own Xallet host inventory remains authoritative
@@ -337,6 +346,72 @@ type ComputerNetwork struct {
 	InterfaceCount int  `json:"interfaceCount,omitempty"`
 	Online         bool `json:"online"`
 	PrivateNetwork bool `json:"privateNetwork"`
+}
+
+// ComputerProcessObservation preserves the useful shape of host process
+// monitoring without turning a Computer record into a process listing. Names,
+// PIDs, arguments, parents, and executable paths remain local-only data.
+type ComputerProcessObservation struct {
+	Status     string    `json:"status,omitempty"` // complete, unavailable, unsupported, timed-out
+	Count      int       `json:"count,omitempty"`
+	ObservedAt time.Time `json:"observedAt,omitempty"`
+}
+
+type ComputerOCIResourceObservation struct {
+	// Complete is true only when every available OCI runtime completed every
+	// supported resource-class scan. Per-class fields preserve which monitoring
+	// capability is incomplete without conflating it with container pressure.
+	Complete          bool                                 `json:"complete"`
+	ContainerComplete bool                                 `json:"containerComplete"`
+	NetworkComplete   bool                                 `json:"networkComplete"`
+	VolumeComplete    bool                                 `json:"volumeComplete"`
+	Engines           []ComputerContainerEngineObservation `json:"engines,omitempty"`
+	ObservedAt        time.Time                            `json:"observedAt,omitempty"`
+}
+
+// ComputerContainerEngineObservation is a privacy-safe outcome for one
+// runtime's read-only container scan. It intentionally omits the engine error
+// text, container names, and native IDs; detailed runtime diagnostics belong
+// to the engine inventory, not the replicated Computer record.
+type ComputerContainerEngineObservation struct {
+	EngineID        EngineID  `json:"engineId"`
+	ContainerStatus string    `json:"containerStatus"` // complete, partial, unavailable, unsupported, timed-out
+	NetworkStatus   string    `json:"networkStatus"`
+	VolumeStatus    string    `json:"volumeStatus"`
+	ObservedAt      time.Time `json:"observedAt"`
+}
+
+// ComputerHealth is the privacy-safe operational summary of a Computer. It is
+// derived from fresh inventory each time that inventory is read; it never
+// imports process arguments, addresses, native container IDs, or user data.
+type ComputerHealth struct {
+	Status                          string    `json:"status"`
+	InventoryFresh                  bool      `json:"inventoryFresh"`
+	AvailableRuntimeCount           int       `json:"availableRuntimeCount,omitempty"`
+	ReadyRuntimeCount               int       `json:"readyRuntimeCount,omitempty"`
+	PlacementReady                  bool      `json:"placementReady"`
+	PlacementReasons                []string  `json:"placementReasons,omitempty"`
+	ObservedContainerCount          int       `json:"observedContainerCount,omitempty"`
+	ManagedContainerCount           int       `json:"managedContainerCount,omitempty"`
+	ExternalContainerCount          int       `json:"externalContainerCount,omitempty"`
+	ManagedNetworkCount             int       `json:"managedNetworkCount,omitempty"`
+	ExternalNetworkCount            int       `json:"externalNetworkCount,omitempty"`
+	ManagedVolumeCount              int       `json:"managedVolumeCount,omitempty"`
+	ExternalVolumeCount             int       `json:"externalVolumeCount,omitempty"`
+	UnhealthyContainerCount         int       `json:"unhealthyContainerCount,omitempty"`
+	ExternalUnhealthyContainerCount int       `json:"externalUnhealthyContainerCount,omitempty"`
+	ManagedCPUPercent               float64   `json:"managedCpuPercent,omitempty"`
+	ManagedMemoryBytes              uint64    `json:"managedMemoryBytes,omitempty"`
+	ManagedCPUMetricsObserved       bool      `json:"managedCpuMetricsObserved,omitempty"`
+	ManagedMemoryMetricsObserved    bool      `json:"managedMemoryMetricsObserved,omitempty"`
+	ExternalCPUPercent              float64   `json:"externalCpuPercent,omitempty"`
+	ExternalMemoryBytes             uint64    `json:"externalMemoryBytes,omitempty"`
+	ExternalCPUMetricsObserved      bool      `json:"externalCpuMetricsObserved,omitempty"`
+	ExternalMemoryMetricsObserved   bool      `json:"externalMemoryMetricsObserved,omitempty"`
+	ResourcePressureKnown           bool      `json:"resourcePressureKnown"`
+	ResourcePressureReason          string    `json:"resourcePressureReason,omitempty"`
+	Reasons                         []string  `json:"reasons,omitempty"`
+	ObservedAt                      time.Time `json:"observedAt,omitempty"`
 }
 
 // ComputerBrowserContext is a paired link-node attachment to a host
@@ -372,6 +447,8 @@ const (
 	HostRuntimeKindManager     = "manager"
 	HostRuntimeKindVirtualizer = "virtualizer"
 	HostRuntimeKindContainer   = "container"
+	HostRuntimeKindNetwork     = "network"
+	HostRuntimeKindVolume      = "volume"
 )
 
 // HostRuntimeObject is an observed host runtime item. Observed objects are
@@ -379,20 +456,28 @@ const (
 // Xallet. Kind identifies layer, virtualizer, manager, or container objects
 // without coupling the inventory to one platform.
 type HostRuntimeObject struct {
-	Schema      string    `json:"schema"`
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"`
-	Name        string    `json:"name,omitempty"`
-	PID         int       `json:"pid,omitempty"`
-	ParentID    string    `json:"parentId,omitempty"`
-	ManagerID   string    `json:"managerId,omitempty"`
-	LayerID     string    `json:"layerId,omitempty"`
-	Status      string    `json:"status,omitempty"`
-	Source      string    `json:"source,omitempty"`
-	Ownership   string    `json:"ownership"` // observed or managed
-	CPUPercent  float64   `json:"cpuPercent,omitempty"`
-	MemoryBytes uint64    `json:"memoryBytes,omitempty"`
-	ObservedAt  time.Time `json:"observedAt"`
+	Schema      string   `json:"schema"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name,omitempty"`
+	PID         int      `json:"pid,omitempty"`
+	ParentID    string   `json:"parentId,omitempty"`
+	ManagerID   string   `json:"managerId,omitempty"`
+	LayerID     string   `json:"layerId,omitempty"`
+	RuntimeID   EngineID `json:"runtimeId,omitempty"`
+	Status      string   `json:"status,omitempty"`
+	Health      string   `json:"health,omitempty"`
+	Source      string   `json:"source,omitempty"`
+	Ownership   string   `json:"ownership"` // observed or managed
+	CPUPercent  float64  `json:"cpuPercent,omitempty"`
+	MemoryBytes uint64   `json:"memoryBytes,omitempty"`
+	// CPUObserved and MemoryObserved state exactly which pressure dimensions
+	// this sample contains. A zero value without its corresponding flag is
+	// unknown, never evidence that the Computer is idle. Placement uses a
+	// Computer's pressure only when every running Container supplied both.
+	CPUObserved    bool      `json:"cpuObserved,omitempty"`
+	MemoryObserved bool      `json:"memoryObserved,omitempty"`
+	ObservedAt     time.Time `json:"observedAt"`
 }
 
 type HostRuntimeLayer struct {
@@ -423,21 +508,19 @@ type HostRuntimeManager struct {
 	Name         string    `json:"name"`
 	ManagerType  string    `json:"managerType"`
 	Version      string    `json:"version,omitempty"`
-	Binary       string    `json:"binary,omitempty"`
 	Capabilities []string  `json:"capabilities,omitempty"`
 	Ownership    string    `json:"ownership"`
 	ObservedAt   time.Time `json:"observedAt"`
 }
 
 type HostRuntimePackage struct {
-	Schema      string    `json:"schema"`
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Version     string    `json:"version,omitempty"`
-	ManagerID   string    `json:"managerId"`
-	InstallPath string    `json:"installPath,omitempty"`
-	Status      string    `json:"status"`
-	ObservedAt  time.Time `json:"observedAt"`
+	Schema     string    `json:"schema"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Version    string    `json:"version,omitempty"`
+	ManagerID  string    `json:"managerId"`
+	Status     string    `json:"status"`
+	ObservedAt time.Time `json:"observedAt"`
 }
 
 type HostRuntimeDisplay struct {
@@ -453,17 +536,12 @@ type HostRuntimeDisplay struct {
 
 type HostRuntimeDisplayX11 struct {
 	Available bool   `json:"available"`
-	Display   string `json:"display,omitempty"`
-	Socket    string `json:"socket,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 }
 
 type HostRuntimeDisplayWayland struct {
-	Available        bool   `json:"available"`
-	Display          string `json:"display,omitempty"`
-	RuntimeDirectory string `json:"runtimeDirectory,omitempty"`
-	Socket           string `json:"socket,omitempty"`
-	Reason           string `json:"reason,omitempty"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 func (probe HostRuntimeDisplay) NodeCapabilities() []string {
@@ -489,6 +567,28 @@ type LoadPlacement struct {
 	Reason          string              `json:"reason"`
 	CreatedAt       time.Time           `json:"createdAt"`
 	UpdatedAt       time.Time           `json:"updatedAt"`
+}
+
+// LoadFailoverAssessment is a read-only recovery decision for the current
+// placement. It never changes placement or desired state; callers must still
+// issue the explicit failover action after an eligible assessment.
+type LoadFailoverAssessment struct {
+	LoadID    string        `json:"loadId"`
+	Placement LoadPlacement `json:"placement"`
+	Eligible  bool          `json:"eligible"`
+	Reason    string        `json:"reason,omitempty"`
+	CheckedAt time.Time     `json:"checkedAt"`
+}
+
+// LoadFailoverResult describes an explicit recovery attempt. A replacement
+// placement is durable even when starting it needs a separate approval; the
+// caller can present that approval and retry the same operation afterwards.
+type LoadFailoverResult struct {
+	Placement     LoadPlacement            `json:"placement"`
+	DesiredStatus LoadStatus               `json:"desiredStatus"`
+	Approval      *LoadApproval            `json:"approval,omitempty"`
+	Command       *RemoteLoadCommandRecord `json:"command,omitempty"`
+	BlockedReason string                   `json:"blockedReason,omitempty"`
 }
 
 type LoadPlacementInput struct {
@@ -666,15 +766,27 @@ type RouteLease struct {
 }
 
 type RemoteLoadCommandInput struct {
-	SourceNodeID      string     `json:"sourceNodeId"`
-	LoadID            string     `json:"loadId"`
-	PocketID          string     `json:"pocketId,omitempty"`
-	GuestComputerID   string     `json:"guestComputerId,omitempty"`
-	PlacementRevision int        `json:"placementRevision"`
-	DesiredStatus     LoadStatus `json:"desiredStatus"`
-	ApprovalID        string     `json:"approvalId,omitempty"`
-	IdempotencyKey    string     `json:"idempotencyKey"`
-	Signature         string     `json:"signature"`
+	SourceNodeID      string `json:"sourceNodeId"`
+	LoadID            string `json:"loadId"`
+	PocketID          string `json:"pocketId,omitempty"`
+	GuestComputerID   string `json:"guestComputerId,omitempty"`
+	PlacementRevision int    `json:"placementRevision"`
+	// Placement is the coordinator-authorized target placement. It lets a
+	// target safely admit the command before the normal placement replication
+	// stream has delivered the same record.
+	Placement *LoadPlacement `json:"placement"`
+	// PocketIntent is present only for a Pocket-scoped Load. It contains the
+	// portable declaration required to materialize the target's inert Pocket
+	// context before the signed command activates its Load.
+	PocketScoped  bool          `json:"pocketScoped,omitempty"`
+	PocketIntent  *PocketIntent `json:"pocketIntent,omitempty"`
+	DesiredStatus LoadStatus    `json:"desiredStatus"`
+	ApprovalID    string        `json:"approvalId,omitempty"`
+	// Approval is the coordinator-approved off-device authorization. Including
+	// it removes the first-command race with ordinary approval replication.
+	Approval       *LoadApproval `json:"approval,omitempty"`
+	IdempotencyKey string        `json:"idempotencyKey"`
+	Signature      string        `json:"signature"`
 }
 
 type RemoteLoadCommandRecord struct {

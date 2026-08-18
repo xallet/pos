@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,18 +19,130 @@ const computerSchema = "xallet.computer.v1"
 // exporting device identifiers, paths, interfaces, addresses, profiles, or
 // credentials into Xallet state.
 func probeComputer(observedAt time.Time) Computer {
+	cpuCount := runtime.NumCPU()
 	value := Computer{
-		Schema:       computerSchema,
-		Platform:     runtime.GOOS,
-		Architecture: runtime.GOARCH,
-		Runtime:      runtime.Version(),
-		CPUCount:     runtime.NumCPU(),
-		Network:      probeComputerNetwork(),
-		ObservedAt:   observedAt,
+		Schema:              computerSchema,
+		Platform:            runtime.GOOS,
+		Architecture:        runtime.GOARCH,
+		Runtime:             runtime.Version(),
+		CPUCount:            cpuCount,
+		CPUCapacity:         probeComputerCPUCapacity(float64(cpuCount)),
+		MemoryCapacityBytes: probeComputerMemoryCapacityBytes(),
+		Network:             probeComputerNetwork(),
+		ObservedAt:          observedAt,
 	}
 	_, err := os.Stat("/.dockerenv")
 	value.Containerized = err == nil
 	return value
+}
+
+func probeComputerCPUCapacity(hostCPUCapacity float64) float64 {
+	if runtime.GOOS != "linux" {
+		return hostCPUCapacity
+	}
+	return linuxCPUCapacity(os.ReadFile, hostCPUCapacity)
+}
+
+// linuxCPUCapacity returns the effective cgroup CPU quota when one exists.
+// CPU count remains topology information; CPU capacity is the safe execution
+// budget used for scheduling and resource-limit validation.
+func linuxCPUCapacity(readFile func(string) ([]byte, error), hostCPUCapacity float64) float64 {
+	quota, period := uint64(0), uint64(0)
+	if payload, err := readFile("/sys/fs/cgroup/cpu.max"); err == nil {
+		fields := strings.Fields(string(payload))
+		if len(fields) >= 2 && fields[0] != "max" {
+			quota = parseMemoryCapacityBytes(fields[0], 1)
+			period = parseMemoryCapacityBytes(fields[1], 1)
+		}
+	}
+	if quota == 0 || period == 0 {
+		if quotaPayload, quotaErr := readFile("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"); quotaErr == nil {
+			if periodPayload, periodErr := readFile("/sys/fs/cgroup/cpu/cpu.cfs_period_us"); periodErr == nil {
+				quota = parseMemoryCapacityBytes(string(quotaPayload), 1)
+				period = parseMemoryCapacityBytes(string(periodPayload), 1)
+			}
+		}
+	}
+	if quota == 0 || period == 0 {
+		return hostCPUCapacity
+	}
+	capacity := float64(quota) / float64(period)
+	if capacity <= 0 {
+		return hostCPUCapacity
+	}
+	if hostCPUCapacity > 0 && capacity > hostCPUCapacity {
+		return hostCPUCapacity
+	}
+	return capacity
+}
+
+// probeComputerMemoryCapacityBytes returns only the total allocatable host
+// memory. It intentionally does not collect process state, swap details,
+// memory maps, or any user-specific information. Unsupported platforms report
+// zero rather than guessing a capacity.
+func probeComputerMemoryCapacityBytes() uint64 {
+	switch runtime.GOOS {
+	case "darwin":
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.memsize").Output()
+		if err != nil {
+			return 0
+		}
+		return parseMemoryCapacityBytes(string(output), 1)
+	case "linux":
+		return linuxMemoryCapacityBytes(os.ReadFile)
+	}
+	return 0
+}
+
+// linuxMemoryCapacityBytes returns the effective allocatable memory, not only
+// the physical host total. A containerized xalletd can have a cgroup memory
+// ceiling much smaller than /proc/meminfo; use the smaller known value so
+// placement cannot overcommit the daemon's own execution boundary.
+func linuxMemoryCapacityBytes(readFile func(string) ([]byte, error)) uint64 {
+	hostMemory := uint64(0)
+	if payload, err := readFile("/proc/meminfo"); err == nil {
+		for _, line := range strings.Split(string(payload), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "MemTotal:" {
+				hostMemory = parseMemoryCapacityBytes(fields[1], 1024)
+				break
+			}
+		}
+	}
+	cgroupMemory := uint64(0)
+	for _, path := range []string{
+		"/sys/fs/cgroup/memory.max",                   // cgroup v2
+		"/sys/fs/cgroup/memory/memory.limit_in_bytes", // cgroup v1
+	} {
+		payload, err := readFile(path)
+		if err != nil || strings.TrimSpace(string(payload)) == "max" {
+			continue
+		}
+		if limit := parseMemoryCapacityBytes(string(payload), 1); limit > 0 {
+			cgroupMemory = limit
+			break
+		}
+	}
+	switch {
+	case hostMemory == 0:
+		return cgroupMemory
+	case cgroupMemory == 0:
+		return hostMemory
+	case cgroupMemory < hostMemory:
+		return cgroupMemory
+	default:
+		return hostMemory
+	}
+}
+
+func parseMemoryCapacityBytes(value string, multiplier uint64) uint64 {
+	parsed, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+	if err != nil || multiplier == 0 || parsed > ^uint64(0)/multiplier {
+		return 0
+	}
+	return parsed * multiplier
 }
 
 func probeComputerNetwork() ComputerNetwork {

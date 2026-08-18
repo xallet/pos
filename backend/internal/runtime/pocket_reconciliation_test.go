@@ -45,6 +45,84 @@ func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 	}
 }
 
+func TestReplicatedPocketIntentMaterializesLoadsInertly(t *testing.T) {
+	source := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := source.UpsertPocket(PocketInput{
+		ID: "12121212-1212-4212-8212-121212121212",
+		Items: []PocketItemInput{{
+			ID: "worker", Kind: PocketItemLayer, Source: "worker",
+			DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := pocketIntentFromRecord(pocket)
+	if len(intent.Items[0].LoadIDs) != 0 || intent.Items[0].Runtime != nil || intent.Items[0].State != nil {
+		t.Fatalf("replicated intent contains local runtime state: %+v", intent.Items[0])
+	}
+
+	target := NewStore(HostDesktop, NewCatalog(nil))
+	materialized, err := target.ApplyReplicatedPocketIntent(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(materialized.Items) != 1 || materialized.Items[0].DesiredStatus != string(StatusRunning) || len(materialized.LoadIDs) != 1 {
+		t.Fatalf("portable intent was not preserved: %+v", materialized)
+	}
+	state, found := target.Get(materialized.LoadIDs[0])
+	if !found || state.DesiredStatus != StatusStopped || state.Status != StatusStopped || !strings.Contains(state.Message, "signed placement") {
+		t.Fatalf("replicated Load must remain inert until placement command, state=%+v found=%t", state, found)
+	}
+	target.SetDesiredStatus(materialized.LoadIDs[0], StatusRunning)
+	if _, err := target.ApplyReplicatedPocketIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = target.Get(materialized.LoadIDs[0])
+	if state.DesiredStatus != StatusRunning {
+		t.Fatalf("repeated intent replication must not interrupt an authorized Load, state=%+v", state)
+	}
+}
+
+func TestRemotePocketCommandAdmitsItsPortableIntentBeforeActivation(t *testing.T) {
+	service := Manifest{
+		ID: "24242424-2424-4242-8242-242424242424", ServiceID: "remote-worker",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverOCI, Image: "example/remote-worker:1",
+		}}},
+	}
+	catalog := NewCatalog([]Manifest{service})
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	source := NewStore(HostDesktop, catalog)
+	pocket, err := source.UpsertPocket(PocketInput{ID: "34343434-3434-4343-8343-343434343434", Items: []PocketItemInput{{
+		ID: "worker", Kind: PocketItemLayer, Source: service.ServiceID, DesiredStatus: string(StatusRunning),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := pocketIntentFromRecord(pocket)
+	item := intent.Items[0]
+	placement := LoadPlacement{
+		LoadID: pocket.Items[0].LoadIDs[0], PocketID: intent.PocketID,
+		ServiceID: service.ServiceID, EngineID: EngineDocker, Revision: 1, Status: LoadPlacementPlanned,
+	}
+	if err := server.admitRemotePocketIntent(placement, true, nil); err == nil {
+		t.Fatal("expected missing Pocket intent to block the remote command")
+	}
+	if err := server.admitRemotePocketIntent(placement, true, &intent); err != nil {
+		t.Fatalf("admit signed Pocket intent: %v", err)
+	}
+	state, found := store.Get(placement.LoadID)
+	if !found || state.DesiredStatus != StatusStopped {
+		t.Fatalf("admitted remote Pocket Load must be inert before activation: %+v", state)
+	}
+	pocketID, loadedItem, found := store.loadPocketContext(placement.LoadID)
+	if !found || pocketID != intent.PocketID || loadedItem.ID != item.ID {
+		t.Fatalf("remote Load lost Pocket Item context: pocket=%s item=%+v found=%t", pocketID, loadedItem, found)
+	}
+}
+
 func TestPocketItemRemovalHidesLoadAndRetiresRuntimeState(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{

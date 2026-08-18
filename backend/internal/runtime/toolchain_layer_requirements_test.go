@@ -43,7 +43,7 @@ func TestOCILayerRequirementResolvesThroughComputerManager(t *testing.T) {
 	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
 		t.Fatalf("put entity: %v", err)
 	}
-	inventory, err := control.PublishLocalRuntimeInventory([]EngineInventory{{EngineID: EnginePodman, Available: true, Version: "5.4.0", ObservedAt: time.Now().UTC()}})
+	inventory, err := control.PublishLocalRuntimeInventory([]EngineInventory{{EngineID: EnginePodman, Available: true, Health: "healthy", Version: "5.4.0", ObservedAt: time.Now().UTC()}})
 	if err != nil {
 		t.Fatalf("publish inventory: %v", err)
 	}
@@ -54,6 +54,31 @@ func TestOCILayerRequirementResolvesThroughComputerManager(t *testing.T) {
 	candidate := state.Candidates[0]
 	if candidate.ManagerID != "" || candidate.LayerID != ociLayerID(EnginePodman) || candidate.ComputerNodeID != inventory.NodeID {
 		t.Fatalf("unexpected OCI Layer candidate: %+v", candidate)
+	}
+}
+
+func TestLayerRequirementDoesNotResolveFromStaleComputerInventory(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory.Layers = []HostRuntimeLayer{{Schema: "xallet.runtime.layer.v1", ID: toolchainLayerID("python"), Name: "Python", Kind: "interpreter", Version: "3.12.4", Capabilities: []string{"runtime.python"}, ObservedAt: time.Now().UTC()}}
+	inventory.ObservedAt = time.Now().UTC().Add(-runtimeInventoryFreshness - time.Second)
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+	state, err := control.LayerRequirementsRuntime([]PocketLayerRequirement{{Capability: "runtime.python", Version: ">=3.12"}})
+	if err != nil || state.Status != string(StatusBlocked) || state.Message != "Computer inventory is stale; required Layers cannot be resolved" || len(state.Candidates) != 0 {
+		t.Fatalf("stale Layer resolution must be blocked: state=%+v err=%v", state, err)
 	}
 }
 
@@ -96,6 +121,9 @@ func TestLayerUseBlocksMissingCompatibleComputerLayer(t *testing.T) {
 		t.Fatal("missing manifest")
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	// Preserve the intentionally incompatible Layer fixture. Continuous host
+	// inventory refresh is exercised by the Computer monitor tests.
+	supervisor.lastComputerRefresh = supervisor.now()
 	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
 	if observed, _ := store.Get(load.ID); observed.Status != StatusBlocked {
 		t.Fatalf("missing layer load status=%s", observed.Status)

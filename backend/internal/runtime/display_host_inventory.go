@@ -21,11 +21,15 @@ const (
 )
 
 func probeHostRuntimeDisplay() HostRuntimeDisplay {
+	return probeHostRuntimeDisplayContext(context.Background())
+}
+
+func probeHostRuntimeDisplayContext(ctx context.Context) HostRuntimeDisplay {
 	probe := HostRuntimeDisplay{
 		Platform:      runtime.GOOS,
 		Containerized: isContainerizedRuntime(),
 	}
-	probe.Recording = probeDisplayRecordingCapability(context.Background(), time.Now().UTC())
+	probe.Recording = probeDisplayRecordingCapability(ctx, time.Now().UTC())
 	probe.X11 = probeHostX11Display()
 	probe.Wayland = probeHostWaylandDisplay()
 	if probe.Platform == "linux" {
@@ -130,21 +134,16 @@ func probeHostX11Display() HostRuntimeDisplayX11 {
 
 	socket, err := resolveX11Socket(display)
 	if err != nil {
-		result.Display = display
-		result.Reason = err.Error()
+		result.Reason = "X11 display is unavailable"
 		return result
 	}
 
 	if _, err := os.Stat(socket); err != nil {
-		result.Display = display
-		result.Socket = socket
-		result.Reason = "X11 socket was not found at " + socket
+		result.Reason = "X11 socket is unavailable"
 		return result
 	}
 
 	result.Available = true
-	result.Display = display
-	result.Socket = socket
 	return result
 }
 
@@ -162,16 +161,10 @@ func probeHostWaylandDisplay() HostRuntimeDisplayWayland {
 	}
 	socket := filepath.Join(runtimeDir, display)
 	if _, err := os.Stat(socket); err != nil {
-		result.Display = display
-		result.RuntimeDirectory = runtimeDir
-		result.Socket = socket
-		result.Reason = "Wayland socket was not found at " + socket
+		result.Reason = "Wayland socket is unavailable"
 		return result
 	}
 	result.Available = true
-	result.Display = display
-	result.RuntimeDirectory = runtimeDir
-	result.Socket = socket
 	return result
 }
 

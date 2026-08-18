@@ -153,7 +153,7 @@ func TestDisplaySurfaceRuntimeOCIX11(t *testing.T) {
 		t.Fatalf("generated OCI surface application is invalid: %v", err)
 	}
 	if _, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
-		EngineID: EngineDocker, Available: true,
+		EngineID: EngineDocker, Available: true, Health: "healthy",
 		Capabilities: []string{"image.oci", "health.container"},
 	}}); err != nil {
 		t.Fatalf("plan generated OCI surface: %v", err)
@@ -202,7 +202,7 @@ func TestDisplaySurfaceRuntimeOCIWayland(t *testing.T) {
 		t.Fatalf("generated OCI Wayland application is invalid: %v", err)
 	}
 	if _, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
-		EngineID: EngineDocker, Available: true,
+		EngineID: EngineDocker, Available: true, Health: "healthy",
 		Capabilities: []string{"image.oci", "health.container", "volume.lifecycle"},
 	}}); err != nil {
 		t.Fatalf("plan generated OCI Wayland surface: %v", err)

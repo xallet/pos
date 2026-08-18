@@ -27,6 +27,9 @@ func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (
 	if err != nil {
 		return PocketVirtualizerRuntime{}, err
 	}
+	if !inventory.Computer.Health.InventoryFresh {
+		return PocketVirtualizerRuntime{}, errors.New("Computer inventory is stale; virtualizer runtime cannot be resolved")
+	}
 	managerID, layerID := virtualizerManagerID(id), virtualizerLayerID(id)
 	observedAt := inventory.ObservedAt
 	managerFound := false
@@ -108,7 +111,8 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 			guest.HostNodeID = existing.HostNodeID
 			guests[index] = guest
 			inventory.Computer.GuestComputers = guests
-			inventory.ObservedAt = now
+			// Guest lifecycle is an attachment observation, not a full parent
+			// Computer probe. Keep inventory freshness independent.
 			if err := c.applyHostRuntimeInventory(inventory); err != nil {
 				return ComputerGuest{}, err
 			}
@@ -132,7 +136,8 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 		}
 		return inventory.Relations[i].From < inventory.Relations[j].From
 	})
-	inventory.ObservedAt = now
+	// Guest lifecycle is an attachment observation, not a full parent
+	// Computer probe. Keep inventory freshness independent.
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return ComputerGuest{}, err
 	}
@@ -167,7 +172,8 @@ func (c *ControlPlane) BindLocalGuestComputer(guestID, hostNodeID string) (Compu
 		}
 		guest.HostNodeID = hostNodeID
 		guest.ObservedAt = time.Now().UTC()
-		inventory.ObservedAt = guest.ObservedAt
+		// Binding is a guest attachment update, not a full parent Computer
+		// probe. Keep inventory freshness independent.
 		if err := c.applyHostRuntimeInventory(inventory); err != nil {
 			return ComputerGuest{}, err
 		}
@@ -252,7 +258,7 @@ func (c *ControlPlane) guestComputerInventory(guestID string) (ComputerGuest, Ho
 	if guestInventory.EntityID != parent.EntityID {
 		return ComputerGuest{}, HostRuntimeInventory{}, errors.New("guest Computer inventory belongs to another entity")
 	}
-	if time.Since(guestInventory.ObservedAt) > runtimeInventoryFreshness {
+	if !runtimeInventoryObservedFresh(guestInventory.ObservedAt, c.now()) {
 		return ComputerGuest{}, HostRuntimeInventory{}, errors.New("guest Computer runtime inventory is stale")
 	}
 	return guest, guestInventory, nil

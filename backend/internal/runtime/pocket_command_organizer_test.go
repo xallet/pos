@@ -71,6 +71,50 @@ func TestPocketCommandOrganizerRequiresApprovalThenVerifiesLayer(t *testing.T) {
 	t.Fatalf("missing command execution audit: %+v", entries)
 }
 
+func TestOrganizerPausedLoadPublishesComputerObservation(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pocket, err := store.UpsertPocket(PocketInput{ID: "550e8400-e29b-41d4-a716-446655440098", Items: []PocketItemInput{
+		{ID: "prepare", Kind: PocketItemOrganizer, Source: shellOrganizerID, DesiredStatus: string(StatusStopped), Configuration: map[string]any{
+			"commands": []any{map[string]any{"id": "prepare", "run": map[string]any{"default": map[string]any{"shell": "sh", "script": "true"}}}},
+			"verify":   map[string]any{"layers": []any{"runtime.go"}},
+		}},
+		{ID: "worker", Kind: PocketItemVirtualizer, Organizer: "prepare", DesiredStatus: string(StatusRunning), Runner: string(HypervisorQEMU)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MaterializePocketItems(); err != nil {
+		t.Fatal(err)
+	}
+	view, ok := store.GetPocketView(pocket.PocketID)
+	if !ok || len(view.Loads) != 1 {
+		t.Fatalf("expected one dependent Load, view=%+v", view)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	if err := supervisor.ReconcilePocket(context.Background(), pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	loads, err := control.ListComputerLoadViews(inventory.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loads) != 1 || loads[0].LoadID != view.Loads[0].LoadID || loads[0].Status != StatusApprovalRequired || loads[0].PlacementState != ComputerLoadPlacementUnplanned {
+		t.Fatalf("Organizer-paused Load must be immediately observable: %+v", loads)
+	}
+}
+
 func TestPocketCommandOrganizerRejectsMissingVerificationAndUnknownShell(t *testing.T) {
 	for _, configuration := range []map[string]any{
 		{"commands": []any{map[string]any{"id": "run", "run": map[string]any{"default": map[string]any{"shell": "sh", "script": "true"}}}}},

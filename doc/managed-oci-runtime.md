@@ -331,6 +331,24 @@ volume lifecycle. Docker additionally advertises GPU assignment. Apple
 Container remains available for the common pull/build/create/start/inspect/log/
 stop/remove path.
 
+## Real-engine acceptance checks
+
+`TestDockerManagedOCILoadAcceptance` is an opt-in Docker smoke test for the
+full local operator path: Computer inventory, OCI foundation resolution,
+Supervisor-to-Pocket materialization, XRI container lifecycle, managed
+container observation, and teardown. It creates one uniquely named,
+Xallet-labelled container and removes it before returning:
+
+```sh
+cd backend
+XALLET_DOCKER_ACCEPTANCE=1 go test ./internal/runtime -run '^TestDockerManagedOCILoadAcceptance$' -count=1 -v
+```
+
+It uses `redis:7-alpine` by default with pull policy `never`, so the image must
+already be local. Set `XALLET_DOCKER_ACCEPTANCE_IMAGE` to use another local
+long-running image. The existing Docker/Podman interoperability smoke remains
+available when both daemons are running.
+
 ## Current boundary
 
 Continuous desired-state convergence now applies to registry workloads and

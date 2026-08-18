@@ -50,7 +50,7 @@ func TestScaleLoadPlacesUUIDReplicasOnDistinctHostsAndRestoresThem(t *testing.T)
 		}
 		if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
 			NodeID: nodeID, EntityID: "entity-1",
-			Engines:    []EngineInventory{{EngineID: EngineDocker, Available: true}},
+			Engines:    []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}},
 			ObservedAt: time.Now().UTC(),
 		}); err != nil {
 			t.Fatal(err)

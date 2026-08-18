@@ -140,3 +140,49 @@ spec:
 		t.Fatalf("Core uses were not attached to Item: %#v", item)
 	}
 }
+
+func TestCoreItemsLowerTransferAndExternalStorageContracts(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: storage-contracts
+spec:
+  composition: {}
+  items:
+    - id: portable
+      kind: storage
+      class: transferable-local
+    - id: external-data
+      kind: storage
+      class: external
+      provider: s3
+      reference: entity-storage/team-data
+    - id: worker
+      kind: container
+      image: example/worker:1
+      uses:
+        storage:
+          - ref: portable
+            mount: /portable
+          - ref: external-data
+            mount: /external
+`))
+	if err != nil {
+		t.Fatalf("parse storage contracts: %v", err)
+	}
+	pocket, err := NewStore(HostDesktop, NewCatalog(nil)).UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store storage contracts: %v", err)
+	}
+	spec, composed, err := pocketCompositionSpec(pocket)
+	if err != nil || !composed {
+		t.Fatalf("compile storage contracts: composed=%t err=%v", composed, err)
+	}
+	if volume := spec.Volumes["portable"]; volume.Driver != "xallet-local" || volume.Scope != "host" || volume.Transfer != "snapshot" {
+		t.Fatalf("unexpected transferable-local volume: %#v", volume)
+	}
+	if volume := spec.Volumes["external-data"]; volume.Driver != "external" || volume.Scope != "provider" || volume.Provider != "s3" || volume.Reference != "entity-storage/team-data" {
+		t.Fatalf("unexpected external volume: %#v", volume)
+	}
+}

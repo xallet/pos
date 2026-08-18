@@ -103,6 +103,32 @@ func TestOffDeviceLoadActionRequiresGrantAndApproval(t *testing.T) {
 	}
 }
 
+func TestRemoteCommandAdmitsSignedApprovedAuthorizationBeforeReplication(t *testing.T) {
+	_, control := newRoutingTestStore(t)
+	now := time.Now().UTC()
+	approval := LoadApproval{
+		ID: "wapproval-first-contact", EntityID: "entity-main", GrantID: "wgrant-remote",
+		LoadID: "90909090-9090-4090-8090-909090909090", PocketID: "a0a0a0a0-a0a0-40a0-80a0-a0a0a0a0a0a0",
+		ServiceID: "worker", TargetNodeID: "target-host", PlacementRevision: 2,
+		Action: "start", Status: LoadApprovalApproved, RequestedByNodeID: "coordinator",
+		ApprovedByNodeID: "coordinator", CreatedAt: now, UpdatedAt: now,
+	}
+	resolved, err := resolveRemoteLoadApproval(control, RemoteLoadCommandInput{ApprovalID: approval.ID, Approval: &approval})
+	if err != nil || resolved.ID != approval.ID || resolved.Status != LoadApprovalApproved {
+		t.Fatalf("expected signed approved authorization admission, approval=%+v err=%v", resolved, err)
+	}
+	persisted, err := control.GetLoadApproval(approval.ID)
+	if err != nil || persisted.TargetNodeID != approval.TargetNodeID {
+		t.Fatalf("first-contact approval was not persisted: %+v (%v)", persisted, err)
+	}
+	rejected := approval
+	rejected.ID = "wapproval-rejected"
+	rejected.Status = LoadApprovalRejected
+	if _, err := resolveRemoteLoadApproval(control, RemoteLoadCommandInput{ApprovalID: rejected.ID, Approval: &rejected}); err == nil {
+		t.Fatal("rejected authorization must not be admitted by a remote command")
+	}
+}
+
 func TestAutomaticLoadGrantAuthorizesMatchingPlacement(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {

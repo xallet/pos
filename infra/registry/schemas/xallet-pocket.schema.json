@@ -89,6 +89,9 @@
       "properties": {
         "driver": {"type": "string"},
         "scope": {"type": "string"},
+        "provider": {"type": "string", "minLength": 1},
+        "reference": {"type": "string", "minLength": 1},
+        "transfer": {"enum": ["snapshot"]},
         "access": {"type": "string"},
         "lifecycle": {"type": "string"}
       }
@@ -101,15 +104,19 @@
         "id": {"type": "string", "minLength": 1},
         "kind": {"enum": ["network", "storage", "display"]},
         "mode": {"enum": ["private", "shared"]},
-        "class": {"enum": ["local-durable", "engine-local"]},
+        "class": {"enum": ["local-durable", "transferable-local", "engine-local", "external"]},
         "driver": {"type": "string"},
         "scope": {"type": "string"},
+        "provider": {"type": "string", "minLength": 1},
+        "reference": {"type": "string", "minLength": 1},
         "access": {"type": "string"},
         "lifecycle": {"enum": ["retain", "application"]},
-        "placement": {"type": "string"},
+        "placement": {"enum": ["host-native", "host-x11", "oci-x11", "oci-wayland", "virtualizer"]},
         "viewer": {"enum": ["authenticated", "none"]}
       },
       "allOf": [
+        {"if": {"properties": {"kind": {"const": "network"}}}, "then": {"properties": {"scope": {"enum": ["engine-local", "xallet"]}}}},
+        {"if": {"properties": {"kind": {"const": "storage"}}}, "then": {"properties": {"driver": {"enum": ["xallet-local", "engine-local", "external"]}, "scope": {"enum": ["host", "engine", "provider"]}, "access": {"enum": ["single-writer", "shared", "read-only-many"]}}}},
         {"if": {"properties": {"kind": {"const": "display"}}}, "then": {"required": ["placement"]}}
       ]
     },
@@ -163,9 +170,10 @@
         "replicas": {"type": "integer", "minimum": 1},
         "desiredStatus": {"enum": ["running", "stopped"]},
         "mode": {"enum": ["private", "shared"]},
-        "class": {"enum": ["local-durable", "engine-local"]},
+        "class": {"enum": ["local-durable", "transferable-local", "engine-local", "external"]},
         "driver": {"type": "string"},
         "scope": {"type": "string"},
+        "reference": {"type": "string", "minLength": 1},
         "access": {"type": "string"},
         "lifecycle": {"enum": ["retain", "application"]},
         "placement": {"type": "string"},

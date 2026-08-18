@@ -138,6 +138,52 @@ func TestDockerContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	}
 }
 
+func TestCLIContainerEnginePersistsDockerNativeCreateID(t *testing.T) {
+	nativeID := "aabbccddeeff00112233445566778899"
+	engine := NewCLIContainerEngine(EngineDocker, fixedOutputCommandRunner{output: nativeID + "\n"})
+	instance, err := engine.Create(context.Background(), InstanceSpec{Name: "xallet-api-1", ApplicationID: "app", ServiceID: "api", Image: "example/api:1"})
+	if err != nil || instance.ID != nativeID {
+		t.Fatalf("Docker create must persist native engine id, instance=%+v err=%v", instance, err)
+	}
+	if fallback := createdContainerNativeID(EngineDocker, []byte("not-an-id"), "xallet-api-1"); fallback != "xallet-api-1" {
+		t.Fatalf("non-native create output must retain generated name, got %q", fallback)
+	}
+}
+
+func TestCLIContainerEngineListsUntruncatedNativeIDs(t *testing.T) {
+	nativeID := "c4f1b0d8a7e6532b2c3a4d5e6f7081928374655647382910abcdef1234567890"
+	runner := fakeProbeRunner{results: map[string]probeResult{
+		"docker ps -a -q --no-trunc --filter label=co.xallet.managed=true": {output: nativeID + "\n"},
+		"docker ps -a -q --no-trunc":                                       {output: nativeID + "\n"},
+	}}
+	engine := NewCLIContainerEngine(EngineDocker, runner)
+	managed, err := engine.ListContainers(context.Background())
+	if err != nil || len(managed) != 1 || managed[0] != nativeID {
+		t.Fatalf("managed native IDs = %v, err=%v", managed, err)
+	}
+	observed, err := engine.ListObservedContainers(context.Background())
+	if err != nil || len(observed) != 1 || observed[0] != nativeID {
+		t.Fatalf("observed native IDs = %v, err=%v", observed, err)
+	}
+}
+
+func TestCLIContainerEngineObservesNetworksAndVolumesWithoutPersistingNames(t *testing.T) {
+	networkID := "c4f1b0d8a7e6532b2c3a4d5e6f7081928374655647382910abcdef1234567890"
+	runner := fakeProbeRunner{results: map[string]probeResult{
+		"docker network ls -q --no-trunc": {output: networkID + "\n"},
+		"docker volume ls -q":             {output: "external-volume\n"},
+	}}
+	engine := NewCLIContainerEngine(EngineDocker, runner)
+	networks, err := engine.ListObservedNetworks(context.Background())
+	if err != nil || len(networks) != 1 || networks[0] != networkID {
+		t.Fatalf("observed networks = %v, err=%v", networks, err)
+	}
+	volumes, err := engine.ListObservedVolumes(context.Background())
+	if err != nil || len(volumes) != 1 || volumes[0] != "external-volume" {
+		t.Fatalf("observed volumes = %v, err=%v", volumes, err)
+	}
+}
+
 func TestPodmanContainerEngineUsesStructuredLifecycleCommands(t *testing.T) {
 	runner := &recordingCommandRunner{}
 	engine := NewCLIContainerEngine(EnginePodman, runner)

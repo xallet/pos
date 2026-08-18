@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -80,28 +80,36 @@ func (ExecProbeCommandRunner) RunEnvironment(
 }
 
 type CLIEngineProbe struct {
-	id     EngineID
-	runner ProbeCommandRunner
+	id           EngineID
+	runner       ProbeCommandRunner
+	probeTimeout time.Duration
 }
 
 func NewCLIEngineProbe(id EngineID, runner ProbeCommandRunner) *CLIEngineProbe {
 	if runner == nil {
 		runner = ExecProbeCommandRunner{}
 	}
-	return &CLIEngineProbe{id: id, runner: runner}
+	return &CLIEngineProbe{id: id, runner: runner, probeTimeout: 5 * time.Second}
 }
 
 func (p *CLIEngineProbe) ID() EngineID { return p.id }
 
 func (p *CLIEngineProbe) Probe(ctx context.Context) EngineInventory {
+	timeout := p.probeTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	now := time.Now().UTC()
 	switch p.id {
 	case EngineDocker:
-		return p.probeDocker(ctx, now)
+		return p.probeDocker(probeCtx, now)
 	case EnginePodman:
-		return p.probePodman(ctx, now)
+		return p.probePodman(probeCtx, now)
 	case EngineAppleContainer:
-		return p.probeAppleContainer(ctx, now)
+		return p.probeAppleContainer(probeCtx, now)
 	default:
 		return unavailableEngine(p.id, now, "unknown engine")
 	}
@@ -235,6 +243,7 @@ type EngineRegistry struct {
 	mu         sync.RWMutex
 	probes     []EngineProbe
 	inventory  map[EngineID]EngineInventory
+	inFlight   map[EngineID]bool
 	probeLimit time.Duration
 }
 
@@ -249,6 +258,7 @@ func NewEngineRegistry(probes ...EngineProbe) *EngineRegistry {
 	return &EngineRegistry{
 		probes:     append([]EngineProbe(nil), probes...),
 		inventory:  map[EngineID]EngineInventory{},
+		inFlight:   map[EngineID]bool{},
 		probeLimit: 5 * time.Second,
 	}
 }
@@ -257,9 +267,7 @@ func (r *EngineRegistry) ProbeAll(ctx context.Context) []EngineInventory {
 	results := make(chan EngineInventory, len(r.probes))
 	for _, probe := range r.probes {
 		go func(probe EngineProbe) {
-			probeCtx, cancel := context.WithTimeout(ctx, r.probeLimit)
-			defer cancel()
-			results <- probe.Probe(probeCtx)
+			results <- r.probeBounded(ctx, probe)
 		}(probe)
 	}
 
@@ -278,6 +286,46 @@ func (r *EngineRegistry) ProbeAll(ctx context.Context) []EngineInventory {
 	}
 	r.mu.Unlock()
 	return inventories
+}
+
+func (r *EngineRegistry) probeBounded(ctx context.Context, probe EngineProbe) EngineInventory {
+	id := probe.ID()
+	if !r.beginProbe(id) {
+		return unavailableEngine(id, time.Now().UTC(), "runtime probe is still running")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, r.probeLimit)
+	defer cancel()
+	result := make(chan EngineInventory, 1)
+	go func() {
+		inventory := probe.Probe(probeCtx)
+		r.finishProbe(id)
+		result <- inventory
+	}()
+	select {
+	case inventory := <-result:
+		return inventory
+	case <-probeCtx.Done():
+		// The adapter can only leave one background call in flight. Subsequent
+		// refreshes report that fact instead of accumulating another stuck
+		// goroutine every monitor interval.
+		return unavailableEngine(id, time.Now().UTC(), "runtime probe timed out")
+	}
+}
+
+func (r *EngineRegistry) beginProbe(id EngineID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.inFlight[id] {
+		return false
+	}
+	r.inFlight[id] = true
+	return true
+}
+
+func (r *EngineRegistry) finishProbe(id EngineID) {
+	r.mu.Lock()
+	delete(r.inFlight, id)
+	r.mu.Unlock()
 }
 
 func (r *EngineRegistry) List() []EngineInventory {
@@ -361,11 +409,23 @@ func containsJSONText(value any, needle string) bool {
 }
 
 func commandError(output []byte, err error) string {
-	message := strings.TrimSpace(string(output))
-	if message == "" {
-		return err.Error()
+	// Engine probe output can contain socket addresses, paths, local user names,
+	// or registry endpoints. EngineInventory is part of the durable public
+	// Computer record, so persist a diagnostic category rather than raw CLI
+	// output. Lifecycle operation errors remain local to their operation path.
+	details := strings.ToLower(string(output))
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(details, "deadline exceeded"):
+		return "runtime probe timed out"
+	case errors.Is(err, exec.ErrNotFound), strings.Contains(details, "command not found"), strings.Contains(details, "executable file not found"):
+		return "runtime command is not installed"
+	case strings.Contains(details, "cannot connect"), strings.Contains(details, "connection refused"), strings.Contains(details, "connection reset"), strings.Contains(details, "connection is unavailable"):
+		return "runtime connection is unavailable"
+	case strings.Contains(details, "permission denied"), strings.Contains(details, "operation not permitted"):
+		return "runtime command permission was denied"
+	default:
+		return "runtime probe failed"
 	}
-	return fmt.Sprintf("%s: %v", message, err)
 }
 
 func normalizeVersionOutput(value string) string {

@@ -109,9 +109,30 @@ func (s *Server) dispatchRemoteLoadCommand(
 		PocketID:          placement.PocketID,
 		GuestComputerID:   placement.GuestComputerID,
 		PlacementRevision: placement.Revision,
+		Placement:         &placement,
 		DesiredStatus:     desired,
 		ApprovalID:        approvalID,
 		IdempotencyKey:    remoteLoadIdempotencyKey(loadID, placement.GuestComputerID, placement.Revision, desired, approvalID),
+	}
+	if pocketID, item, scoped := s.store.loadPocketItemContext(placement.LoadID); scoped &&
+		pocketItemOwnsLoadID(pocketID, item, placement.LoadID) {
+		if pocketID != placement.PocketID {
+			return RemoteLoadCommandRecord{}, errors.New("Pocket Item does not match remote load placement")
+		}
+		pocket, found := s.store.GetPocketRecord(pocketID)
+		if !found {
+			return RemoteLoadCommandRecord{}, errors.New("Pocket intent is unavailable for remote placement")
+		}
+		intent := pocketIntentFromRecord(pocket)
+		command.PocketScoped = true
+		command.PocketIntent = &intent
+	}
+	if approvalID != "" {
+		approval, err := control.GetLoadApproval(approvalID)
+		if err != nil {
+			return RemoteLoadCommandRecord{}, err
+		}
+		command.Approval = &approval
 	}
 	command.Signature = base64.RawStdEncoding.EncodeToString(
 		ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(remoteLoadCommandSigningPayload(command))),
@@ -473,9 +494,9 @@ func (s *Server) acceptRemoteLoadCommand(
 	control *ControlPlane,
 	input RemoteLoadCommandInput,
 ) (RemoteLoadCommandRecord, bool, error) {
-	if input.SourceNodeID == "" || input.LoadID == "" || input.PlacementRevision <= 0 ||
+	if input.SourceNodeID == "" || input.LoadID == "" || input.PlacementRevision <= 0 || input.Placement == nil ||
 		input.IdempotencyKey == "" || input.Signature == "" {
-		return RemoteLoadCommandRecord{}, false, errors.New("sourceNodeId, loadId, placementRevision, idempotencyKey, and signature are required")
+		return RemoteLoadCommandRecord{}, false, errors.New("sourceNodeId, loadId, placementRevision, placement, idempotencyKey, and signature are required")
 	}
 	if _, err := uuid.Parse(input.LoadID); err != nil {
 		return RemoteLoadCommandRecord{}, false, errors.New("loadId must be a UUID")
@@ -505,10 +526,21 @@ func (s *Server) acceptRemoteLoadCommand(
 	if err := verifyRemoteLoadCommandSignature(source, input); err != nil {
 		return RemoteLoadCommandRecord{}, false, err
 	}
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return RemoteLoadCommandRecord{}, false, err
+	}
+	placement, err := remoteLoadCommandPlacement(input, entity.ID, identity.NodeID)
+	if err != nil {
+		return RemoteLoadCommandRecord{}, false, err
+	}
 	if existing, err := control.GetRemoteLoadCommand(input.IdempotencyKey); err == nil {
 		if existing.SourceNodeID != input.SourceNodeID ||
 			existing.LoadID != input.LoadID ||
+			existing.PocketID != placement.PocketID ||
 			existing.GuestComputerID != input.GuestComputerID ||
+			existing.ServiceID != placement.ServiceID ||
+			existing.EngineID != placement.EngineID ||
 			existing.PlacementRevision != input.PlacementRevision ||
 			existing.DesiredStatus != input.DesiredStatus ||
 			existing.ApprovalID != input.ApprovalID {
@@ -523,21 +555,28 @@ func (s *Server) acceptRemoteLoadCommand(
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return RemoteLoadCommandRecord{}, false, err
 	}
+	if err := s.admitRemotePocketIntent(placement, input.PocketScoped, input.PocketIntent); err != nil {
+		return RemoteLoadCommandRecord{}, false, err
+	}
 
-	placement, err := control.GetLoadPlacement(input.LoadID)
-	if err != nil {
+	if current, err := control.GetLoadPlacement(input.LoadID); err == nil {
+		if current.Revision > placement.Revision {
+			return RemoteLoadCommandRecord{}, false, errors.New("remote load command placement is older than the current local placement")
+		}
+		if current.Revision == placement.Revision && !sameRemoteLoadPlacement(current, placement) {
+			return RemoteLoadCommandRecord{}, false, errors.New("remote load command does not match the current local placement")
+		}
+		if current.Revision < placement.Revision {
+			if err := control.applyLoadPlacement(placement); err != nil {
+				return RemoteLoadCommandRecord{}, false, err
+			}
+		}
+	} else if errors.Is(err, sql.ErrNoRows) {
+		if err := control.applyLoadPlacement(placement); err != nil {
+			return RemoteLoadCommandRecord{}, false, err
+		}
+	} else {
 		return RemoteLoadCommandRecord{}, false, err
-	}
-	identity, err := s.store.LocalIdentity()
-	if err != nil {
-		return RemoteLoadCommandRecord{}, false, err
-	}
-	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
-		placement.Revision != input.PlacementRevision ||
-		(input.LoadID != "" && input.LoadID != placement.LoadID) ||
-		(input.PocketID != "" && input.PocketID != placement.PocketID) ||
-		input.GuestComputerID != placement.GuestComputerID {
-		return RemoteLoadCommandRecord{}, false, errors.New("remote load command does not match the current local placement")
 	}
 	manifest, ok := s.catalog.GetByServiceID(placement.ServiceID)
 	if !ok {
@@ -548,10 +587,7 @@ func (s *Server) acceptRemoteLoadCommand(
 		return RemoteLoadCommandRecord{}, false, errors.New("target service definition is not an OCI load")
 	}
 	if source.NodeID != identity.NodeID {
-		if input.ApprovalID == "" {
-			return RemoteLoadCommandRecord{}, false, errors.New("off-device remote load command requires approvalId")
-		}
-		approval, err := control.GetLoadApproval(input.ApprovalID)
+		approval, err := resolveRemoteLoadApproval(control, input)
 		if err != nil {
 			return RemoteLoadCommandRecord{}, false, err
 		}
@@ -570,7 +606,7 @@ func (s *Server) acceptRemoteLoadCommand(
 		inventories = s.engines.ProbeAll(ctx)
 	}
 	if !engineAvailable(inventories, placement.EngineID) {
-		return RemoteLoadCommandRecord{}, false, errors.New("placed engine is not available on the target host")
+		return RemoteLoadCommandRecord{}, false, errors.New("placed engine is not ready on the target host")
 	}
 
 	now := time.Now().UTC()
@@ -621,6 +657,10 @@ func (s *Server) activateRemoteLoadCommand(
 	if !ok {
 		return errors.New("target host does not have the service definition")
 	}
+	if materialized, found := s.store.GetRuntimeManifest(record.LoadID); found &&
+		materialized.ServiceID == record.ServiceID {
+		definition = materialized
+	}
 	load, err := runtimeManifestForPlacement(definition, placement, s.host)
 	if err != nil {
 		return err
@@ -670,7 +710,7 @@ func runtimeManifestForPlacement(
 
 func engineAvailable(inventories []EngineInventory, engineID EngineID) bool {
 	for _, inventory := range inventories {
-		if inventory.EngineID == engineID && inventory.Available {
+		if inventory.EngineID == engineID && engineReadyForPlacement(inventory) {
 			return true
 		}
 	}
@@ -701,8 +741,11 @@ func verifyRemoteLoadCommandSignature(source NodeRecord, input RemoteLoadCommand
 }
 
 func remoteLoadCommandSigningPayload(input RemoteLoadCommandInput) string {
+	placement, _ := json.Marshal(input.Placement)
+	pocketIntent, _ := json.Marshal(input.PocketIntent)
+	approval, _ := json.Marshal(input.Approval)
 	parts := []string{
-		"xallet-remote-load-v1",
+		"xallet-remote-load-v4",
 		input.SourceNodeID,
 		input.LoadID,
 		input.GuestComputerID,
@@ -715,8 +758,82 @@ func remoteLoadCommandSigningPayload(input RemoteLoadCommandInput) string {
 		string(input.DesiredStatus),
 		input.ApprovalID,
 		input.IdempotencyKey,
+		string(placement),
+		strconv.FormatBool(input.PocketScoped),
+		string(pocketIntent),
+		string(approval),
 	)
 	return strings.Join(parts, "\n")
+}
+
+func resolveRemoteLoadApproval(control *ControlPlane, input RemoteLoadCommandInput) (LoadApproval, error) {
+	if input.ApprovalID == "" {
+		return LoadApproval{}, errors.New("off-device remote load command requires approvalId")
+	}
+	approval, err := control.GetLoadApproval(input.ApprovalID)
+	if err == nil {
+		return approval, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return LoadApproval{}, err
+	}
+	if input.Approval == nil || input.Approval.ID != input.ApprovalID || input.Approval.Status != LoadApprovalApproved {
+		return LoadApproval{}, errors.New("approved authorization is unavailable on the target host")
+	}
+	approval = *input.Approval
+	if err := control.applyLoadApproval(approval); err != nil {
+		return LoadApproval{}, err
+	}
+	return approval, nil
+}
+
+func (s *Server) admitRemotePocketIntent(placement LoadPlacement, scoped bool, intent *PocketIntent) error {
+	if !scoped {
+		if intent != nil {
+			return errors.New("remote load command includes Pocket intent without a Pocket Item placement")
+		}
+		return nil
+	}
+	if intent == nil || placement.PocketID == "" || intent.PocketID != placement.PocketID {
+		return errors.New("remote load command Pocket intent does not match placement")
+	}
+	if _, err := s.store.ApplyReplicatedPocketIntent(*intent); err != nil {
+		return fmt.Errorf("materialize remote Pocket intent: %w", err)
+	}
+	pocketID, item, found := s.store.loadPocketContext(placement.LoadID)
+	if !found || pocketID != placement.PocketID {
+		return errors.New("target host does not have the Pocket intent for the remote placement")
+	}
+	if item.Source != "" && item.Source != placement.ServiceID {
+		return errors.New("remote load command service does not match its Pocket Item")
+	}
+	manifest, found := s.store.GetRuntimeManifest(placement.LoadID)
+	if !found || manifest.ServiceID != placement.ServiceID {
+		return errors.New("target Pocket Item did not materialize the placed service")
+	}
+	return nil
+}
+
+func remoteLoadCommandPlacement(input RemoteLoadCommandInput, entityID, targetNodeID string) (LoadPlacement, error) {
+	if input.Placement == nil {
+		return LoadPlacement{}, errors.New("remote load command placement is required")
+	}
+	placement := *input.Placement
+	if placement.LoadID != input.LoadID || placement.PocketID != input.PocketID ||
+		placement.GuestComputerID != input.GuestComputerID || placement.Revision != input.PlacementRevision ||
+		placement.EntityID != entityID || placement.TargetNodeID != targetNodeID ||
+		placement.ServiceID == "" || placement.EngineID == "" || placement.Status != LoadPlacementPlanned {
+		return LoadPlacement{}, errors.New("remote load command placement is not valid for this target")
+	}
+	return placement, nil
+}
+
+func sameRemoteLoadPlacement(left, right LoadPlacement) bool {
+	return left.LoadID == right.LoadID && left.PocketID == right.PocketID &&
+		left.ServiceID == right.ServiceID && left.EntityID == right.EntityID &&
+		left.TargetNodeID == right.TargetNodeID && left.GuestComputerID == right.GuestComputerID &&
+		left.EngineID == right.EngineID && left.Revision == right.Revision && left.Status == right.Status &&
+		left.Reason == right.Reason
 }
 
 func remoteLoadIdempotencyKey(loadID, guestComputerID string, revision int, desired LoadStatus, approvalID string) string {

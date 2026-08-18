@@ -313,7 +313,7 @@ func (c *ControlPlane) browserUseForPocketItem(pocketID, itemID string) (PocketB
 }
 
 func browserContextEligible(computer Computer, context ComputerBrowserContext, use PocketBrowserUse, now time.Time) bool {
-	if context.Status != "available" || context.ObservedAt.IsZero() || now.Sub(context.ObservedAt) > browserContextFreshFor || !computerHasBrowserManager(computer, context.ManagerID) {
+	if context.Status != "available" || !browserContextObservedFresh(context.ObservedAt, now) || !computerHasBrowserManager(computer, context.ManagerID) {
 		return false
 	}
 	if use.Manager != "" && use.Manager != context.ManagerID {

@@ -167,7 +167,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 		}
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, message)
 	}
-	if _, err := control.PublishLocalRuntimeInventory(s.engines.ProbeAll(ctx)); err != nil {
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after command execution: "+err.Error())
 	}
 	resolved, err = control.LayerRequirementsRuntime(configuration.Verify.Layers)

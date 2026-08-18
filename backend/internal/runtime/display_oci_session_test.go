@@ -357,7 +357,7 @@ func TestBuildOCIDisplaySessionPocket(t *testing.T) {
 		}
 	}
 	plan, err := (PocketPlanner{}).Plan(pocket, []EngineInventory{{
-		EngineID: EngineDocker, Available: true,
+		EngineID: EngineDocker, Available: true, Health: "healthy",
 		Capabilities: []string{
 			"health.container", "image.oci", "network.user", "secret.env", "volume.named",
 		},
@@ -438,7 +438,7 @@ func TestBuildOCIWaylandDisplaySessionApplication(t *testing.T) {
 		t.Fatalf("provider unexpectedly owns Wayland attachment: %#v", provider)
 	}
 	plan, err := (PocketPlanner{}).Plan(application, []EngineInventory{{
-		EngineID: EngineDocker, Available: true,
+		EngineID: EngineDocker, Available: true, Health: "healthy",
 		Capabilities: []string{
 			"health.container", "image.oci", "network.user", "secret.env",
 			"volume.named", "volume.lifecycle",
@@ -498,12 +498,12 @@ func TestBuildOCIRequiredGPUDisplaySession(t *testing.T) {
 	planner := PocketPlanner{}
 	baseCapabilities := []string{"health.container", "image.oci", "network.user"}
 	if _, err := planner.Plan(application, []EngineInventory{{
-		EngineID: EngineDocker, Available: true, Capabilities: baseCapabilities,
+		EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: baseCapabilities,
 	}}); err == nil || !strings.Contains(err.Error(), "device.gpu") {
 		t.Fatalf("required GPU planning error = %v", err)
 	}
 	if _, err := planner.Plan(application, []EngineInventory{{
-		EngineID: EngineDocker, Available: true, Capabilities: append(baseCapabilities, "device.gpu"),
+		EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: append(baseCapabilities, "device.gpu"),
 	}}); err != nil {
 		t.Fatalf("plan required GPU session: %v", err)
 	}

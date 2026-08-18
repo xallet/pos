@@ -60,9 +60,18 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	}
 
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
-	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
+	// This test supplies its own deterministic Browser Manager/context graph;
+	// the periodic host monitor is covered separately.
+	supervisor.lastComputerRefresh = supervisor.now()
+	if err := supervisor.ReconcilePocket(t.Context(), pocketID); err != nil {
+		t.Fatalf("reconcile unbound browser Pocket: %v", err)
+	}
 	if state, _ := store.Get(load.ID); state.Status != StatusBlocked {
 		t.Fatalf("unbound browser proxy status = %s", state.Status)
+	}
+	loadViews, err := control.ListComputerLoadViews(inventory.NodeID)
+	if err != nil || len(loadViews) != 1 || loadViews[0].LoadID != load.ID || loadViews[0].PlacementState != ComputerLoadPlacementUnplanned || loadViews[0].Status != StatusBlocked {
+		t.Fatalf("unbound browser proxy must be observable as local unplanned work: views=%+v err=%v", loadViews, err)
 	}
 	candidates, err := control.BrowserContextCandidates(pocketID, item.ID)
 	if err != nil || len(candidates) != 1 {
@@ -81,6 +90,10 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
 	if state, _ := store.Get(load.ID); state.Status != StatusRunning {
 		t.Fatalf("approved binding status = %s", state.Status)
+	}
+	loadViews, err = control.ListComputerLoadViews(inventory.NodeID)
+	if err != nil || len(loadViews) != 1 || loadViews[0].PlacementState != ComputerLoadPlacementUnplanned || loadViews[0].Status != StatusRunning {
+		t.Fatalf("approved browser proxy observation: views=%+v err=%v", loadViews, err)
 	}
 	command, err := control.QueueBrowserInboxCommand(pocketID, item.ID, "browser.tabs", map[string]any{"command": "get_active_tab", "payload": map[string]any{}})
 	if err != nil {
@@ -106,9 +119,50 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if err := control.applyHostRuntimeInventory(updated); err != nil {
 		t.Fatalf("stale context: %v", err)
 	}
+	if _, changed, err := control.MarkLocalStaleBrowserContexts(); err != nil || !changed {
+		t.Fatalf("materialize stale browser context: changed=%t err=%v", changed, err)
+	}
+	updated, err = control.GetHostRuntimeInventory(inventory.NodeID)
+	if err != nil || updated.Computer.BrowserContexts[0].Status != "stale" {
+		t.Fatalf("expected stale context observation, inventory=%+v err=%v", updated.Computer.BrowserContexts, err)
+	}
 	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
 	if state, _ := store.Get(load.ID); state.Status != StatusBlocked {
 		t.Fatalf("stale browser context status = %s", state.Status)
+	}
+}
+
+func TestBrowserHeartbeatDoesNotRefreshComputerInventory(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory.Managers = append(inventory.Managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: browserManagerID("google-chrome"), Name: "Google Chrome", ManagerType: "browser", Ownership: "observed", ObservedAt: time.Now().UTC()})
+	inventory.ObservedAt = time.Now().UTC().Add(-runtimeInventoryFreshness - time.Second)
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: "browser-link", EntityID: "entity-main", Role: NodeRoleLink, Placement: NodePlacementDevice, Platform: "chrome", Capabilities: []string{"browser.context"}, TrustLevel: NodeTrustPaired}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.ObserveLocalBrowserContext(ControlEvent{Kind: ControlEventBrowserContextAvailable, NodeID: "browser-link", SourceNodeID: "browser-link", Payload: map[string]any{"browser": "chrome", "capabilities": []string{"browser.context"}}, OccurredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := control.GetHostRuntimeInventory(inventory.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Computer.Health.Status != "stale" || updated.Computer.Health.InventoryFresh || len(updated.Computer.BrowserContexts) != 1 || updated.Computer.BrowserContexts[0].Status != "available" {
+		t.Fatalf("browser heartbeat must not refresh Computer runtime health: %+v", updated.Computer)
 	}
 }
 

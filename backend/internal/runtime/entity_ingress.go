@@ -251,8 +251,13 @@ func (s *Server) healthyIngressTargets(control *ControlPlane, capability string)
 			if !ok {
 				continue
 			}
+			placement, err := control.GetLoadPlacement(loadID)
+			if err != nil || placement.TargetNodeID != node.NodeID {
+				continue
+			}
 			observation, err := control.GetLoadObservation(loadID, node.NodeID)
 			if err != nil || observation.Status != StatusRunning ||
+				observation.PlacementRevision != placement.Revision ||
 				!loadObservationFresh(observation, now, loadObservationFailover) ||
 				observation.Health.Status == HealthUnhealthy {
 				continue

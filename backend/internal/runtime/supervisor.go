@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/akive/xallet/backend/internal/pluginprotocol"
 )
 
 var ErrUnsupportedDriver = errors.New("unsupported load driver")
@@ -47,6 +50,7 @@ type Supervisor struct {
 	guestEnrollmentMu     sync.RWMutex
 	planner               PocketPlanner
 	processMu             sync.Mutex
+	intentionalStops      map[string]bool
 	reconcileMu           sync.Mutex
 	reconcileWake         chan struct{}
 	vmMu                  sync.Mutex
@@ -57,6 +61,7 @@ type Supervisor struct {
 	vmManagers            map[VMHypervisor]VirtualMachineManager
 	now                   func() time.Time
 	lastOrphanSweep       time.Time
+	lastComputerRefresh   time.Time
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
@@ -72,6 +77,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		healthProber:          NewDefaultHealthProber(runner),
 		reconcileWake:         make(chan struct{}, 1),
 		processes:             map[string]ManagedProcess{},
+		intentionalStops:      map[string]bool{},
 		virtualMachines:       map[string]VirtualMachine{},
 		driveMounts:           map[string]ManagedProcess{},
 		now:                   func() time.Time { return time.Now().UTC() },
@@ -143,7 +149,7 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	if !ok {
 		return fmt.Errorf("pocket %s not found", pocketID)
 	}
-	if err := s.reconcilePocketCoreItems(pocket); err != nil {
+	if err := s.reconcilePocketCoreItems(ctx, pocket); err != nil {
 		return err
 	}
 	pocket, _ = s.store.GetPocketRecord(pocketID)
@@ -164,9 +170,11 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 			continue
 		}
 		if !s.organizerAllowsLoad(load) {
+			s.publishLoadObservation(load.ID)
 			continue
 		}
 		if s.loadManagedByOrganizer(load) {
+			s.publishLoadObservation(load.ID)
 			continue
 		}
 		driver, err := s.driverFor(load)
@@ -176,21 +184,303 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		s.reconcileLoad(probeContext, load, driver)
 		cancel()
+		s.publishReconciledLoadState(load.ID)
 	}
 	return nil
 }
 
-func (s *Supervisor) reconcilePocketCoreItems(pocket PocketRecord) error {
+// publishReconciledLoadState keeps an immediate Pocket action and the periodic
+// supervisor loop on one observation path. A successful synchronous start,
+// stop, or Browser Use binding transition must be visible to the Computer
+// monitor immediately; waiting for the next global pass creates a misleading
+// gap between the Pocket response and operator state.
+func (s *Supervisor) publishReconciledLoadState(loadID string) {
+	state, ok := s.publishLoadObservation(loadID)
+	if !ok {
+		return
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		return
+	}
+	if state.DesiredStatus == StatusRunning {
+		_, _, _ = control.AcquireLoadLease(loadID)
+	} else if state.Status == StatusStopped {
+		_ = control.ReleaseLoadLease(loadID)
+	}
+}
+
+func (s *Supervisor) publishLoadObservation(loadID string) (State, bool) {
+	control := s.store.ControlPlane()
+	if control == nil {
+		return State{}, false
+	}
+	state, ok := s.store.Get(loadID)
+	if !ok {
+		return State{}, false
+	}
+	_, _, _ = control.PublishLocalLoadObservation(state)
+	return state, true
+}
+
+func (s *Supervisor) reconcilePocketCoreItems(ctx context.Context, pocket PocketRecord) error {
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	availability := pocketCoreComputerAvailability{}
+	if control := s.store.ControlPlane(); control != nil {
+		availability.ControlPlaneAvailable = true
+		if inventory, inventoryErr := control.GetHostRuntimeInventory(identity.NodeID); inventoryErr == nil {
+			// A remembered engine or display report is not a usable execution
+			// foundation after its Computer inventory has gone stale. Preserve
+			// the distinction so a Pocket blocks safely instead of trying to
+			// operate against an unverified local runtime.
+			availability.InventoryAvailable = inventory.Computer.Health.InventoryFresh
+			availability.InventoryStale = !inventory.Computer.Health.InventoryFresh
+			availability.Display = inventory.DisplayProbe
+			availability.OCIAvailable = availability.InventoryAvailable && computerHasReadyOCIRuntime(inventory)
+			for _, manager := range inventory.Managers {
+				if manager.ManagerType == "virtualizer" {
+					availability.VirtualizerAvailable = true
+					break
+				}
+			}
+		}
+	}
 	for _, item := range pocket.Items {
 		if !isPocketCoreItemKind(item.Kind) {
 			continue
 		}
-		state := PocketItemState{Status: "ready", Message: string(item.Kind) + " core Item is declared", UpdatedAt: s.now()}
+		state := pocketCoreItemState(item, identity.NodeID, availability, s.now())
+		if item.Kind == PocketItemStorage && item.Driver == "external" {
+			state = s.reconcileExternalStorageCore(ctx, pocket, item, state)
+		}
 		if _, err := s.store.SetPocketItemState(pocket.PocketID, item.ID, state); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// externalStorageProviderIntent is the deliberately small contract passed to
+// a storage plugin. The provider owns credentials and native storage details;
+// Xallet sends only portable Pocket intent and receives only readiness.
+type externalStorageProviderIntent struct {
+	PocketID  string `json:"pocketId"`
+	ItemID    string `json:"itemId"`
+	Provider  string `json:"provider"`
+	Reference string `json:"reference"`
+	Access    string `json:"access,omitempty"`
+	Lifecycle string `json:"lifecycle,omitempty"`
+}
+
+// reconcileExternalStorageCore lets an installed storage plugin attest that a
+// declared provider binding is usable. This is observe-only: creating,
+// deleting, exporting, or mounting provider storage belongs to an explicit
+// provider workflow, never normal Pocket reconciliation.
+func (s *Supervisor) reconcileExternalStorageCore(ctx context.Context, pocket PocketRecord, item PocketItem, state PocketItemState) PocketItemState {
+	plugin, message := s.storageProviderPlugin(item)
+	if plugin == nil {
+		state.Status, state.Message = string(StatusBlocked), message
+		return state
+	}
+	invoker, ok := plugin.(PluginInvoker)
+	if !ok {
+		state.Status = string(StatusBlocked)
+		state.Message = "external XSI storage provider " + item.Provider + " does not support readiness observation"
+		return state
+	}
+	intent, err := json.Marshal(externalStorageProviderIntent{
+		PocketID: pocket.PocketID, ItemID: item.ID, Provider: item.Provider,
+		Reference: item.Reference, Access: item.Access, Lifecycle: item.Lifecycle,
+	})
+	if err != nil {
+		state.Status = string(StatusBlocked)
+		state.Message = "external XSI storage binding intent cannot be encoded"
+		return state
+	}
+	observeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	result, err := invoker.Invoke(observeContext, PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindStorage,
+		Load: Manifest{
+			ID:            "storage:" + pocket.PocketID + ":" + item.ID,
+			ApplicationID: pocket.ApplicationID,
+			ItemID:        item.ID,
+		},
+		Driver:   &Driver{Kind: DriverDeployCommand, Provider: item.Provider, Component: item.Component},
+		PocketID: pocket.PocketID,
+		ItemID:   item.ID,
+		Intent:   intent,
+	})
+	if err != nil || !externalStorageProviderReady(result.Status) {
+		state.Status = string(StatusBlocked)
+		state.Message = "external XSI storage provider " + item.Provider + " is unavailable"
+		return state
+	}
+	state.Status = "ready"
+	state.Message = "external XSI storage provider " + item.Provider + " binding is available"
+	return state
+}
+
+func (s *Supervisor) storageProviderPlugin(item PocketItem) (Plugin, string) {
+	if s.plugins == nil {
+		return nil, "external XSI storage provider " + item.Provider + " is declared but no provider binding adapter is installed"
+	}
+	var plugin Plugin
+	var found bool
+	if item.Plugin != nil && strings.TrimSpace(item.Plugin.Source) != "" {
+		plugin, found = s.plugins.GetVersion(item.Plugin.Source, item.Plugin.Version)
+	} else {
+		plugin, found = s.plugins.Get(item.Provider)
+	}
+	if !found || plugin == nil {
+		return nil, "external XSI storage provider " + item.Provider + " is declared but no provider binding adapter is installed"
+	}
+	descriptor := plugin.Descriptor()
+	if !containsPluginKind(descriptor.Kinds, pluginprotocol.KindStorage) || !containsPluginCapability(descriptor.Capabilities, pluginprotocol.OperationObserve) {
+		return nil, "external XSI storage provider " + item.Provider + " has no storage readiness adapter"
+	}
+	return plugin, ""
+}
+
+func externalStorageProviderReady(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "ready", "running", "available":
+		return true
+	default:
+		return false
+	}
+}
+
+type pocketCoreComputerAvailability struct {
+	ControlPlaneAvailable bool
+	InventoryAvailable    bool
+	InventoryStale        bool
+	Display               HostRuntimeDisplay
+	OCIAvailable          bool
+	VirtualizerAvailable  bool
+}
+
+func computerHasReadyOCIRuntime(inventory HostRuntimeInventory) bool {
+	for _, engine := range inventory.Engines {
+		if engineReadyForPlacement(engine) {
+			return true
+		}
+	}
+	return false
+}
+
+// pocketCoreItemState is deliberately privacy-safe. It tells an operator
+// which Computer currently owns a Core foundation and its XNI/XSI contract,
+// but never leaks host paths, engine-native network IDs, or volume names.
+func pocketCoreItemState(item PocketItem, computerNodeID string, availability pocketCoreComputerAvailability, observedAt time.Time) PocketItemState {
+	state := PocketItemState{
+		Status:         "ready",
+		ComputerNodeID: computerNodeID,
+		Scope:          item.Scope,
+		Driver:         item.Driver,
+		Placement:      item.Placement,
+		UpdatedAt:      observedAt,
+	}
+	switch item.Kind {
+	case PocketItemNetwork:
+		if item.Scope == "engine-local" && availability.ControlPlaneAvailable && (!availability.InventoryAvailable || !availability.OCIAvailable) {
+			state.Status = string(StatusBlocked)
+			if availability.InventoryStale {
+				state.Message = "Computer inventory is stale; engine-local network core cannot be resolved"
+			} else {
+				state.Message = "Computer has no healthy OCI runtime for the engine-local network core"
+			}
+		} else {
+			state.Message = "XNI " + item.Scope + " network core is available on this Computer"
+		}
+	case PocketItemStorage:
+		if item.Driver == "external" {
+			state.Status = string(StatusBlocked)
+			state.Message = "external XSI storage provider " + item.Provider + " is declared but no provider binding adapter is installed"
+		} else if item.Driver == "engine-local" && availability.ControlPlaneAvailable && (!availability.InventoryAvailable || !availability.OCIAvailable) {
+			state.Status = string(StatusBlocked)
+			if availability.InventoryStale {
+				state.Message = "Computer inventory is stale; engine-local storage core cannot be resolved"
+			} else {
+				state.Message = "Computer has no healthy OCI runtime for the engine-local storage core"
+			}
+		} else {
+			state.Message = "XSI " + item.Driver + " " + item.Scope + " storage core is available on this Computer"
+		}
+	case PocketItemDisplay:
+		state.Scope = ""
+		state.Driver = ""
+		switch item.Placement {
+		case "host-native":
+			if availability.InventoryAvailable && availability.Display.Native {
+				state.Message = "host-native display core is available on this Computer"
+			} else if availability.InventoryStale {
+				state.Status, state.Message = string(StatusBlocked), "Computer inventory is stale; host-native display core cannot be resolved"
+			} else {
+				state.Status, state.Message = string(StatusBlocked), "Computer does not report an interactive native display"
+			}
+		case "host-x11":
+			if availability.InventoryAvailable && availability.Display.X11.Available {
+				state.Message = "host X11 display core is available on this Computer"
+			} else if availability.InventoryStale {
+				state.Status, state.Message = string(StatusBlocked), "Computer inventory is stale; host X11 display core cannot be resolved"
+			} else {
+				state.Status, state.Message = string(StatusBlocked), "Computer does not report an available local X11 display"
+			}
+		case "oci-x11", "oci-wayland":
+			if availability.InventoryAvailable && availability.OCIAvailable {
+				state.Message = "OCI display core can be provisioned on this Computer"
+			} else if availability.InventoryStale {
+				state.Status, state.Message = string(StatusBlocked), "Computer inventory is stale; OCI display core cannot be resolved"
+			} else {
+				state.Status, state.Message = string(StatusBlocked), "Computer has no healthy OCI runtime for the display core"
+			}
+		case "virtualizer":
+			if availability.InventoryAvailable && availability.VirtualizerAvailable {
+				state.Message = "virtualizer display core can be attached on this Computer"
+			} else if availability.InventoryStale {
+				state.Status, state.Message = string(StatusBlocked), "Computer inventory is stale; virtualizer display core cannot be resolved"
+			} else {
+				state.Status, state.Message = string(StatusBlocked), "Computer has no observed virtualizer Manager for the display core"
+			}
+		default:
+			state.Status, state.Message = string(StatusBlocked), "display core placement is unsupported"
+		}
+	default:
+		state.Message = string(item.Kind) + " core Item is declared"
+	}
+	return state
+}
+
+// pocketItemCoreUsesReady makes Core State an execution prerequisite. This is
+// intentionally typed by the Item's declared uses, so an unrelated blocked
+// display on the same Pocket does not prevent a worker that does not consume
+// it from running.
+func pocketItemCoreUsesReady(pocket PocketRecord, item PocketItem) (bool, string) {
+	references := append([]string(nil), item.Uses.Network, item.Uses.Display)
+	for _, storage := range item.Uses.Storage {
+		references = append(references, storage.Ref)
+	}
+	for _, reference := range uniqueSortedStrings(references) {
+		for _, core := range pocket.Items {
+			if core.ID != reference || !isPocketCoreItemKind(core.Kind) {
+				continue
+			}
+			if core.State == nil || core.State.Status != "ready" {
+				message := "required " + string(core.Kind) + " Core " + reference + " is unavailable"
+				if core.State != nil && core.State.Message != "" {
+					message += ": " + core.State.Message
+				}
+				return false, message
+			}
+			break
+		}
+	}
+	return true, ""
 }
 
 // ReconcileApplication routes application lifecycle actions through its
@@ -532,11 +822,13 @@ func (s *Supervisor) stopManagedProcess(ctx context.Context, loadID string, driv
 	}
 
 	s.store.SetStatus(loadID, StatusStopping, "stopping managed process")
+	s.markIntentionalProcessStop(loadID, process)
 	timeout := 10 * time.Second
 	if driver.TimeoutSeconds > 0 {
 		timeout = time.Duration(driver.TimeoutSeconds) * time.Second
 	}
 	if err := process.Stop(ctx, timeout); err != nil {
+		s.clearIntentionalProcessStop(loadID, process)
 		s.store.AppendLog(loadID, "stop failed: %v", err)
 		return s.store.SetStatus(loadID, StatusFailed, err.Error()), err
 	}
@@ -575,6 +867,14 @@ func (s *Supervisor) monitorManagedProcess(
 	err := process.Wait()
 	stdout.Flush()
 	stderr.Flush()
+	if s.consumeIntentionalProcessStop(loadID, process) {
+		// stopManagedProcess already recorded the intended transition. In
+		// particular, a health-driven stop may be immediately followed by a
+		// scheduled restart; the exit watcher must not overwrite that state as
+		// an unexpected crash.
+		s.removeManagedProcess(loadID, process)
+		return
+	}
 	s.removeManagedProcess(loadID, process)
 	exitCode := managedProcessExitCode(err)
 	state, _ := s.store.Get(loadID)
@@ -600,6 +900,31 @@ func (s *Supervisor) monitorManagedProcess(
 	} else {
 		s.store.SetDesiredStatus(loadID, StatusStopped)
 	}
+}
+
+func managedProcessStopKey(loadID string, process ManagedProcess) string {
+	return fmt.Sprintf("%s\x00%d\x00%s", loadID, process.PID(), process.Identity())
+}
+
+func (s *Supervisor) markIntentionalProcessStop(loadID string, process ManagedProcess) {
+	s.processMu.Lock()
+	s.intentionalStops[managedProcessStopKey(loadID, process)] = true
+	s.processMu.Unlock()
+}
+
+func (s *Supervisor) clearIntentionalProcessStop(loadID string, process ManagedProcess) {
+	s.processMu.Lock()
+	delete(s.intentionalStops, managedProcessStopKey(loadID, process))
+	s.processMu.Unlock()
+}
+
+func (s *Supervisor) consumeIntentionalProcessStop(loadID string, process ManagedProcess) bool {
+	key := managedProcessStopKey(loadID, process)
+	s.processMu.Lock()
+	marked := s.intentionalStops[key]
+	delete(s.intentionalStops, key)
+	s.processMu.Unlock()
+	return marked
 }
 
 // SetVirtualMachineManagers replaces the registered hypervisor adapters. It is

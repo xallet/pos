@@ -140,6 +140,12 @@ func (c *ControlPlane) LayerRequirementsRuntime(requirements []PocketLayerRequir
 	if err != nil {
 		return PocketItemUseRuntime{}, err
 	}
+	if !inventory.Computer.Health.InventoryFresh {
+		return PocketItemUseRuntime{
+			Status:  string(StatusBlocked),
+			Message: "Computer inventory is stale; required Layers cannot be resolved",
+		}, nil
+	}
 	for _, requirement := range requirements {
 		found := false
 		for _, layer := range inventory.Computer.Layers {

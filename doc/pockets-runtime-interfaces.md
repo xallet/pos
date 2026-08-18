@@ -178,6 +178,42 @@ edge Item declares only the Core Item capabilities it consumes. This
 keeps a browser, virtualizer, or other runtime separate from its private
 network, persistent profile, and display surface.
 
+Core locality is normalized into portable intent rather than being inferred by
+each Computer: an omitted Network scope becomes `engine-local`; a
+`local-durable` Storage Core becomes `driver: xallet-local`, `scope: host`, and
+`access: single-writer`; `transferable-local` has the same local backing but
+records the only permitted future mobility operation as `transfer: snapshot`;
+an `engine-local` Storage Core becomes `driver: engine-local`, `scope: engine`,
+and `access: single-writer`. An `external` Storage Core becomes
+`driver: external`, `scope: provider`, and requires a provider ID plus an
+opaque provider reference. The reference is an adapter input, never a path,
+credential, signed URL, or exported provider data.
+`xallet` network scope is explicit and still means the local Computer gateway,
+not an entity-wide tunnel.
+
+On reconciliation each Core Item publishes a privacy-safe State with its owning
+Computer node ID, scope, and (for storage) XSI driver. It intentionally omits
+host paths, native volume names, native network IDs, and engine socket details.
+This gives an operator a usable answer to where a Pocket foundation is attached
+without turning Computer inventory into a source of private machine data.
+
+Display is also an observed Core rather than an unconditional declaration.
+`host-native` requires an interactive native display, `host-x11` requires a
+local X11 display, `oci-x11`/`oci-wayland` require a healthy OCI runtime, and
+`virtualizer` requires an observed virtualizer Manager. A blocked Display Core
+blocks only the Items that declare `uses.display`; unrelated Items in the same
+Pocket continue to reconcile.
+
+The same state rule applies to native foundations: an `engine-local` XNI
+Network Core and `engine-local` XSI Storage Core require a healthy observed OCI
+runtime on a monitored Computer. They become `blocked` before an Item tries to
+start; host-scoped XSI storage and the Xallet gateway scope remain available as
+local control-plane foundations. An `external` XSI Core remains `blocked` until
+the matching storage plugin reports the declared provider binding ready through
+its typed, observe-only `storage` contract. Normal reconciliation never
+creates, mounts, deletes, or exports provider storage; those remain explicit
+provider workflows. Xallet never creates an empty local replacement.
+
 ```yaml
 apiVersion: xallet.io/v1alpha1
 kind: Pocket
@@ -478,6 +514,13 @@ The existing Pocket gateway, route environment injection, `.xt` host
 mapping, network planning, visibility rules, and durable connection audit form
 the first XNI implementation.
 
+Both driver families are currently Computer-local. Once a Pocket Item has
+first been placed, `engine-local` networking is anchored to that Computer and
+OCI runtime, while `xallet` networking is anchored to that Computer's gateway.
+Placement and failover reject a move beyond those boundaries rather than
+pretending that `.xt` names create a peer tunnel. Entity-wide DNS and encrypted
+peer transport are future explicit XNI drivers.
+
 ## XSI — Xallet Storage Interface
 
 XSI is conceptually related to Kubernetes CSI. It separates logical storage
@@ -501,10 +544,60 @@ The initial drivers are:
   engines on the same host can bind mount;
 - **engine-local / engine scope:** a named volume owned by one runtime adapter.
 
+Two storage contracts define the next portability boundary:
+
+- **transferable-local:** still an `xallet-local` host directory, but eligible
+  only for an explicit, stopped-source snapshot workflow. Xallet can create a
+  gzip/tar snapshot artifact, record its size and SHA-256 digest, list its
+  privacy-safe metadata, and restore it only to an empty stopped volume. The
+  artifact remains host-private; peer transfer/import and placement hand-off
+  are deliberately separate future operations. This is not live replication.
+- **external / provider scope:** bytes remain owned by an external storage
+  provider. A Pocket declares only `provider` and an opaque `reference`. An
+  installed `storage` plugin may attest that this exact binding is available
+  through a typed, observe-only request containing only Pocket ID, Item ID,
+  provider, reference, access, and lifecycle. It returns readiness only; its
+  native IDs, paths, credentials, and diagnostics are not persisted. Mount,
+  creation, deletion, export, and replication remain explicit provider
+  workflows. Xallet does not snapshot, delete, replicate, or infer provider
+  credentials for this class.
+
+The local snapshot API is intentionally narrow:
+
+- `GET /api/volumes/{volumeId}/snapshots` lists metadata only;
+- `POST /api/volumes/{volumeId}/snapshots` creates an explicit snapshot; and
+- `POST /api/volumes/{volumeId}/snapshots/{snapshotId}/restore` restores it
+  only after the Pocket is stopped and the destination is empty.
+
+Snapshot archive paths and volume host paths never appear in API responses.
+
+Before any client transfers bytes, Xallet records a signed, ten-minute
+Snapshot Handoff. The handoff binds the snapshot UUID and digest to its source
+Computer, target host Computer, and an enabled `nearby.file.receive` endpoint
+on a paired or trusted receiver node. It may be inspected or cancelled through:
+
+- `GET` / `POST` `/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs`; and
+- `DELETE` `/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}`.
+
+`requested` means only that the control-plane intent is valid and ready for a
+Nearby client; it never means the archive was transmitted, imported, or that
+the workload may move. After expiry it becomes `expired`; cancellation is
+explicit and becomes `cancelled`. The intent carries no archive path, token,
+credentials, or file bytes and is audited at creation and cancellation.
+
 An XSI volume can attach to multiple Pockets only when its access policy allows
 that topology. A host-scoped directory is not automatically cross-node storage.
 Moving it to another host requires a future replication or export/import
-driver with explicit consistency semantics.
+driver with explicit consistency semantics. Until then, first placement anchors
+a Pocket Item's local Storage Cores: `xallet-local` is anchored to its Computer,
+and `engine-local` is anchored to both its Computer and OCI runtime identity.
+Placement, guest changes, and failover reject a move across that boundary with a
+conflict rather than creating an empty replacement volume or risking data loss.
+The operator diagnosis distinguishes the contracts: `transferable-local`
+reports that an explicit trusted-peer snapshot hand-off is still required;
+`local-durable` and `engine-local` report that they are non-portable and need a
+new storage binding. Provider-owned `external` storage does not create a local
+XSI anchor (though it remains blocked until its provider adapter is present).
 
 The existing logical-volume planner, UUID records, attachment inventory, usage
 reporting, safe deletion, lifecycle cleanup, and Docker/Podman mount resolution
@@ -595,7 +688,9 @@ resources required by its spec:
 - XSI attachments validate ownership and access mode before XRI creation;
 - every placement, prepare, attach, start, route, detach, stop, and delete
   transition is auditable; and
-- replicated desired/observed state uses Pocket UUID and revision, while
+- replicated desired/observed state uses Pocket UUID and revision. Observed
+  Load state includes status, health status, instance count, placement
+  revision, and freshness; diagnostic messages, process/VM details, and
   runtime-native IDs remain host-private.
 
 Cross-host replicas are separate Pockets. Failover must not start a replacement

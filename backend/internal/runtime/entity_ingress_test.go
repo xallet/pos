@@ -110,4 +110,14 @@ func TestEntityIngressRoutesOnlyToFreshHealthyLoadEndpoint(t *testing.T) {
 	if response.Code != http.StatusUpgradeRequired {
 		t.Fatalf("expected TLS enforcement, got %d", response.Code)
 	}
+
+	stalePlacement := placement
+	stalePlacement.Revision = 2
+	stalePlacement.UpdatedAt = now.Add(time.Second)
+	if err := control.applyLoadPlacement(stalePlacement); err != nil {
+		t.Fatal(err)
+	}
+	if targets := server.healthyIngressTargets(control, ingress.TargetCapability); len(targets) != 0 {
+		t.Fatalf("old placement observation must not remain ingress eligible after failover: %+v", targets)
+	}
 }

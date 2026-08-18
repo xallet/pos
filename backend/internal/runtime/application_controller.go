@@ -1444,6 +1444,16 @@ func (c *PocketController) ensureVolumes(ctx context.Context, record PocketRunti
 			if len(volume.Attachments) == 0 {
 				volume.Status = PocketVolumeReady
 			}
+		case "external":
+			volume.Status = PocketVolumeFailed
+			volume.LastError = "external XSI provider " + volume.Provider + " requires a provider binding adapter"
+			_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
+			return fmt.Errorf("prepare external volume %s: %s", volume.ManifestID, volume.LastError)
+		default:
+			volume.Status = PocketVolumeFailed
+			volume.LastError = "unsupported XSI driver " + volume.Driver
+			_, _ = c.store.SetPocketVolumes(record.ID, volumeRecords)
+			return fmt.Errorf("prepare volume %s: %s", volume.ManifestID, volume.LastError)
 		}
 		volume.UpdatedAt = time.Now().UTC()
 		c.auditApplicationVolume("APPLICATION_VOLUME_PREPARED", *volume, nil)
@@ -1540,6 +1550,12 @@ func (c *PocketController) cleanupVolumes(ctx context.Context, record PocketRunt
 						failures = append(failures, fmt.Sprintf("remove volume %s on %s: %v", volume.ManifestID, engineID, err))
 						deleteFailures = append(deleteFailures, err.Error())
 					}
+				}
+			}
+			if len(deleteFailures) == 0 {
+				if err := c.removeVolumeSnapshots(*volume); err != nil {
+					failures = append(failures, fmt.Sprintf("remove snapshots for volume %s: %v", volume.ManifestID, err))
+					deleteFailures = append(deleteFailures, err.Error())
 				}
 			}
 			if len(deleteFailures) == 0 {
@@ -1808,6 +1824,9 @@ func (c *PocketController) DeleteVolume(ctx context.Context, id string) (PocketV
 			}
 		}
 	}
+	if err := c.removeVolumeSnapshots(volume); err != nil {
+		return PocketVolumeView{}, err
+	}
 	for index := range application.Volumes {
 		if application.Volumes[index].ID != id {
 			continue
@@ -1817,6 +1836,7 @@ func (c *PocketController) DeleteVolume(ctx context.Context, id string) (PocketV
 		application.Volumes[index].EngineID = ""
 		application.Volumes[index].EngineName = ""
 		application.Volumes[index].Attachments = []PocketVolumeAttachment{}
+		application.Volumes[index].Snapshots = []PocketVolumeSnapshot{}
 		application.Volumes[index].LastError = ""
 		application.Volumes[index].UpdatedAt = time.Now().UTC()
 		volume = application.Volumes[index]

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -69,6 +71,253 @@ func TestHostSyncPeersExchangeSignedControlPlaneMutations(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("replicated account %s not found in %#v", account.ID, accounts)
+	}
+}
+
+func TestReplicatedComputerInventoryWakesPocketReconciliation(t *testing.T) {
+	storeA, controlA := newRoutingTestStore(t)
+	storeB, controlB := newRoutingTestStore(t)
+	identityA, _ := storeA.LocalIdentity()
+	identityB, _ := storeB.LocalIdentity()
+	for _, control := range []*ControlPlane{controlA, controlB} {
+		if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	for _, entry := range []struct {
+		store *Store
+		nodes []NodeRecordInput
+	}{{storeA, []NodeRecordInput{nodeA, nodeB}}, {storeB, []NodeRecordInput{nodeB, nodeA}}} {
+		for _, node := range entry.nodes {
+			if _, err := entry.store.UpsertNode(node); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	inventory := HostRuntimeInventory{
+		Schema: "xallet.runtime.inventory.v1", NodeID: identityA.NodeID, EntityID: "entity-1", Computer: Computer{Schema: computerSchema},
+		Engines: []EngineInventory{{EngineID: EnginePodman, Available: true, Health: "healthy", ObservedAt: time.Now().UTC()}}, ObservedAt: time.Now().UTC(),
+	}
+	if err := controlA.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+	controlA.recordReplicationValue("HOST_RUNTIME_INVENTORY_UPDATED", inventory.NodeID, inventory.EntityID, inventory)
+	allEvents, _, err := controlA.ListReplicationEvents(0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []ReplicationEvent{}
+	for _, event := range allEvents {
+		if event.Kind == "HOST_RUNTIME_INVENTORY_UPDATED" {
+			events = append(events, event)
+		}
+	}
+	if len(events) != 1 || events[0].Kind != "HOST_RUNTIME_INVENTORY_UPDATED" {
+		t.Fatalf("expected one Computer inventory event, got %+v", allEvents)
+	}
+	sourceNodeID, signature, err := controlA.SignReplicationBatch(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(ReplicationBatchInput{SourceNodeID: sourceNodeID, Events: events, Signature: signature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{})
+	server := NewServer(HostDesktop, NewCatalog(nil), storeB, supervisor)
+	request := httptest.NewRequest(http.MethodPost, "/api/replication/events", bytes.NewReader(body))
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("replicate Computer inventory: status %d body %s", response.Code, response.Body.String())
+	}
+	select {
+	case <-supervisor.reconcileWake:
+		// Expected: an applied peer Computer inventory wakes Pocket reconciliation.
+	default:
+		t.Fatal("replicated Computer inventory must wake Pocket reconciliation")
+	}
+}
+
+func TestReplicationPocketReconciliationWakeKinds(t *testing.T) {
+	events := []ReplicationEvent{
+		{ID: "inventory", Kind: "HOST_RUNTIME_INVENTORY_UPDATED"},
+		{ID: "intent", Kind: "POCKET_INTENT_UPDATED"},
+		{ID: "placement", Kind: "LOAD_PLACEMENT_UPDATED"},
+		{ID: "replicas", Kind: "LOAD_REPLICA_SET_UPDATED"},
+		{ID: "observation", Kind: "LOAD_OBSERVATION_UPDATED"},
+	}
+	for _, id := range []string{"inventory", "intent", "placement", "replicas"} {
+		if !replicationAffectsPocketReconciliation(events, []string{id}) {
+			t.Fatalf("replicated %s must wake Pocket reconciliation", id)
+		}
+	}
+	if replicationAffectsPocketReconciliation(events, []string{"observation"}) {
+		t.Fatal("Load observations must not wake reconciliation; they are monitor telemetry")
+	}
+	if replicationAffectsPocketReconciliation(events, []string{"missing"}) {
+		t.Fatal("unapplied replication events must not wake reconciliation")
+	}
+}
+
+func TestSignedReplicationAppliesPortablePocketIntentInertly(t *testing.T) {
+	storeA, controlA := newRoutingTestStore(t)
+	storeB, controlB := newRoutingTestStore(t)
+	identityA, _ := storeA.LocalIdentity()
+	identityB, _ := storeB.LocalIdentity()
+	for _, control := range []*ControlPlane{controlA, controlB} {
+		if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	for _, entry := range []struct {
+		store *Store
+		nodes []NodeRecordInput
+	}{{storeA, []NodeRecordInput{nodeA, nodeB}}, {storeB, []NodeRecordInput{nodeB, nodeA}}} {
+		for _, node := range entry.nodes {
+			if _, err := entry.store.UpsertNode(node); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pocket, err := storeA.UpsertPocket(PocketInput{
+		ID: "45454545-4545-4545-8545-454545454545",
+		Items: []PocketItemInput{{
+			ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: string(StatusRunning),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlA.recordReplicationValue("POCKET_INTENT_UPDATED", pocket.PocketID, "entity-1", pocketIntentFromRecord(pocket))
+	events, _, err := controlA.ListReplicationEvents(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := make([]ReplicationEvent, 0, 1)
+	for _, event := range events {
+		if event.Kind == "POCKET_INTENT_UPDATED" {
+			values = append(values, event)
+		}
+	}
+	if len(values) != 1 {
+		t.Fatalf("expected one Pocket intent replication event, got %+v", events)
+	}
+	sourceNodeID, signature, err := controlA.SignReplicationBatch(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controlB.IngestReplication(ReplicationBatchInput{SourceNodeID: sourceNodeID, Events: values, Signature: signature}); err != nil {
+		t.Fatalf("ingest signed Pocket intent: %v", err)
+	}
+	replicated, found := storeB.GetPocketRecord(pocket.PocketID)
+	if !found || len(replicated.Items) != 1 || replicated.Items[0].DesiredStatus != string(StatusRunning) {
+		t.Fatalf("portable Pocket intent was not replicated: %+v found=%t", replicated, found)
+	}
+	state, found := storeB.Get(replicated.Items[0].LoadIDs[0])
+	if !found || state.DesiredStatus != StatusStopped || state.Status != StatusStopped {
+		t.Fatalf("replicated Pocket Load was not inert: %+v found=%t", state, found)
+	}
+}
+
+func TestCoordinatorDispatchesPocketLoadToFreshTargetWithoutReplicationRace(t *testing.T) {
+	service := Manifest{ID: "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1", ServiceID: "remote-worker", Hosts: map[HostKind]HostTarget{
+		HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverOCI, Image: "example/remote-worker:1", Engine: EnginePlacement{Pin: EngineDocker}}},
+	}}
+	catalog := NewCatalog([]Manifest{service})
+	storeA, controlA := newRoutingTestStore(t)
+	storeB, controlB := newRoutingTestStore(t)
+	storeA.catalog, storeB.catalog = catalog, catalog
+	identityA, _ := storeA.LocalIdentity()
+	identityB, _ := storeB.LocalIdentity()
+	nodeA := NodeRecordInput{NodeID: identityA.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementDevice, Platform: "desktop", TrustLevel: NodeTrustTrusted, PublicKey: identityA.PublicKey}
+	nodeB := NodeRecordInput{NodeID: identityB.NodeID, EntityID: "entity-1", Roles: []NodeRole{NodeRoleHost, NodeRoleSync}, Placement: NodePlacementRemote, Platform: "linux", TrustLevel: NodeTrustTrusted, PublicKey: identityB.PublicKey}
+	for _, entry := range []struct {
+		store *Store
+		nodes []NodeRecordInput
+	}{{storeA, []NodeRecordInput{nodeA, nodeB}}, {storeB, []NodeRecordInput{nodeB, nodeA}}} {
+		for _, node := range entry.nodes {
+			if _, err := entry.store.UpsertNode(node); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, control := range []*ControlPlane{controlA, controlB} {
+		if _, err := control.PutEntity(EntityInput{ID: "entity-1", DisplayName: "Entity", CoordinatorNodeID: identityA.NodeID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	targetInventory := HostRuntimeInventory{NodeID: identityB.NodeID, EntityID: "entity-1", Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}, ObservedAt: now}
+	if err := controlA.applyHostRuntimeInventory(targetInventory); err != nil {
+		t.Fatal(err)
+	}
+	if err := controlB.applyHostRuntimeInventory(targetInventory); err != nil {
+		t.Fatal(err)
+	}
+	pocket, err := storeA.UpsertPocket(PocketInput{ID: "b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2", Items: []PocketItemInput{{
+		ID: "worker", Kind: PocketItemContainer, Source: service.ServiceID, DesiredStatus: string(StatusRunning),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadID := pocket.Items[0].LoadIDs[0]
+	load, found := storeA.GetRuntimeManifest(loadID)
+	if !found {
+		t.Fatal("source Pocket Load was not materialized")
+	}
+	placement, err := controlA.PlanLoadPlacement(load, load.Hosts[HostDesktop].Driver, LoadPlacementInput{PreferredNodeID: identityB.NodeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := controlA.UpsertLoadGrant(LoadGrantInput{Name: "remote start", LoadID: loadID, Actions: []string{"start"}, Approval: ApprovalAutomatic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, authorized, err := controlA.AuthorizePocketAction(load, placement, "start", grant.ID, "")
+	if err != nil || !authorized || approval.Status != LoadApprovalApproved {
+		t.Fatalf("authorize coordinator dispatch: approval=%+v authorized=%t err=%v", approval, authorized, err)
+	}
+	operations := []string{}
+	var operationsMu sync.Mutex
+	supervisorB := NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{})
+	supervisorB.SetOCIRuntime(
+		NewEngineRegistry(staticEngineProbe{inventory: targetInventory.Engines[0]}),
+		NewContainerEngineRegistry(&fakeContainerEngine{id: EngineDocker, mu: &operationsMu, ops: &operations}),
+	)
+	serverB := NewServer(HostDesktop, catalog, storeB, supervisorB)
+	controlA.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response := httptest.NewRecorder()
+		serverB.Routes().ServeHTTP(response, request)
+		return response.Result(), nil
+	})}
+	enabled := true
+	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: "runtime.load.control", URL: "https://target.test/api/loads", Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	serverA := NewServer(HostDesktop, catalog, storeA, NewSupervisor(t.TempDir(), HostDesktop, storeA, &fakeRunner{}))
+	command, err := serverA.dispatchRemoteLoadCommand(context.Background(), controlA, loadID, StatusRunning, approval.ID)
+	if err != nil || command.Status != "desired-recorded" || command.TargetNodeID != identityB.NodeID {
+		t.Fatalf("dispatch Pocket command: command=%+v err=%v", command, err)
+	}
+	targetPocket, found := storeB.GetPocketRecord(pocket.PocketID)
+	if !found || len(targetPocket.Items) != 1 || targetPocket.Items[0].ID != "worker" {
+		t.Fatalf("target did not admit portable Pocket intent: %+v found=%t", targetPocket, found)
+	}
+	state, found := storeB.Get(loadID)
+	if !found || state.DesiredStatus != StatusRunning {
+		t.Fatalf("target did not record desired remote Load state: %+v found=%t", state, found)
+	}
+	if _, err := controlB.GetLoadApproval(approval.ID); err != nil {
+		t.Fatalf("target did not admit inline approved authorization: %v", err)
+	}
+	lease, err := controlB.GetLoadLease(loadID)
+	if err != nil || lease.HolderNodeID != identityB.NodeID || lease.PocketID != pocket.PocketID {
+		t.Fatalf("target did not acquire Pocket Load lease: %+v err=%v", lease, err)
 	}
 }
 

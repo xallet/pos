@@ -402,6 +402,97 @@ type NodeRecord struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 }
 
+// NodeDetail is the public view of a node. Host identity and its observed
+// Computer are deliberately adjacent: identity says who participates in the
+// entity, while Computer says what that host can safely operate right now.
+// Link and sync nodes simply omit Computer.
+type NodeDetail struct {
+	NodeRecord
+	Computer *Computer `json:"computer,omitempty"`
+}
+
+// ComputerMonitorEntry is the compact entity-wide operator view of a host
+// Computer. It deliberately reports only identity, safe health, timestamps,
+// and graph counts; clients use GET /api/nodes/{nodeId} when they need the
+// full privacy-safe Computer inventory.
+//
+// A host may appear before it has published an inventory. In that case Health
+// is "unknown" and ObservedAt is zero, which is distinct from a previously
+// reported Computer whose inventory has become stale.
+type ComputerMonitorEntry struct {
+	NodeID                       string              `json:"nodeId"`
+	Platform                     string              `json:"platform,omitempty"`
+	Placement                    NodePlacement       `json:"placement"`
+	TrustLevel                   NodeTrustLevel      `json:"trustLevel"`
+	LastSeen                     time.Time           `json:"lastSeen,omitempty"`
+	ObservedAt                   time.Time           `json:"observedAt,omitempty"`
+	Health                       ComputerHealth      `json:"health"`
+	Loads                        ComputerLoadSummary `json:"loads"`
+	ManagerCount                 int                 `json:"managerCount,omitempty"`
+	LayerCount                   int                 `json:"layerCount,omitempty"`
+	BrowserContextCount          int                 `json:"browserContextCount,omitempty"`
+	AvailableBrowserContextCount int                 `json:"availableBrowserContextCount,omitempty"`
+	GuestComputerCount           int                 `json:"guestComputerCount,omitempty"`
+	RunningGuestComputerCount    int                 `json:"runningGuestComputerCount,omitempty"`
+}
+
+// ComputerLoadSummary is the privacy-safe operational count of Load
+// observations currently associated with one Computer. It includes freshness
+// explicitly because a remembered running Load is not evidence that its host
+// is still operating it. Placement counts separately distinguish the current
+// executor from historical observations left behind after a Load moves. State
+// and health totals describe current placements only; freshness totals retain
+// all observations so lost reporters remain diagnosable.
+type ComputerLoadSummary struct {
+	ObservedLoadCount         int `json:"observedLoadCount,omitempty"`
+	CurrentPlacementLoadCount int `json:"currentPlacementLoadCount,omitempty"`
+	UnplannedLoadCount        int `json:"unplannedLoadCount,omitempty"`
+	HistoricalLoadCount       int `json:"historicalLoadCount,omitempty"`
+	FreshLoadCount            int `json:"freshLoadCount,omitempty"`
+	StaleLoadCount            int `json:"staleLoadCount,omitempty"`
+	DesiredRunningCount       int `json:"desiredRunningCount,omitempty"`
+	RunningCount              int `json:"runningCount,omitempty"`
+	StartingCount             int `json:"startingCount,omitempty"`
+	BlockedCount              int `json:"blockedCount,omitempty"`
+	FailedCount               int `json:"failedCount,omitempty"`
+	UnhealthyCount            int `json:"unhealthyCount,omitempty"`
+}
+
+type ComputerLoadPlacementState string
+
+const (
+	ComputerLoadPlacementCurrent    ComputerLoadPlacementState = "current"
+	ComputerLoadPlacementUnplanned  ComputerLoadPlacementState = "unplanned"
+	ComputerLoadPlacementHistorical ComputerLoadPlacementState = "historical"
+)
+
+// ComputerLoadView is the node-scoped operator drill-down for one Load. It
+// intentionally leaves out messages, process state, VM details, and logs;
+// those can include host or workload-private values and are available only
+// through their dedicated Load APIs when authorized.
+type ComputerLoadView struct {
+	LoadID         string                     `json:"loadId"`
+	PocketID       string                     `json:"pocketId,omitempty"`
+	ItemID         string                     `json:"itemId,omitempty"`
+	Kind           PocketItemKind             `json:"kind,omitempty"`
+	ServiceID      string                     `json:"serviceId"`
+	DesiredStatus  LoadStatus                 `json:"desiredStatus"`
+	Status         LoadStatus                 `json:"status"`
+	Health         HealthStatus               `json:"health,omitempty"`
+	InstanceCount  int                        `json:"instanceCount,omitempty"`
+	ObservedAt     time.Time                  `json:"observedAt"`
+	Fresh          bool                       `json:"fresh"`
+	PlacementState ComputerLoadPlacementState `json:"placementState"`
+	// CurrentPlacement means this observation is for the current placement
+	// revision on this Computer. False keeps an old observation useful for
+	// diagnosis without presenting it as work currently assigned here.
+	CurrentPlacement bool `json:"currentPlacement"`
+	// Failover is present only for an observation that matches the current
+	// distributed placement. It reuses the control-plane recovery assessment;
+	// unplanned and historical observations do not imply a recovery action.
+	Failover *LoadFailoverAssessment `json:"failover,omitempty"`
+}
+
 type NodeRecordInput struct {
 	NodeID       string         `json:"nodeId,omitempty"`
 	EntityID     string         `json:"entityId"`

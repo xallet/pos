@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	ErrPocketVolumeNotFound = errors.New("application volume not found")
-	ErrPocketVolumeInUse    = errors.New("application volume is in use")
+	ErrPocketVolumeNotFound         = errors.New("application volume not found")
+	ErrPocketVolumeInUse            = errors.New("application volume is in use")
+	ErrPocketVolumeSnapshotNotFound = errors.New("application volume snapshot not found")
 )
 
 type PocketVolumeStatus string
@@ -31,6 +32,9 @@ type PocketVolumeRecord struct {
 	ManifestID    string                   `json:"manifestId"`
 	Driver        string                   `json:"driver"`
 	Scope         string                   `json:"scope"`
+	Provider      string                   `json:"provider,omitempty"`
+	Reference     string                   `json:"reference,omitempty"`
+	Transfer      string                   `json:"transfer,omitempty"`
 	Access        string                   `json:"access"`
 	Lifecycle     string                   `json:"lifecycle"`
 	Status        PocketVolumeStatus       `json:"status"`
@@ -38,9 +42,48 @@ type PocketVolumeRecord struct {
 	EngineID      EngineID                 `json:"engineId,omitempty"`
 	EngineName    string                   `json:"engineName,omitempty"`
 	Attachments   []PocketVolumeAttachment `json:"attachments"`
+	Snapshots     []PocketVolumeSnapshot   `json:"snapshots,omitempty"`
 	LastError     string                   `json:"lastError,omitempty"`
 	CreatedAt     time.Time                `json:"createdAt"`
 	UpdatedAt     time.Time                `json:"updatedAt"`
+}
+
+// PocketVolumeSnapshot is a durable, privacy-safe record of an explicit XSI
+// snapshot artifact. Archive paths never leave the host controller; a peer
+// transport may later move the artifact after the usual grant and approval
+// checks.
+type PocketVolumeSnapshot struct {
+	ID        string                        `json:"id"`
+	VolumeID  string                        `json:"volumeId"`
+	SizeBytes int64                         `json:"sizeBytes"`
+	SHA256    string                        `json:"sha256"`
+	Handoffs  []PocketVolumeSnapshotHandoff `json:"handoffs,omitempty"`
+	CreatedAt time.Time                     `json:"createdAt"`
+}
+
+type PocketVolumeSnapshotHandoffStatus string
+
+const (
+	PocketVolumeSnapshotHandoffRequested PocketVolumeSnapshotHandoffStatus = "requested"
+	PocketVolumeSnapshotHandoffCancelled PocketVolumeSnapshotHandoffStatus = "cancelled"
+	PocketVolumeSnapshotHandoffExpired   PocketVolumeSnapshotHandoffStatus = "expired"
+)
+
+// PocketVolumeSnapshotHandoff is a signed, expiring transfer intent. It has
+// no archive path, credentials, or file bytes: a paired Nearby client performs
+// the actual stream after receiving this metadata through its capability route.
+type PocketVolumeSnapshotHandoff struct {
+	ID                   string                            `json:"id"`
+	SnapshotID           string                            `json:"snapshotId"`
+	SourceComputerNodeID string                            `json:"sourceComputerNodeId"`
+	TargetComputerNodeID string                            `json:"targetComputerNodeId"`
+	ReceiverNodeID       string                            `json:"receiverNodeId"`
+	ReceiverCapability   string                            `json:"receiverCapability"`
+	Status               PocketVolumeSnapshotHandoffStatus `json:"status"`
+	ExpiresAt            time.Time                         `json:"expiresAt"`
+	Signature            string                            `json:"signature"`
+	CreatedAt            time.Time                         `json:"createdAt"`
+	UpdatedAt            time.Time                         `json:"updatedAt"`
 }
 
 type PocketVolumeAttachment struct {
@@ -81,6 +124,8 @@ func normalizePocketVolumeSpec(spec PocketVolumeSpec) PocketVolumeSpec {
 	if spec.Scope == "" {
 		if spec.Driver == "engine-local" {
 			spec.Scope = "engine"
+		} else if spec.Driver == "external" {
+			spec.Scope = "provider"
 		} else {
 			spec.Scope = "host"
 		}
@@ -100,21 +145,36 @@ func validatePocketVolumeSpecs(spec PocketSpec) error {
 			return fmt.Errorf("volume %s has an invalid id", manifestID)
 		}
 		volume := normalizePocketVolumeSpec(raw)
+		volume.Provider = strings.ToLower(strings.TrimSpace(volume.Provider))
+		volume.Reference = strings.TrimSpace(volume.Reference)
 		switch volume.Driver {
-		case "xallet-local", "engine-local":
+		case "xallet-local", "engine-local", "external":
 		default:
-			return fmt.Errorf("volume %s driver must be xallet-local or engine-local", manifestID)
+			return fmt.Errorf("volume %s driver must be xallet-local, engine-local, or external", manifestID)
 		}
 		switch volume.Scope {
-		case "host", "engine":
+		case "host", "engine", "provider":
 		default:
-			return fmt.Errorf("volume %s scope must be host or engine", manifestID)
+			return fmt.Errorf("volume %s scope must be host, engine, or provider", manifestID)
 		}
 		if volume.Driver == "xallet-local" && volume.Scope != "host" {
 			return fmt.Errorf("volume %s using xallet-local must have host scope", manifestID)
 		}
 		if volume.Driver == "engine-local" && volume.Scope != "engine" {
 			return fmt.Errorf("volume %s using engine-local must have engine scope", manifestID)
+		}
+		if volume.Driver == "external" {
+			if volume.Scope != "provider" || volume.Provider == "" || volume.Reference == "" {
+				return fmt.Errorf("volume %s using external must have provider scope, provider, and reference", manifestID)
+			}
+			if volume.Lifecycle != "retain" {
+				return fmt.Errorf("volume %s using external must have retain lifecycle", manifestID)
+			}
+		} else if volume.Provider != "" || volume.Reference != "" {
+			return fmt.Errorf("volume %s provider and reference are only valid for external storage", manifestID)
+		}
+		if volume.Transfer != "" && (volume.Driver != "xallet-local" || volume.Scope != "host" || volume.Transfer != "snapshot") {
+			return fmt.Errorf("volume %s transfer must be snapshot on xallet-local host storage", manifestID)
 		}
 		switch volume.Access {
 		case "single-writer", "shared", "read-only-many":
@@ -142,7 +202,7 @@ func planPocketVolumes(spec PocketSpec, services []PlannedItem) ([]PlannedVolume
 	for _, id := range ids {
 		volumeSpec := normalizePocketVolumeSpec(spec.Volumes[id])
 		volume := PlannedVolume{
-			ID: id, Driver: volumeSpec.Driver, Scope: volumeSpec.Scope,
+			ID: id, Driver: volumeSpec.Driver, Scope: volumeSpec.Scope, Provider: volumeSpec.Provider, Reference: volumeSpec.Reference, Transfer: volumeSpec.Transfer,
 			Access: volumeSpec.Access, Lifecycle: volumeSpec.Lifecycle,
 		}
 		writableInstances := 0
@@ -193,13 +253,16 @@ func reconcilePocketVolumeRecords(
 		if !ok {
 			record = PocketVolumeRecord{
 				ID: uuid.NewString(), ApplicationID: applicationID, ManifestID: planned.ID,
-				Status: PocketVolumePlanned, Attachments: []PocketVolumeAttachment{}, CreatedAt: now,
+				Status: PocketVolumePlanned, Attachments: []PocketVolumeAttachment{}, Snapshots: []PocketVolumeSnapshot{}, CreatedAt: now,
 			}
 		}
 		record.ApplicationID = applicationID
 		record.ManifestID = planned.ID
 		record.Driver = planned.Driver
 		record.Scope = planned.Scope
+		record.Provider = planned.Provider
+		record.Reference = planned.Reference
+		record.Transfer = planned.Transfer
 		record.Access = planned.Access
 		record.Lifecycle = planned.Lifecycle
 		record.UpdatedAt = now
@@ -222,10 +285,10 @@ func validatePocketVolumeUpdate(existing []PocketVolumeRecord, plan []PlannedVol
 				current.ManifestID, current.ID,
 			)
 		}
-		if ok && !mutable && (current.Driver != next.Driver || current.Scope != next.Scope) {
+		if ok && !mutable && (current.Driver != next.Driver || current.Scope != next.Scope || current.Provider != next.Provider || current.Reference != next.Reference || current.Transfer != next.Transfer) {
 			return fmt.Errorf(
-				"volume %s is provisioned as %s/%s and cannot change to %s/%s without export/import",
-				current.ManifestID, current.Driver, current.Scope, next.Driver, next.Scope,
+				"volume %s is provisioned as %s/%s and cannot change storage binding without export/import or a new external attachment",
+				current.ManifestID, current.Driver, current.Scope,
 			)
 		}
 	}

@@ -67,6 +67,8 @@ type PocketCore struct {
 	Class     string         `json:"class,omitempty"`
 	Driver    string         `json:"driver,omitempty"`
 	Scope     string         `json:"scope,omitempty"`
+	Provider  string         `json:"provider,omitempty"`
+	Reference string         `json:"reference,omitempty"`
 	Access    string         `json:"access,omitempty"`
 	Lifecycle string         `json:"lifecycle,omitempty"`
 	Placement string         `json:"placement,omitempty"`
@@ -76,9 +78,13 @@ type PocketCore struct {
 // PocketItemState is the live state produced by a state-materialized Item.
 // Core foundations and Organizers produce State; executable Items produce Loads.
 type PocketItemState struct {
-	Status    string    `json:"status"`
-	Message   string    `json:"message,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	Status         string    `json:"status"`
+	Message        string    `json:"message,omitempty"`
+	ComputerNodeID string    `json:"computerNodeId,omitempty"`
+	Scope          string    `json:"scope,omitempty"`
+	Driver         string    `json:"driver,omitempty"`
+	Placement      string    `json:"placement,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
 }
 
 // PocketItemUses names the Core capabilities an Item consumes. The runtime
@@ -289,6 +295,7 @@ type PocketItem struct {
 	Source          string                    `json:"source,omitempty"`
 	Runner          string                    `json:"runner,omitempty"`
 	Provider        string                    `json:"provider,omitempty"`
+	Reference       string                    `json:"reference,omitempty"`
 	Component       string                    `json:"component,omitempty"`
 	Plugin          *PluginReference          `json:"plugin,omitempty"`
 	Organizer       string                    `json:"organizer,omitempty"`
@@ -353,6 +360,7 @@ type PocketItemInput struct {
 	Source        string                 `json:"source,omitempty"`
 	Runner        string                 `json:"runner,omitempty"`
 	Provider      string                 `json:"provider,omitempty"`
+	Reference     string                 `json:"reference,omitempty"`
 	Component     string                 `json:"component,omitempty"`
 	Plugin        *PluginReference       `json:"plugin,omitempty"`
 	Organizer     string                 `json:"organizer,omitempty"`
@@ -460,6 +468,50 @@ type PocketRecord struct {
 	Composition   *PocketComposition `json:"composition,omitempty"`
 	Items         []PocketItem       `json:"items,omitempty"`
 	LoadIDs       []string           `json:"loadIds"`
+}
+
+// PocketIntent is the portable, peer-replicable part of a Pocket. Load IDs,
+// organizer progress, and Computer-specific foundations are deliberately not
+// included: every Computer materializes its own local observations and waits
+// for a signed placement command before it executes a replicated Item.
+type PocketIntent struct {
+	PocketID      string             `json:"pocketId"`
+	ApplicationID string             `json:"applicationId,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	Composition   *PocketComposition `json:"composition,omitempty"`
+	Items         []PocketItem       `json:"items"`
+}
+
+func pocketIntentFromRecord(record PocketRecord) PocketIntent {
+	intent := PocketIntent{
+		PocketID:      record.PocketID,
+		ApplicationID: record.ApplicationID,
+		Name:          record.Name,
+		Composition:   clonePocketComposition(record.Composition),
+		Items:         clonePocketItems(record.Items),
+	}
+	for index := range intent.Items {
+		intent.Items[index].LoadIDs = nil
+		intent.Items[index].Runtime = nil
+		intent.Items[index].State = nil
+		intent.Items[index].OrganizerState = nil
+	}
+	return intent
+}
+
+func pocketInputFromIntent(intent PocketIntent) (PocketInput, error) {
+	items, err := json.Marshal(intent.Items)
+	if err != nil {
+		return PocketInput{}, err
+	}
+	var inputItems []PocketItemInput
+	if err := json.Unmarshal(items, &inputItems); err != nil {
+		return PocketInput{}, err
+	}
+	return PocketInput{
+		ID: intent.PocketID, ApplicationID: intent.ApplicationID, Name: intent.Name,
+		Composition: clonePocketComposition(intent.Composition), Items: inputItems,
+	}, nil
 }
 
 // Pocket is the canonical user-defined execution intent. It may contain
@@ -877,7 +929,7 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 		if !isPocketCoreItemKind(input.Kind) {
 			continue
 		}
-		value, err := normalizePocketCore([]PocketCore{{ID: input.ID, Kind: PocketCoreKind(input.Kind), Mode: input.Mode, Class: input.Class, Driver: input.Driver, Scope: input.Scope, Access: input.Access, Lifecycle: input.Lifecycle, Placement: input.Placement, Viewer: input.Viewer}})
+		value, err := normalizePocketCore([]PocketCore{{ID: input.ID, Kind: PocketCoreKind(input.Kind), Mode: input.Mode, Class: input.Class, Driver: input.Driver, Scope: input.Scope, Provider: input.Provider, Reference: input.Reference, Access: input.Access, Lifecycle: input.Lifecycle, Placement: input.Placement, Viewer: input.Viewer}})
 		if err != nil {
 			return nil, err
 		}
@@ -963,7 +1015,7 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 		}
 		result = append(result, PocketItem{
 			ID: id, Group: group, Kind: input.Kind, Materialization: pocketItemMaterialization(input.Kind), Name: input.Name, Source: input.Source, Runner: input.Runner,
-			Provider: provider, Component: component, Plugin: clonePluginReference(input.Plugin),
+			Provider: provider, Reference: strings.TrimSpace(input.Reference), Component: component, Plugin: clonePluginReference(input.Plugin),
 			Organizer: strings.TrimSpace(input.Organizer), Project: project, CWD: cwd, Approval: approval,
 			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration), Uses: uses, Connects: clonePocketItemConnections(input.Connects),
 			Mode: coreByID[id].Mode, Class: coreByID[id].Class, Driver: coreByID[id].Driver, Scope: coreByID[id].Scope, Access: coreByID[id].Access, Lifecycle: coreByID[id].Lifecycle, Placement: coreByID[id].Placement, Viewer: coreByID[id].Viewer,
@@ -1028,6 +1080,8 @@ func normalizePocketCore(input []PocketCore) ([]PocketCore, error) {
 		value.Class = strings.ToLower(strings.TrimSpace(value.Class))
 		value.Driver = strings.TrimSpace(value.Driver)
 		value.Scope = strings.ToLower(strings.TrimSpace(value.Scope))
+		value.Provider = strings.ToLower(strings.TrimSpace(value.Provider))
+		value.Reference = strings.TrimSpace(value.Reference)
 		value.Access = strings.ToLower(strings.TrimSpace(value.Access))
 		value.Lifecycle = strings.ToLower(strings.TrimSpace(value.Lifecycle))
 		value.Placement = strings.ToLower(strings.TrimSpace(value.Placement))
@@ -1040,12 +1094,69 @@ func normalizePocketCore(input []PocketCore) ([]PocketCore, error) {
 			if value.Mode != "private" && value.Mode != "shared" {
 				return nil, fmt.Errorf("pocket network core %q mode must be private or shared", value.ID)
 			}
+			if value.Scope == "" {
+				value.Scope = "engine-local"
+			}
+			if value.Scope != "engine-local" && value.Scope != "xallet" {
+				return nil, fmt.Errorf("pocket network core %q scope must be engine-local or xallet", value.ID)
+			}
 		case PocketCoreStorage:
 			if value.Class == "" {
 				value.Class = "local-durable"
 			}
-			if value.Class != "local-durable" && value.Class != "engine-local" {
-				return nil, fmt.Errorf("pocket storage core %q class must be local-durable or engine-local", value.ID)
+			if value.Class != "local-durable" && value.Class != "transferable-local" && value.Class != "engine-local" && value.Class != "external" {
+				return nil, fmt.Errorf("pocket storage core %q class must be local-durable, transferable-local, engine-local, or external", value.ID)
+			}
+			if value.Driver == "" {
+				switch value.Class {
+				case "engine-local":
+					value.Driver = "engine-local"
+				case "external":
+					value.Driver = "external"
+				default:
+					value.Driver = "xallet-local"
+				}
+			}
+			if value.Scope == "" {
+				switch value.Class {
+				case "engine-local":
+					value.Scope = "engine"
+				case "external":
+					value.Scope = "provider"
+				default:
+					value.Scope = "host"
+				}
+			}
+			if value.Access == "" {
+				value.Access = "single-writer"
+			}
+			if value.Driver != "xallet-local" && value.Driver != "engine-local" && value.Driver != "external" {
+				return nil, fmt.Errorf("pocket storage core %q driver must be xallet-local, engine-local, or external", value.ID)
+			}
+			if value.Scope != "host" && value.Scope != "engine" && value.Scope != "provider" {
+				return nil, fmt.Errorf("pocket storage core %q scope must be host, engine, or provider", value.ID)
+			}
+			if value.Class == "local-durable" && (value.Driver != "xallet-local" || value.Scope != "host") {
+				return nil, fmt.Errorf("pocket storage core %q local-durable storage must use xallet-local host scope", value.ID)
+			}
+			if value.Class == "engine-local" && (value.Driver != "engine-local" || value.Scope != "engine") {
+				return nil, fmt.Errorf("pocket storage core %q engine-local storage must use engine-local engine scope", value.ID)
+			}
+			if value.Class == "transferable-local" && (value.Driver != "xallet-local" || value.Scope != "host") {
+				return nil, fmt.Errorf("pocket storage core %q transferable-local storage must use xallet-local host scope", value.ID)
+			}
+			if value.Class == "external" {
+				if value.Driver != "external" || value.Scope != "provider" {
+					return nil, fmt.Errorf("pocket storage core %q external storage must use external provider scope", value.ID)
+				}
+				if value.Provider == "" || value.Reference == "" {
+					return nil, fmt.Errorf("pocket storage core %q external storage requires provider and reference", value.ID)
+				}
+			} else if value.Provider != "" || value.Reference != "" {
+				return nil, fmt.Errorf("pocket storage core %q provider and reference are only valid for external storage", value.ID)
+			}
+			if value.Access != "single-writer" && value.Access != "shared" && value.Access != "read-only-many" {
+				return nil, fmt.Errorf("pocket storage core %q access must be single-writer, shared, or read-only-many", value.ID)
 			}
 			if value.Lifecycle == "" {
 				value.Lifecycle = "retain"
@@ -1053,9 +1164,17 @@ func normalizePocketCore(input []PocketCore) ([]PocketCore, error) {
 			if value.Lifecycle != "retain" && value.Lifecycle != "application" {
 				return nil, fmt.Errorf("pocket storage core %q lifecycle must be retain or application", value.ID)
 			}
+			if value.Class == "external" && value.Lifecycle != "retain" {
+				return nil, fmt.Errorf("pocket storage core %q external storage must use retain lifecycle", value.ID)
+			}
 		case PocketCoreDisplay:
 			if value.Placement == "" {
 				return nil, fmt.Errorf("pocket display core %q placement is required", value.ID)
+			}
+			switch value.Placement {
+			case "host-native", "host-x11", "oci-x11", "oci-wayland", "virtualizer":
+			default:
+				return nil, fmt.Errorf("pocket display core %q placement is unsupported", value.ID)
 			}
 			if value.Viewer == "" {
 				value.Viewer = "authenticated"
@@ -1153,7 +1272,7 @@ func pocketCoreItems(items []PocketItem) []PocketCore {
 	values := []PocketCore{}
 	for _, item := range items {
 		if isPocketCoreItemKind(item.Kind) {
-			values = append(values, PocketCore{ID: item.ID, Kind: PocketCoreKind(item.Kind), Mode: item.Mode, Class: item.Class, Driver: item.Driver, Scope: item.Scope, Access: item.Access, Lifecycle: item.Lifecycle, Placement: item.Placement, Viewer: item.Viewer})
+			values = append(values, PocketCore{ID: item.ID, Kind: PocketCoreKind(item.Kind), Mode: item.Mode, Class: item.Class, Driver: item.Driver, Scope: item.Scope, Provider: item.Provider, Reference: item.Reference, Access: item.Access, Lifecycle: item.Lifecycle, Placement: item.Placement, Viewer: item.Viewer})
 		}
 	}
 	return values
@@ -1189,7 +1308,7 @@ func normalizePocketComposition(input *PocketComposition) (*PocketComposition, e
 	return composition, nil
 }
 
-func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
+func (s *Store) materializePocketItemsLocked(pocket *PocketRecord, inert bool) error {
 	if pocket.Composition != nil {
 		// Composition Items are materialized together by the managed OCI
 		// controller, preserving their dependency, network, and volume topology.
@@ -1213,8 +1332,13 @@ func (s *Store) materializePocketItemsLocked(pocket *PocketRecord) error {
 			loadID := pocketItemLoadID(pocket.PocketID, *item, replica)
 			manifest := s.manifestForPocketItem(*item, loadID)
 			state := newLoadState(s.host, manifest, time.Now().UTC())
-			state.DesiredStatus = itemDesiredStatus(*item)
-			state.Message = "materialized from pocket item"
+			if inert {
+				state.DesiredStatus = StatusStopped
+				state.Message = "awaiting signed placement command"
+			} else {
+				state.DesiredStatus = itemDesiredStatus(*item)
+				state.Message = "materialized from pocket item"
+			}
 			s.manifests[loadID] = manifest
 			s.states[loadID] = state
 			item.LoadIDs = append(item.LoadIDs, loadID)
@@ -1242,6 +1366,15 @@ func pocketItemLoadID(pocketID string, item PocketItem, replica int) string {
 	payload, _ := json.Marshal(copy)
 	seed := fmt.Sprintf("xallet:pocket-load/v1/%s/%s/%d/%s", pocketID, item.ID, replica, payload)
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed)).String()
+}
+
+func pocketItemOwnsLoadID(pocketID string, item PocketItem, loadID string) bool {
+	for replica := 1; replica <= effectivePocketItemReplicas(item); replica++ {
+		if pocketItemLoadID(pocketID, item, replica) == loadID {
+			return true
+		}
+	}
+	return false
 }
 
 func uniquePocketStrings(values []string) []string {
@@ -1394,18 +1527,32 @@ func (s *Store) GetPocketView(pocketID string) (PocketView, bool) {
 }
 
 func (s *Store) loadPocketContext(loadID string) (string, PocketItem, bool) {
+	if pocketID, item, found := s.loadPocketItemContext(loadID); found {
+		return pocketID, item, true
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for pocketID, record := range s.pockets {
 		if !containsPocketString(record.LoadIDs, loadID) {
 			continue
 		}
+		return pocketID, PocketItem{ID: loadID, Kind: PocketItemLayer, LoadIDs: []string{loadID}}, true
+	}
+	return "", PocketItem{}, false
+}
+
+// loadPocketItemContext returns only an explicit Pocket Item association. It
+// deliberately excludes the implicit singleton Pocket created for a legacy
+// standalone Load, which has no portable Item intent to replicate.
+func (s *Store) loadPocketItemContext(loadID string) (string, PocketItem, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for pocketID, record := range s.pockets {
 		for _, item := range record.Items {
 			if containsPocketString(item.LoadIDs, loadID) {
 				return pocketID, item, true
 			}
 		}
-		return pocketID, PocketItem{ID: loadID, Kind: PocketItemLayer, LoadIDs: []string{loadID}}, true
 	}
 	return "", PocketItem{}, false
 }

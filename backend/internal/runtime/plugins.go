@@ -80,6 +80,10 @@ func (s *Supervisor) SetPlugin(plugin Plugin) {
 	}
 	s.plugins.Register(plugin)
 	s.reconcileMu.Unlock()
+	// A newly installed provider can satisfy a previously blocked Core or
+	// Organizer Item. Reconcile promptly instead of waiting for the periodic
+	// monitor tick.
+	s.WakeReconciler()
 }
 
 // ConfigurePlugins registers executable artifacts selected by the registry.
@@ -109,6 +113,7 @@ func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifest
 			s.reconcileMu.Lock()
 			s.plugins.RegisterAlias(manifest.Provider, plugin)
 			s.reconcileMu.Unlock()
+			s.WakeReconciler()
 		}
 	}
 	return nil

@@ -120,6 +120,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/nodes/", s.handleNode)
+	mux.HandleFunc("/api/computers", s.handleComputers)
 	mux.HandleFunc("/api/entity", s.handleEntity)
 	mux.HandleFunc("/api/account-links", s.handleAccountLinks)
 	mux.HandleFunc("/api/account-links/", s.handleAccountLinks)
@@ -205,7 +206,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/api/nodes", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -451,6 +452,7 @@ func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.recordPocketIntent(pocket)
 		s.supervisor.WakeReconciler()
 		view, _ := s.pocketViewWithRuntime(pocket.PocketID)
 		writeJSON(w, view, http.StatusCreated)
@@ -462,6 +464,22 @@ func (s *Server) handlePockets(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceID := strings.TrimSpace(r.URL.Query().Get("serviceId"))
 	writeJSON(w, s.store.ListPocketViews(serviceID), http.StatusOK)
+}
+
+func (s *Server) recordPocketIntent(pocket PocketRecord) {
+	control, ok := s.routing()
+	if !ok {
+		return
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		return
+	}
+	intent := pocketIntentFromRecord(pocket)
+	control.audit(entity.ID, "POCKET_INTENT_UPDATED", pocket.PocketID, map[string]any{
+		"itemCount": len(intent.Items), "applicationId": intent.ApplicationID,
+	})
+	control.recordReplicationValue("POCKET_INTENT_UPDATED", pocket.PocketID, entity.ID, intent)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -546,8 +564,62 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleComputers(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/computers" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	entries, err := control.ListComputerMonitorEntries()
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"computers": entries}, http.StatusOK)
+}
+
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 	parts := nodePathParts(r.URL)
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "loads" && r.Method == http.MethodGet {
+		node, found := s.store.GetNode(parts[0])
+		if !found {
+			http.Error(w, "node not found", http.StatusNotFound)
+			return
+		}
+		if !nodeHasRole(node, NodeRoleHost) {
+			http.Error(w, "node is not a Computer host", http.StatusUnprocessableEntity)
+			return
+		}
+		control, ok := s.routing()
+		if !ok {
+			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		entity, err := control.GetEntity()
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		if node.EntityID != entity.ID {
+			http.Error(w, "node not found", http.StatusNotFound)
+			return
+		}
+		values, err := control.ListComputerLoadViews(node.NodeID)
+		if err != nil {
+			routingError(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"nodeId": node.NodeID, "loads": values}, http.StatusOK)
+		return
+	}
 	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "enrollment" && r.Method == http.MethodPost {
 		control, ok := s.routing()
 		if !ok {
@@ -658,8 +730,9 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, resolved, http.StatusOK)
 		return
 	}
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "computer" && r.Method == http.MethodGet {
-		if _, ok := s.store.GetNode(parts[0]); !ok {
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
+		node, found := s.store.GetNode(parts[0])
+		if !found {
 			http.Error(w, "node not found", http.StatusNotFound)
 			return
 		}
@@ -668,22 +741,11 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		inventory, err := control.GetHostRuntimeInventory(parts[0])
-		if err != nil {
+		if entity, err := control.GetEntity(); err != nil {
 			routingError(w, err)
 			return
-		}
-		writeJSON(w, inventory.Computer, http.StatusOK)
-		return
-	}
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
-		if _, ok := s.store.GetNode(parts[0]); !ok {
+		} else if node.EntityID != entity.ID {
 			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		s.writeRouteLeaseCollection(w, r, control, "", parts[0])
@@ -705,7 +767,31 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "node not found", http.StatusNotFound)
 			return
 		}
-		writeJSON(w, node, http.StatusOK)
+		detail := NodeDetail{NodeRecord: node}
+		if control, available := s.routing(); available {
+			entity, err := control.GetEntity()
+			if err != nil && !errors.Is(err, ErrControlPlaneNotConfigured) {
+				routingError(w, err)
+				return
+			}
+			if err == nil && node.EntityID != entity.ID {
+				http.Error(w, "node not found", http.StatusNotFound)
+				return
+			}
+			if !nodeHasRole(node, NodeRoleHost) {
+				writeJSON(w, detail, http.StatusOK)
+				return
+			}
+			inventory, err := control.GetHostRuntimeInventory(node.NodeID)
+			if err == nil {
+				computer := inventory.Computer
+				detail.Computer = &computer
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				routingError(w, err)
+				return
+			}
+		}
+		writeJSON(w, detail, http.StatusOK)
 	case http.MethodPost:
 		s.upsertNode(w, r, parts[0])
 	default:
@@ -1016,6 +1102,7 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.recordPocketIntent(pocket)
 		s.supervisor.WakeReconciler()
 		view, _ := s.store.GetPocketView(pocket.PocketID)
 		writeJSON(w, view, http.StatusOK)
@@ -1571,6 +1658,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"pairingToken":   "/api/pairing/tokens",
 			"pairingClaim":   "/api/pairing/claim",
 			"nodes":          "/api/nodes",
+			"computers":      "/api/computers",
 			"inventories":    "/api/inventories",
 			"localInventory": "/api/inventories/local",
 			"syncEvents":     "/api/sync/events",

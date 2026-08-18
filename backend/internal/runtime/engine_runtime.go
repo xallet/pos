@@ -156,6 +156,26 @@ type ContainerResourceLister interface {
 	ListVolumes(context.Context) ([]string, error)
 }
 
+// ContainerObserver lists every container an engine can safely observe. It is
+// deliberately separate from ContainerResourceLister: observing an external
+// container never makes it Xallet-managed or eligible for lifecycle control.
+// Returned engine-native IDs are transformed before entering Computer
+// inventory.
+type ContainerObserver interface {
+	ListObservedContainers(context.Context) ([]string, error)
+}
+
+// ContainerNetworkObserver and ContainerVolumeObserver enumerate all visible
+// OCI resources for Computer monitoring. Like ContainerObserver, they confer
+// no lifecycle authority over resources that are not explicitly Xallet-owned.
+type ContainerNetworkObserver interface {
+	ListObservedNetworks(context.Context) ([]string, error)
+}
+
+type ContainerVolumeObserver interface {
+	ListObservedVolumes(context.Context) ([]string, error)
+}
+
 // PocketContainerLister lists containers belonging to a specific Xallet
 // Pocket (labelled co.xallet.application=<id>). Engines that implement
 // this let the controller sweep residual containers that hold ports or leave
@@ -249,7 +269,30 @@ func (e *CLIContainerEngine) Create(ctx context.Context, spec InstanceSpec) (Eng
 	if err != nil {
 		return EngineInstance{}, engineCommandError(e.id, "create", output, err)
 	}
-	return EngineInstance{ID: spec.Name, EngineID: e.id}, nil
+	return EngineInstance{ID: createdContainerNativeID(e.id, output, spec.Name), EngineID: e.id}, nil
+}
+
+// createdContainerNativeID preserves the OCI engine's durable instance ID
+// when Docker or Podman returns one. Xallet still assigns spec.Name for human
+// readable naming, but inventory and persisted Pocket state must use the same
+// native identity returned by `ps -q` so managed observations remain exact.
+func createdContainerNativeID(engineID EngineID, output []byte, fallback string) string {
+	if engineID != EngineDocker && engineID != EnginePodman {
+		return fallback
+	}
+	value := strings.TrimSpace(string(output))
+	if newline := strings.IndexByte(value, '\n'); newline >= 0 {
+		value = strings.TrimSpace(value[:newline])
+	}
+	if len(value) < 12 {
+		return fallback
+	}
+	for _, character := range value {
+		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
+			return fallback
+		}
+	}
+	return value
 }
 
 func (e *CLIContainerEngine) Start(ctx context.Context, instance EngineInstance) error {
@@ -564,10 +607,43 @@ func (e *CLIContainerEngine) ListContainers(ctx context.Context) ([]string, erro
 		return nil, fmt.Errorf("%s container listing is not supported", e.id)
 	}
 	output, err := e.runner.Run(
-		ctx, e.binary(), "ps", "-a", "-q", "--filter", "label=co.xallet.managed=true",
+		ctx, e.binary(), "ps", "-a", "-q", "--no-trunc", "--filter", "label=co.xallet.managed=true",
 	)
 	if err != nil {
 		return nil, engineCommandError(e.id, "list containers", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListObservedContainers(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, fmt.Errorf("%s container listing is not supported", e.id)
+	}
+	output, err := e.runner.Run(ctx, e.binary(), "ps", "-a", "-q", "--no-trunc")
+	if err != nil {
+		return nil, engineCommandError(e.id, "observe containers", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListObservedNetworks(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, fmt.Errorf("%s network listing is not supported", e.id)
+	}
+	output, err := e.runner.Run(ctx, e.binary(), "network", "ls", "-q", "--no-trunc")
+	if err != nil {
+		return nil, engineCommandError(e.id, "observe networks", output, err)
+	}
+	return splitListOutput(output), nil
+}
+
+func (e *CLIContainerEngine) ListObservedVolumes(ctx context.Context) ([]string, error) {
+	if e.id == EngineAppleContainer {
+		return nil, fmt.Errorf("%s volume listing is not supported", e.id)
+	}
+	output, err := e.runner.Run(ctx, e.binary(), "volume", "ls", "-q")
+	if err != nil {
+		return nil, engineCommandError(e.id, "observe volumes", output, err)
 	}
 	return splitListOutput(output), nil
 }
@@ -577,7 +653,7 @@ func (e *CLIContainerEngine) ListPocketContainers(ctx context.Context, applicati
 		return nil, nil
 	}
 	output, err := e.runner.Run(
-		ctx, e.binary(), "ps", "-a", "-q",
+		ctx, e.binary(), "ps", "-a", "-q", "--no-trunc",
 		"--filter", "label=co.xallet.managed=true",
 		"--filter", "label=co.xallet.application="+applicationID,
 	)
@@ -592,7 +668,7 @@ func (e *CLIContainerEngine) ListNetworks(ctx context.Context) ([]string, error)
 		return nil, nil
 	}
 	output, err := e.runner.Run(
-		ctx, e.binary(), "network", "ls", "-q", "--filter", "label=co.xallet.managed=true",
+		ctx, e.binary(), "network", "ls", "-q", "--no-trunc", "--filter", "label=co.xallet.managed=true",
 	)
 	if err != nil {
 		return nil, engineCommandError(e.id, "list networks", output, err)

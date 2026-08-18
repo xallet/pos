@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,7 +22,7 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(r.Context())
 	}
-	s.publishRuntimeInventory(inventories)
+	_ = s.publishRuntimeInventory(r.Context(), inventories)
 	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
 }
 
@@ -35,17 +36,32 @@ func (s *Server) handleEngineProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inventories := s.engines.ProbeAll(r.Context())
-	s.publishRuntimeInventory(inventories)
+	if err := s.publishRuntimeInventory(r.Context(), inventories); err != nil {
+		http.Error(w, "refresh Computer inventory: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
 }
 
-func (s *Server) publishRuntimeInventory(inventories []EngineInventory) {
-	if control := s.store.ControlPlane(); control != nil {
-		value, err := control.PublishLocalRuntimeInventory(inventories)
-		if err == nil {
-			_ = s.publishRemoteLoadEndpoint(control, value.NodeID)
-		}
+func (s *Server) publishRuntimeInventory(ctx context.Context, inventories []EngineInventory) error {
+	control := s.store.ControlPlane()
+	if control == nil {
+		return nil
 	}
+	value, err := control.PublishLocalRuntimeInventoryContext(ctx, inventories)
+	if err != nil {
+		return err
+	}
+	value, err = control.ObserveLocalOCIResources(ctx, s.containerEngines)
+	if err != nil {
+		return err
+	}
+	_ = s.publishRemoteLoadEndpoint(control, value.NodeID)
+	// A newly observed OCI runtime can make a blocked Pocket runnable, or
+	// make its current execution foundation unavailable. Do not wait for
+	// the periodic tick after an explicit engine refresh.
+	s.supervisor.WakeReconciler()
+	return nil
 }
 
 func (s *Server) handleEngineOperation(w http.ResponseWriter, r *http.Request) {
@@ -160,8 +176,29 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
-	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/volumes/"), "/")
-	if id == "" || strings.Contains(id, "/") {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/volumes/"), "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	id := parts[0]
+	if len(parts) == 2 && parts[1] == "snapshots" {
+		s.handleVolumeSnapshots(w, r, id)
+		return
+	}
+	if len(parts) == 4 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "restore" {
+		s.handleVolumeSnapshotRestore(w, r, id, parts[2])
+		return
+	}
+	if len(parts) == 4 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" {
+		s.handleVolumeSnapshotHandoffs(w, r, id, parts[2])
+		return
+	}
+	if len(parts) == 5 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" {
+		s.handleVolumeSnapshotHandoff(w, r, id, parts[2], parts[4])
+		return
+	}
+	if len(parts) != 1 {
 		http.NotFound(w, r)
 		return
 	}
@@ -189,4 +226,76 @@ func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, volume, http.StatusOK)
+}
+
+func (s *Server) handleVolumeSnapshots(w http.ResponseWriter, r *http.Request, volumeID string) {
+	var (
+		result any
+		err    error
+	)
+	switch r.Method {
+	case http.MethodGet:
+		result, err = s.pocketController.VolumeSnapshots(volumeID)
+	case http.MethodPost:
+		result, err = s.pocketController.CreateVolumeSnapshot(r.Context(), volumeID)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotRestore(w http.ResponseWriter, r *http.Request, volumeID, snapshotID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	result, err := s.pocketController.RestoreVolumeSnapshot(r.Context(), volumeID, snapshotID)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotHandoffs(w http.ResponseWriter, r *http.Request, volumeID, snapshotID string) {
+	var (
+		result any
+		err    error
+	)
+	switch r.Method {
+	case http.MethodGet:
+		result, err = s.pocketController.VolumeSnapshotHandoffs(volumeID, snapshotID)
+	case http.MethodPost:
+		var input PocketVolumeSnapshotHandoffInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		result, err = s.pocketController.RequestVolumeSnapshotHandoff(r.Context(), volumeID, snapshotID, input)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotHandoff(w http.ResponseWriter, r *http.Request, volumeID, snapshotID, handoffID string) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	result, err := s.pocketController.CancelVolumeSnapshotHandoff(r.Context(), volumeID, snapshotID, handoffID)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) writeVolumeSnapshotResult(w http.ResponseWriter, result any, err error) {
+	if errors.Is(err, ErrPocketVolumeNotFound) || errors.Is(err, ErrPocketVolumeSnapshotNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, ErrPocketVolumeInUse) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, result, http.StatusOK)
 }

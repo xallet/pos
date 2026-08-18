@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,7 +18,7 @@ func TestResolveLocalOCIContainerRuntimeUsesComputerRuntimeLayer(t *testing.T) {
 		t.Fatalf("put entity: %v", err)
 	}
 	inventory, err := control.PublishLocalRuntimeInventory([]EngineInventory{{
-		EngineID: EnginePodman, Available: true, Version: "5.4.0", ObservedAt: time.Now().UTC(),
+		EngineID: EnginePodman, Available: true, Health: "healthy", Version: "5.4.0", ObservedAt: time.Now().UTC(),
 	}})
 	if err != nil {
 		t.Fatalf("publish Computer inventory: %v", err)
@@ -31,6 +32,29 @@ func TestResolveLocalOCIContainerRuntimeUsesComputerRuntimeLayer(t *testing.T) {
 		resolved.LayerID != ociLayerID(EnginePodman) ||
 		resolved.EngineID != EnginePodman {
 		t.Fatalf("unexpected OCI container execution resolution: %+v", resolved)
+	}
+}
+
+func TestResolveLocalOCIContainerRuntimeRejectsStaleComputerInventory(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory([]EngineInventory{{EngineID: EnginePodman, Available: true, Health: "healthy"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory.ObservedAt = time.Now().UTC().Add(-runtimeInventoryFreshness - time.Second)
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := control.ResolveLocalOCIContainerRuntime(EnginePodman); err == nil || !strings.Contains(err.Error(), "Computer inventory is stale") {
+		t.Fatalf("stale Computer inventory must not resolve OCI runtime: %v", err)
 	}
 }
 
@@ -57,7 +81,7 @@ func TestPocketCompositionBlocksUntilComputerOCIExecutionFoundationExists(t *tes
 	if err != nil {
 		t.Fatalf("upsert Pocket: %v", err)
 	}
-	docker := EngineInventory{EngineID: EngineDocker, Available: true, Capabilities: []string{"image.oci"}, ObservedAt: time.Now().UTC()}
+	docker := EngineInventory{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}, ObservedAt: time.Now().UTC()}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
 	supervisor.SetOCIRuntime(NewEngineRegistry(staticEngineProbe{inventory: docker}), NewContainerEngineRegistry())
 	if err := supervisor.reconcilePocketComposition(t.Context(), pocket); err != nil {
@@ -81,5 +105,33 @@ func TestPocketCompositionBlocksUntilComputerOCIExecutionFoundationExists(t *tes
 	execution := ready.Items[0].Runtime.Container
 	if execution.Status != "ready" || execution.LayerID != ociLayerID(EngineDocker) || execution.EngineID != EngineDocker {
 		t.Fatalf("unexpected resolved container runtime: %+v", execution)
+	}
+}
+
+func TestValidateLocalOCIResourceCapacityRejectsKnownImpossibleLimit(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-main", DisplayName: "Main"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory([]EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory.Computer.CPUCount = 2
+	inventory.Computer.CPUCapacity = 2
+	inventory.Computer.MemoryCapacityBytes = 2 * 1024 * 1024 * 1024
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.ValidateLocalOCIResourceCapacity(ResourceSpec{CPUs: "4", Memory: "4GiB"}); err == nil || !strings.Contains(err.Error(), "requested CPU limit") {
+		t.Fatalf("local Computer must reject impossible OCI capacity: %v", err)
+	}
+	if err := control.ValidateLocalOCIResourceCapacity(ResourceSpec{CPUs: "1", Memory: "1GiB"}); err != nil {
+		t.Fatalf("local Computer must accept compatible OCI capacity: %v", err)
 	}
 }

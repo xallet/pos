@@ -55,6 +55,7 @@ func TestServerListsCatalogAndStartsLoad(t *testing.T) {
 		NewEngineRegistry(staticEngineProbe{inventory: EngineInventory{
 			EngineID:     EngineDocker,
 			Available:    true,
+			Health:       "healthy",
 			Capabilities: []string{"image.oci"},
 		}}),
 		NewContainerEngineRegistry(&fakeContainerEngine{
