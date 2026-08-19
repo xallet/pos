@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,6 +50,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	server := runtime.NewServer(host, catalog, store, supervisor)
+	if rpID := strings.TrimSpace(os.Getenv("XALLET_PASSKEY_RP_ID")); rpID != "" {
+		origins := strings.Split(os.Getenv("XALLET_PASSKEY_ORIGINS"), ",")
+		server.SetPasskeyRelyingParty(rpID, origins...)
+	}
 	reconcileContext, cancelReconcile := context.WithTimeout(ctx, 2*time.Minute)
 	for _, reconcileErr := range server.ReconcileOCIDisplaySessions(reconcileContext) {
 		log.Printf("display session recovery: %v", reconcileErr)

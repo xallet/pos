@@ -33,14 +33,15 @@ You should only need to think about four things:
 
 | You see | Meaning |
 | --- | --- |
-| **Your Xallet** | Your private digital space: the things and permissions that belong to you. |
-| **Connections** | Accounts, devices, browsers, files, and services you choose to connect. |
+| **Profile** | The person, household, team, or persona whose digital life Xallet monitors. |
+| **Connections** | Accounts and trusted Computers you choose to connect. |
 | **Pockets** | A named setup for a useful outcome, such as “my research browser” or “my personal automations.” |
 | **Active now** | Work currently happening for you, with its health, activity, and permission state. |
 
-Everything else—containers, virtual machines, cloud APIs, packages, plugins,
-networks, storage drivers, and runtimes—is how Xallet makes this work. It is
-important engineering, but it should stay out of the normal user's way.
+Everything else—browsers, containers, virtualizers, cloud APIs, packages,
+plugins, networks, storage drivers, and runtimes—is how Xallet makes this
+work. It is important engineering, but it should stay out of the normal user's
+way.
 
 ## Our promise
 
@@ -71,7 +72,7 @@ The user-facing language deliberately hides the runtime model:
 
 | Product language | Internal model |
 | --- | --- |
-| Your Xallet | Entity |
+| Profile | Profile backed by an Entity and managed by Identities |
 | Connection | Account link, device link, or node capability |
 | Pocket | Portable intent and its Items |
 | Active now | Load |
@@ -85,7 +86,7 @@ cd backend
 go run ./xalletd
 
 # Inspect the local runtime.
-curl http://127.0.0.1:8090/v1/xallet
+curl http://127.0.0.1:8090/v1/entity
 ```
 
 Start the desktop client with:

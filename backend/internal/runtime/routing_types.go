@@ -11,9 +11,17 @@ type AccountBindingStatus string
 type ApprovalPolicy string
 type DeliveryStatus string
 type OperationStatus string
+type ProfileIdentityKind string
+type ProfileIdentityRole string
 
 const (
 	EntityActive EntityStatus = "active"
+
+	ProfileIdentityPerson   ProfileIdentityKind = "person"
+	ProfileIdentityRecovery ProfileIdentityKind = "recovery"
+	ProfileIdentityDelegate ProfileIdentityKind = "delegate"
+	ProfileIdentityOwner    ProfileIdentityRole = "owner"
+	ProfileIdentityManager  ProfileIdentityRole = "manager"
 
 	AccountPending  AccountLinkStatus    = "pending"
 	AccountActive   AccountLinkStatus    = "active"
@@ -73,6 +81,106 @@ type EntityInput struct {
 	ID                string `json:"id"`
 	DisplayName       string `json:"displayName"`
 	CoordinatorNodeID string `json:"coordinatorNodeId,omitempty"`
+}
+
+// Profile is the person-facing subject whose digital life is monitored inside
+// an Entity. It deliberately does not represent a peer or a provider account.
+type Profile struct {
+	ID          string    `json:"id"`
+	EntityID    string    `json:"entityId"`
+	DisplayName string    `json:"displayName"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// ProfileIdentity is a managing principal, such as a person, recovery
+// principal, or delegate. It is distinct from LocalNodeIdentity, which is
+// exclusively a peer signing key.
+type ProfileIdentity struct {
+	ID        string              `json:"id"`
+	EntityID  string              `json:"entityId"`
+	Kind      ProfileIdentityKind `json:"kind"`
+	Label     string              `json:"label"`
+	Status    string              `json:"status"`
+	CreatedAt time.Time           `json:"createdAt"`
+	UpdatedAt time.Time           `json:"updatedAt"`
+}
+
+type ProfileIdentityMembership struct {
+	ProfileID  string              `json:"profileId"`
+	IdentityID string              `json:"identityId"`
+	Role       ProfileIdentityRole `json:"role"`
+	CreatedAt  time.Time           `json:"createdAt"`
+}
+
+type ProfileInput struct {
+	ID          string `json:"id,omitempty"`
+	DisplayName string `json:"displayName"`
+}
+
+type ProfileIdentityInput struct {
+	ID    string              `json:"id,omitempty"`
+	Kind  ProfileIdentityKind `json:"kind,omitempty"`
+	Label string              `json:"label,omitempty"`
+}
+
+// EntitySecurityInput contains an Entity passphrase only while establishing
+// or rotating local recovery material. It is never persisted or returned.
+type EntitySecurityInput struct {
+	Passphrase string `json:"passphrase,omitempty"`
+}
+
+// EntitySecurity describes whether the user has configured local recovery
+// material for the Entity. It deliberately exposes neither a passphrase nor a
+// recovery secret.
+type EntitySecurity struct {
+	PassphraseConfigured  bool      `json:"passphraseConfigured"`
+	RecoveryFileAvailable bool      `json:"recoveryFileAvailable"`
+	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
+}
+
+// EntityRecoveryBundle is an opaque, passphrase-encrypted portable file. A
+// client may offer it for download, but must not inspect or log its cipher text.
+type EntityRecoveryBundle struct {
+	Schema    string    `json:"schema"`
+	EntityID  string    `json:"entityId"`
+	CreatedAt time.Time `json:"createdAt"`
+	KDF       struct {
+		Algorithm  string `json:"algorithm"`
+		Iterations int    `json:"iterations"`
+		Salt       string `json:"salt"`
+	} `json:"kdf"`
+	Cipher struct {
+		Algorithm  string `json:"algorithm"`
+		Nonce      string `json:"nonce"`
+		Ciphertext string `json:"ciphertext"`
+	} `json:"cipher"`
+}
+
+// EntityComputerRegistration reports the immediate local Computer observation
+// that follows Entity establishment. A deferred result never rolls back the
+// Entity; the daemon will retry through its normal inventory monitor.
+type EntityComputerRegistration struct {
+	Status     string `json:"status,omitempty"`
+	ComputerID string `json:"computerId,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+type ProfileSetupInput struct {
+	Profile  ProfileInput         `json:"profile"`
+	Identity ProfileIdentityInput `json:"identity"`
+	Security EntitySecurityInput  `json:"security,omitempty"`
+}
+
+type ProfileSetup struct {
+	Entity               Entity                     `json:"entity"`
+	Profile              Profile                    `json:"profile"`
+	Identity             ProfileIdentity            `json:"identity"`
+	Role                 ProfileIdentityMembership  `json:"membership"`
+	Security             EntitySecurity             `json:"security"`
+	RecoveryBundle       *EntityRecoveryBundle      `json:"recoveryBundle,omitempty"`
+	ComputerRegistration EntityComputerRegistration `json:"computerRegistration,omitempty"`
 }
 
 type AccountLink struct {

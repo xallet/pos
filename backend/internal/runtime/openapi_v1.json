@@ -2,7 +2,11 @@
   "openapi": "3.1.0",
   "info": {"title": "Xallet API", "version": "1.0.0", "description": "Product-facing interface exposed by the built-in xallet-api-v1 interface plugin."},
   "paths": {
-    "/v1/xallet": {"get": {"summary": "Read this Xallet"}, "put": {"summary": "Create or update this Xallet"}},
+    "/v1/entity": {"get": {"summary": "Read this Entity's Profile and managing Identity"}, "put": {"summary": "Establish this Entity, including its passphrase-protected recovery file"}},
+    "/v1/entity/security": {"get": {"summary": "Read Entity recovery and Identity passkey readiness"}},
+    "/v1/entity/security/actions": {"post": {"summary": "Export an Entity recovery file or enroll an Identity passkey"}},
+    "/v1/entity/security/authentication": {"post": {"summary": "Begin or finish a passkey authentication ceremony"}},
+    "/v1/entity/recovery": {"post": {"summary": "Restore an empty local Xallet from an Entity recovery file"}},
     "/v1/connections": {"get": {"summary": "List connections"}, "post": {"summary": "Create an account connection"}},
     "/v1/connections/actions": {"post": {"summary": "Request a connection action"}},
     "/v1/pockets": {"get": {"summary": "List Pockets"}, "post": {"summary": "Create a Pocket"}},

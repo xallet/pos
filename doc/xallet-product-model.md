@@ -23,33 +23,50 @@ Today your digital life is scattered:
 None of these know about each other. You manage them separately. You have different
 profiles, different sessions, different permissions for each.
 
-**Xallet unifies them.** It gives you one identity, one place to manage access,
-one control plane for all your digital services — and it runs them close to you
-(local) or in the cloud (remote) depending on what makes sense.
+**Xallet unifies them.** It gives you one place to manage access and one control
+plane for your digital services — locally when privacy matters and remotely
+when durable availability matters.
 
 ---
 
-## Who You Are: Entity
+## Profile, Entity, and Identity
 
-An **Entity** is *you* in the Xallet system.
+These three concepts are deliberately separate:
 
-It is your stable identity. It does not change when you switch devices, switch
-browsers, or switch operating systems. It is the root that everything else attaches to.
+- A **Profile** is the human-facing subject: a person, household, team, or
+  persona whose digital life Xallet monitors.
+- An **Entity** is the durable boundary behind that Profile. It owns the peer
+  network, Connections, Pockets, Loads, Permissions, and Activity.
+- An **Identity** is a managing principal: a person, recovery principal, or
+  delegate allowed to manage a Profile. It is not a browser account and it is
+  not a peer signing key.
 
-Think of it like your **passport** or your **legal identity** — it is the thing that
-proves "this is the same person" across all your devices and services.
+Security follows the same boundary:
+
+- The **Entity** has a passphrase. Xallet uses it to encrypt a portable Entity
+  recovery file which the user downloads and keeps. The passphrase is never
+  stored by Xallet or delegated to a hosted identity service.
+- An **Identity** has passkeys. Their private material stays in the user's
+  authenticator; Xallet stores and verifies only the WebAuthn credential record.
+
+On first setup, the user creates a Profile and Entity passphrase. Xallet
+creates its backing Entity, returns its encrypted recovery file, adds the first
+managing Identity as the Profile owner, and immediately attaches the local Main
+peer through a Computer inventory refresh. The client then enrolls a passkey
+for the owner Identity.
 
 ### What you can do with it
 
-- Create / update your entity profile (name, display name)
-- See which node is the **coordinator** (the authoritative device for this entity)
-- Use it as the root for linking accounts and granting permissions
+- Create or update a Profile (name and display name)
+- Add a recovery or delegated managing Identity later
+- See which Main peer coordinates the Entity
+- Use the Entity as the durable root for Connections and Permissions
 
 ---
 
 ## Your Accounts: Account Links
 
-An **Account Link** is a connection from your Xallet entity to a real-world account
+An **Account Link** is a connection from your Profile's Entity to a real-world account
 on some service.
 
 | You have... | Xallet calls it... | Example |
@@ -292,9 +309,11 @@ Here is how the pieces connect in practice.
 
 ### Scenario: You are a developer working on a project
 
-1. **Entity** — your Xallet identity is created on first launch. Stable across devices.
+1. **Profile** — you create your Profile on first launch. Xallet creates the
+   backing Entity and attaches your first managing Identity.
 
-2. **Nodes** — you pair your MacBook and your browser extension to your entity.
+2. **Peers** — the MacBook runs the Main peer; the desktop app and browser
+   extension join as Link peers in the Entity network.
 
 3. **Account Links** — you link your GitHub account and your Telegram account.
 
@@ -319,7 +338,7 @@ Here is how the pieces connect in practice.
 
 9. **Multi-device** — you close your laptop, open your browser, and continue via the
    extension. The Telegram binding on the extension becomes active. Browserless
-   continues running on your Mac because it is a `host` node workload.
+   continues running on your Mac through the Host Node's Main peer.
 
 ---
 
@@ -327,7 +346,7 @@ Here is how the pieces connect in practice.
 
 | Benefit | How |
 |---------|-----|
-| **One identity everywhere** | Entity graph + node pairing |
+| **One managed digital life** | Profile + Entity + trusted peer network |
 | **One place for all accounts** | Account links + bindings |
 | **Fine-grained permissions** | Grants with field-level access control |
 | **Smart event routing** | Routes + delivery worker with retry and approval |

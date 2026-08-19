@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -69,9 +70,25 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"openapi"`)) {
 		t.Fatalf("openapi: %d %s", response.Code, response.Body.String())
 	}
-	response = request(http.MethodPut, "/v1/xallet", EntityInput{ID: "entity-v1", DisplayName: "My Xallet"})
+	response = request(http.MethodPut, "/v1/entity", ProfileSetupInput{Profile: ProfileInput{DisplayName: "Ada"}, Identity: ProfileIdentityInput{Kind: ProfileIdentityPerson, Label: "Ada's passkey"}, Security: EntitySecurityInput{Passphrase: "correct horse battery staple"}})
 	if response.Code != http.StatusOK {
-		t.Fatalf("create xallet: %d %s", response.Code, response.Body.String())
+		t.Fatalf("create profile: %d %s", response.Code, response.Body.String())
+	}
+	var setup ProfileSetup
+	decode(response, &setup)
+	if setup.Entity.ID == "" || setup.Profile.DisplayName != "Ada" || setup.Identity.Kind != ProfileIdentityPerson || setup.Role.Role != ProfileIdentityOwner {
+		t.Fatalf("unexpected profile setup: %#v", setup)
+	}
+	if setup.ComputerRegistration.Status != "ready" || setup.ComputerRegistration.ComputerID == "" {
+		t.Fatalf("expected immediate Computer registration: %#v", setup.ComputerRegistration)
+	}
+	response = request(http.MethodGet, "/v1/entity/security", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"passphraseConfigured":true`)) {
+		t.Fatalf("entity security: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodPost, "/v1/entity/security/actions", v1EntitySecurityActionInput{Action: "begin-passkey-registration", IdentityID: setup.Identity.ID})
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ceremonyId"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"publicKey"`)) {
+		t.Fatalf("begin passkey registration: %d %s", response.Code, response.Body.String())
 	}
 
 	response = request(http.MethodPost, "/v1/connections", v1ConnectionInput{Kind: "account", AdapterID: "telegram", Provider: "telegram", ProviderAccountID: "personal", Name: "Personal Telegram", Status: AccountActive})
@@ -90,7 +107,7 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	var connectionList []V1Connection
 	decode(response, &connectionList)
-	if len(connectionList) != 1 || connectionList[0].Name != "Personal Telegram" {
+	if len(connectionList) != 2 || !slices.ContainsFunc(connectionList, func(value V1Connection) bool { return value.ID == connection.ID && value.Name == "Personal Telegram" }) || !slices.ContainsFunc(connectionList, func(value V1Connection) bool { return value.Kind == "computer" }) {
 		t.Fatalf("unexpected connections: %#v", connectionList)
 	}
 
@@ -120,6 +137,13 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	if bytes.Contains(response.Body.Bytes(), []byte("must-not-leak")) {
 		t.Fatalf("activity leaked audit details: %s", response.Body.String())
+	}
+	if bytes.Contains(response.Body.Bytes(), []byte("HOST_RUNTIME_INVENTORY_UPDATED")) || !bytes.Contains(response.Body.Bytes(), []byte("This Computer was checked")) {
+		t.Fatalf("activity was not normalized for clients: %s", response.Body.String())
+	}
+	response = request(http.MethodGet, "/v1/capabilities", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"title"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"nextAction"`)) {
+		t.Fatalf("capability guidance: %d %s", response.Code, response.Body.String())
 	}
 
 	op, err := control.CreateOperation("test", "connection:"+connection.ID)

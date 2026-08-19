@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/google/uuid"
 )
 
@@ -32,6 +33,8 @@ type Server struct {
 	ingressTransport          http.RoundTripper
 	adminToken                string
 	requireAdmin              bool
+	passkeyRPID               string
+	passkeyOrigins            []string
 	surfaceRuntime            *DisplaySurfaceRuntime
 	surfaceMu                 sync.Mutex
 	surfaces                  map[string]*DisplaySurfaceHandle
@@ -83,8 +86,34 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		displayRate:              map[string]displayRateWindow{},
 		displayRecordings:        map[string]displayRecordingRecord{},
 		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin()},
+		passkeyRPID:              "localhost",
+		passkeyOrigins:           []string{"http://localhost:8090"},
 	}
 	return server
+}
+
+// SetPasskeyRelyingParty configures the self-hosted WebAuthn origin used for
+// Profile Identity credentials. The default serves a local xalletd at
+// http://localhost:8090; remote hosts must supply their HTTPS origin.
+func (s *Server) SetPasskeyRelyingParty(id string, origins ...string) {
+	id = strings.TrimSpace(id)
+	if id == "" || len(origins) == 0 {
+		return
+	}
+	values := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			values = append(values, origin)
+		}
+	}
+	if len(values) == 0 {
+		return
+	}
+	s.passkeyRPID, s.passkeyOrigins = id, values
+}
+
+func (s *Server) passkeyAuthenticatorSelection() protocol.AuthenticatorSelection {
+	return protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementRequired, RequireResidentKey: protocol.ResidentKeyRequired(), UserVerification: protocol.VerificationRequired}
 }
 
 // SetWebRTCSignalingProvider registers the provider used for WebRTC media
@@ -162,12 +191,29 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.requireAdmin && isControlPlanePath(r.URL.Path) && r.Header.Get("Authorization") != "Bearer "+s.adminToken {
+		if s.requireAdmin && isControlPlanePath(r.URL.Path) && !isPasskeyAuthenticationPath(r.URL.Path) && !s.hasControlAuthorization(r) {
 			http.Error(w, "admin authorization required", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isPasskeyAuthenticationPath(path string) bool {
+	return path == "/v1/entity/security/authentication" || path == "/v1/entity/recovery"
+}
+
+func (s *Server) hasControlAuthorization(r *http.Request) bool {
+	authorization := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
+		return false
+	}
+	token := strings.TrimSpace(authorization[len("Bearer "):])
+	if token == s.adminToken {
+		return true
+	}
+	control, ok := s.routing()
+	return ok && control.AuthorizeIdentitySession(token)
 }
 
 func isControlPlanePath(path string) bool {

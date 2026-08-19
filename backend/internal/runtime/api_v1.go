@@ -58,6 +58,9 @@ type V1Capability struct {
 	Kind         string    `json:"kind"`
 	Name         string    `json:"name"`
 	Status       string    `json:"status"`
+	Title        string    `json:"title"`
+	Summary      string    `json:"summary"`
+	NextAction   string    `json:"nextAction,omitempty"`
 	ComputerID   string    `json:"computerId,omitempty"`
 	Capabilities []string  `json:"capabilities,omitempty"`
 	UpdatedAt    time.Time `json:"updatedAt"`
@@ -66,7 +69,10 @@ type V1Capability struct {
 type V1Activity struct {
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`
+	Title      string    `json:"title"`
+	Summary    string    `json:"summary"`
 	Subject    string    `json:"subject,omitempty"`
+	Action     string    `json:"action,omitempty"`
 	Message    string    `json:"message,omitempty"`
 	OccurredAt time.Time `json:"occurredAt"`
 }
@@ -74,6 +80,21 @@ type V1Activity struct {
 type v1ActionInput struct {
 	Action string          `json:"action"`
 	Input  json.RawMessage `json:"input,omitempty"`
+}
+
+type v1EntitySecurityActionInput struct {
+	Action     string          `json:"action"`
+	IdentityID string          `json:"identityId,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	CeremonyID string          `json:"ceremonyId,omitempty"`
+	Response   json.RawMessage `json:"response,omitempty"`
+	Passphrase string          `json:"passphrase,omitempty"`
+}
+
+type v1EntityRecoveryImportInput struct {
+	Passphrase    string               `json:"passphrase"`
+	IdentityLabel string               `json:"identityLabel,omitempty"`
+	Bundle        EntityRecoveryBundle `json:"bundle"`
 }
 
 type v1ConnectionInput struct {
@@ -104,7 +125,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 	if path == "" {
 		v1Write(w, map[string]any{
-			"api": "xallet-api-v1", "resources": []string{"xallet", "connections", "pockets", "loads", "permissions", "computers", "capabilities", "activity", "operations"},
+			"api": "xallet-api-v1", "resources": []string{"entity", "connections", "pockets", "loads", "permissions", "computers", "capabilities", "activity", "operations"},
 		}, http.StatusOK)
 		return
 	}
@@ -115,8 +136,8 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(path, "/")
 	switch parts[0] {
-	case "xallet":
-		s.handleV1Xallet(w, r, parts)
+	case "entity":
+		s.handleV1Entity(w, r, parts)
 	case "connections":
 		s.handleV1Connections(w, r, parts)
 	case "pockets":
@@ -138,7 +159,23 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleV1Xallet(w http.ResponseWriter, r *http.Request, parts []string) {
+func (s *Server) handleV1Entity(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) == 2 && parts[1] == "recovery" && r.Method == http.MethodPost {
+		s.handleV1EntityRecoveryImport(w, r)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "security" && r.Method == http.MethodGet {
+		s.handleV1EntitySecurity(w, r)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "security" && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1EntitySecurityAction(w, r)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "security" && parts[2] == "authentication" && r.Method == http.MethodPost {
+		s.handleV1EntityPasskeyAuthentication(w, r)
+		return
+	}
 	if len(parts) != 1 {
 		v1Error(w, http.StatusNotFound, "not_found", "resource not found", nil)
 		return
@@ -150,25 +187,161 @@ func (s *Server) handleV1Xallet(w http.ResponseWriter, r *http.Request, parts []
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, err := control.GetEntity()
+		value, err := control.ProfileSetup()
 		if err != nil {
 			v1ControlError(w, err)
 			return
 		}
 		v1Write(w, value, http.StatusOK)
 	case http.MethodPut:
-		var input EntityInput
+		var input ProfileSetupInput
 		if !v1Decode(w, r, &input) {
 			return
 		}
-		value, err := control.PutEntity(input)
+		value, err := control.EstablishProfile(input)
 		if err != nil {
 			v1ControlError(w, err)
 			return
 		}
+		inventory, inventoryErr := s.PublishLocalRuntimeInventory(r.Context())
+		if inventoryErr != nil {
+			value.ComputerRegistration = EntityComputerRegistration{Status: "deferred", Message: "Xallet will retry this Computer's registration shortly"}
+			control.audit(value.Entity.ID, "COMPUTER_REGISTRATION_DEFERRED", "", map[string]any{"reason": "initial inventory unavailable"})
+		} else {
+			value.ComputerRegistration = EntityComputerRegistration{Status: "ready", ComputerID: inventory.NodeID, Message: "This Computer is ready"}
+		}
 		v1Write(w, value, http.StatusOK)
 	default:
 		v1MethodNotAllowed(w)
+	}
+}
+
+func (s *Server) handleV1EntityRecoveryImport(w http.ResponseWriter, r *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	var input v1EntityRecoveryImportInput
+	if !v1Decode(w, r, &input) {
+		return
+	}
+	setup, err := control.ImportEntityRecoveryBundle(input.Bundle, input.Passphrase, input.IdentityLabel)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	inventory, inventoryErr := s.PublishLocalRuntimeInventory(r.Context())
+	if inventoryErr != nil {
+		setup.ComputerRegistration = EntityComputerRegistration{Status: "deferred", Message: "Xallet will retry this Computer's registration shortly"}
+		control.audit(setup.Entity.ID, "COMPUTER_REGISTRATION_DEFERRED", "", map[string]any{"reason": "recovered Entity inventory unavailable"})
+	} else {
+		setup.ComputerRegistration = EntityComputerRegistration{Status: "ready", ComputerID: inventory.NodeID, Message: "This Computer is ready"}
+	}
+	v1Write(w, setup, http.StatusCreated)
+}
+
+func (s *Server) handleV1EntitySecurity(w http.ResponseWriter, _ *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	setup, err := control.ProfileSetup()
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	count, err := control.IdentityPasskeyCount(setup.Identity.ID)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	v1Write(w, map[string]any{"entity": setup.Security, "identity": map[string]any{"id": setup.Identity.ID, "passkeyCount": count, "passkeyRequired": true}, "passkey": map[string]any{"rpId": s.passkeyRPID, "origins": s.passkeyOrigins}}, http.StatusOK)
+}
+
+func (s *Server) handleV1EntitySecurityAction(w http.ResponseWriter, r *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	var request v1EntitySecurityActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	switch request.Action {
+	case "export-recovery-file":
+		bundle, err := control.ExportEntityRecoveryBundle(request.Passphrase)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, map[string]any{"fileName": "xallet-entity-" + bundle.EntityID + ".recovery.json", "contentType": "application/vnd.xallet.entity-recovery+json", "bundle": bundle}, http.StatusOK)
+	case "begin-passkey-registration":
+		identityID := strings.TrimSpace(request.IdentityID)
+		if identityID == "" {
+			setup, err := control.ProfileSetup()
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			identityID = setup.Identity.ID
+		}
+		ceremonyID, options, err := s.BeginIdentityPasskeyRegistration(identityID)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, map[string]any{"ceremonyId": ceremonyID, "publicKey": options}, http.StatusOK)
+	case "finish-passkey-registration":
+		value, err := s.FinishIdentityPasskeyRegistration(request.CeremonyID, request.Label, request.Response)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, value, http.StatusCreated)
+	default:
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "Entity security actions are export-recovery-file, begin-passkey-registration, or finish-passkey-registration", nil)
+	}
+}
+
+func (s *Server) handleV1EntityPasskeyAuthentication(w http.ResponseWriter, r *http.Request) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	var request v1EntitySecurityActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	switch request.Action {
+	case "begin":
+		identityID := strings.TrimSpace(request.IdentityID)
+		if identityID == "" {
+			setup, err := control.ProfileSetup()
+			if err != nil {
+				v1ControlError(w, err)
+				return
+			}
+			identityID = setup.Identity.ID
+		}
+		ceremonyID, options, err := s.BeginIdentityPasskeyAuthentication(identityID)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, map[string]any{"ceremonyId": ceremonyID, "publicKey": options}, http.StatusOK)
+	case "finish":
+		session, err := s.FinishIdentityPasskeyAuthentication(request.CeremonyID, request.Response)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, session, http.StatusCreated)
+	default:
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "passkey authentication actions are begin or finish", nil)
 	}
 }
 
@@ -695,14 +868,17 @@ func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, pa
 	}
 	values := []V1Capability{}
 	for _, provider := range runtimeProviderViews(inventories) {
-		values = append(values, V1Capability{ID: "virtualizer:" + string(provider.ProviderID) + ":" + provider.NodeID, Kind: "virtualizer", Name: string(provider.ProviderID), Status: provider.Health, ComputerID: provider.NodeID, Capabilities: provider.Capabilities, UpdatedAt: provider.ObservedAt})
+		values = append(values, v1CapabilityFromVirtualizer(provider))
 	}
 	for _, plugin := range s.catalog.PluginEntries() {
-		values = append(values, V1Capability{ID: "plugin:" + plugin.ID, Kind: "plugin", Name: plugin.ID, Status: "available", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()})
+		values = append(values, V1Capability{ID: "plugin:" + plugin.ID, Kind: "plugin", Name: plugin.ID, Status: "available", Title: plugin.ID + " is available", Summary: "Xallet can use this installed extension when a Pocket needs it.", NextAction: "create_pocket", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()})
 	}
 	for _, inventory := range inventories {
+		for _, engine := range inventory.Engines {
+			values = append(values, v1CapabilityFromEngine(engine, inventory.NodeID))
+		}
 		for _, layer := range inventory.Layers {
-			values = append(values, V1Capability{ID: "layer:" + layer.ID + ":" + inventory.NodeID, Kind: "layer", Name: layer.Name, Status: "available", ComputerID: inventory.NodeID, Capabilities: append([]string(nil), layer.Capabilities...), UpdatedAt: layer.ObservedAt})
+			values = append(values, v1CapabilityFromLayer(layer, inventory.NodeID))
 		}
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
@@ -731,13 +907,75 @@ func (s *Server) handleV1Activity(w http.ResponseWriter, r *http.Request, parts 
 	}
 	values := make([]V1Activity, 0, len(audit)+len(operations))
 	for _, entry := range audit {
-		values = append(values, V1Activity{ID: "audit:" + entry.ID, Kind: entry.Kind, Subject: entry.ResourceID, OccurredAt: entry.OccurredAt})
+		values = append(values, v1ActivityFromAudit(entry))
 	}
 	for _, operation := range operations {
-		values = append(values, V1Activity{ID: "operation:" + operation.ID, Kind: operation.Kind, Subject: operation.Subject, Message: operation.Message, OccurredAt: operation.UpdatedAt})
+		values = append(values, v1ActivityFromOperation(operation))
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].OccurredAt.After(values[j].OccurredAt) })
 	v1Collection(w, values)
+}
+
+func v1CapabilityFromVirtualizer(provider RuntimeProviderView) V1Capability {
+	status := provider.Health
+	if status == "" {
+		status = "available"
+	}
+	value := V1Capability{ID: "virtualizer:" + string(provider.ProviderID) + ":" + provider.NodeID, Kind: "virtualizer", Name: string(provider.ProviderID), Status: status, Title: "Virtualizer available", Summary: "Xallet can use " + string(provider.ProviderID) + " when a Pocket needs an isolated Computer.", ComputerID: provider.NodeID, Capabilities: provider.Capabilities, UpdatedAt: provider.ObservedAt}
+	if status != "healthy" && status != "available" {
+		value.NextAction = "check_computer"
+	}
+	return value
+}
+
+func v1CapabilityFromEngine(engine EngineInventory, computerID string) V1Capability {
+	status, title, summary, action := "ready", "Container runtime ready", "Xallet can run container Pockets on this Computer.", "create_pocket"
+	if !engine.Available {
+		status, title, summary, action = "unavailable", "Container runtime unavailable", "Install or start this container runtime before using container Pockets.", "set_up_runtime"
+	} else if !engineReadyForPlacement(engine) {
+		status, title, summary, action = "needs_attention", "Container runtime needs attention", "This runtime was found but is not ready for new work.", "check_computer"
+	}
+	return V1Capability{ID: "runtime:" + string(engine.EngineID) + ":" + computerID, Kind: "runtime", Name: string(engine.EngineID), Status: status, Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), engine.Capabilities...), UpdatedAt: engine.ObservedAt}
+}
+
+func v1CapabilityFromLayer(layer HostRuntimeLayer, computerID string) V1Capability {
+	title, summary, action := layer.Name+" is available", "Xallet can use this capability when a Pocket needs it.", "create_pocket"
+	if containsStringValue(layer.Capabilities, "browser.runtime") {
+		title, summary, action = layer.Name+" is available", "Connect a browser context when a Pocket needs browser work.", "connect_browser"
+	} else if containsStringValue(layer.Capabilities, "oci.containers") {
+		title, summary = "Container runtime available", "Xallet can use this runtime for container Pockets."
+	}
+	return V1Capability{ID: "layer:" + layer.ID + ":" + computerID, Kind: "layer", Name: layer.Name, Status: "ready", Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), layer.Capabilities...), UpdatedAt: layer.ObservedAt}
+}
+
+func v1ActivityFromAudit(entry AuditEntry) V1Activity {
+	value := V1Activity{ID: "audit:" + entry.ID, Kind: "system.activity", Title: "Xallet recorded activity", Summary: "A change was recorded safely in this Xallet.", Subject: entry.ResourceID, OccurredAt: entry.OccurredAt}
+	switch entry.Kind {
+	case "PROFILE_ESTABLISHED":
+		value.Kind, value.Title, value.Summary, value.Action = "entity.established", "Your Xallet was created", "Your Profile and owner Identity are ready.", "view_entity"
+	case "HOST_RUNTIME_INVENTORY_UPDATED":
+		value.Kind, value.Title, value.Summary, value.Action = "computer.updated", "This Computer was checked", "Xallet refreshed the capabilities available on this Computer.", "view_computer"
+	case "COMPUTER_REGISTRATION_DEFERRED":
+		value.Kind, value.Title, value.Summary, value.Action = "computer.needs_attention", "This Computer still needs checking", "Xallet will retry its local capability check shortly.", "refresh_computer"
+	case "COMPUTER_HEALTH_CHANGED":
+		value.Kind, value.Title, value.Summary, value.Action = "computer.health_changed", "Computer health changed", "One or more capabilities may need attention.", "view_computer"
+	}
+	return value
+}
+
+func v1ActivityFromOperation(operation Operation) V1Activity {
+	value := V1Activity{ID: "operation:" + operation.ID, Kind: "operation.updated", Title: "Xallet updated a request", Summary: "A requested action changed state.", Subject: operation.Subject, OccurredAt: operation.UpdatedAt}
+	switch operation.Status {
+	case OperationCompleted:
+		value.Kind, value.Title, value.Summary = "operation.completed", "Requested action completed", "Xallet completed the requested action."
+	case OperationBlocked, OperationRequiresApproval:
+		value.Kind, value.Title, value.Summary, value.Action = "operation.needs_attention", "Requested action needs attention", "Xallet needs a decision or a missing requirement before it can continue.", "view_operation"
+	case OperationFailed:
+		value.Kind, value.Title, value.Summary, value.Action = "operation.failed", "Requested action could not finish", "Review the action to decide what to do next.", "view_operation"
+	case OperationRunning, OperationAccepted:
+		value.Kind, value.Title, value.Summary = "operation.running", "Requested action is in progress", "Xallet is working on the requested action."
+	}
+	return value
 }
 
 func (s *Server) handleV1Operations(w http.ResponseWriter, r *http.Request, parts []string) {
@@ -1004,7 +1242,7 @@ func v1MethodNotAllowed(w http.ResponseWriter) {
 func v1ControlError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrControlPlaneNotConfigured):
-		v1Error(w, http.StatusNotFound, "xallet_not_configured", "create your Xallet before using this resource", nil)
+		v1Error(w, http.StatusNotFound, "profile_not_configured", "create a Profile before using this resource", nil)
 	case errors.Is(err, ErrOperationNotFound), errors.Is(err, ErrRoutingResourceNotFound):
 		v1Error(w, http.StatusNotFound, "not_found", "resource not found", nil)
 	default:

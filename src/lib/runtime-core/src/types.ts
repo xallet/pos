@@ -239,6 +239,40 @@ export type XalletEntity = {
   updatedAt: string;
 };
 
+export type XalletProfile = {
+  id: string; entityId: string; displayName: string; status: string;
+  createdAt: string; updatedAt: string;
+};
+
+export type XalletProfileIdentity = {
+  id: string; entityId: string; kind: 'person' | 'recovery' | 'delegate';
+  label: string; status: string; createdAt: string; updatedAt: string;
+};
+
+export type XalletProfileSetup = {
+  entity: XalletEntity; profile: XalletProfile; identity: XalletProfileIdentity;
+  membership: { profileId: string; identityId: string; role: 'owner' | 'manager'; createdAt: string };
+  security: { passphraseConfigured: boolean; recoveryFileAvailable: boolean; updatedAt?: string };
+  recoveryBundle?: XalletEntityRecoveryBundle;
+  computerRegistration?: { status?: 'ready' | 'deferred'; computerId?: string; message?: string };
+};
+
+export type XalletProfileSetupInput = {
+  profile: { id?: string; displayName: string };
+  identity: { id?: string; kind?: 'person' | 'recovery' | 'delegate'; label?: string };
+  security: { passphrase: string };
+};
+
+export type XalletEntityRecoveryBundle = {
+  schema: 'xallet.entity.recovery.v1'; entityId: string; createdAt: string;
+  kdf: { algorithm: 'pbkdf2-sha256'; iterations: number; salt: string };
+  cipher: { algorithm: 'aes-256-gcm'; nonce: string; ciphertext: string };
+};
+
+export type XalletIdentityPasskey = {
+  id: string; identityId: string; label: string; createdAt: string; lastUsedAt?: string;
+};
+
 export type XalletAccountLinkStatus = 'pending' | 'active' | 'disabled';
 export type XalletAccountBindingStatus = 'online' | 'offline' | 'degraded' | 'disabled';
 export type XalletApprovalPolicy = 'automatic' | 'every-time';

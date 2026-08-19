@@ -35,13 +35,17 @@ GET /v1/openapi.json
 - Actions return `202 Accepted` and a durable Operation. Read
   `GET /v1/operations/{id}` until it reaches `completed`, `blocked`,
   `requires_approval`, `failed`, or `cancelled`.
-- A non-loopback daemon requires `Authorization: Bearer <XALLET_ADMIN_TOKEN>`.
+- A non-loopback daemon accepts either `Authorization: Bearer <XALLET_ADMIN_TOKEN>`
+  or a short-lived bearer returned after a verified Identity passkey ceremony.
 
 ## Resources
 
 | Resource | Endpoints | Use |
 | --- | --- | --- |
-| Your Xallet | `GET`, `PUT /v1/xallet` | Establish the ownership boundary for this Xallet. |
+| Entity | `GET`, `PUT /v1/entity` | Read or establish this Entity's Profile, owner Identity, and passphrase-protected recovery file. |
+| Entity security | `GET /v1/entity/security`; `POST /v1/entity/security/actions` | Inspect Entity recovery readiness, export the recovery file, and enroll an Identity passkey. |
+| Passkey authentication | `POST /v1/entity/security/authentication` | Begin or finish a self-hosted WebAuthn authentication ceremony. |
+| Entity recovery | `POST /v1/entity/recovery` | Restore an empty local Xallet from the downloaded Entity recovery file and passphrase. |
 | Connections | `GET`, `POST /v1/connections`; `GET`, `PATCH /v1/connections/{id}` | Accounts and paired Computers/devices. |
 | Connection actions | `POST /v1/connections/actions` | Start or claim pairing. |
 | Pockets | `GET`, `POST /v1/pockets`; `GET`, `PATCH /v1/pockets/{id}` | Declare and maintain a named outcome. |
@@ -58,13 +62,26 @@ GET /v1/openapi.json
 
 ## Examples
 
-Create your Xallet:
+Create your Profile. Xallet creates the backing Entity, attaches the first
+managing Identity, returns a passphrase-encrypted recovery file for download,
+and immediately checks this Computer:
 
 ```sh
-curl -X PUT http://127.0.0.1:8090/v1/xallet \
+curl -X PUT http://127.0.0.1:8090/v1/entity \
   -H 'Content-Type: application/json' \
-  -d '{"id":"my-xallet","displayName":"My Xallet"}'
+  -d '{"profile":{"displayName":"Ada"},"identity":{"kind":"person","label":"Ada’s passkey"},"security":{"passphrase":"replace-with-a-long-unique-passphrase"}}'
 ```
+
+The response contains an opaque `recoveryBundle`. Save it as the supplied file
+name. Xallet never stores the passphrase, and the bundle is encrypted with it.
+The user can later create another download through `export-recovery-file`, or
+restore an otherwise empty local Xallet through `POST /v1/entity/recovery`.
+
+Passkeys belong to the managing Identity, not to the Entity. A client starts
+`begin-passkey-registration`, gives its returned `publicKey` options to the
+platform WebAuthn API, then returns the credential response through
+`finish-passkey-registration`. Authentication uses the separate `begin` and
+`finish` actions on `/v1/entity/security/authentication`.
 
 List what is active:
 

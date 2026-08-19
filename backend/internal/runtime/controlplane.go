@@ -81,6 +81,13 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS graph_nodes(node_id TEXT PRIMARY KEY, body TEXT NOT NULL, entity_id TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS graph_control_events(id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, display_name TEXT NOT NULL, coordinator_node_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS profile_identities(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS profile_identity_memberships(profile_id TEXT NOT NULL, identity_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(profile_id,identity_id))`,
+		`CREATE TABLE IF NOT EXISTS entity_security(entity_id TEXT PRIMARY KEY, passphrase_salt BLOB NOT NULL, passphrase_verifier BLOB NOT NULL, recovery_secret_hash BLOB NOT NULL, recovery_secret_cipher BLOB NOT NULL, recovery_secret_nonce BLOB NOT NULL, kdf_iterations INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS identity_passkeys(id TEXT PRIMARY KEY, identity_id TEXT NOT NULL, label TEXT NOT NULL, credential BLOB NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, disabled_at TEXT)`,
+		`CREATE TABLE IF NOT EXISTS identity_passkey_ceremonies(id TEXT PRIMARY KEY, identity_id TEXT NOT NULL, purpose TEXT NOT NULL, session BLOB NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS identity_sessions(id TEXT PRIMARY KEY, identity_id TEXT NOT NULL, token_hash BLOB NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS account_links(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, adapter_id TEXT NOT NULL, provider TEXT NOT NULL, provider_account_id TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(entity_id,adapter_id,provider,provider_account_id))`,
 		`CREATE TABLE IF NOT EXISTS account_bindings(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, node_id TEXT NOT NULL, adapter_id TEXT NOT NULL DEFAULT '', provider_account_id TEXT NOT NULL DEFAULT '', session_ref TEXT NOT NULL DEFAULT '', capabilities TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}', last_seen TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(account_link_id,node_id,session_ref))`,
 		`CREATE TABLE IF NOT EXISTS node_endpoints(id TEXT PRIMARY KEY, node_id TEXT NOT NULL, capability TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL, last_status_code INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_attempt_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(node_id,capability,url))`,
@@ -126,6 +133,14 @@ func (c *ControlPlane) migrate() error {
 	}
 	if err := c.ensureColumn("entities", "coordinator_node_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"recovery_secret_cipher", "BLOB NOT NULL DEFAULT X''"},
+		{"recovery_secret_nonce", "BLOB NOT NULL DEFAULT X''"},
+	} {
+		if err := c.ensureColumn("entity_security", column.name, column.definition); err != nil {
+			return err
+		}
 	}
 	for _, column := range []struct{ name, definition string }{
 		{"adapter_id", "TEXT NOT NULL DEFAULT ''"},
@@ -433,7 +448,7 @@ func (c *ControlPlane) PutEntity(input EntityInput) (Entity, error) {
 	if input.CoordinatorNodeID != "" {
 		node, ok := c.store.GetNode(input.CoordinatorNodeID)
 		if !ok || node.EntityID != input.ID || !isMainPeer(node) {
-			return Entity{}, errors.New("coordinator must be a host node belonging to the entity")
+			return Entity{}, errors.New("coordinator must be a Host Node's Main peer belonging to the Entity")
 		}
 	}
 	var existing string

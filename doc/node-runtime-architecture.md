@@ -22,6 +22,21 @@ delegated execution through its Virtualizer Manager. See
 [Guest Computer Execution](guest-computer-execution.md) for the enforced
 binding, enrollment, and command-delivery protocol.
 
+## Profile, Entity, and Identity
+
+A **Profile** is the person-facing subject whose digital life Xallet monitors.
+Its backing **Entity** owns the peer network, Connections, Pockets, Loads,
+Permissions, and Activity. A managing **Identity** is a person, recovery
+principal, or delegate permitted to manage that Profile. Neither is a peer:
+peer signing keys stay local to Main, Sync, and Link peers.
+
+The initial setup creates a Profile, its backing Entity, and an owner Identity
+together. The Entity passphrase encrypts a portable recovery file that the user
+downloads and keeps; it is never stored by Xallet. The owner Identity then
+enrolls a passkey whose private material stays in the user's authenticator.
+Further Identities can be attached as managers without transferring the Entity
+or changing its peers.
+
 ## Node and Peer Model
 
 Placement describes where the peer's capability actually lives:

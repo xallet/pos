@@ -186,7 +186,7 @@ func TestRegistryServicesEndpointReturnsResolvedBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{catalog: catalog}
+	server := &Server{catalog: catalog, interfacePlugins: []InterfacePlugin{NewLegacyAPIPlugin()}}
 	recording := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/registry/services", nil)
 	server.Routes().ServeHTTP(recording, request)

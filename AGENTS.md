@@ -3,9 +3,10 @@
 ## Product Frame
 - Xallet is a wallet for digital life: a control and command center for digital accounts, provider identities, account data, services, and user-authorized actions.
 - Treat social accounts, financial accounts, browser profiles, storage accounts, WhatsApp, Telegram, browser extensions, local scripts, webhooks, and model runtimes as provider adapters into Xallet.
-- `xalletd` is the Xallet shell/node runtime. It should run as a device or remote `host` node with runtime capabilities, including inside/beside macOS, Windows, and Linux desktop apps or in cloud/server placements.
-- Browser extensions and the iOS app are device `link` nodes for now. Sync providers are remote `sync` nodes. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
-- Xallet owns entity/profile identity, provider account links, node membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. Profile/account persistence should be added deliberately as a wallet control-plane feature, not reintroduced through old demo services.
+- `xalletd` is the Xallet shell/node runtime. It is the Main peer on a Host Node or the Sync peer on a Guest Node, including inside/beside macOS, Windows, Linux, and cloud/server placements.
+- Desktop, browser extensions, and the iOS app are Link peers. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
+- Xallet owns the Entity graph, Profiles, managing Identities, provider account links, peer membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. A Profile is the user-facing subject within an Entity; a managing Identity is distinct from a peer's cryptographic identity.
+- When a product or nomenclature decision becomes clear, update the relevant product and architecture documentation in the same change. Treat that documentation as a durable part of the implementation.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 
 ## Project Structure & Modules
