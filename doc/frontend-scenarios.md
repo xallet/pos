@@ -100,7 +100,16 @@ keyboard into a Xallet context (see `mobile-extensions.ts`,
 that runs beside the local `xalletd` Main peer on a Host Node and provides the
 gateway console UI.
 
-### 2.1 Gateway Console
+### 2.1 Main-peer Home
+
+The initial desktop route is the product-level Main-peer Home, backed only by
+`/v1`: Entity/Profile setup, native recovery-file export, optional passkey
+enrollment, local Computer health, capabilities, and safe Activity. It does
+not keep an Entity passphrase or recovery bundle after the save flow finishes.
+The desktop app remains a Link peer: it controls the local `xalletd` Main peer
+without becoming that peer itself.
+
+### 2.2 Advanced Gateway Console
 
 - **Adapters/Router/Nearby/Nodes/Targets/Events/Logs/Browser** views via
   `main.tsx`. The `RoutingConsole` component (`RoutingConsole.tsx`) exposes
@@ -111,27 +120,27 @@ gateway console UI.
   entity, links accounts, grants hooks, builds routes, inspects deliveries,
   and reads audit.
 
-### 2.2 Host Discovery + Local Nodes
+### 2.3 Host Discovery + Local Nodes
 
 `desktopBridge.ts` (Tauri `invoke`) pulls: services with registry targets
 (`DesktopTarget`: list of registry runners and their state), running
 services (`DesktopService`), gateway status/health, nodes, profiles, sync
 events, and browser extension status.
 
-### 2.3 Managing Browser Extension Links
+### 2.4 Managing Browser Extension Links
 
 The desktop auto-launches a detected browser extension
 (unpacked build) and opens the browser to the extension, via
 `discoverBrowserExtensionDirs` + `launchBrowserExtension` (Rust side), and
 reports back a `browserLinks` state with link status per the browser installed.
 
-### 2.4 Sync Events Timeline
+### 2.5 Sync Events Timeline
 
 Desktop `main.tsx` subscribes to the sync event timeline (`syncEvents`) and
 renders each control event: heartbeat, pairing, routing, audit — this is the
 copilot-facing record of what happened across the entity graph.
 
-### 2.5 Nearby Host Files
+### 2.6 Nearby Host Files
 
 `nearby.rs` (Rust) exposes the host side of Nearby: list/share snapshots,
 offer files, approve peers, pull the OS clipboard, and receive file offers

@@ -325,9 +325,17 @@ under that Host Node through the local gateway API. The two processes share a
 trusted operating-system user boundary but remain separately visible in the
 Entity graph.
 
-The current desktop console exposes the local node identity, creates scoped
-pairing tokens, lists registered nodes, and shows the recent control-plane sync
-log from the embedded gateway.
+The desktop app opens to the product-level Main-peer Home. It establishes the
+Entity, Profile, and first managing Identity; writes the passphrase-encrypted
+Entity recovery file through the native save dialog; and shows the local
+Computer's safe health, capability, and Activity views through `/v1`. It may
+enroll an Identity passkey when its webview supports the browser WebAuthn
+ceremony. A desktop-launched daemon includes only its loopback and local Tauri
+origins in the default passkey policy; an operator may provide a stricter
+`XALLET_PASSKEY_ORIGINS` configuration. The older gateway console remains
+available as advanced diagnostics:
+local node identity, pairing tokens, registered nodes, runtime details, and
+the control-plane sync log.
 
 It owns the UX for:
 

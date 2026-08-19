@@ -603,6 +603,16 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
     let mut child = match command
         .env("XALLET_ROOT", root)
         .env("XALLET_BIND", "127.0.0.1:8090")
+        .env(
+            "XALLET_PASSKEY_RP_ID",
+            env::var("XALLET_PASSKEY_RP_ID").unwrap_or_else(|_| "localhost".into()),
+        )
+        .env(
+            "XALLET_PASSKEY_ORIGINS",
+            env::var("XALLET_PASSKEY_ORIGINS").unwrap_or_else(|_| {
+                "http://localhost:8090,http://localhost:5190,tauri://localhost".into()
+            }),
+        )
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr))
         .spawn()
@@ -1207,6 +1217,32 @@ fn select_nearby_files(
 }
 
 #[tauri::command]
+fn save_entity_recovery_file(
+    app: AppHandle,
+    file_name: String,
+    bundle: Value,
+) -> Result<Option<String>, String> {
+    let safe_name = Path::new(&file_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "recovery file name is invalid".to_string())?;
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_file_name(safe_name)
+        .add_filter("Xallet Entity recovery", &["json"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    let content = serde_json::to_vec_pretty(&bundle).map_err(|error| error.to_string())?;
+    fs::write(&path, content).map_err(|error| error.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 fn open_nearby_inbox(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
     let inbox = state.nearby.inbox_root().join("Nearby Inbox");
     fs::create_dir_all(&inbox).map_err(|error| error.to_string())?;
@@ -1594,6 +1630,7 @@ pub fn run() {
             get_nearby_snapshot,
             approve_nearby_peer,
             select_nearby_files,
+            save_entity_recovery_file,
             open_nearby_inbox,
             get_browser_links,
             open_browser_path,

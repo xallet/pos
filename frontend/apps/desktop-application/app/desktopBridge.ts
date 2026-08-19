@@ -113,6 +113,7 @@ export type NativeApp = {
   GetBrowserLinks: () => Promise<BrowserLinksState>;
   OpenBrowserPath: (path: string) => Promise<void>;
   LaunchBrowserExtension: (browserId: string) => Promise<void>;
+  SaveEntityRecoveryFile: (fileName: string, bundle: unknown) => Promise<string | null>;
   GetDesktopProfile: () => Promise<DesktopProfile>;
   GetRuntimeInventories: () => Promise<DesktopRuntimeInventory[]>;
 };
@@ -146,6 +147,7 @@ const tauriApp: NativeApp = {
   GetBrowserLinks: () => invoke('get_browser_links'),
   OpenBrowserPath: (path) => invoke('open_browser_path', { path }),
   LaunchBrowserExtension: (browserId) => invoke('launch_browser_extension', { browserId }),
+  SaveEntityRecoveryFile: (fileName, bundle) => invoke('save_entity_recovery_file', { fileName, bundle }),
   GetDesktopProfile: () => invoke('get_desktop_profile'),
   GetRuntimeInventories: () => invoke('get_runtime_inventories'),
 };

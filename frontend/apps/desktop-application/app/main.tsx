@@ -14,6 +14,7 @@ import type {
 import './styles.css';
 import { RoutingConsole } from './RoutingConsole';
 import { RuntimeInventory } from './RuntimeInventory';
+import { MainPeerHome } from './MainPeerHome';
 import {
   callNative,
   nativeApp,
@@ -23,7 +24,7 @@ import {
   type DesktopTarget,
 } from './desktopBridge';
 
-type ActiveView = 'adapters' | 'routing' | 'runtime' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
+type ActiveView = 'home' | 'adapters' | 'routing' | 'runtime' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
 
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
@@ -32,7 +33,7 @@ function App() {
   const [nodes, setNodes] = useState<XalletNodeRecord[]>([]);
   const [syncEvents, setSyncEvents] = useState<XalletControlEvent[]>([]);
   const [selectedId, setSelectedId] = useState('');
-  const [activeView, setActiveView] = useState<ActiveView>('adapters');
+  const [activeView, setActiveView] = useState<ActiveView>('home');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState('');
@@ -54,10 +55,7 @@ function App() {
   );
 
   useEffect(() => {
-    loadServices();
     loadGatewayStatus();
-    loadEvents();
-    loadNodes();
     loadProfile();
   }, []);
 
@@ -329,14 +327,17 @@ function App() {
           <span className="brand-mark">X</span>
           <div>
             <h1>Xallet</h1>
-            <p>Gateway console</p>
+            <p>Main peer control</p>
           </div>
         </div>
         <nav>
-          <button className={activeView === 'adapters' ? 'active' : ''} type="button" onClick={() => setActiveView('adapters')}>
+          <button className={activeView === 'home' ? 'active' : ''} type="button" onClick={() => setActiveView('home')}>
+            Home
+          </button>
+          <button className={activeView === 'adapters' ? 'active' : ''} type="button" onClick={() => { setActiveView('adapters'); loadServices(); }}>
             Adapters
           </button>
-          <button className={activeView === 'routing' ? 'active' : ''} type="button" onClick={() => setActiveView('routing')}>
+          <button className={activeView === 'routing' ? 'active' : ''} type="button" onClick={() => { setActiveView('routing'); loadNodes(); }}>
             Router
           </button>
           <button className={activeView === 'runtime' ? 'active' : ''} type="button" onClick={() => setActiveView('runtime')}>
@@ -345,13 +346,13 @@ function App() {
           <button className={activeView === 'nearby' ? 'active' : ''} type="button" onClick={() => { setActiveView('nearby'); loadNearby(); }}>
             Nearby
           </button>
-          <button className={activeView === 'nodes' ? 'active' : ''} type="button" onClick={() => setActiveView('nodes')}>
+          <button className={activeView === 'nodes' ? 'active' : ''} type="button" onClick={() => { setActiveView('nodes'); loadNodes(); }}>
             Nodes
           </button>
-          <button className={activeView === 'targets' ? 'active' : ''} type="button" onClick={() => setActiveView('targets')}>
+          <button className={activeView === 'targets' ? 'active' : ''} type="button" onClick={() => { setActiveView('targets'); loadServices(); }}>
             Targets
           </button>
-          <button className={activeView === 'events' ? 'active' : ''} type="button" onClick={() => setActiveView('events')}>
+          <button className={activeView === 'events' ? 'active' : ''} type="button" onClick={() => { setActiveView('events'); loadEvents(); }}>
             Events
           </button>
           <button className={activeView === 'logs' ? 'active' : ''} type="button" onClick={() => setActiveView('logs')}>
@@ -366,8 +367,8 @@ function App() {
       <section className="content">
         <header className="topbar">
           <div>
-            <p className="eyebrow">Gateway console</p>
-            <h2>Manage account adapters, local runtimes, and cloud routes from one control surface.</h2>
+            <p className="eyebrow">{activeView === 'home' ? 'Main peer control' : 'Advanced tools'}</p>
+            <h2>{activeView === 'home' ? 'A private control space for the life happening on this computer.' : 'Inspect local runtimes, routing, connections, and diagnostics.'}</h2>
             {gatewayStatus && <p className="gateway-status">{gatewayStatus}</p>}
             {profile && (
               <p className="gateway-status">
@@ -377,9 +378,7 @@ function App() {
             )}
           </div>
           <div className="topbar-actions">
-            <button type="button" onClick={loadServices} disabled={busyKey !== null}>
-              Refresh
-            </button>
+            {activeView !== 'home' && <button type="button" onClick={loadServices} disabled={busyKey !== null}>Refresh</button>}
             <button
               type="button"
               onClick={() => {
@@ -407,6 +406,13 @@ function App() {
         </header>
 
         {notice && <div className="notice">{notice}</div>}
+
+        {activeView === 'home' && (
+          <MainPeerHome
+            onOpenBrowser={() => { setActiveView('browser'); loadBrowserLinks(); }}
+            onOpenAdvanced={() => setActiveView('runtime')}
+          />
+        )}
 
         {activeView === 'adapters' && (
           <section className="pocket-grid" aria-label="Adapters and runtimes">
