@@ -34,6 +34,9 @@ export function RoutingConsole({ nodes }: { nodes: XalletNodeRecord[] }) {
   const [routeForm, setRouteForm] = useState({ name: '', accountLinkId: '', eventType: 'message', grantId: '', targetCapability: '', targetPlacement: '', preferredNodeId: '' });
   const [endpointForm, setEndpointForm] = useState({ nodeId: '', capability: '', url: '' });
   const [bindingForm, setBindingForm] = useState({ accountLinkId: '', nodeId: '', adapterId: '', providerAccountId: '', sessionRef: '', capabilities: 'whatsapp.receive,whatsapp.send', status: 'online', priority: 0 });
+  const runtimePeers = nodes.flatMap((node) => node.peers
+    .filter((peer) => peer.peerRole === 'main' || peer.peerRole === 'sync')
+    .map((peer) => ({ node, peer })));
 
   async function refresh() {
     setBusy(true); setNotice('');
@@ -100,13 +103,13 @@ export function RoutingConsole({ nodes }: { nodes: XalletNodeRecord[] }) {
         <p className="eyebrow">Authority</p><h4>{entity?.displayName || 'Set up this host'}</h4>
         <input placeholder="Entity ID" value={entityForm.id} disabled={!!entity} onChange={(event) => setEntityForm({ ...entityForm, id: event.target.value })} />
         <input placeholder="Display name" value={entityForm.displayName} onChange={(event) => setEntityForm({ ...entityForm, displayName: event.target.value })} />
-		<select value={entityForm.coordinatorNodeId} onChange={(event) => setEntityForm({ ...entityForm, coordinatorNodeId: event.target.value })}><option value="">This computer only</option>{nodes.filter((node) => node.peerRole === 'main').map((node) => <option key={node.nodeId} value={node.nodeId}>{node.nodeId} coordinates deliveries</option>)}</select>
+		<select value={entityForm.coordinatorNodeId} onChange={(event) => setEntityForm({ ...entityForm, coordinatorNodeId: event.target.value })}><option value="">This computer only</option>{nodes.filter((node) => node.peers.some((peer) => peer.peerRole === 'main')).map((node) => <option key={node.nodeId} value={node.nodeId}>{node.nodeId} coordinates deliveries</option>)}</select>
         <button disabled={busy}>Save entity</button>
       </form>
 	  <form className="node-section routing-form" onSubmit={(event) => submit(event, () => api(`/api/account-links/${bindingForm.accountLinkId}/bindings`, { method: 'POST', body: JSON.stringify({ nodeId: bindingForm.nodeId, adapterId: bindingForm.adapterId, providerAccountId: bindingForm.providerAccountId, sessionRef: bindingForm.sessionRef, capabilities: csv(bindingForm.capabilities), status: bindingForm.status, priority: bindingForm.priority }) }))}>
 		<p className="eyebrow">Runtime session</p><h4>Add account binding</h4>
 		<select value={bindingForm.accountLinkId} onChange={(event) => setBindingForm({ ...bindingForm, accountLinkId: event.target.value })}><option value="">Select logical account</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.label || account.providerAccountId}</option>)}</select>
-		<select value={bindingForm.nodeId} onChange={(event) => setBindingForm({ ...bindingForm, nodeId: event.target.value })}><option value="">Select runtime peer</option>{nodes.filter((node) => node.peerRole === 'main' || node.peerRole === 'sync').map((node) => <option key={node.nodeId} value={node.nodeId}>{node.nodeId} · {node.nodeKind}/{node.peerRole}</option>)}</select>
+		<select value={bindingForm.nodeId} onChange={(event) => setBindingForm({ ...bindingForm, nodeId: event.target.value })}><option value="">Select runtime peer</option>{runtimePeers.map(({ node, peer }) => <option key={peer.peerId} value={node.nodeId}>{node.nodeId} · {node.nodeKind}/{peer.peerRole}</option>)}</select>
 		<input placeholder="Adapter ID on this node" value={bindingForm.adapterId} onChange={(event) => setBindingForm({ ...bindingForm, adapterId: event.target.value })} />
 		<input placeholder="Account ID as this adapter sees it" value={bindingForm.providerAccountId} onChange={(event) => setBindingForm({ ...bindingForm, providerAccountId: event.target.value })} />
 		<input placeholder="Session reference (not a secret)" value={bindingForm.sessionRef} onChange={(event) => setBindingForm({ ...bindingForm, sessionRef: event.target.value })} />

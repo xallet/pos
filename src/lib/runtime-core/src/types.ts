@@ -368,10 +368,19 @@ export type XalletNodeRecord = {
   nodeId: string;
   entityId: string;
   nodeKind?: XalletNodeKind;
-  peerRole?: XalletPeerRole;
-  parentNodeId?: string;
   placement: XalletNodePlacement;
   platform: string;
+  trustLevel: XalletNodeTrustLevel;
+  lastSeen: string;
+  registeredAt: string;
+  updatedAt: string;
+  peers: XalletNodePeer[];
+};
+
+export type XalletNodePeer = {
+  peerId: string;
+  peerRole: XalletPeerRole;
+  platform?: string;
   capabilities: string[];
   publicKey?: string;
   trustLevel: XalletNodeTrustLevel;
@@ -381,16 +390,19 @@ export type XalletNodeRecord = {
   updatedAt: string;
 };
 
-export type XalletNodeRecordInput = Omit<
-  XalletNodeRecord,
-  'nodeId' | 'capabilities' | 'lastSeen' | 'registeredAt' | 'updatedAt'
-> & {
+// Peer registration is an internal control-plane operation. Product clients
+// read Nodes with their Peers through GET /api/nodes.
+export type XalletNodeRecordInput = {
   nodeId?: string;
-	nodeKind?: XalletNodeKind;
-	peerRole?: XalletPeerRole;
-	parentNodeId?: string;
+  entityId: string;
+  nodeKind?: XalletNodeKind;
+  peerRole?: XalletPeerRole;
+  parentNodeId?: string;
+  placement: XalletNodePlacement;
+  platform: string;
   capabilities?: string[];
   trustLevel?: XalletNodeTrustLevel;
+  publicKey?: string;
   lastSeen?: string;
   syncCursor?: string;
 };

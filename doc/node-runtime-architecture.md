@@ -13,8 +13,15 @@ client boundaries attached to it.
   even when it runs on another physical device.
 
 `xalletd` is the Xallet shell/runtime capability. The topology is expressed
-only through `nodeKind`, `peerRole`, and `parentNodeId`; the old flat
-`role`/`roles` model is not accepted or persisted.
+through Node aggregates and their peer records. The backend persists stable
+peer identities for routing, replication, and signatures, then exposes one
+Node with a `peers` collection to clients. A Link's `parentNodeId` selects the
+Node it joins; it does not create a second Node. The old flat `role`/`roles`
+model is not accepted or persisted.
+
+`GET /api/nodes` and `GET /api/nodes/{nodeId}` return this Node-first shape.
+The peer registration path remains an internal provider/peer boundary; it is
+not the model that desktop, browser, or mobile clients present to a person.
 
 A virtualized guest is a child Computer with its own host-node executor; it is
 not a browser/mobile link node. The parent Computer owns guest lifecycle and

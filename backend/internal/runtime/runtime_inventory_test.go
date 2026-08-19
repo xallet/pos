@@ -349,7 +349,7 @@ func TestComputerAPIReadsPersistedHostEnvironment(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected environment status 200, got %d: %s", response.Code, response.Body.String())
 	}
-	var detail NodeDetail
+	var detail NodeTopologyDetail
 	if err := json.Unmarshal(response.Body.Bytes(), &detail); err != nil {
 		t.Fatalf("decode node detail response: %v", err)
 	}

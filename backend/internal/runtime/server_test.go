@@ -1023,7 +1023,7 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 	}
 
 	var list struct {
-		Nodes []NodeRecord `json:"nodes"`
+		Nodes []NodeTopology `json:"nodes"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
 		t.Fatalf("decode node list: %v", err)
@@ -1033,6 +1033,46 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 	}
 	if list.Nodes[0].NodeID != "chrome-peer-1" {
 		t.Fatalf("expected listed node chrome-peer-1, got %s", list.Nodes[0].NodeID)
+	}
+	if len(list.Nodes[0].Peers) != 1 || list.Nodes[0].Peers[0].PeerID != "chrome-peer-1" || list.Nodes[0].Peers[0].PeerRole != PeerRoleLink {
+		t.Fatalf("expected chrome Link peer below the node, got %+v", list.Nodes[0].Peers)
+	}
+}
+
+func TestServerGroupsLinkPeersUnderTheirNode(t *testing.T) {
+	root := writeTestRegistry(t)
+	catalog, err := NewCatalogFromRegistry(root)
+	if err != nil {
+		t.Fatalf("load registry catalog: %v", err)
+	}
+	store := NewStore(HostDesktop, catalog)
+	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	for _, payload := range []string{
+		`{"nodeId":"mac-1","entityId":"entity-ada","nodeKind":"host","peerRole":"main","placement":"device","platform":"darwin","capabilities":["core.runtime"],"trustLevel":"trusted"}`,
+		`{"nodeId":"desktop-link-mac-1","entityId":"entity-ada","peerRole":"link","parentNodeId":"mac-1","placement":"device","platform":"darwin","capabilities":["desktop.ui"],"trustLevel":"trusted"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(payload))
+		response := httptest.NewRecorder()
+		server.Routes().ServeHTTP(response, request)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("register peer status %d: %s", response.Code, response.Body.String())
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/nodes", nil)
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, request)
+	var list struct {
+		Nodes []NodeTopology `json:"nodes"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		t.Fatalf("decode grouped nodes: %v", err)
+	}
+	if len(list.Nodes) != 1 || list.Nodes[0].NodeID != "mac-1" {
+		t.Fatalf("expected one Mac node, got %+v", list.Nodes)
+	}
+	if len(list.Nodes[0].Peers) != 2 || list.Nodes[0].Peers[0].PeerRole != PeerRoleMain || list.Nodes[0].Peers[1].PeerRole != PeerRoleLink {
+		t.Fatalf("expected Main and Link peers, got %+v", list.Nodes[0].Peers)
 	}
 }
 

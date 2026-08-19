@@ -4,6 +4,7 @@ import type {
   XalletChannelEvent,
   XalletControlEvent,
   XalletLocalNodeIdentity,
+  XalletNodePeer,
   XalletNodeRecord,
   XalletNearbySnapshot,
   XalletNearbySession,
@@ -25,6 +26,12 @@ import {
 } from './desktopBridge';
 
 type ActiveView = 'home' | 'adapters' | 'routing' | 'runtime' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
+
+function peerName(peer: XalletNodePeer) {
+  if (peer.peerId.startsWith('desktop-link-')) return 'Xallet Desktop';
+  if (peer.peerRole === 'main') return 'xalletd';
+  return peer.peerId;
+}
 
 function App() {
   const [services, setServices] = useState<DesktopService[]>([]);
@@ -591,27 +598,36 @@ function App() {
             <section className="node-section">
               <div className="section-heading">
                 <p className="eyebrow">Registered nodes</p>
-                <h4>{nodes.length} nodes</h4>
+                <h4>{nodes.length} node{nodes.length === 1 ? '' : 's'}</h4>
               </div>
               <div className="node-table">
-                {nodes.length === 0 && <p className="empty-state">No paired nodes registered yet.</p>}
+                {nodes.length === 0 && <p className="empty-state">No nodes registered yet.</p>}
                 {nodes.map((node) => (
-                  <article className="node-row" key={node.nodeId}>
-                    <div>
-                      <strong>{node.nodeId}</strong>
-                      <span>{node.platform} / {node.placement}</span>
-                    </div>
-					<span className="node-pill">{node.nodeKind ? `${node.nodeKind} / ` : ''}{node.peerRole}</span>
-                    <span className={`node-pill trust-${node.trustLevel}`}>{node.trustLevel}</span>
-                    <span>{node.syncCursor || 'no cursor'}</span>
-                    <span>{formatDate(node.lastSeen)}</span>
-                    <div className="node-capabilities">
-                      {node.capabilities.slice(0, 4).map((capability) => (
-                        <code key={capability}>{capability}</code>
-                      ))}
-                      {node.capabilities.length > 4 && <code>+{node.capabilities.length - 4}</code>}
-                    </div>
-                  </article>
+                    <article className="node-group-row" key={node.nodeId}>
+                      <div className="node-group-summary">
+                        <div>
+                          <strong>{node.nodeId}</strong>
+                          <span>{node.platform} / {node.placement}</span>
+                        </div>
+                        <span className="node-pill">{node.nodeKind || 'node'}</span>
+                        <span className={`node-pill trust-${node.trustLevel}`}>{node.trustLevel}</span>
+                        <span>{node.peers.length} peer{node.peers.length === 1 ? '' : 's'}</span>
+                        <span>{formatDate(node.lastSeen)}</span>
+                      </div>
+                      <div className="node-peer-list" aria-label={`Peers on ${node.nodeId}`}>
+                        {node.peers.map((peer) => (
+                          <div className="node-peer-row" key={peer.peerId}>
+                            <div><strong>{peerName(peer)}</strong><span>{peer.peerId}</span></div>
+                            <span className="node-pill">{peer.peerRole} peer</span>
+                            <span>{formatDate(peer.lastSeen)}</span>
+                            <div className="node-capabilities">
+                              {peer.capabilities.slice(0, 4).map((capability) => <code key={capability}>{capability}</code>)}
+                              {peer.capabilities.length > 4 && <code>+{peer.capabilities.length - 4}</code>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </article>
                 ))}
               </div>
             </section>

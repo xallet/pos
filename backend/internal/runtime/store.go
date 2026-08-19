@@ -1226,6 +1226,109 @@ func (s *Store) ListNodes() []NodeRecord {
 	return nodes
 }
 
+// ListNodeTopologies turns the durable peer registry into the physical Node
+// graph exposed to clients. Main and Sync peers establish Nodes; Link peers
+// join the Node referenced by parentNodeId.
+func (s *Store) ListNodeTopologies() []NodeTopology {
+	return nodeTopologies(s.ListNodes())
+}
+
+func (s *Store) GetNodeTopology(id string) (NodeTopology, bool) {
+	for _, topology := range s.ListNodeTopologies() {
+		if topology.NodeID == id {
+			return topology, true
+		}
+		for _, peer := range topology.Peers {
+			if peer.PeerID == id {
+				return topology, true
+			}
+		}
+	}
+	return NodeTopology{}, false
+}
+
+func nodeTopologies(records []NodeRecord) []NodeTopology {
+	type group struct {
+		nodeID  string
+		primary *NodeRecord
+		peers   []NodeRecord
+	}
+	groups := map[string]*group{}
+	for _, record := range records {
+		nodeID := record.NodeID
+		if record.PeerRole == PeerRoleLink && record.ParentNodeID != "" {
+			nodeID = record.ParentNodeID
+		}
+		current := groups[nodeID]
+		if current == nil {
+			current = &group{nodeID: nodeID}
+			groups[nodeID] = current
+		}
+		copy := cloneNode(record)
+		current.peers = append(current.peers, copy)
+		if record.NodeID == nodeID && record.PeerRole != PeerRoleLink {
+			current.primary = &copy
+		}
+	}
+
+	result := make([]NodeTopology, 0, len(groups))
+	for _, current := range groups {
+		if len(current.peers) == 0 {
+			continue
+		}
+		primary := current.peers[0]
+		if current.primary != nil {
+			primary = *current.primary
+		}
+		topology := NodeTopology{
+			NodeID:       current.nodeID,
+			EntityID:     primary.EntityID,
+			NodeKind:     primary.NodeKind,
+			Placement:    primary.Placement,
+			Platform:     primary.Platform,
+			TrustLevel:   primary.TrustLevel,
+			LastSeen:     primary.LastSeen,
+			RegisteredAt: primary.RegisteredAt,
+			UpdatedAt:    primary.UpdatedAt,
+			Peers:        make([]NodePeer, 0, len(current.peers)),
+		}
+		for _, peer := range current.peers {
+			if peer.LastSeen.After(topology.LastSeen) {
+				topology.LastSeen = peer.LastSeen
+			}
+			if topology.RegisteredAt.IsZero() || (!peer.RegisteredAt.IsZero() && peer.RegisteredAt.Before(topology.RegisteredAt)) {
+				topology.RegisteredAt = peer.RegisteredAt
+			}
+			if peer.UpdatedAt.After(topology.UpdatedAt) {
+				topology.UpdatedAt = peer.UpdatedAt
+			}
+			topology.Peers = append(topology.Peers, NodePeer{
+				PeerID:       peer.NodeID,
+				PeerRole:     peer.PeerRole,
+				Platform:     peer.Platform,
+				Capabilities: append([]string(nil), peer.Capabilities...),
+				PublicKey:    peer.PublicKey,
+				TrustLevel:   peer.TrustLevel,
+				LastSeen:     peer.LastSeen,
+				SyncCursor:   peer.SyncCursor,
+				RegisteredAt: peer.RegisteredAt,
+				UpdatedAt:    peer.UpdatedAt,
+			})
+		}
+		sort.Slice(topology.Peers, func(i, j int) bool {
+			roleOrder := map[PeerRole]int{PeerRoleMain: 0, PeerRoleSync: 0, PeerRoleLink: 1}
+			left, right := roleOrder[topology.Peers[i].PeerRole], roleOrder[topology.Peers[j].PeerRole]
+			if left == right {
+				return topology.Peers[i].PeerID < topology.Peers[j].PeerID
+			}
+			return left < right
+		})
+		result = append(result, topology)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].NodeID < result[j].NodeID })
+	return result
+}
+
 func (s *Store) ListControlEvents(afterID string, limit int) []ControlEvent {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

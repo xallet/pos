@@ -583,6 +583,57 @@ nav button:hover {
   font-size: 12px;
 }
 
+.node-group-row {
+  overflow: hidden;
+  border: 1px solid #e1e6ee;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.node-group-summary {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) 90px 90px minmax(100px, 0.7fr) minmax(160px, 0.8fr);
+  gap: 10px;
+  align-items: center;
+  padding: 12px;
+  font-size: 12px;
+}
+
+.node-group-summary strong,
+.node-peer-row strong {
+  display: block;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+  color: #17202c;
+  font-size: 13px;
+}
+
+.node-group-summary span,
+.node-peer-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #667085;
+}
+
+.node-peer-list {
+  display: grid;
+  border-top: 1px solid #e1e6ee;
+  background: #ffffff;
+}
+
+.node-peer-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) 90px minmax(160px, 0.8fr) minmax(180px, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.node-peer-row + .node-peer-row {
+  border-top: 1px solid #eef2f6;
+}
+
 .sync-event-row {
   grid-template-columns: minmax(180px, 1fr) minmax(120px, 0.8fr) minmax(120px, 0.8fr) minmax(130px, 0.8fr);
 }
@@ -843,6 +894,8 @@ nav button:hover {
   .node-layout,
   .nearby-connect,
   .node-row,
+  .node-group-summary,
+  .node-peer-row,
   .sync-event-row,
   .pairing-form {
     grid-template-columns: 1fr;

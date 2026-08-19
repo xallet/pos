@@ -574,7 +574,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, map[string]any{"nodes": s.store.ListNodes()}, http.StatusOK)
+		writeJSON(w, map[string]any{"nodes": s.store.ListNodeTopologies()}, http.StatusOK)
 	case http.MethodPost:
 		s.upsertNode(w, r, "")
 	default:
@@ -780,12 +780,12 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		node, ok := s.store.GetNode(parts[0])
+		node, ok := s.store.GetNodeTopology(parts[0])
 		if !ok {
 			http.Error(w, "node not found", http.StatusNotFound)
 			return
 		}
-		detail := NodeDetail{NodeRecord: node}
+		detail := NodeTopologyDetail{NodeTopology: node}
 		if control, available := s.routing(); available {
 			entity, err := control.GetEntity()
 			if err != nil && !errors.Is(err, ErrControlPlaneNotConfigured) {
@@ -796,7 +796,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "node not found", http.StatusNotFound)
 				return
 			}
-			if !isRuntimePeer(node) {
+			if node.NodeKind != NodeKindHost && node.NodeKind != NodeKindGuest {
 				writeJSON(w, detail, http.StatusOK)
 				return
 			}

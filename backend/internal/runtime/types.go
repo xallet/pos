@@ -398,6 +398,11 @@ type ChannelEventInput struct {
 	ReceivedAt        time.Time      `json:"receivedAt,omitempty"`
 }
 
+// NodeRecord is the private, durable peer registry row retained by routing and
+// replication internals. It is intentionally not returned from the Node HTTP
+// collection: clients receive NodeTopology, which owns explicit NodePeer
+// records. Keeping this wire row private lets peer IDs remain stable while the
+// product model remains Node-first.
 type NodeRecord struct {
 	NodeID       string         `json:"nodeId"`
 	EntityID     string         `json:"entityId"`
@@ -421,6 +426,47 @@ type NodeRecord struct {
 // Link and sync nodes simply omit Computer.
 type NodeDetail struct {
 	NodeRecord
+	Computer *Computer `json:"computer,omitempty"`
+}
+
+// NodePeer is one running participant attached to a Node. A Main peer owns
+// the local xalletd runtime, a Sync peer represents xalletd on a Guest Node,
+// and Link peers are clients such as the desktop app or browser extension.
+//
+// It intentionally separates the runtime identity from the Computer/Node
+// that contains it. Provider and routing internals still use their stable
+// peer IDs, while product clients operate on NodeTopology.
+type NodePeer struct {
+	PeerID       string         `json:"peerId"`
+	PeerRole     PeerRole       `json:"peerRole"`
+	Platform     string         `json:"platform,omitempty"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	PublicKey    string         `json:"publicKey,omitempty"`
+	TrustLevel   NodeTrustLevel `json:"trustLevel"`
+	LastSeen     time.Time      `json:"lastSeen"`
+	SyncCursor   string         `json:"syncCursor,omitempty"`
+	RegisteredAt time.Time      `json:"registeredAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+}
+
+// NodeTopology is the product-facing aggregate for one computer or remote
+// placement. A Node has one Main or Sync peer and may have many Link peers.
+// A Link peer never creates another Node merely by being registered.
+type NodeTopology struct {
+	NodeID       string         `json:"nodeId"`
+	EntityID     string         `json:"entityId"`
+	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
+	Placement    NodePlacement  `json:"placement"`
+	Platform     string         `json:"platform"`
+	TrustLevel   NodeTrustLevel `json:"trustLevel"`
+	LastSeen     time.Time      `json:"lastSeen"`
+	RegisteredAt time.Time      `json:"registeredAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+	Peers        []NodePeer     `json:"peers"`
+}
+
+type NodeTopologyDetail struct {
+	NodeTopology
 	Computer *Computer `json:"computer,omitempty"`
 }
 
