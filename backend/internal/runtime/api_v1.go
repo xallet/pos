@@ -66,6 +66,49 @@ type V1Capability struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// V1ComputerSoftware is the safe, product-level view of software Xallet
+// observed on a Computer. A Package is installed evidence; a Layer is the
+// separately verified capability the Package or Manager can make available.
+// Clients request Layers through Pockets, rather than issuing arbitrary
+// package-manager commands.
+type V1ComputerSoftware struct {
+	Managers []V1SoftwareManager `json:"managers"`
+	Packages []V1SoftwarePackage `json:"packages"`
+	Layers   []V1SoftwareLayer   `json:"layers"`
+}
+
+type V1SoftwareManager struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	Version      string   `json:"version,omitempty"`
+	PackageCount int      `json:"packageCount"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+type V1SoftwarePackage struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version,omitempty"`
+	Status    string   `json:"status"`
+	ManagerID string   `json:"managerId"`
+	Provides  []string `json:"provides,omitempty"`
+}
+
+type V1SoftwareLayer struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	Version      string   `json:"version,omitempty"`
+	ManagerID    string   `json:"managerId,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+type V1ComputerDetail struct {
+	ComputerMonitorEntry
+	Software V1ComputerSoftware `json:"software"`
+}
+
 type V1Activity struct {
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`
@@ -92,9 +135,12 @@ type v1EntitySecurityActionInput struct {
 }
 
 type v1EntityRecoveryImportInput struct {
-	Passphrase    string               `json:"passphrase"`
+	Profile       ProfileInput         `json:"profile,omitempty"`
+	Identity      ProfileIdentityInput `json:"identity,omitempty"`
+	Security      EntitySecurityInput  `json:"security,omitempty"`
+	Passphrase    string               `json:"passphrase,omitempty"`
 	IdentityLabel string               `json:"identityLabel,omitempty"`
-	Bundle        EntityRecoveryBundle `json:"bundle"`
+	Bundle        EntityRecoveryBundle `json:"bundle,omitempty"`
 }
 
 type v1ConnectionInput struct {
@@ -226,7 +272,17 @@ func (s *Server) handleV1EntityRecoveryImport(w http.ResponseWriter, r *http.Req
 	if !v1Decode(w, r, &input) {
 		return
 	}
-	setup, err := control.ImportEntityRecoveryBundle(input.Bundle, input.Passphrase, input.IdentityLabel)
+	var setup ProfileSetup
+	var err error
+	if strings.TrimSpace(input.Security.RecoveryPhrase) != "" {
+		if input.Profile.DisplayName == "" {
+			v1Error(w, http.StatusBadRequest, "invalid_input", "profile displayName is required when restoring a recovery phrase", nil)
+			return
+		}
+		setup, err = control.EstablishProfile(ProfileSetupInput{Profile: input.Profile, Identity: input.Identity, Security: input.Security})
+	} else {
+		setup, err = control.ImportEntityRecoveryBundle(input.Bundle, input.Passphrase, input.IdentityLabel)
+	}
 	if err != nil {
 		v1ControlError(w, err)
 		return
@@ -271,6 +327,13 @@ func (s *Server) handleV1EntitySecurityAction(w http.ResponseWriter, r *http.Req
 		return
 	}
 	switch request.Action {
+	case "export-recovery-kit":
+		descriptor, err := control.EntityRecoveryDescriptor()
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		v1Write(w, map[string]any{"fileName": "xallet-entity-" + descriptor.EntityID + ".recovery-kit.json", "contentType": "application/vnd.xallet.entity-recovery-kit+json", "descriptor": descriptor}, http.StatusOK)
 	case "export-recovery-file":
 		bundle, err := control.ExportEntityRecoveryBundle(request.Passphrase)
 		if err != nil {
@@ -813,11 +876,56 @@ func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts
 	}
 	for _, entry := range entries {
 		if entry.NodeID == parts[1] {
-			v1Write(w, entry, http.StatusOK)
+			inventory, inventoryErr := control.GetHostRuntimeInventory(entry.NodeID)
+			if inventoryErr != nil {
+				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Managers: []V1SoftwareManager{}, Packages: []V1SoftwarePackage{}, Layers: []V1SoftwareLayer{}}}, http.StatusOK)
+				return
+			}
+			v1Write(w, v1ComputerDetail(entry, inventory), http.StatusOK)
 			return
 		}
 	}
 	v1Error(w, http.StatusNotFound, "not_found", "computer not found", nil)
+}
+
+func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) V1ComputerDetail {
+	software := V1ComputerSoftware{
+		Managers: make([]V1SoftwareManager, 0, len(inventory.Managers)),
+		Packages: make([]V1SoftwarePackage, 0, len(inventory.Packages)),
+		Layers:   make([]V1SoftwareLayer, 0, len(inventory.Layers)),
+	}
+	packageCounts := map[string]int{}
+	provides := map[string][]string{}
+	for _, pkg := range inventory.Packages {
+		packageCounts[pkg.ManagerID]++
+	}
+	for _, relation := range inventory.Relations {
+		if relation.Kind == "provides" {
+			provides[relation.From] = append(provides[relation.From], relation.To)
+		}
+	}
+	for _, manager := range inventory.Managers {
+		software.Managers = append(software.Managers, V1SoftwareManager{
+			ID: manager.ID, Name: manager.Name, Kind: manager.ManagerType, Version: manager.Version,
+			PackageCount: packageCounts[manager.ID], Capabilities: append([]string(nil), manager.Capabilities...),
+		})
+	}
+	for _, pkg := range inventory.Packages {
+		software.Packages = append(software.Packages, V1SoftwarePackage{
+			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, ManagerID: pkg.ManagerID,
+			Provides: append([]string(nil), provides[pkg.ID]...),
+		})
+	}
+	for _, layer := range inventory.Layers {
+		software.Layers = append(software.Layers, V1SoftwareLayer{
+			ID: layer.ID, Name: layer.Name, Kind: layer.Kind, Version: layer.Version, ManagerID: layer.ManagerID,
+			Capabilities: append([]string(nil), layer.Capabilities...),
+		})
+	}
+	sort.Slice(software.Managers, func(i, j int) bool { return software.Managers[i].ID < software.Managers[j].ID })
+	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
+	sort.Slice(software.Layers, func(i, j int) bool { return software.Layers[i].ID < software.Layers[j].ID })
+	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
 }
 
 func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, computerID string) {

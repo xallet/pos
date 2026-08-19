@@ -31,11 +31,11 @@ principal, or delegate permitted to manage that Profile. Neither is a peer:
 peer signing keys stay local to Main, Sync, and Link peers.
 
 The initial setup creates a Profile, its backing Entity, and an owner Identity
-together. The Entity passphrase encrypts a portable recovery file that the user
-downloads and keeps; it is never stored by Xallet. The owner Identity then
-enrolls a passkey whose private material stays in the user's authenticator.
-Further Identities can be attached as managers without transferring the Entity
-or changing its peers.
+together. A 24-word recovery seed deterministically owns the Entity; Xallet
+shows it once for offline backup and never stores it. Its optional recovery
+passphrase is also never stored. The owner Identity then enrolls a passkey whose
+private material stays in the user's authenticator. Further Identities can be
+attached as managers without transferring the Entity or changing its peers.
 
 ## Node and Peer Model
 
@@ -325,11 +325,18 @@ under that Host Node through the local gateway API. The two processes share a
 trusted operating-system user boundary but remain separately visible in the
 Entity graph.
 
+A packaged host build ships its own `xalletd` binary and read-only registry
+resources inside the application bundle. Mutable Entity state lives in the
+user's Xallet application-support directory, never beside the app bundle. This
+lets the installed app start its Main peer without a checked-out workspace.
+Desktop build outputs are collected under the workspace root's `dist/desktop/`:
+web assets, the staged daemon, and the platform bundle all remain there.
+
 The desktop app opens to the product-level Main-peer Home. It establishes the
-Entity, Profile, and first managing Identity; writes the passphrase-encrypted
-Entity recovery file through the native save dialog; and shows the local
-Computer's safe health, capability, and Activity views through `/v1`. It may
-enroll an Identity passkey when its webview supports the browser WebAuthn
+Entity, Profile, and first managing Identity; shows the one-time recovery phrase
+for offline backup; can save its non-secret recovery kit through the native save
+dialog; and shows the local Computer's safe health, capability, and Activity
+views through `/v1`. It may enroll an Identity passkey when its webview supports the browser WebAuthn
 ceremony. A desktop-launched daemon includes only its loopback and local Tauri
 origins in the default passkey policy; an operator may provide a stricter
 `XALLET_PASSKEY_ORIGINS` configuration. The older gateway console remains

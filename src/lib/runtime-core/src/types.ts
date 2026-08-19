@@ -252,7 +252,9 @@ export type XalletProfileIdentity = {
 export type XalletProfileSetup = {
   entity: XalletEntity; profile: XalletProfile; identity: XalletProfileIdentity;
   membership: { profileId: string; identityId: string; role: 'owner' | 'manager'; createdAt: string };
-  security: { passphraseConfigured: boolean; recoveryFileAvailable: boolean; updatedAt?: string };
+  security: { seedConfigured: boolean; recoveryKitAvailable: boolean; seedFormat?: string; entityFingerprint?: string; legacyRecoveryAvailable?: boolean; updatedAt?: string };
+  recoverySeed?: XalletEntityRecoverySeed;
+  recoveryDescriptor?: XalletEntityRecoveryDescriptor;
   recoveryBundle?: XalletEntityRecoveryBundle;
   computerRegistration?: { status?: 'ready' | 'deferred'; computerId?: string; message?: string };
 };
@@ -260,7 +262,17 @@ export type XalletProfileSetup = {
 export type XalletProfileSetupInput = {
   profile: { id?: string; displayName: string };
   identity: { id?: string; kind?: 'person' | 'recovery' | 'delegate'; label?: string };
-  security: { passphrase: string };
+  security?: { recoveryPhrase?: string; recoveryPassphrase?: string };
+};
+
+export type XalletEntityRecoverySeed = {
+  schema: 'xallet.seed.v1'; phrase: string; wordCount: 24; fingerprint: string;
+};
+
+export type XalletEntityRecoveryDescriptor = {
+  schema: 'xallet.seed.v1'; entityId: string; profileId: string; identityId: string;
+  seedFormat: string; derivation: string; entityPublicKey: string; ownerPublicKey: string;
+  fingerprint: string; createdAt: string;
 };
 
 export type XalletEntityRecoveryBundle = {

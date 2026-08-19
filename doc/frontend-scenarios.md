@@ -103,9 +103,10 @@ gateway console UI.
 ### 2.1 Main-peer Home
 
 The initial desktop route is the product-level Main-peer Home, backed only by
-`/v1`: Entity/Profile setup, native recovery-file export, optional passkey
-enrollment, local Computer health, capabilities, and safe Activity. It does
-not keep an Entity passphrase or recovery bundle after the save flow finishes.
+`/v1`: Entity setup without requiring a name, one-time recovery-phrase backup, native recovery-
+kit export, optional passkey enrollment, local Computer health, capabilities,
+and safe Activity. It does not keep a recovery phrase, recovery passphrase, or
+derived seed after the setup flow finishes.
 The desktop app remains a Link peer: it controls the local `xalletd` Main peer
 without becoming that peer itself.
 

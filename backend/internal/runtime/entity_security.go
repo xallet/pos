@@ -94,12 +94,19 @@ func (c *ControlPlane) establishEntitySecurity(tx *sql.Tx, entity Entity, profil
 	if err != nil {
 		return EntitySecurity{}, nil, err
 	}
-	return EntitySecurity{PassphraseConfigured: true, RecoveryFileAvailable: true, UpdatedAt: createdAt}, &bundle, nil
+	return EntitySecurity{LegacyRecoveryAvailable: true, UpdatedAt: createdAt}, &bundle, nil
 }
 
 func (c *ControlPlane) EntitySecurity() (EntitySecurity, error) {
 	entity, err := c.GetEntity()
 	if err != nil {
+		return EntitySecurity{}, err
+	}
+	seed, err := entitySeedFrom(c.db, entity.ID)
+	if err == nil {
+		return EntitySecurity{SeedConfigured: true, RecoveryKitAvailable: true, SeedFormat: seed.WordEncoding, EntityFingerprint: seed.Fingerprint, UpdatedAt: seed.UpdatedAt}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return EntitySecurity{}, err
 	}
 	value, err := entitySecurityFrom(c.db, entity.ID)
@@ -109,7 +116,7 @@ func (c *ControlPlane) EntitySecurity() (EntitySecurity, error) {
 	if err != nil {
 		return EntitySecurity{}, err
 	}
-	return EntitySecurity{PassphraseConfigured: true, RecoveryFileAvailable: true, UpdatedAt: value.UpdatedAt}, nil
+	return EntitySecurity{LegacyRecoveryAvailable: true, UpdatedAt: value.UpdatedAt}, nil
 }
 
 func (c *ControlPlane) ExportEntityRecoveryBundle(passphrase string) (EntityRecoveryBundle, error) {

@@ -43,17 +43,31 @@ These three concepts are deliberately separate:
 
 Security follows the same boundary:
 
-- The **Entity** has a passphrase. Xallet uses it to encrypt a portable Entity
-  recovery file which the user downloads and keeps. The passphrase is never
-  stored by Xallet or delegated to a hosted identity service.
+- The **Entity** has a recovery seed: a 24-word phrase that deterministically
+  recreates its authority. A user backs it up when Xallet generates it, or
+  supplies one they already own to restore the same Entity. An optional recovery
+  passphrase is never stored by Xallet.
 - An **Identity** has passkeys. Their private material stays in the user's
   authenticator; Xallet stores and verifies only the WebAuthn credential record.
 
-On first setup, the user creates a Profile and Entity passphrase. Xallet
-creates its backing Entity, returns its encrypted recovery file, adds the first
-managing Identity as the Profile owner, and immediately attaches the local Main
-peer through a Computer inventory refresh. The client then enrolls a passkey
-for the owner Identity.
+On first setup, the user creates a Profile. Xallet generates a recovery phrase,
+asks the user to back it up, derives the backing Entity and first managing
+Identity, and immediately attaches the local Main peer through a Computer
+inventory refresh. The client then enrolls a passkey for the owner Identity.
+Read [Xallet Seed v1](xallet-seed.md) for the recovery and derivation contract.
+
+### Software on a Computer
+
+A **Manager** owns a local software ecosystem, such as Homebrew, APT, or a
+browser application. A **Package** is an installed artifact reported by that
+Manager. A **Layer** is the independently verified capability that Xallet can
+actually use, such as `runtime.python` or `runtime.node`.
+
+Packages are never started as Loads. A Pocket requests the Layer it needs. The
+Layer Installer Organizer selects an available Manager and a trusted package
+recipe, asks the user for approval, refreshes Computer inventory, and verifies
+the Layer before the Pocket continues. This preserves the user's existing
+software and avoids exposing arbitrary package commands as a product API.
 
 ### What you can do with it
 

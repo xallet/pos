@@ -1,4 +1,4 @@
-import type { XalletEntityRecoveryBundle, XalletProfileSetup, XalletProfileSetupInput } from '@xallet/runtime-core';
+import type { XalletEntityRecoveryDescriptor, XalletProfileSetup, XalletProfileSetupInput } from '@xallet/runtime-core';
 
 const baseURL = 'http://localhost:8090';
 
@@ -15,6 +15,14 @@ export type DesktopComputer = {
   layerCount?: number;
   availableBrowserContextCount?: number;
 };
+
+export type DesktopComputerSoftware = {
+  managers: Array<{ id: string; name: string; kind: string; version?: string; packageCount: number; capabilities?: string[] }>;
+  packages: Array<{ id: string; name: string; version?: string; status: string; managerId: string; provides?: string[] }>;
+  layers: Array<{ id: string; name: string; kind: string; version?: string; managerId?: string; capabilities?: string[] }>;
+};
+
+export type DesktopComputerDetail = DesktopComputer & { software: DesktopComputerSoftware };
 
 export type DesktopCapability = {
   id: string;
@@ -39,7 +47,7 @@ export type DesktopActivity = {
 };
 
 export type EntitySecurity = {
-  entity: { passphraseConfigured: boolean; recoveryFileAvailable: boolean; updatedAt?: string };
+  entity: { seedConfigured: boolean; recoveryKitAvailable: boolean; seedFormat?: string; entityFingerprint?: string; legacyRecoveryAvailable?: boolean; updatedAt?: string };
   identity: { id: string; passkeyCount: number; passkeyRequired: boolean };
   passkey: { rpId: string; origins: string[] };
 };
@@ -64,13 +72,14 @@ export const getEntity = () => v1<XalletProfileSetup>('/v1/entity');
 export const createEntity = (input: XalletProfileSetupInput) =>
   v1<XalletProfileSetup>('/v1/entity', { method: 'PUT', body: JSON.stringify(input) });
 export const getComputers = () => v1<DesktopComputer[]>('/v1/computers');
+export const getComputer = (id: string) => v1<DesktopComputerDetail>(`/v1/computers/${encodeURIComponent(id)}`);
 export const getCapabilities = () => v1<DesktopCapability[]>('/v1/capabilities');
 export const getActivity = () => v1<DesktopActivity[]>('/v1/activity');
 export const getEntitySecurity = () => v1<EntitySecurity>('/v1/entity/security');
 
-export const exportRecoveryFile = (passphrase: string) =>
-  v1<{ fileName: string; contentType: string; bundle: XalletEntityRecoveryBundle }>('/v1/entity/security/actions', {
-    method: 'POST', body: JSON.stringify({ action: 'export-recovery-file', passphrase }),
+export const exportRecoveryKit = () =>
+  v1<{ fileName: string; contentType: string; descriptor: XalletEntityRecoveryDescriptor }>('/v1/entity/security/actions', {
+    method: 'POST', body: JSON.stringify({ action: 'export-recovery-kit' }),
   });
 
 export const beginPasskeyRegistration = (identityId: string) =>

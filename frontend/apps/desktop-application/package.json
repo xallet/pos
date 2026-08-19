@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev --config tauri.conf.json",
-    "build": "tauri build --config tauri.conf.json",
+    "build": "node scripts/build-desktop.mjs",
     "daemon:build": "node scripts/build-desktop-daemon.mjs",
     "web:dev": "vite --host 0.0.0.0",
     "web:build": "tsc --noEmit && vite build",

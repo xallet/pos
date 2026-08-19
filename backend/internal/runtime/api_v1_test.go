@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
@@ -70,7 +71,7 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"openapi"`)) {
 		t.Fatalf("openapi: %d %s", response.Code, response.Body.String())
 	}
-	response = request(http.MethodPut, "/v1/entity", ProfileSetupInput{Profile: ProfileInput{DisplayName: "Ada"}, Identity: ProfileIdentityInput{Kind: ProfileIdentityPerson, Label: "Ada's passkey"}, Security: EntitySecurityInput{Passphrase: "correct horse battery staple"}})
+	response = request(http.MethodPut, "/v1/entity", ProfileSetupInput{Profile: ProfileInput{DisplayName: "Ada"}, Identity: ProfileIdentityInput{Kind: ProfileIdentityPerson, Label: "Ada's passkey"}})
 	if response.Code != http.StatusOK {
 		t.Fatalf("create profile: %d %s", response.Code, response.Body.String())
 	}
@@ -82,9 +83,32 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	if setup.ComputerRegistration.Status != "ready" || setup.ComputerRegistration.ComputerID == "" {
 		t.Fatalf("expected immediate Computer registration: %#v", setup.ComputerRegistration)
 	}
+	observedAt := time.Now().UTC()
+	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
+		NodeID: setup.ComputerRegistration.ComputerID, EntityID: setup.Entity.ID, ObservedAt: observedAt,
+		Managers:  []HostRuntimeManager{{ID: "manager:homebrew", Name: "Homebrew", ManagerType: "installer", Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}},
+		Packages:  []HostRuntimePackage{{ID: "package:homebrew/python@3.12", Name: "python@3.12", Version: "3.12.10", Status: "installed", ManagerID: "manager:homebrew", ObservedAt: observedAt}},
+		Layers:    []HostRuntimeLayer{{ID: "layer:toolchain/python", Name: "Python", Kind: "interpreter", Version: "Python 3.12.10", ManagerID: "manager:homebrew", Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
+		Relations: []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "layer:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response = request(http.MethodGet, "/v1/computers/"+setup.ComputerRegistration.ComputerID, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("computer detail: %d %s", response.Code, response.Body.String())
+	}
+	var computer V1ComputerDetail
+	decode(response, &computer)
+	if len(computer.Software.Managers) != 1 || computer.Software.Managers[0].PackageCount != 1 || len(computer.Software.Packages) != 1 || !slices.Contains(computer.Software.Packages[0].Provides, "layer:toolchain/python") || len(computer.Software.Layers) != 1 {
+		t.Fatalf("computer software did not retain Manager/package/Layer relationships: %#v", computer.Software)
+	}
 	response = request(http.MethodGet, "/v1/entity/security", nil)
-	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"passphraseConfigured":true`)) {
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"seedConfigured":true`)) {
 		t.Fatalf("entity security: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodPost, "/v1/entity/security/actions", v1EntitySecurityActionInput{Action: "export-recovery-kit"})
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"descriptor"`)) || bytes.Contains(response.Body.Bytes(), []byte(`"phrase"`)) {
+		t.Fatalf("entity recovery kit: %d %s", response.Code, response.Body.String())
 	}
 	response = request(http.MethodPost, "/v1/entity/security/actions", v1EntitySecurityActionInput{Action: "begin-passkey-registration", IdentityID: setup.Identity.ID})
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ceremonyId"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"publicKey"`)) {

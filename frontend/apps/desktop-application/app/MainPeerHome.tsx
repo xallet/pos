@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { XalletEntityRecoveryBundle, XalletProfileSetupInput } from '@xallet/runtime-core';
+import type { XalletEntityRecoveryDescriptor, XalletProfileSetupInput } from '@xallet/runtime-core';
 import { nativeApp } from './desktopBridge';
 import {
   beginPasskeyRegistration,
@@ -8,10 +8,12 @@ import {
   DesktopActivity,
   DesktopCapability,
   DesktopComputer,
+  DesktopComputerDetail,
   EntitySecurity,
-  exportRecoveryFile,
+  exportRecoveryKit,
   getActivity,
   getCapabilities,
+  getComputer,
   getComputers,
   getEntity,
   getEntitySecurity,
@@ -24,6 +26,7 @@ type HomeData = {
   setup: Awaited<ReturnType<typeof getEntity>>;
   security: EntitySecurity;
   computers: DesktopComputer[];
+  computer?: DesktopComputerDetail;
   capabilities: DesktopCapability[];
   activity: DesktopActivity[];
 };
@@ -33,7 +36,7 @@ type Props = {
   onOpenAdvanced: () => void;
 };
 
-const recoveryFileName = (entityId: string) => `xallet-entity-${entityId.slice(0, 8)}-recovery.json`;
+const recoveryKitFileName = (entityId: string) => `xallet-entity-${entityId.slice(0, 8)}-recovery-kit.json`;
 
 function timeLabel(value?: string) {
   if (!value) return 'Just now';
@@ -41,11 +44,11 @@ function timeLabel(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-async function saveRecoveryFile(fileName: string, bundle: XalletEntityRecoveryBundle): Promise<string | null> {
+async function saveRecoveryKit(fileName: string, descriptor: XalletEntityRecoveryDescriptor): Promise<string | null> {
   const native = nativeApp();
-  if (native?.SaveEntityRecoveryFile) return native.SaveEntityRecoveryFile(fileName, bundle);
+  if (native?.SaveEntityRecoveryFile) return native.SaveEntityRecoveryFile(fileName, descriptor);
 
-  const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(descriptor, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;
@@ -59,8 +62,10 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const [form, setForm] = useState({ profile: '', passphrase: '', confirmation: '' });
-  const [recoveryPassphrase, setRecoveryPassphrase] = useState('');
+  const [form, setForm] = useState({ recoveryPhrase: '', recoveryPassphrase: '' });
+  const [restoreMode, setRestoreMode] = useState(false);
+  const [seedBackup, setSeedBackup] = useState<{ phrase: string; descriptor: XalletEntityRecoveryDescriptor } | null>(null);
+  const [backupConfirmed, setBackupConfirmed] = useState(false);
 
   async function refresh() {
     setLoading(true);
@@ -69,7 +74,8 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
       const [security, computers, capabilities, activity] = await Promise.all([
         getEntitySecurity(), getComputers(), getCapabilities(), getActivity(),
       ]);
-      setData({ setup, security, computers, capabilities, activity });
+      const computer = computers[0] ? await getComputer(computers[0].nodeId) : undefined;
+      setData({ setup, security, computers, computer, capabilities, activity });
       setMessage('');
     } catch (error) {
       if (isNotConfigured(error)) {
@@ -87,25 +93,24 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
 
   async function establishEntity(event: React.FormEvent) {
     event.preventDefault();
-    if (!form.profile.trim()) return setMessage('Give this Profile a name.');
-    if (form.passphrase.length < 12) return setMessage('Use an Entity passphrase with at least 12 characters.');
-    if (form.passphrase !== form.confirmation) return setMessage('The Entity passphrases do not match.');
+    if (restoreMode && !form.recoveryPhrase.trim()) return setMessage('Enter your 24-word Xallet recovery phrase.');
     setBusy('create');
     setMessage('');
     try {
       const input: XalletProfileSetupInput = {
-        profile: { displayName: form.profile.trim() },
-        identity: { kind: 'person', label: `${form.profile.trim()} owner` },
-        security: { passphrase: form.passphrase },
+        profile: { displayName: '' },
+        identity: { kind: 'person', label: 'Owner' },
+        security: restoreMode ? { recoveryPhrase: form.recoveryPhrase, recoveryPassphrase: form.recoveryPassphrase || undefined } : undefined,
       };
       const setup = await createEntity(input);
-      if (setup.recoveryBundle) {
-        const saved = await saveRecoveryFile(recoveryFileName(setup.entity.id), setup.recoveryBundle);
-        setMessage(saved
-          ? `Entity created. Your recovery file was saved to ${saved}. Keep it somewhere you control.`
-          : 'Entity created. Save its recovery file from Security before closing Xallet.');
+      if (setup.recoverySeed && setup.recoveryDescriptor) {
+        setSeedBackup({ phrase: setup.recoverySeed.phrase, descriptor: setup.recoveryDescriptor });
+        setBackupConfirmed(false);
+        setMessage('Write down your recovery phrase before continuing. Xallet cannot show it again.');
+      } else {
+        setMessage('Entity restored from your recovery phrase.');
       }
-      setForm({ profile: '', passphrase: '', confirmation: '' });
+      setForm({ recoveryPhrase: '', recoveryPassphrase: '' });
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not create this Entity.');
@@ -135,16 +140,14 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
     }
   }
 
-  async function exportRecovery(event: React.FormEvent) {
-    event.preventDefault();
-    if (!data || !recoveryPassphrase) return setMessage('Enter the Entity passphrase to create another recovery file.');
+  async function saveExportedRecoveryKit() {
+    if (!data) return;
     setBusy('recovery');
     setMessage('');
     try {
-      const recovery = await exportRecoveryFile(recoveryPassphrase);
-      const saved = await saveRecoveryFile(recovery.fileName || recoveryFileName(data.setup.entity.id), recovery.bundle);
-      setRecoveryPassphrase('');
-      setMessage(saved ? `Recovery file saved to ${saved}.` : 'Recovery file export was cancelled.');
+      const recovery = await exportRecoveryKit();
+      const saved = await saveRecoveryKit(recovery.fileName || recoveryKitFileName(data.setup.entity.id), recovery.descriptor);
+      setMessage(saved ? `Recovery kit saved to ${saved}. It identifies your Entity but does not contain your recovery phrase.` : 'Recovery-kit export was cancelled.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not create the recovery file.');
     } finally {
@@ -152,29 +155,64 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
     }
   }
 
+  async function saveInitialRecoveryKit() {
+    if (!seedBackup) return;
+    setBusy('recovery-kit');
+    setMessage('');
+    try {
+      const saved = await saveRecoveryKit(recoveryKitFileName(seedBackup.descriptor.entityId), seedBackup.descriptor);
+      setMessage(saved ? `Recovery kit saved to ${saved}. It identifies your Entity but does not contain your recovery phrase.` : 'Recovery-kit export was cancelled.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not save the recovery kit.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   if (loading && !data) return <section className="home-loading">Connecting to this computer’s Main peer…</section>;
+
+  if (seedBackup) {
+    const words = seedBackup.phrase.split(' ');
+    return (
+      <section className="onboarding recovery-seed" aria-label="Back up your recovery phrase">
+        <div className="onboarding-intro">
+          <p className="eyebrow">Back up your Entity</p>
+          <h3>Write down this recovery phrase.</h3>
+          <p>It is the root of your Entity. Anyone with these words can restore it; Xallet will not show them again.</p>
+        </div>
+        <ol className="seed-words">{words.map((word, index) => <li key={`${index}-${word}`}><span>{index + 1}</span>{word}</li>)}</ol>
+        <p className="form-note">Fingerprint: {seedBackup.descriptor.fingerprint}. Keep the phrase offline. Do not put it in chat, email, or a cloud note.</p>
+        <label className="backup-confirm"><input type="checkbox" checked={backupConfirmed} onChange={(event) => setBackupConfirmed(event.target.checked)} /> I have written down the 24 words and can keep them safe.</label>
+        <div className="seed-actions">
+          <button type="button" className="subtle" onClick={() => void saveInitialRecoveryKit()} disabled={busy === 'recovery-kit'}>{busy === 'recovery-kit' ? 'Opening save dialog…' : 'Save recovery kit'}</button>
+          <button type="button" className="primary" disabled={!backupConfirmed} onClick={() => { setSeedBackup(null); setMessage('Your Entity is ready. Add a passkey to the owner Identity next.'); }}>Continue</button>
+        </div>
+        {message && <p className="home-message">{message}</p>}
+      </section>
+    );
+  }
 
   if (!data) {
     return (
       <section className="onboarding" aria-label="Create an Entity">
         <div className="onboarding-intro">
           <p className="eyebrow">Start here</p>
-          <h3>Create your Entity</h3>
+          <h3>{restoreMode ? 'Restore your Entity' : 'Create your Entity'}</h3>
           <p>An Entity is the private digital life that Xallet monitors and helps you manage. This Mac becomes its first Main peer; the desktop app is the control client.</p>
         </div>
         <form className="entity-form" onSubmit={establishEntity}>
-          <label>Profile name<input value={form.profile} placeholder="e.g. Ada" onChange={(event) => setForm({ ...form, profile: event.target.value })} autoFocus /></label>
-          <label>Entity passphrase<input value={form.passphrase} type="password" placeholder="At least 12 characters" onChange={(event) => setForm({ ...form, passphrase: event.target.value })} /></label>
-          <label>Confirm passphrase<input value={form.confirmation} type="password" onChange={(event) => setForm({ ...form, confirmation: event.target.value })} /></label>
-          <p className="form-note">This passphrase encrypts a portable recovery file. Xallet never stores it.</p>
-          <button className="primary" type="submit" disabled={busy === 'create'}>{busy === 'create' ? 'Creating…' : 'Create Entity'}</button>
+          {restoreMode && <><label>24-word recovery phrase<textarea value={form.recoveryPhrase} placeholder="word word word …" onChange={(event) => setForm({ ...form, recoveryPhrase: event.target.value })} autoFocus /></label><label>Optional recovery passphrase<input value={form.recoveryPassphrase} type="password" onChange={(event) => setForm({ ...form, recoveryPassphrase: event.target.value })} /></label></>}
+          <p className="form-note">{restoreMode ? 'Use the phrase that created this Xallet. A passphrase, if used, is never stored or recoverable.' : 'Xallet generates a 24-word recovery phrase next. It is the root of your ownership. You can name your Profile later.'}</p>
+          <button className="primary" type="submit" disabled={busy === 'create'}>{busy === 'create' ? 'Setting up…' : restoreMode ? 'Restore Entity' : 'Create Entity'}</button>
+          <button className="text-button" type="button" onClick={() => { setRestoreMode(!restoreMode); setMessage(''); }}>{restoreMode ? 'Create a new Entity instead' : 'I already have a recovery phrase'}</button>
           {message && <p className="home-message">{message}</p>}
         </form>
       </section>
     );
   }
 
-  const computer = data.computers[0];
+  const computer = data.computer ?? data.computers[0];
+  const software = data.computer?.software;
   const readyCapabilities = data.capabilities.filter((item) => item.status === 'ready').length;
   const needsSetup = data.capabilities.filter((item) => item.status !== 'ready');
 
@@ -210,10 +248,8 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
           <button type="button" className="subtle" onClick={() => void enrollPasskey()} disabled={busy === 'passkey' || data.security.identity.passkeyCount > 0}>
             {busy === 'passkey' ? 'Adding passkey…' : data.security.identity.passkeyCount > 0 ? 'Passkey protected' : 'Add passkey'}
           </button>
-          <form className="recovery-export" onSubmit={exportRecovery}>
-            <label>Save another recovery file<input type="password" value={recoveryPassphrase} placeholder="Entity passphrase" onChange={(event) => setRecoveryPassphrase(event.target.value)} /></label>
-            <button type="submit" className="subtle" disabled={busy === 'recovery'}>{busy === 'recovery' ? 'Saving…' : 'Save file'}</button>
-          </form>
+          <p className="form-note">{data.security.entity.seedConfigured ? `Recovery phrase backed by ${data.security.entity.seedFormat}. Fingerprint: ${data.security.entity.entityFingerprint}.` : 'This legacy Entity still uses its existing recovery material.'}</p>
+          <button type="button" className="subtle" onClick={() => void saveExportedRecoveryKit()} disabled={busy === 'recovery' || !data.security.entity.seedConfigured}>{busy === 'recovery' ? 'Saving…' : 'Save recovery kit'}</button>
         </article>
 
         <article className="home-card">
@@ -229,6 +265,28 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
         <div className="next-steps">
           <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Layer bring browser context into your Entity.</span></button>
           <button type="button" onClick={onOpenAdvanced}><strong>Explore capabilities</strong><span>See the Managers, Layers, virtualizers, storage, display, and networking this computer can provide.</span></button>
+        </div>
+      </section>
+
+      <section className="home-section">
+        <div className="section-heading"><div><p className="card-label">Software on this computer</p><h4>Managers make useful Layers available</h4></div></div>
+        <p className="software-intro">Packages are installed software. Xallet only uses a package after it has verified the Layer it provides; a Pocket can request a missing Layer and show the exact installation for approval.</p>
+        <div className="software-grid">
+          <div>
+            <p className="software-label">Managers</p>
+            {software?.managers.slice(0, 4).map((manager) => <article className="software-row" key={manager.id}><strong>{manager.name}</strong><span>{manager.packageCount} package{manager.packageCount === 1 ? '' : 's'} · {manager.kind}</span></article>)}
+            {!software?.managers.length && <p className="empty-copy">No software Managers were detected yet.</p>}
+          </div>
+          <div>
+            <p className="software-label">Verified Layers</p>
+            {software?.layers.slice(0, 5).map((layer) => <article className="software-row" key={layer.id}><strong>{layer.name}</strong><span>{layer.capabilities?.join(' · ') || layer.kind}</span></article>)}
+            {!software?.layers.length && <p className="empty-copy">Xallet has not verified a usable software Layer yet.</p>}
+          </div>
+          <div>
+            <p className="software-label">Installed packages</p>
+            {software?.packages.slice(0, 5).map((pkg) => <article className="software-row" key={pkg.id}><strong>{pkg.name}</strong><span>{pkg.version || 'installed'}{pkg.provides?.length ? ' · provides a verified Layer' : ''}</span></article>)}
+            {!software?.packages.length && <p className="empty-copy">No installed packages were reported by available Managers.</p>}
+          </div>
         </div>
       </section>
 

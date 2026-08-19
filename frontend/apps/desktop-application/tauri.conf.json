@@ -7,7 +7,7 @@
     "beforeDevCommand": "npm run daemon:build && npm run web:dev",
     "devUrl": "http://localhost:5190",
     "beforeBuildCommand": "npm run daemon:build && npm run web:build",
-    "frontendDist": "../../../../.build/desktop"
+    "frontendDist": "../../../dist/desktop/web"
   },
   "app": {
     "windows": [
@@ -27,6 +27,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../../../dist/desktop/daemon/xalletd": "xalletd",
+      "../../../infra/registry": "infra/registry"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

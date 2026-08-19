@@ -125,19 +125,50 @@ type ProfileIdentityInput struct {
 	Label string              `json:"label,omitempty"`
 }
 
-// EntitySecurityInput contains an Entity passphrase only while establishing
-// or rotating local recovery material. It is never persisted or returned.
+// EntitySecurityInput supplies recovery material only while establishing an
+// Entity. Leaving RecoveryPhrase empty creates a new Xallet recovery phrase;
+// supplying one restores the deterministic Entity it owns. Neither field is
+// persisted or returned after setup.
 type EntitySecurityInput struct {
-	Passphrase string `json:"passphrase,omitempty"`
+	RecoveryPhrase     string `json:"recoveryPhrase,omitempty"`
+	RecoveryPassphrase string `json:"recoveryPassphrase,omitempty"`
 }
 
-// EntitySecurity describes whether the user has configured local recovery
-// material for the Entity. It deliberately exposes neither a passphrase nor a
-// recovery secret.
+// EntitySecurity exposes recovery readiness without exposing an Entity's
+// recovery phrase, passphrase, seed, or derived private keys.
 type EntitySecurity struct {
-	PassphraseConfigured  bool      `json:"passphraseConfigured"`
-	RecoveryFileAvailable bool      `json:"recoveryFileAvailable"`
-	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
+	SeedConfigured          bool      `json:"seedConfigured"`
+	RecoveryKitAvailable    bool      `json:"recoveryKitAvailable"`
+	SeedFormat              string    `json:"seedFormat,omitempty"`
+	EntityFingerprint       string    `json:"entityFingerprint,omitempty"`
+	LegacyRecoveryAvailable bool      `json:"legacyRecoveryAvailable,omitempty"`
+	UpdatedAt               time.Time `json:"updatedAt,omitempty"`
+}
+
+// EntityRecoverySeed is returned once—when Xallet creates a new Entity—so the
+// client can make the user back it up. The phrase is never persisted by the
+// control plane and is never returned by ordinary reads.
+type EntityRecoverySeed struct {
+	Schema      string `json:"schema"`
+	Phrase      string `json:"phrase"`
+	WordCount   int    `json:"wordCount"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// EntityRecoveryDescriptor is a non-secret, portable companion to a recovery
+// phrase. It identifies the Xallet seed format and public Entity material; it
+// does not make recovery possible on its own.
+type EntityRecoveryDescriptor struct {
+	Schema          string    `json:"schema"`
+	EntityID        string    `json:"entityId"`
+	ProfileID       string    `json:"profileId"`
+	IdentityID      string    `json:"identityId"`
+	SeedFormat      string    `json:"seedFormat"`
+	Derivation      string    `json:"derivation"`
+	EntityPublicKey string    `json:"entityPublicKey"`
+	OwnerPublicKey  string    `json:"ownerPublicKey"`
+	Fingerprint     string    `json:"fingerprint"`
+	CreatedAt       time.Time `json:"createdAt"`
 }
 
 // EntityRecoveryBundle is an opaque, passphrase-encrypted portable file. A
@@ -179,6 +210,8 @@ type ProfileSetup struct {
 	Identity             ProfileIdentity            `json:"identity"`
 	Role                 ProfileIdentityMembership  `json:"membership"`
 	Security             EntitySecurity             `json:"security"`
+	RecoverySeed         *EntityRecoverySeed        `json:"recoverySeed,omitempty"`
+	RecoveryDescriptor   *EntityRecoveryDescriptor  `json:"recoveryDescriptor,omitempty"`
 	RecoveryBundle       *EntityRecoveryBundle      `json:"recoveryBundle,omitempty"`
 	ComputerRegistration EntityComputerRegistration `json:"computerRegistration,omitempty"`
 }

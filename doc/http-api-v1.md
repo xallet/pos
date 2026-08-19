@@ -42,10 +42,10 @@ GET /v1/openapi.json
 
 | Resource | Endpoints | Use |
 | --- | --- | --- |
-| Entity | `GET`, `PUT /v1/entity` | Read or establish this Entity's Profile, owner Identity, and passphrase-protected recovery file. |
-| Entity security | `GET /v1/entity/security`; `POST /v1/entity/security/actions` | Inspect Entity recovery readiness, export the recovery file, and enroll an Identity passkey. |
+| Entity | `GET`, `PUT /v1/entity` | Read or establish this Entity's Profile, owner Identity, and deterministic recovery seed. |
+| Entity security | `GET /v1/entity/security`; `POST /v1/entity/security/actions` | Inspect recovery-seed readiness, export its non-secret recovery kit, and enroll an Identity passkey. |
 | Passkey authentication | `POST /v1/entity/security/authentication` | Begin or finish a self-hosted WebAuthn authentication ceremony. |
-| Entity recovery | `POST /v1/entity/recovery` | Restore an empty local Xallet from the downloaded Entity recovery file and passphrase. |
+| Entity recovery | `POST /v1/entity/recovery` | Restore an empty local Xallet from an Xallet recovery phrase; legacy bundle recovery remains available for old Entities. |
 | Connections | `GET`, `POST /v1/connections`; `GET`, `PATCH /v1/connections/{id}` | Accounts and paired Computers/devices. |
 | Connection actions | `POST /v1/connections/actions` | Start or claim pairing. |
 | Pockets | `GET`, `POST /v1/pockets`; `GET`, `PATCH /v1/pockets/{id}` | Declare and maintain a named outcome. |
@@ -54,7 +54,7 @@ GET /v1/openapi.json
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
-| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. |
+| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. A Computer detail includes observed Software: Managers, installed packages, and independently verified Layers. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Layers, virtualizers, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
@@ -63,19 +63,21 @@ GET /v1/openapi.json
 ## Examples
 
 Create your Profile. Xallet creates the backing Entity, attaches the first
-managing Identity, returns a passphrase-encrypted recovery file for download,
-and immediately checks this Computer:
+managing Identity, returns a one-time 24-word recovery phrase for backup, and
+immediately checks this Computer:
 
 ```sh
 curl -X PUT http://127.0.0.1:8090/v1/entity \
   -H 'Content-Type: application/json' \
-  -d '{"profile":{"displayName":"Ada"},"identity":{"kind":"person","label":"Ada’s passkey"},"security":{"passphrase":"replace-with-a-long-unique-passphrase"}}'
+  -d '{"profile":{"displayName":"Ada"},"identity":{"kind":"person","label":"Ada’s passkey"}}'
 ```
 
-The response contains an opaque `recoveryBundle`. Save it as the supplied file
-name. Xallet never stores the passphrase, and the bundle is encrypted with it.
-The user can later create another download through `export-recovery-file`, or
-restore an otherwise empty local Xallet through `POST /v1/entity/recovery`.
+The response contains `recoverySeed` exactly once. The client must show it for
+offline backup and must not persist or log it. The response also contains a
+non-secret `recoveryDescriptor`; it can be saved later through the
+`export-recovery-kit` security action. To restore, provide `security` with an
+existing `recoveryPhrase` and optional `recoveryPassphrase`. Read
+[Xallet Seed v1](xallet-seed.md) for the deterministic ownership contract.
 
 Passkeys belong to the managing Identity, not to the Entity. A client starts
 `begin-passkey-registration`, gives its returned `publicKey` options to the

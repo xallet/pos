@@ -248,7 +248,7 @@ struct DesktopState {
 
 impl DesktopState {
     fn new() -> Self {
-        let root = find_workspace_root().unwrap_or_else(|| PathBuf::from("."));
+        let root = find_workspace_root().unwrap_or_else(desktop_data_root);
         let features = DesktopFeatures::load(&root);
         let (daemon, daemon_status) = start_daemon_if_needed(&root, &features);
         let catalog = load_registry_from_gateway().unwrap_or_default();
@@ -452,6 +452,44 @@ fn find_workspace_root() -> Option<PathBuf> {
     None
 }
 
+// A packaged desktop application has no workspace root. Keep its mutable
+// control-plane state in the user's application-support directory; bundled
+// registry files and xalletd itself are resolved separately from Resources.
+fn desktop_data_root() -> PathBuf {
+    if let Some(root) = env::var_os("XALLET_DATA_ROOT") {
+        return PathBuf::from(root);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Xallet");
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(app_data) = env::var_os("APPDATA") {
+        return PathBuf::from(app_data).join("Xallet");
+    }
+    env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".xallet")
+}
+
+fn bundled_resource_root() -> Option<PathBuf> {
+    let executable = env::current_exe().ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        return executable
+            .parent()?
+            .parent()
+            .map(|contents| contents.join("Resources"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        executable.parent().map(|parent| parent.join("resources"))
+    }
+}
+
 fn gateway_client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(5))
@@ -542,8 +580,12 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
         "xalletd"
     };
     let development_binary = root
-        .join("frontend/apps/desktop-application/bin")
+        .join("dist/desktop/daemon")
         .join(executable_name);
+    let bundled_resources = bundled_resource_root();
+    let bundled_binary = bundled_resources
+        .as_ref()
+        .map(|resources| resources.join(executable_name));
     let (mut command, description) = if let Ok(binary) = env::var("XALLET_DAEMON") {
         let description = binary.clone();
         (Command::new(binary), description)
@@ -552,6 +594,9 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
             Command::new(&development_binary),
             development_binary.display().to_string(),
         )
+    } else if let Some(binary) = bundled_binary.filter(|path| path.is_file()) {
+        let description = binary.display().to_string();
+        (Command::new(binary), description)
     } else {
         let sibling = env::current_exe()
             .ok()
@@ -600,7 +645,7 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
         Err(error) => return (None, format!("cannot clone daemon log: {error}")),
     };
 
-    let mut child = match command
+    let child = command
         .env("XALLET_ROOT", root)
         .env("XALLET_BIND", "127.0.0.1:8090")
         .env(
@@ -612,7 +657,13 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
             env::var("XALLET_PASSKEY_ORIGINS").unwrap_or_else(|_| {
                 "http://localhost:8090,http://localhost:5190,tauri://localhost".into()
             }),
-        )
+        );
+    if let Some(resources) = bundled_resources.filter(|path| path.join("infra/registry/services").is_dir()) {
+        child
+            .env("XALLET_REGISTRY_ROOT", resources)
+            .env("XALLET_REGISTRY_SOURCE", "filesystem");
+    }
+    let mut child = match child
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr))
         .spawn()
@@ -1217,7 +1268,7 @@ fn select_nearby_files(
 }
 
 #[tauri::command]
-fn save_entity_recovery_file(
+async fn save_entity_recovery_file(
     app: AppHandle,
     file_name: String,
     bundle: Value,
@@ -1227,19 +1278,32 @@ fn save_entity_recovery_file(
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| "recovery file name is invalid".to_string())?;
-    let Some(file) = app
-        .dialog()
+    let content = serde_json::to_vec_pretty(&bundle).map_err(|error| error.to_string())?;
+    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
+
+    // Tauri commands can be invoked from the WebView main thread. Keep the
+    // native panel asynchronous or macOS can deadlock while it is presented.
+    app.dialog()
         .file()
         .set_file_name(safe_name)
-        .add_filter("Xallet Entity recovery", &["json"])
-        .blocking_save_file()
-    else {
-        return Ok(None);
-    };
-    let path = file.into_path().map_err(|error| error.to_string())?;
-    let content = serde_json::to_vec_pretty(&bundle).map_err(|error| error.to_string())?;
-    fs::write(&path, content).map_err(|error| error.to_string())?;
-    Ok(Some(path.to_string_lossy().to_string()))
+        .add_filter("Xallet recovery kit", &["json"])
+        .save_file(move |file| {
+            let result = (|| -> Result<Option<String>, String> {
+                match file {
+                    None => Ok(None),
+                    Some(file) => {
+                        let path = file.into_path().map_err(|error| error.to_string())?;
+                        fs::write(&path, content).map_err(|error| error.to_string())?;
+                        Ok(Some(path.to_string_lossy().to_string()))
+                    }
+                }
+            })();
+            let _ = result_sender.send(result);
+        });
+
+    result_receiver
+        .await
+        .map_err(|_| "recovery-kit save dialog closed unexpectedly".to_string())?
 }
 
 #[tauri::command]

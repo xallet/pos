@@ -8,7 +8,7 @@ const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(appRoot, '../../..');
 const backendRoot = join(workspaceRoot, 'backend');
 const tauriDir = join(appRoot);
-const binDir = join(appRoot, 'bin');
+const binDir = join(workspaceRoot, 'dist', 'desktop', 'daemon');
 const output = join(binDir, process.platform === 'win32' ? 'xalletd.exe' : 'xalletd');
 const goCache = join(workspaceRoot, '.gocache', 'desktop-daemon');
 const entitlements = join(backendRoot, 'vz.entitlements');

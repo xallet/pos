@@ -12,7 +12,7 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	input.Identity.ID = strings.TrimSpace(input.Identity.ID)
 	input.Identity.Label = strings.TrimSpace(input.Identity.Label)
 	if input.Profile.DisplayName == "" {
-		return ProfileSetup{}, errors.New("profile displayName is required")
+		input.Profile.DisplayName = "Your Profile"
 	}
 	if input.Identity.Kind == "" {
 		input.Identity.Kind = ProfileIdentityPerson
@@ -23,29 +23,36 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	if input.Identity.Label == "" {
 		input.Identity.Label = input.Profile.DisplayName
 	}
-	if input.Profile.ID == "" {
-		input.Profile.ID = routingID("profile")
-	}
-	if input.Identity.ID == "" {
-		input.Identity.ID = routingID("identity")
-	}
-
 	tx, err := c.db.Begin()
 	if err != nil {
 		return ProfileSetup{}, err
 	}
 	defer tx.Rollback()
-	now := timeText(c.now())
+	nowAt := c.now()
+	now := timeText(nowAt)
 	entity, err := entityFrom(tx)
 	entityCreated := false
+	var seedMaterial *entitySeedMaterial
 	if errors.Is(err, ErrControlPlaneNotConfigured) {
 		entityCreated = true
-		entity = Entity{ID: routingID("entity"), DisplayName: input.Profile.DisplayName, Status: EntityActive}
+		material, seedErr := prepareEntitySeed(input.Security)
+		if seedErr != nil {
+			return ProfileSetup{}, seedErr
+		}
+		seedMaterial = &material
+		entity = Entity{ID: material.entityID, DisplayName: input.Profile.DisplayName, Status: EntityActive}
+		input.Profile.ID, input.Identity.ID = material.profileID, material.identityID
 		if _, err = tx.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, entity.ID, entity.DisplayName, "", entity.Status, now, now); err != nil {
 			return ProfileSetup{}, err
 		}
 	} else if err != nil {
 		return ProfileSetup{}, err
+	}
+	if input.Profile.ID == "" {
+		input.Profile.ID = routingID("profile")
+	}
+	if input.Identity.ID == "" {
+		input.Identity.ID = routingID("identity")
 	}
 	if _, err = tx.Exec(`INSERT INTO profiles(id,entity_id,display_name,status,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET display_name=excluded.display_name,updated_at=excluded.updated_at`, input.Profile.ID, entity.ID, input.Profile.DisplayName, "active", now, now); err != nil {
 		return ProfileSetup{}, err
@@ -60,23 +67,12 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	if _, err = tx.Exec(`INSERT INTO profile_identity_memberships(profile_id,identity_id,role,created_at) VALUES(?,?,?,?) ON CONFLICT(profile_id,identity_id) DO UPDATE SET role=excluded.role`, profile.ID, input.Identity.ID, ProfileIdentityOwner, now); err != nil {
 		return ProfileSetup{}, err
 	}
-	securityRecord, securityErr := entitySecurityFrom(tx, entity.ID)
-	if errors.Is(securityErr, sql.ErrNoRows) {
-		if !entityPassphraseProvided(input.Security.Passphrase) {
-			if entityCreated {
-				return ProfileSetup{}, errors.New("an Entity passphrase is required to create local recovery material")
-			}
-			return ProfileSetup{}, errors.New("an Entity passphrase is required to secure this existing Entity")
+	if entityCreated {
+		if err := storeEntitySeed(tx, entity.ID, *seedMaterial, nowAt); err != nil {
+			return ProfileSetup{}, err
 		}
-		if _, _, securityErr = c.establishEntitySecurity(tx, entity, profile, input.Security.Passphrase, c.now()); securityErr != nil {
-			return ProfileSetup{}, securityErr
-		}
-	} else if securityErr != nil {
-		return ProfileSetup{}, securityErr
-	} else if entityPassphraseProvided(input.Security.Passphrase) {
-		return ProfileSetup{}, errors.New("Entity passphrase is already configured; use a security action to rotate it")
-	} else {
-		_ = securityRecord
+	} else if strings.TrimSpace(input.Security.RecoveryPhrase) != "" || input.Security.RecoveryPassphrase != "" {
+		return ProfileSetup{}, errors.New("this Entity is already established; recovery material cannot replace it")
 	}
 	if err = tx.Commit(); err != nil {
 		return ProfileSetup{}, err
@@ -85,12 +81,15 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	if err != nil {
 		return ProfileSetup{}, err
 	}
-	if entityPassphraseProvided(input.Security.Passphrase) {
-		bundle, bundleErr := c.ExportEntityRecoveryBundle(input.Security.Passphrase)
-		if bundleErr != nil {
-			return ProfileSetup{}, bundleErr
+	if seedMaterial != nil {
+		if seedMaterial.generated {
+			setup.RecoverySeed = &EntityRecoverySeed{Schema: entitySeedSchema, Phrase: seedMaterial.phrase, WordCount: entitySeedWordCount, Fingerprint: seedMaterial.fingerprint}
 		}
-		setup.RecoveryBundle = &bundle
+		descriptor, descriptorErr := c.EntityRecoveryDescriptor()
+		if descriptorErr != nil {
+			return ProfileSetup{}, descriptorErr
+		}
+		setup.RecoveryDescriptor = &descriptor
 	}
 	c.audit(entity.ID, "PROFILE_ESTABLISHED", profile.ID, map[string]any{"identityId": setup.Identity.ID})
 	c.control("PROFILE_ESTABLISHED", profile.ID, map[string]any{"identityId": setup.Identity.ID})

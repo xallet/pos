@@ -958,13 +958,51 @@ nav button:hover {
   font-weight: 800;
 }
 
-.entity-form input {
+.entity-form input,
+.entity-form textarea {
   border: 1px solid #cfd7e3;
   border-radius: 8px;
   padding: 10px 11px;
   color: #17202c;
   background: #fff;
 }
+
+.entity-form textarea { min-height: 84px; resize: vertical; }
+
+.text-button {
+  justify-self: start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2a6edb;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.recovery-seed { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+
+.seed-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 18px;
+  list-style: none;
+  border: 1px solid #dce3eb;
+  border-radius: 14px;
+  background: #fff;
+  color: #17202c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.seed-words li { display: flex; gap: 8px; min-width: 0; }
+.seed-words span { width: 20px; color: #7a8797; font-family: inherit; font-weight: 500; text-align: right; }
+.backup-confirm { display: flex; align-items: center; gap: 8px; color: #344054; font-size: 13px; font-weight: 700; }
+.seed-actions { display: flex; gap: 10px; }
 
 .form-note,
 .home-message,
@@ -1148,6 +1186,52 @@ button.subtle {
   display: grid;
 }
 
+.software-intro {
+  max-width: 760px;
+  margin: 0 0 16px;
+  color: #667085;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.software-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.software-label {
+  margin: 0 0 7px;
+  color: #667085;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.software-row {
+  display: grid;
+  gap: 3px;
+  padding: 9px 0;
+  border-top: 1px solid #edf0f4;
+}
+
+.software-row strong {
+  overflow: hidden;
+  color: #243142;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.software-row span {
+  overflow: hidden;
+  color: #667085;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .activity-list article {
   display: flex;
   justify-content: space-between;
@@ -1176,7 +1260,8 @@ button.subtle {
 
 @media (max-width: 900px) {
   .onboarding,
-  .home-grid {
+  .home-grid,
+  .software-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -1187,4 +1272,5 @@ button.subtle {
   .activity-list article {
     display: grid;
   }
+  .seed-words { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

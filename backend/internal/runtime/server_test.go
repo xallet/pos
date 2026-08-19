@@ -29,6 +29,7 @@ func (f *fakeRunner) Run(ctx context.Context, dir string, environment map[string
 
 func TestAllowedCORSOriginIncludesBrowserExtensions(t *testing.T) {
 	origins := []string{
+		"tauri://localhost",
 		"chrome-extension://abc123",
 		"moz-extension://abc123",
 		"safari-web-extension://abc123",
@@ -37,6 +38,24 @@ func TestAllowedCORSOriginIncludesBrowserExtensions(t *testing.T) {
 		if !allowedCORSOrigin(origin) {
 			t.Fatalf("expected extension origin %s to be allowed", origin)
 		}
+	}
+}
+
+func TestCORSAllowsTauriDesktopOrigin(t *testing.T) {
+	handler := withCORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodOptions, "/v1/entity", nil)
+	req.Header.Set("Origin", "tauri://localhost")
+	res := httptest.NewRecorder()
+
+	handler.ServeHTTP(res, req)
+
+	if got := res.Header().Get("Access-Control-Allow-Origin"); got != "tauri://localhost" {
+		t.Fatalf("allow origin = %q, want tauri://localhost", got)
+	}
+	if got := res.Code; got != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", got, http.StatusNoContent)
 	}
 }
 
