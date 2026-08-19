@@ -213,6 +213,11 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
 
   const computer = data.computer ?? data.computers[0];
   const software = data.computer?.software;
+  const organizers = data.capabilities.filter((item) => item.kind === 'organizer' && (!item.computerId || item.computerId === computer?.nodeId));
+  const packageForLayer = new Map<string, string>();
+  for (const pkg of software?.packages ?? []) {
+    for (const layerID of pkg.provides ?? []) packageForLayer.set(layerID, `${pkg.name}${pkg.version ? ` ${pkg.version}` : ''}`);
+  }
   const readyCapabilities = data.capabilities.filter((item) => item.status === 'ready').length;
   const needsSetup = data.capabilities.filter((item) => item.status !== 'ready');
 
@@ -237,6 +242,7 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
           <dl>
             <div><dt>Managers</dt><dd>{computer?.managerCount ?? 0}</dd></div>
             <div><dt>Layers</dt><dd>{computer?.layerCount ?? 0}</dd></div>
+            <div><dt>Organizers</dt><dd>{organizers.length + 1}</dd></div>
             <div><dt>Browser contexts</dt><dd>{computer?.availableBrowserContextCount ?? 0}</dd></div>
           </dl>
         </article>
@@ -264,13 +270,13 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
         <div className="section-heading"><div><p className="card-label">Next steps</p><h4>Connect what matters</h4></div></div>
         <div className="next-steps">
           <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Layer bring browser context into your Entity.</span></button>
-          <button type="button" onClick={onOpenAdvanced}><strong>Explore capabilities</strong><span>See the Managers, Layers, virtualizers, storage, display, and networking this computer can provide.</span></button>
+          <button type="button" onClick={onOpenAdvanced}><strong>Explore what is available</strong><span>See the Organizers, Managers, and package or image Layers this computer can provide.</span></button>
         </div>
       </section>
 
       <section className="home-section">
-        <div className="section-heading"><div><p className="card-label">Software on this computer</p><h4>Managers make useful Layers available</h4></div></div>
-        <p className="software-intro">Packages are installed software. Xallet only uses a package after it has verified the Layer it provides; a Pocket can request a missing Layer and show the exact installation for approval.</p>
+        <div className="section-heading"><div><p className="card-label">What exists here</p><h4>Organizers coordinate Managers and Layers</h4></div></div>
+        <p className="software-intro">A Layer is usable software material: a Package Layer installed on this computer or an Image Layer registered for a container. Xallet only creates Containers when a Pocket needs them.</p>
         <div className="software-grid">
           <div>
             <p className="software-label">Managers</p>
@@ -278,14 +284,15 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
             {!software?.managers.length && <p className="empty-copy">No software Managers were detected yet.</p>}
           </div>
           <div>
-            <p className="software-label">Verified Layers</p>
-            {software?.layers.slice(0, 5).map((layer) => <article className="software-row" key={layer.id}><strong>{layer.name}</strong><span>{layer.capabilities?.join(' · ') || layer.kind}</span></article>)}
-            {!software?.layers.length && <p className="empty-copy">Xallet has not verified a usable software Layer yet.</p>}
+            <p className="software-label">Layers</p>
+            {software?.layers.slice(0, 5).map((layer) => <article className="software-row" key={layer.id}><strong>{layer.name}</strong><span>{layer.sourceKind === 'image' ? 'Image Layer' : 'Package Layer'}{packageForLayer.get(layer.id) ? ` · ${packageForLayer.get(layer.id)}` : ''}</span></article>)}
+            {!software?.layers.length && <p className="empty-copy">Xallet has not verified a Package or Image Layer yet.</p>}
           </div>
           <div>
-            <p className="software-label">Installed packages</p>
-            {software?.packages.slice(0, 5).map((pkg) => <article className="software-row" key={pkg.id}><strong>{pkg.name}</strong><span>{pkg.version || 'installed'}{pkg.provides?.length ? ' · provides a verified Layer' : ''}</span></article>)}
-            {!software?.packages.length && <p className="empty-copy">No installed packages were reported by available Managers.</p>}
+            <p className="software-label">Organizers</p>
+            <article className="software-row"><strong>Xallet local Organizer</strong><span>Coordinates the Managers on this Computer</span></article>
+            {organizers.slice(0, 4).map((organizer) => <article className="software-row" key={organizer.id}><strong>{organizer.name}</strong><span>{organizer.summary}</span></article>)}
+            {!organizers.length && <p className="empty-copy">No additional Organizer is registered yet.</p>}
           </div>
         </div>
       </section>

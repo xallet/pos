@@ -104,6 +104,8 @@ struct DesktopRuntimeLayer {
     #[serde(default)]
     name: String,
     #[serde(default)]
+    source_kind: String,
+    #[serde(default)]
     manager_id: String,
     #[serde(default)]
     observed_at: String,

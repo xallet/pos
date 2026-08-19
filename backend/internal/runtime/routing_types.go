@@ -647,10 +647,14 @@ type HostRuntimeObject struct {
 }
 
 type HostRuntimeLayer struct {
-	Schema       string    `json:"schema"`
-	ID           string    `json:"id"`
-	Name         string    `json:"name,omitempty"`
-	Kind         string    `json:"kind"` // interpreter, compiler, toolchain, runtime, oci
+	Schema string `json:"schema"`
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Kind   string `json:"kind"` // interpreter, compiler, toolchain, runtime, oci
+	// SourceKind names the material that supplies the Layer. Product-facing
+	// Layers are package- or image-backed; engine and virtualization values are
+	// retained only for internal placement evidence.
+	SourceKind   string    `json:"sourceKind,omitempty"` // package, image, engine, virtualization
 	Version      string    `json:"version,omitempty"`
 	ManagerID    string    `json:"managerId,omitempty"`
 	RuntimeID    EngineID  `json:"runtimeId,omitempty"`

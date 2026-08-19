@@ -1,5 +1,9 @@
 # Computer Runtime Model
 
+> Product-facing availability nomenclature is defined in
+> [Computer Availability Catalog](computer-availability-catalog.md). This
+> document retains the lower-level placement and reconciliation model.
+
 Status: target architecture. This document defines the vocabulary and ownership
 model that future runtime changes must follow. It intentionally does not add a
 second public API or claim that every part of the current implementation has

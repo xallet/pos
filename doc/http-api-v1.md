@@ -54,9 +54,9 @@ GET /v1/openapi.json
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
-| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. A Computer detail includes observed Software: Managers, installed packages, and independently verified Layers. |
+| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. A Computer detail includes observed Managers and independently verified Package/Image Layers. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
-| Capabilities | `GET /v1/capabilities` | Available Layers, virtualizers, and plugins. |
+| Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Layers, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
 | Operations | `GET /v1/operations/{id}` | Durable state for a requested action. |
 

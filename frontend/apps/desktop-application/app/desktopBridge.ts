@@ -73,7 +73,7 @@ export type DesktopRuntimeInventory = {
   observedAt: string;
 };
 export type DesktopRuntimeObject = { id: string; kind: string; name?: string; pid?: number; parentId?: string; managerId?: string; layerId?: string; status?: string; ownership: string; cpuPercent?: number; memoryBytes?: number };
-export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; managerId?: string };
+export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; sourceKind?: string; managerId?: string };
 export type DesktopRuntimeRelation = { from: string; to: string; kind: string; evidence?: string[]; confidence?: string };
 export type DesktopRuntimeManager = { id: string; name: string; managerType: string; version?: string; binary?: string; capabilities: string[]; ownership: string };
 export type DesktopRuntimePackage = { id: string; name: string; version?: string; managerId: string; status: string };

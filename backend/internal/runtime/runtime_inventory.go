@@ -308,7 +308,7 @@ func (c *ControlPlane) reobserveServiceLayers(ctx context.Context, previous []Ho
 		if len(capabilities) == 0 {
 			continue
 		}
-		layers = append(layers, HostRuntimeLayer{Schema: "xallet.runtime.layer.v1", ID: layer.ID, Name: serviceID, Kind: "service", Version: version, Capabilities: capabilities, ObservedAt: observedAt})
+		layers = append(layers, HostRuntimeLayer{Schema: "xallet.runtime.layer.v1", ID: layer.ID, Name: serviceID, Kind: "service", SourceKind: "package", Version: version, Capabilities: capabilities, ObservedAt: observedAt})
 	}
 	return layers
 }
@@ -610,8 +610,16 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 		if inventory, found := byNodeID[node.NodeID]; found {
 			entry.ObservedAt = inventory.ObservedAt
 			entry.Health = inventory.Computer.Health
-			entry.ManagerCount = len(inventory.Computer.Managers)
-			entry.LayerCount = len(inventory.Computer.Layers)
+			for _, manager := range inventory.Computer.Managers {
+				if manager.ManagerType != "virtualizer" {
+					entry.ManagerCount++
+				}
+			}
+			for _, layer := range inventory.Computer.Layers {
+				if isProductSoftwareLayer(layer) {
+					entry.LayerCount++
+				}
+			}
 			entry.BrowserContextCount = len(inventory.Computer.BrowserContexts)
 			entry.GuestComputerCount = len(inventory.Computer.GuestComputers)
 			for _, context := range inventory.Computer.BrowserContexts {

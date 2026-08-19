@@ -46,7 +46,7 @@ func discoverComputerToolchainLayers(ctx context.Context, observedAt time.Time) 
 			}
 			layers = append(layers, HostRuntimeLayer{
 				Schema: "xallet.runtime.layer.v1", ID: toolchainLayerID(candidate.id), Name: candidate.name,
-				Kind: candidate.kind, Version: normalizeToolchainVersion(string(output)),
+				Kind: candidate.kind, SourceKind: "package", Version: normalizeToolchainVersion(string(output)),
 				Capabilities: uniqueSortedStrings(candidate.capabilities), ObservedAt: observedAt,
 			})
 			break

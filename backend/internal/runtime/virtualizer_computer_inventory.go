@@ -58,7 +58,7 @@ func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []
 		})
 		layers = append(layers, HostRuntimeLayer{
 			Schema: "xallet.runtime.layer.v1", ID: layerID, Name: candidate.name + " Virtualization",
-			Kind: "virtualization", ManagerID: managerID,
+			Kind: "virtualization", SourceKind: "virtualization", ManagerID: managerID,
 			Capabilities: uniqueSortedStrings([]string{"virtualization.linux", "virtualization." + candidate.id}), ObservedAt: observedAt,
 		})
 		relations = append(relations, HostRuntimeRelation{

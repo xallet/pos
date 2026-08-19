@@ -99,6 +99,7 @@ type V1SoftwareLayer struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Kind         string   `json:"kind"`
+	SourceKind   string   `json:"sourceKind,omitempty"`
 	Version      string   `json:"version,omitempty"`
 	ManagerID    string   `json:"managerId,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
@@ -532,16 +533,22 @@ func (s *Server) handleV1ConnectionAction(w http.ResponseWriter, r *http.Request
 			v1Error(w, http.StatusConflict, "entity_mismatch", "pairing entity does not match this Xallet", nil)
 			return
 		}
-		node, err := s.store.ClaimPairingToken(input)
+		peer, err := s.store.ClaimPairingToken(input)
 		if err != nil {
 			v1ControlError(w, err)
 			return
 		}
-		op, err := control.CreateOperation("connection.claim-pairing", "connection:device:"+node.NodeID)
-		if err == nil {
-			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "device paired", map[string]any{"connection": v1ConnectionFromNode(node)})
+		node, found := s.store.GetNodeTopology(peer.NodeID)
+		if !found {
+			v1Error(w, http.StatusInternalServerError, "topology_unavailable", "paired peer could not be attached to a Node", nil)
+			return
 		}
-		v1Write(w, map[string]any{"operation": op, "connection": v1ConnectionFromNode(node)}, http.StatusAccepted)
+		connection := v1ConnectionFromNodeTopology(node)
+		op, err := control.CreateOperation("connection.claim-pairing", "connection:"+connection.ID)
+		if err == nil {
+			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "device paired", map[string]any{"connection": connection})
+		}
+		v1Write(w, map[string]any{"operation": op, "connection": connection}, http.StatusAccepted)
 	default:
 		v1Error(w, http.StatusBadRequest, "unsupported_action", "unsupported connection action", nil)
 	}
@@ -905,6 +912,9 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		}
 	}
 	for _, manager := range inventory.Managers {
+		if manager.ManagerType == "virtualizer" {
+			continue
+		}
 		software.Managers = append(software.Managers, V1SoftwareManager{
 			ID: manager.ID, Name: manager.Name, Kind: manager.ManagerType, Version: manager.Version,
 			PackageCount: packageCounts[manager.ID], Capabilities: append([]string(nil), manager.Capabilities...),
@@ -917,8 +927,11 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		})
 	}
 	for _, layer := range inventory.Layers {
+		if !isProductSoftwareLayer(layer) {
+			continue
+		}
 		software.Layers = append(software.Layers, V1SoftwareLayer{
-			ID: layer.ID, Name: layer.Name, Kind: layer.Kind, Version: layer.Version, ManagerID: layer.ManagerID,
+			ID: layer.ID, Name: layer.Name, Kind: layer.Kind, SourceKind: layer.SourceKind, Version: layer.Version, ManagerID: layer.ManagerID,
 			Capabilities: append([]string(nil), layer.Capabilities...),
 		})
 	}
@@ -926,6 +939,19 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
 	sort.Slice(software.Layers, func(i, j int) bool { return software.Layers[i].ID < software.Layers[j].ID })
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
+}
+
+// isProductSoftwareLayer keeps executor plumbing out of the software catalog.
+// OCI engines and virtualizer foundations are still retained in inventory for
+// placement, but a user-facing Layer is material Xallet can use: an installed
+// package (when verified) or a registered image.
+func isProductSoftwareLayer(layer HostRuntimeLayer) bool {
+	switch layer.Kind {
+	case "oci", "virtualization":
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, computerID string) {
@@ -975,17 +1001,22 @@ func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, pa
 		return
 	}
 	values := []V1Capability{}
-	for _, provider := range runtimeProviderViews(inventories) {
-		values = append(values, v1CapabilityFromVirtualizer(provider))
-	}
 	for _, plugin := range s.catalog.PluginEntries() {
-		values = append(values, V1Capability{ID: "plugin:" + plugin.ID, Kind: "plugin", Name: plugin.ID, Status: "available", Title: plugin.ID + " is available", Summary: "Xallet can use this installed extension when a Pocket needs it.", NextAction: "create_pocket", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()})
+		values = append(values, v1CapabilityFromPlugin(plugin))
 	}
 	for _, inventory := range inventories {
+		for _, manager := range inventory.Managers {
+			if manager.ManagerType == "virtualizer" {
+				values = append(values, v1CapabilityFromVirtualizerManager(manager, inventory.NodeID))
+			}
+		}
 		for _, engine := range inventory.Engines {
 			values = append(values, v1CapabilityFromEngine(engine, inventory.NodeID))
 		}
 		for _, layer := range inventory.Layers {
+			if !isProductSoftwareLayer(layer) {
+				continue
+			}
 			values = append(values, v1CapabilityFromLayer(layer, inventory.NodeID))
 		}
 	}
@@ -1024,16 +1055,31 @@ func (s *Server) handleV1Activity(w http.ResponseWriter, r *http.Request, parts 
 	v1Collection(w, values)
 }
 
-func v1CapabilityFromVirtualizer(provider RuntimeProviderView) V1Capability {
-	status := provider.Health
-	if status == "" {
-		status = "available"
+func v1CapabilityFromPlugin(plugin PluginManifest) V1Capability {
+	kind := "plugin"
+	title := plugin.Name
+	if title == "" {
+		title = plugin.ID
 	}
-	value := V1Capability{ID: "virtualizer:" + string(provider.ProviderID) + ":" + provider.NodeID, Kind: "virtualizer", Name: string(provider.ProviderID), Status: status, Title: "Virtualizer available", Summary: "Xallet can use " + string(provider.ProviderID) + " when a Pocket needs an isolated Computer.", ComputerID: provider.NodeID, Capabilities: provider.Capabilities, UpdatedAt: provider.ObservedAt}
-	if status != "healthy" && status != "available" {
-		value.NextAction = "check_computer"
+	summary := "Xallet can use this registered extension when a Pocket needs it."
+	for _, pluginKind := range plugin.Kinds {
+		if pluginKind == "organizer" {
+			kind = "organizer"
+			summary = "This Organizer can apply a Pocket's desired outcome through its provider."
+			break
+		}
 	}
-	return value
+	return V1Capability{ID: "plugin:" + plugin.ID, Kind: kind, Name: title, Status: "available", Title: title + " is available", Summary: summary, NextAction: "create_pocket", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()}
+}
+
+func v1CapabilityFromVirtualizerManager(manager HostRuntimeManager, computerID string) V1Capability {
+	return V1Capability{
+		ID: "organizer:" + manager.ID + ":" + computerID, Kind: "organizer", Name: manager.Name,
+		Status: "available", Title: manager.Name + " is available",
+		Summary:    "This local Organizer can create and manage isolated Computers for a Pocket.",
+		NextAction: "create_pocket", ComputerID: computerID,
+		Capabilities: append([]string(nil), manager.Capabilities...), UpdatedAt: manager.ObservedAt,
+	}
 }
 
 func v1CapabilityFromEngine(engine EngineInventory, computerID string) V1Capability {
@@ -1113,13 +1159,13 @@ func (s *Server) v1Connections(control *ControlPlane) ([]V1Connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	values := make([]V1Connection, 0, len(accounts)+len(s.store.ListNodes()))
+	values := make([]V1Connection, 0, len(accounts)+len(s.store.ListNodeTopologies()))
 	for _, account := range accounts {
 		values = append(values, v1ConnectionFromAccount(account))
 	}
-	for _, node := range s.store.ListNodes() {
+	for _, node := range s.store.ListNodeTopologies() {
 		if node.EntityID == entity.ID {
-			values = append(values, v1ConnectionFromNode(node))
+			values = append(values, v1ConnectionFromNodeTopology(node))
 		}
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
@@ -1155,12 +1201,23 @@ func (s *Server) v1Account(control *ControlPlane, id string) (AccountLink, error
 func v1ConnectionFromAccount(account AccountLink) V1Connection {
 	return V1Connection{ID: "account:" + account.ID, Kind: "account", Name: account.Label, Status: string(account.Status), Provider: account.Provider, UpdatedAt: account.UpdatedAt}
 }
-func v1ConnectionFromNode(node NodeRecord) V1Connection {
+func v1ConnectionFromNodeTopology(node NodeTopology) V1Connection {
 	kind := "device"
-	if isRuntimePeer(node) {
+	if node.NodeKind == NodeKindHost || node.NodeKind == NodeKindGuest {
 		kind = "computer"
 	}
-	return V1Connection{ID: kind + ":" + node.NodeID, Kind: kind, Name: node.Platform, Status: string(node.TrustLevel), ComputerID: node.NodeID, Capabilities: append([]string(nil), node.Capabilities...), UpdatedAt: node.UpdatedAt}
+	capabilities := map[string]bool{}
+	for _, peer := range node.Peers {
+		for _, capability := range peer.Capabilities {
+			capabilities[capability] = true
+		}
+	}
+	values := make([]string, 0, len(capabilities))
+	for capability := range capabilities {
+		values = append(values, capability)
+	}
+	sort.Strings(values)
+	return V1Connection{ID: kind + ":" + node.NodeID, Kind: kind, Name: node.Platform, Status: string(node.TrustLevel), ComputerID: node.NodeID, Capabilities: values, UpdatedAt: node.UpdatedAt}
 }
 
 func (s *Server) v1Loads() []Load {

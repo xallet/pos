@@ -24,6 +24,7 @@ func computerOCILayers(engines []EngineInventory, observedAt time.Time) []HostRu
 			ID:           layerID,
 			Name:         ociEngineName(engine.EngineID) + " OCI Containers",
 			Kind:         "oci",
+			SourceKind:   "engine",
 			Version:      strings.TrimSpace(engine.Version),
 			RuntimeID:    engine.EngineID,
 			Capabilities: uniqueSortedStrings(append([]string{"oci.containers", "runtime.oci", "runtime.oci." + string(engine.EngineID)}, engine.Capabilities...)),

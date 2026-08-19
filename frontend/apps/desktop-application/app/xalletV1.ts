@@ -19,7 +19,7 @@ export type DesktopComputer = {
 export type DesktopComputerSoftware = {
   managers: Array<{ id: string; name: string; kind: string; version?: string; packageCount: number; capabilities?: string[] }>;
   packages: Array<{ id: string; name: string; version?: string; status: string; managerId: string; provides?: string[] }>;
-  layers: Array<{ id: string; name: string; kind: string; version?: string; managerId?: string; capabilities?: string[] }>;
+  layers: Array<{ id: string; name: string; kind: string; sourceKind?: string; version?: string; managerId?: string; capabilities?: string[] }>;
 };
 
 export type DesktopComputerDetail = DesktopComputer & { software: DesktopComputerSoftware };

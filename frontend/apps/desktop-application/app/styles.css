@@ -426,6 +426,12 @@ nav button:hover {
   overflow-wrap: anywhere;
 }
 
+.runtime-note {
+  margin: 14px 0 0;
+  color: #667085;
+  font-size: 12px;
+}
+
 .runtime-relations {
   margin-top: 14px;
   padding-top: 14px;
