@@ -28,9 +28,11 @@ export type DesktopTarget = {
 };
 
 export type BrowserExtensionDir = {
+  id: string;
   package: string;
+  name: string;
   path: string;
-  browser: string;
+  browser: 'chromium' | 'firefox';
 };
 
 export type DesktopBrowser = {
@@ -73,7 +75,7 @@ export type DesktopRuntimeInventory = {
   observedAt: string;
 };
 export type DesktopRuntimeObject = { id: string; kind: string; name?: string; pid?: number; parentId?: string; managerId?: string; layerId?: string; status?: string; ownership: string; cpuPercent?: number; memoryBytes?: number };
-export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; sourceKind?: string; managerId?: string };
+export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; sourceKind?: string; version?: string; managerId?: string };
 export type DesktopRuntimeRelation = { from: string; to: string; kind: string; evidence?: string[]; confidence?: string };
 export type DesktopRuntimeManager = { id: string; name: string; managerType: string; version?: string; binary?: string; capabilities: string[]; ownership: string };
 export type DesktopRuntimePackage = { id: string; name: string; version?: string; managerId: string; status: string };
@@ -92,6 +94,23 @@ export type DesktopService = {
   updatedAt: string;
 };
 
+export type NearbyVolumeSnapshotImport = {
+  volumeId: string;
+  snapshotId: string;
+  nearbyFileId: string;
+  expectedSizeBytes: number;
+  expectedSha256: string;
+};
+
+export type NearbyVolumeSnapshotHandoffAttestation = {
+  targetVolumeId: string;
+  snapshotId: string;
+  sourceComputerNodeId: string;
+  sourceSnapshot: unknown;
+  handoff: unknown;
+  stage: 'imported' | 'restored';
+};
+
 export type NativeApp = {
   GetServices: () => Promise<DesktopService[]>;
   GetGatewayStatus: () => Promise<string>;
@@ -104,6 +123,9 @@ export type NativeApp = {
   GetNearbySnapshot: () => Promise<XalletNearbySnapshot>;
   ApproveNearbyPeer: (peerId: string, approve: boolean) => Promise<XalletNearbyPeer>;
   SelectNearbyFiles: () => Promise<XalletNearbyFile[]>;
+  OfferNearbyVolumeSnapshot: (snapshotId: string) => Promise<XalletNearbyFile>;
+  ImportNearbyVolumeSnapshot: (input: NearbyVolumeSnapshotImport) => Promise<unknown>;
+  SubmitNearbyVolumeSnapshotHandoffAttestation: (input: NearbyVolumeSnapshotHandoffAttestation) => Promise<unknown>;
   OpenNearbyInbox: () => Promise<void>;
   NearbyQRCode: (address: string) => Promise<string>;
   RunTarget: (serviceId: string, targetId: string) => Promise<DesktopService>;
@@ -113,6 +135,7 @@ export type NativeApp = {
   GetBrowserLinks: () => Promise<BrowserLinksState>;
   OpenBrowserPath: (path: string) => Promise<void>;
   LaunchBrowserExtension: (browserId: string) => Promise<void>;
+  ExportBrowserExtension: (extensionId: string, browser: BrowserExtensionDir['browser']) => Promise<string>;
   SaveEntityRecoveryFile: (fileName: string, bundle: unknown) => Promise<string | null>;
   GetDesktopProfile: () => Promise<DesktopProfile>;
   GetRuntimeInventories: () => Promise<DesktopRuntimeInventory[]>;
@@ -138,6 +161,12 @@ const tauriApp: NativeApp = {
   ApproveNearbyPeer: (peerId, approve) =>
     invoke('approve_nearby_peer', { peerId, approve }),
   SelectNearbyFiles: () => invoke('select_nearby_files'),
+  OfferNearbyVolumeSnapshot: (snapshotId) =>
+    invoke('offer_nearby_volume_snapshot', { snapshotId }),
+  ImportNearbyVolumeSnapshot: (input) =>
+    invoke('import_nearby_volume_snapshot', { input }),
+  SubmitNearbyVolumeSnapshotHandoffAttestation: (input) =>
+    invoke('submit_nearby_volume_snapshot_handoff_attestation', { input }),
   OpenNearbyInbox: () => invoke('open_nearby_inbox'),
   NearbyQRCode: (address) => invoke('nearby_qr_code', { address }),
   RunTarget: (serviceId, targetId) => invoke('run_target', { serviceId, targetId }),
@@ -147,6 +176,7 @@ const tauriApp: NativeApp = {
   GetBrowserLinks: () => invoke('get_browser_links'),
   OpenBrowserPath: (path) => invoke('open_browser_path', { path }),
   LaunchBrowserExtension: (browserId) => invoke('launch_browser_extension', { browserId }),
+  ExportBrowserExtension: (extensionId, browser) => invoke('export_browser_extension', { extensionId, browser }),
   SaveEntityRecoveryFile: (fileName, bundle) => invoke('save_entity_recovery_file', { fileName, bundle }),
   GetDesktopProfile: () => invoke('get_desktop_profile'),
   GetRuntimeInventories: () => invoke('get_runtime_inventories'),

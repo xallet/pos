@@ -14,7 +14,6 @@ import type {
 } from '@xallet/runtime-core';
 import './styles.css';
 import { RoutingConsole } from './RoutingConsole';
-import { RuntimeInventory } from './RuntimeInventory';
 import { MainPeerHome } from './MainPeerHome';
 import {
   callNative,
@@ -25,7 +24,7 @@ import {
   type DesktopTarget,
 } from './desktopBridge';
 
-type ActiveView = 'home' | 'adapters' | 'routing' | 'runtime' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
+type ActiveView = 'home' | 'adapters' | 'routing' | 'nearby' | 'nodes' | 'targets' | 'events' | 'logs' | 'browser';
 
 function peerName(peer: XalletNodePeer) {
   if (peer.peerId.startsWith('desktop-link-')) return 'Xallet Desktop';
@@ -62,8 +61,25 @@ function App() {
   );
 
   useEffect(() => {
-    loadGatewayStatus();
+    let disposed = false;
+    let retries = 0;
+    let retryTimer: number | undefined;
+
+    const refreshGatewayStatus = async () => {
+      const ready = await loadGatewayStatus();
+      if (disposed || ready || retries >= 15) return;
+      retries += 1;
+      retryTimer = window.setTimeout(() => {
+        void refreshGatewayStatus();
+      }, 1000);
+    };
+
+    void refreshGatewayStatus();
     loadProfile();
+    return () => {
+      disposed = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -81,7 +97,7 @@ function App() {
     setBusyKey('nearby:start'); setNearbyNotice('');
     try {
       const session = await app.StartNearbySession();
-      setNearby({ session, peers: [], files: [] });
+      setNearby({ session, peers: [], files: [], candidates: [] });
       setNearbyQR(session.addresses[0] ? await app.NearbyQRCode(session.addresses[0]) : '');
     } catch (error) { setNearbyNotice(error instanceof Error ? error.message : 'Could not start nearby sharing.'); }
     finally { setBusyKey(null); }
@@ -150,6 +166,23 @@ function App() {
     }
   }
 
+  async function saveBrowserExtension(extension: BrowserLinksState['extensions'][number]) {
+    const app = nativeApp();
+    if (!app?.ExportBrowserExtension) {
+      setBrowserNotice('Run through the Xallet desktop app to save an extension.');
+      return;
+    }
+    setBusyKey(`extension:save:${extension.id}:${extension.browser}`);
+    try {
+      const path = await app.ExportBrowserExtension(extension.id, extension.browser);
+      setBrowserNotice(`${extension.name} was saved to ${path}. Keep that folder in place while the browser uses it.`);
+    } catch (error) {
+      setBrowserNotice(error instanceof Error ? error.message : 'Could not save that extension.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function loadServices() {
     const app = nativeApp();
     if (!app?.GetServices) {
@@ -171,15 +204,18 @@ function App() {
     setServices((current) => current.map((service) => (service.id === next.id ? next : service)));
   }
 
-  async function loadGatewayStatus() {
+  async function loadGatewayStatus(): Promise<boolean> {
     const app = nativeApp();
     if (!app?.GetGatewayStatus) {
-      return;
+      return false;
     }
     try {
-      setGatewayStatus(await app.GetGatewayStatus());
+      const status = await app.GetGatewayStatus();
+      setGatewayStatus(status);
+      return status.startsWith('gateway listening on ');
     } catch {
       setGatewayStatus('');
+      return false;
     }
   }
 
@@ -347,9 +383,6 @@ function App() {
           <button className={activeView === 'routing' ? 'active' : ''} type="button" onClick={() => { setActiveView('routing'); loadNodes(); }}>
             Router
           </button>
-          <button className={activeView === 'runtime' ? 'active' : ''} type="button" onClick={() => setActiveView('runtime')}>
-            Runtime
-          </button>
           <button className={activeView === 'nearby' ? 'active' : ''} type="button" onClick={() => { setActiveView('nearby'); loadNearby(); }}>
             Nearby
           </button>
@@ -417,7 +450,6 @@ function App() {
         {activeView === 'home' && (
           <MainPeerHome
             onOpenBrowser={() => { setActiveView('browser'); loadBrowserLinks(); }}
-            onOpenAdvanced={() => setActiveView('runtime')}
           />
         )}
 
@@ -528,7 +560,6 @@ function App() {
         )}
 
         {activeView === 'routing' && <RoutingConsole nodes={nodes} />}
-        {activeView === 'runtime' && <RuntimeInventory />}
 
         {activeView === 'nodes' && (
           <section className="nodes-panel" aria-label="Node console">
@@ -794,9 +825,7 @@ function App() {
               <>
                 {!browserLinks.anyBuilt && (
                   <div className="panel-notice">
-                    No unpacked extension builds found. Run <code>{browserLinks.buildCommand}</code> at the workspace root to
-                    build the Xallet browser extension, then reload this view. Installing from the Chrome Web Store / Add-ons /
-                    App Store works too — these steps are for loading an unpacked build during development.
+                    This Xallet app does not contain its extension bundles. Reinstall a complete Xallet desktop build.
                   </div>
                 )}
 
@@ -806,7 +835,16 @@ function App() {
                     <h4>{browserLinks.browsers.filter((browser) => browser.detected).length} detected</h4>
                   </div>
                   <div className="browser-grid">
-                    {browserLinks.browsers.map((browser) => (
+                    {browserLinks.browsers.map((browser) => {
+                      const extensionTarget = browser.kind === 'chromium'
+                        ? 'chromium'
+                        : browser.kind === 'firefox'
+                          ? 'firefox'
+                          : undefined;
+                      const browserExtension = browserLinks.extensions.find(
+                        (extension) => extension.id === 'browser-extension' && extension.browser === extensionTarget,
+                      );
+                      return (
                       <article className={`browser-card ${browser.detected ? 'detected' : ''}`} key={browser.id}>
                         <div className="browser-card-head">
                           <strong>{browser.name}</strong>
@@ -824,7 +862,16 @@ function App() {
                         </ol>
                         <div className="browser-card-actions">
                           <span className="browser-url">{browser.extensionUrl}</span>
-                          {browser.outputDir && (
+                          {browserExtension && (
+                            <button
+                              type="button"
+                              onClick={() => saveBrowserExtension(browserExtension)}
+                              disabled={busyKey !== null}
+                            >
+                              Save to Desktop
+                            </button>
+                          )}
+                          {browser.outputDir && browser.kind === 'chromium' && (
                             <button
                               type="button"
                               onClick={() => launchBrowserExtension(browser)}
@@ -840,30 +887,38 @@ function App() {
                               onClick={() => revealBrowserPath(browser.outputDir!)}
                               disabled={busyKey !== null}
                             >
-                              Open build folder
+                              Open bundled folder
                             </button>
                           )}
                         </div>
                         {browser.outputDir && <p className="browser-outdir"><code>{browser.outputDir}</code></p>}
                       </article>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
 
                 {browserLinks.extensions.length > 0 && (
                   <section className="node-section">
                     <div className="section-heading">
-                      <p className="eyebrow">Built extension folders</p>
-                      <h4>{browserLinks.extensions.length} build(s)</h4>
+                      <p className="eyebrow">Ready extension builds</p>
+                      <h4>{browserLinks.extensions.length} available</h4>
                     </div>
                     <div className="node-table">
                       {browserLinks.extensions.map((extension) => (
                         <article className="node-row" key={`${extension.browser}:${extension.path}`}>
                           <div>
-                            <strong>{extension.package}</strong>
+                            <strong>{extension.name}</strong>
                             <span>{extension.browser}</span>
                           </div>
                           <code className="ext-path">{extension.path}</code>
+                          <button
+                            type="button"
+                            onClick={() => saveBrowserExtension(extension)}
+                            disabled={busyKey !== null}
+                          >
+                            Save to Desktop
+                          </button>
                           <button type="button" onClick={() => revealBrowserPath(extension.path)} disabled={busyKey !== null}>
                             Open
                           </button>

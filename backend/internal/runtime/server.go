@@ -160,6 +160,10 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/.well-known/xallet-node", s.handleDiscovery)
+	// The peer gateway is core transport, not a presentation interface. Its
+	// requests authenticate with a route-scoped peer signature instead of an
+	// operator token.
+	mux.HandleFunc("/api/peer-gateway/", s.handlePeerGateway)
 	facade := serverInterfaceFacade{server: s}
 	for _, plugin := range s.interfacePlugins {
 		if plugin == nil {
@@ -191,12 +195,39 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// A Nearby receiver confirms a snapshot hand-off with its own node
+		// signature. It cannot use this narrow callback to mutate any other
+		// volume or handoff state.
+		if r.Method == http.MethodPost && (isSnapshotHandoffReceiptPath(r.URL.Path) || isSnapshotHandoffAttestationPath(r.URL.Path)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Peer gateway requests are authorized inside handlePeerGateway with a
+		// trusted-Main-peer signature bound to one live route lease.
+		if isPeerGatewayPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if s.requireAdmin && isControlPlanePath(r.URL.Path) && !isPasskeyAuthenticationPath(r.URL.Path) && !s.hasControlAuthorization(r) {
 			http.Error(w, "admin authorization required", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isSnapshotHandoffReceiptPath(path string) bool {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
+	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "receipt"
+}
+
+func isSnapshotHandoffAttestationPath(path string) bool {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
+	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "attestations"
+}
+
+func isPeerGatewayPath(path string) bool {
+	return strings.HasPrefix(path, "/api/peer-gateway/")
 }
 
 func isPasskeyAuthenticationPath(path string) bool {
@@ -1647,6 +1678,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"load.replication",
 			"load.failover",
 			"entity.ingress",
+			peerGatewayCapability,
 			"local.secrets",
 			"approval.authority",
 			"route.execution",
@@ -1678,6 +1710,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"replication":    "/api/replication/events",
 			"loads":          "/api/loads",
 			"ingress":        "/api/ingress",
+			"peerGateway":    "/api/peer-gateway/{routeLeaseId}/{path}",
 		},
 	}
 }

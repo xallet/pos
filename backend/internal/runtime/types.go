@@ -568,10 +568,39 @@ type NodeRecordInput struct {
 }
 
 type LocalNodeIdentity struct {
-	NodeID     string    `json:"nodeId"`
-	PublicKey  string    `json:"publicKey"`
-	PrivateKey string    `json:"privateKey"`
-	CreatedAt  time.Time `json:"createdAt"`
+	NodeID       string    `json:"nodeId"`
+	PublicKey    string    `json:"publicKey"`
+	KeyProvider  string    `json:"keyProvider,omitempty"`
+	KeyReference string    `json:"keyReference,omitempty"`
+	PrivateKey   string    `json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+// UnmarshalJSON accepts the pre-Keychain identity shape solely so a local
+// upgrade can move its private key into the configured node key store. The
+// PrivateKey field remains excluded from all subsequent state writes.
+func (identity *LocalNodeIdentity) UnmarshalJSON(body []byte) error {
+	type persistedIdentity struct {
+		NodeID       string    `json:"nodeId"`
+		PublicKey    string    `json:"publicKey"`
+		KeyProvider  string    `json:"keyProvider,omitempty"`
+		KeyReference string    `json:"keyReference,omitempty"`
+		PrivateKey   string    `json:"privateKey,omitempty"`
+		CreatedAt    time.Time `json:"createdAt"`
+	}
+	var persisted persistedIdentity
+	if err := json.Unmarshal(body, &persisted); err != nil {
+		return err
+	}
+	*identity = LocalNodeIdentity{
+		NodeID:       persisted.NodeID,
+		PublicKey:    persisted.PublicKey,
+		KeyProvider:  persisted.KeyProvider,
+		KeyReference: persisted.KeyReference,
+		PrivateKey:   persisted.PrivateKey,
+		CreatedAt:    persisted.CreatedAt,
+	}
+	return nil
 }
 
 type LocalNodeIdentityView struct {

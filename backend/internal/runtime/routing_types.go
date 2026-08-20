@@ -935,16 +935,20 @@ const (
 )
 
 type RouteLease struct {
-	ID           string           `json:"id"`
-	EntityID     string           `json:"entityId"`
-	PocketID     string           `json:"pocketId"`
-	RouteKey     string           `json:"routeKey"`
-	SourceNodeID string           `json:"sourceNodeId"`
-	TargetNodeID string           `json:"targetNodeId"`
-	Network      string           `json:"network,omitempty"`
-	FromService  string           `json:"fromService"`
-	ToService    string           `json:"toService"`
-	Endpoint     string           `json:"endpoint"`
+	ID           string `json:"id"`
+	EntityID     string `json:"entityId"`
+	PocketID     string `json:"pocketId"`
+	RouteKey     string `json:"routeKey"`
+	SourceNodeID string `json:"sourceNodeId"`
+	TargetNodeID string `json:"targetNodeId"`
+	Network      string `json:"network,omitempty"`
+	FromService  string `json:"fromService"`
+	ToService    string `json:"toService"`
+	Endpoint     string `json:"endpoint"`
+	// Hostname is the portable XNI service name (for example api.pocket.xt).
+	// It is route intent, not a Computer address; the serving Computer and
+	// gateway port remain separate lease fields.
+	Hostname     string           `json:"hostname,omitempty"`
 	Protocol     string           `json:"protocol"`
 	Visibility   string           `json:"visibility,omitempty"`
 	GatewayPort  int              `json:"gatewayPort,omitempty"`

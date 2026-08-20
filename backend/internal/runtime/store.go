@@ -50,6 +50,7 @@ type Store struct {
 	statePath      string
 	snapshot       stateSnapshotStore
 	controlPlane   *ControlPlane
+	nodeKeyStore   NodeKeyStore
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -74,6 +75,7 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		drives:         map[string]DriveRecord{},
 		driveMounts:    map[string]DriveMountRecord{},
 		pairingTokens:  map[string]PairingToken{},
+		nodeKeyStore:   newMemoryNodeKeyStore(),
 	}
 	for _, load := range catalog.List() {
 		store.ensureManifestPocketLocked(load)
@@ -196,6 +198,9 @@ func (s *Store) upsertPocket(input PocketInput, replicated bool) (PocketRecord, 
 	}
 	composition, err := normalizePocketComposition(input.Composition)
 	if err != nil {
+		return PocketRecord{}, err
+	}
+	if err := validateDistributedPocketItems(composition, items); err != nil {
 		return PocketRecord{}, err
 	}
 	pocketID := strings.TrimSpace(input.ID)
@@ -1472,6 +1477,21 @@ func newPairingTokenValue() (string, error) {
 
 func (s *Store) ensureLocalIdentityLocked() (LocalNodeIdentity, error) {
 	if s.localIdentity != nil {
+		if s.localIdentity.PrivateKey == "" {
+			if s.nodeKeyStore == nil || s.localIdentity.KeyReference == "" {
+				return LocalNodeIdentity{}, errors.New("local node signing key is unavailable")
+			}
+			privateKey, err := s.nodeKeyStore.Load(s.localIdentity.KeyReference)
+			if err != nil {
+				return LocalNodeIdentity{}, fmt.Errorf("load local node signing key: %w", err)
+			}
+			s.localIdentity.PrivateKey = base64.RawStdEncoding.EncodeToString(privateKey)
+		}
+		if s.localIdentity.KeyReference == "" || s.localIdentity.KeyProvider == "" {
+			if err := s.migrateLegacyLocalIdentityLocked(); err != nil {
+				return LocalNodeIdentity{}, err
+			}
+		}
 		return cloneLocalIdentity(*s.localIdentity), nil
 	}
 	now := time.Now().UTC()
@@ -1479,14 +1499,54 @@ func (s *Store) ensureLocalIdentityLocked() (LocalNodeIdentity, error) {
 	if err != nil {
 		return LocalNodeIdentity{}, fmt.Errorf("generate local node identity: %w", err)
 	}
+	if s.nodeKeyStore == nil {
+		return LocalNodeIdentity{}, errors.New("local node key store is unavailable")
+	}
+	nodeID := fmt.Sprintf("local_%d", now.UnixNano())
+	keyReference := "node-" + nodeID
+	if err := s.nodeKeyStore.Save(keyReference, privateKey); err != nil {
+		return LocalNodeIdentity{}, fmt.Errorf("store local node signing key: %w", err)
+	}
 	identity := LocalNodeIdentity{
-		NodeID:     fmt.Sprintf("local_%d", now.UnixNano()),
-		PublicKey:  base64.RawStdEncoding.EncodeToString(publicKey),
-		PrivateKey: base64.RawStdEncoding.EncodeToString(privateKey),
-		CreatedAt:  now,
+		NodeID:       nodeID,
+		PublicKey:    base64.RawStdEncoding.EncodeToString(publicKey),
+		KeyProvider:  s.nodeKeyStore.Provider(),
+		KeyReference: keyReference,
+		PrivateKey:   base64.RawStdEncoding.EncodeToString(privateKey),
+		CreatedAt:    now,
 	}
 	s.localIdentity = &identity
 	return cloneLocalIdentity(identity), nil
+}
+
+func (s *Store) migrateLegacyLocalIdentityLocked() error {
+	if s.localIdentity == nil || s.localIdentity.PrivateKey == "" {
+		return errors.New("local node signing key is unavailable")
+	}
+	if s.nodeKeyStore == nil {
+		return errors.New("local node key store is unavailable")
+	}
+	privateKey, err := base64.RawStdEncoding.DecodeString(s.localIdentity.PrivateKey)
+	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
+		return errors.New("legacy local node signing key is invalid")
+	}
+	publicKey := ed25519.PrivateKey(privateKey).Public().(ed25519.PublicKey)
+	if s.localIdentity.PublicKey != "" && s.localIdentity.PublicKey != base64.RawStdEncoding.EncodeToString(publicKey) {
+		return errors.New("legacy local node signing key does not match its public key")
+	}
+	if s.localIdentity.NodeID == "" {
+		return errors.New("legacy local node identity is missing its node ID")
+	}
+	reference := s.localIdentity.KeyReference
+	if reference == "" {
+		reference = "node-" + s.localIdentity.NodeID
+	}
+	if err := s.nodeKeyStore.Save(reference, ed25519.PrivateKey(privateKey)); err != nil {
+		return fmt.Errorf("migrate local node signing key: %w", err)
+	}
+	s.localIdentity.KeyProvider = s.nodeKeyStore.Provider()
+	s.localIdentity.KeyReference = reference
+	return nil
 }
 
 func localIdentityView(identity LocalNodeIdentity) LocalNodeIdentityView {

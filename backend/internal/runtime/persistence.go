@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 9
+const persistedStateVersion = 10
 
 type persistedRuntimeState struct {
 	Version          int                   `json:"version"`
@@ -56,7 +56,7 @@ func (s *Store) loadPersistedState() error {
 		return fmt.Errorf("unsupported xallet runtime state version %d", persisted.Version)
 	}
 	if persisted.Version < persistedStateVersion && len(persisted.Nodes) > 0 {
-		return fmt.Errorf("xallet runtime state version %d predates the Node/Peer topology; reset local state and pair this Xallet again", persisted.Version)
+		return fmt.Errorf("xallet runtime state version %d predates protected node-key storage; reset local state and pair this Xallet again", persisted.Version)
 	}
 
 	s.mu.Lock()

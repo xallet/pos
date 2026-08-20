@@ -2,15 +2,19 @@ package runtime
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,12 +123,61 @@ func (c *PocketController) RestoreVolumeSnapshot(ctx context.Context, volumeID, 
 	if err := restoreVolumeSnapshot(ctx, archivePath, path); err != nil {
 		return PocketVolumeSnapshot{}, err
 	}
-	volume.UpdatedAt = time.Now().UTC()
+	restoredAt := time.Now().UTC()
+	snapshot.RestoredAt = &restoredAt
+	for index := range volume.Snapshots {
+		if volume.Snapshots[index].ID == snapshot.ID {
+			volume.Snapshots[index] = snapshot
+			break
+		}
+	}
+	volume.UpdatedAt = restoredAt
 	record.Volumes[volumeIndex] = volume
 	if _, err := c.store.SetPocketVolumes(record.ID, record.Volumes); err != nil {
 		return PocketVolumeSnapshot{}, err
 	}
 	c.auditApplicationVolume("APPLICATION_VOLUME_SNAPSHOT_RESTORED", volume, map[string]any{"snapshotId": snapshot.ID, "sha256": snapshot.SHA256})
+	return snapshot, nil
+}
+
+// ImportVolumeSnapshot admits a Link-staged archive into a stopped local XSI
+// volume only after the target daemon independently verifies its exact digest
+// and size. It deliberately does not accept an archive path or reader.
+func (c *PocketController) ImportVolumeSnapshot(ctx context.Context, volumeID string, input PocketVolumeSnapshotImportInput) (PocketVolumeSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return PocketVolumeSnapshot{}, err
+	}
+	record, volumeIndex, volume, err := c.snapshotEligibleVolume(volumeID)
+	if err != nil {
+		return PocketVolumeSnapshot{}, err
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(input.ID)); err != nil || input.SizeBytes <= 0 || len(input.SHA256) != sha256.Size*2 {
+		return PocketVolumeSnapshot{}, errors.New("snapshot import metadata is invalid")
+	}
+	if _, err := hex.DecodeString(input.SHA256); err != nil {
+		return PocketVolumeSnapshot{}, errors.New("snapshot import digest is invalid")
+	}
+	for _, existing := range volume.Snapshots {
+		if existing.ID != input.ID {
+			continue
+		}
+		if existing.SizeBytes == input.SizeBytes && existing.SHA256 == strings.ToLower(input.SHA256) {
+			return existing, nil
+		}
+		return PocketVolumeSnapshot{}, errors.New("snapshot id already belongs to a different archive")
+	}
+	snapshot := PocketVolumeSnapshot{ID: input.ID, VolumeID: volume.ID, SizeBytes: input.SizeBytes, SHA256: strings.ToLower(input.SHA256), CreatedAt: time.Now().UTC()}
+	if err := c.verifyVolumeSnapshotArtifact(snapshot); err != nil {
+		return PocketVolumeSnapshot{}, err
+	}
+	volume.Snapshots = append(volume.Snapshots, snapshot)
+	record.Volumes[volumeIndex] = volume
+	if _, err := c.store.SetPocketVolumes(record.ID, record.Volumes); err != nil {
+		return PocketVolumeSnapshot{}, err
+	}
+	c.auditApplicationVolume("APPLICATION_VOLUME_SNAPSHOT_IMPORTED", volume, map[string]any{"snapshotId": snapshot.ID, "sizeBytes": snapshot.SizeBytes, "sha256": snapshot.SHA256})
 	return snapshot, nil
 }
 
@@ -165,12 +218,202 @@ func (c *PocketController) VolumeSnapshots(volumeID string) ([]PocketVolumeSnaps
 
 const (
 	snapshotHandoffReceiverCapability = "nearby.file.receive"
+	snapshotHandoffControlCapability  = "xsi.snapshot.handoff.control"
 	snapshotHandoffLifetime           = 10 * time.Minute
 )
 
 type PocketVolumeSnapshotHandoffInput struct {
 	TargetComputerNodeID string `json:"targetComputerNodeId"`
 	ReceiverNodeID       string `json:"receiverNodeId,omitempty"`
+}
+
+// PocketVolumeSnapshotHandoffReceipt is signed by the receiver Link peer
+// after it has verified the source handoff and written the archive to its own
+// private Nearby inbox. It contains no file name, local path, credentials, or
+// archive bytes.
+type PocketVolumeSnapshotHandoffReceipt struct {
+	ReceiverNodeID string    `json:"receiverNodeId"`
+	ReceivedAt     time.Time `json:"receivedAt"`
+	Signature      string    `json:"signature"`
+}
+
+// PocketVolumeSnapshotHandoffAttestationInput is signed by the selected
+// target Computer after its local provider has imported or restored the
+// verified archive. It carries no local artifact reference, path, or bytes.
+type PocketVolumeSnapshotHandoffAttestationInput struct {
+	Stage          PocketVolumeSnapshotHandoffStatus `json:"stage"`
+	ComputerNodeID string                            `json:"computerNodeId"`
+	OccurredAt     time.Time                         `json:"occurredAt"`
+	Signature      string                            `json:"signature"`
+}
+
+// PocketVolumeSnapshotImportInput describes an archive a local Link provider
+// already staged at the target Computer's fixed Xallet snapshot location.
+// Archive bytes and source paths never cross this API boundary.
+type PocketVolumeSnapshotImportInput struct {
+	ID        string `json:"id"`
+	SizeBytes int64  `json:"sizeBytes"`
+	SHA256    string `json:"sha256"`
+}
+
+// PocketVolumeSnapshotHandoffSubmitInput is supplied to the target Computer
+// after its local import or restore. The source snapshot and handoff are
+// signed control metadata obtained through the normal peer path, never bytes.
+type PocketVolumeSnapshotHandoffSubmitInput struct {
+	SourceComputerNodeID string                            `json:"sourceComputerNodeId"`
+	SourceSnapshot       PocketVolumeSnapshot              `json:"sourceSnapshot"`
+	Handoff              PocketVolumeSnapshotHandoff       `json:"handoff"`
+	Stage                PocketVolumeSnapshotHandoffStatus `json:"stage"`
+}
+
+// SignVolumeSnapshotHandoffAttestation creates the target Computer signature
+// consumed by the source handoff record. A target-local storage provider calls
+// this only after it has completed and verified its private import or restore.
+func (c *ControlPlane) SignVolumeSnapshotHandoffAttestation(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, stage PocketVolumeSnapshotHandoffStatus, occurredAt time.Time) (PocketVolumeSnapshotHandoffAttestationInput, error) {
+	if stage != PocketVolumeSnapshotHandoffImported && stage != PocketVolumeSnapshotHandoffRestored {
+		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("snapshot hand-off attestation stage must be imported or restored")
+	}
+	identity, err := c.store.localIdentityForSigning()
+	if err != nil {
+		return PocketVolumeSnapshotHandoffAttestationInput{}, err
+	}
+	if identity.NodeID != handoff.TargetComputerNodeID {
+		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("local Computer is not the snapshot hand-off target")
+	}
+	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
+	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
+		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("local Computer has no valid signing key")
+	}
+	if occurredAt.IsZero() {
+		occurredAt = c.now()
+	}
+	attestation := PocketVolumeSnapshotHandoffAttestationInput{Stage: stage, ComputerNodeID: identity.NodeID, OccurredAt: occurredAt.UTC()}
+	attestation.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(snapshotHandoffAttestationSigningPayload(snapshot, handoff, attestation))))
+	return attestation, nil
+}
+
+// NewVolumeSnapshotHandoffAttestationRequest targets the source Computer's
+// advertised XSI handoff endpoint. The body itself is signed by the target
+// Computer, so this is not an operator-control request and needs no admin
+// token or copied session credential.
+func (c *ControlPlane) NewVolumeSnapshotHandoffAttestationRequest(sourceNodeID, volumeID, snapshotID, handoffID string, attestation PocketVolumeSnapshotHandoffAttestationInput) (*http.Request, error) {
+	entity, err := c.GetEntity()
+	if err != nil {
+		return nil, err
+	}
+	source, found := c.store.GetNode(strings.TrimSpace(sourceNodeID))
+	if !found || source.EntityID != entity.ID || !isMainPeer(source) || (source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted) {
+		return nil, errors.New("snapshot hand-off source is not a trusted Main peer")
+	}
+	endpoints, err := c.ListEndpoints(source.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := NodeEndpoint{}
+	for _, candidate := range endpoints {
+		if candidate.Capability == snapshotHandoffControlCapability && candidate.Enabled {
+			endpoint = candidate
+			break
+		}
+	}
+	if endpoint.URL == "" {
+		return nil, errors.New("snapshot hand-off source has no enabled XSI handoff endpoint")
+	}
+	target, err := url.Parse(endpoint.URL)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, errors.New("snapshot hand-off source endpoint URL is invalid")
+	}
+	target.Path = strings.TrimRight(target.Path, "/") + "/" + url.PathEscape(volumeID) + "/snapshots/" + url.PathEscape(snapshotID) + "/handoffs/" + url.PathEscape(handoffID) + "/attestations"
+	target.RawPath = ""
+	payload, err := json.Marshal(attestation)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequest(http.MethodPost, target.String(), bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return request, nil
+}
+
+// SubmitVolumeSnapshotHandoffAttestation verifies the source handoff against
+// the target's local imported/restored archive, signs the stage with the
+// target Computer key, and posts it back to the source Computer. The target
+// never sends an archive, local path, or private inbox reference.
+func (c *ControlPlane) SubmitVolumeSnapshotHandoffAttestation(ctx context.Context, targetVolumeID string, input PocketVolumeSnapshotHandoffSubmitInput) (PocketVolumeSnapshotHandoff, error) {
+	if err := ctx.Err(); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	if input.Stage != PocketVolumeSnapshotHandoffImported && input.Stage != PocketVolumeSnapshotHandoffRestored {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off submission stage must be imported or restored")
+	}
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	if input.Handoff.SourceComputerNodeID != strings.TrimSpace(input.SourceComputerNodeID) || input.Handoff.TargetComputerNodeID != identity.NodeID || input.Handoff.SnapshotID != input.SourceSnapshot.ID {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off submission does not match this target Computer")
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	source, found := c.store.GetNode(input.SourceComputerNodeID)
+	if !found || source.EntityID != entity.ID || !isMainPeer(source) || (source.TrustLevel != NodeTrustPaired && source.TrustLevel != NodeTrustTrusted) {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off source is not a trusted Main peer")
+	}
+	if err := verifySnapshotHandoffSource(source, input.SourceSnapshot, input.Handoff); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	if input.Handoff.Status != PocketVolumeSnapshotHandoffReceived && input.Handoff.Status != PocketVolumeSnapshotHandoffImported {
+		return PocketVolumeSnapshotHandoff{}, fmt.Errorf("snapshot hand-off source state is %s", input.Handoff.Status)
+	}
+	if input.Stage == PocketVolumeSnapshotHandoffImported && input.Handoff.Status != PocketVolumeSnapshotHandoffReceived {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off must be received before import attestation")
+	}
+	if input.Stage == PocketVolumeSnapshotHandoffRestored && input.Handoff.Status != PocketVolumeSnapshotHandoffImported {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off must be imported before restore attestation")
+	}
+	volume, err := c.store.GetPocketVolume(targetVolumeID)
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	var localSnapshot PocketVolumeSnapshot
+	for _, candidate := range volume.Snapshots {
+		if candidate.ID == input.SourceSnapshot.ID {
+			localSnapshot = candidate
+			break
+		}
+	}
+	if localSnapshot.ID == "" || localSnapshot.SizeBytes != input.SourceSnapshot.SizeBytes || !strings.EqualFold(localSnapshot.SHA256, input.SourceSnapshot.SHA256) {
+		return PocketVolumeSnapshotHandoff{}, errors.New("target Computer has not imported the verified source snapshot")
+	}
+	if input.Stage == PocketVolumeSnapshotHandoffRestored && localSnapshot.RestoredAt == nil {
+		return PocketVolumeSnapshotHandoff{}, errors.New("target Computer has not restored the source snapshot")
+	}
+	attestation, err := c.SignVolumeSnapshotHandoffAttestation(input.SourceSnapshot, input.Handoff, input.Stage, c.now())
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	request, err := c.NewVolumeSnapshotHandoffAttestationRequest(input.SourceComputerNodeID, input.SourceSnapshot.VolumeID, input.SourceSnapshot.ID, input.Handoff.ID, attestation)
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	response, err := c.client.Do(request)
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 8<<10))
+		return PocketVolumeSnapshotHandoff{}, fmt.Errorf("source snapshot hand-off attestation rejected: %s", strings.TrimSpace(string(body)))
+	}
+	var result PocketVolumeSnapshotHandoff
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	return result, nil
 }
 
 // RequestVolumeSnapshotHandoff creates the control-plane half of a peer
@@ -301,6 +544,178 @@ func (c *PocketController) VolumeSnapshotHandoffs(volumeID, snapshotID string) (
 	return append([]PocketVolumeSnapshotHandoff(nil), snapshot.Handoffs...), nil
 }
 
+// ConfirmVolumeSnapshotHandoff records a receiver-signed Nearby receipt. The
+// target host still needs an explicit import and restore workflow afterwards;
+// this acknowledgment only proves the approved Link peer received the exact
+// signed snapshot handoff while it was valid.
+func (c *PocketController) ConfirmVolumeSnapshotHandoff(ctx context.Context, volumeID, snapshotID, handoffID string, receipt PocketVolumeSnapshotHandoffReceipt) (PocketVolumeSnapshotHandoff, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	record, volumeIndex, volume, err := c.snapshotEligibleVolume(volumeID)
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	snapshotIndex, snapshot, found := pocketVolumeSnapshotByID(volume, snapshotID)
+	if !found {
+		return PocketVolumeSnapshotHandoff{}, ErrPocketVolumeSnapshotNotFound
+	}
+	handoffIndex := -1
+	for index, candidate := range snapshot.Handoffs {
+		if candidate.ID == handoffID {
+			handoffIndex = index
+			break
+		}
+	}
+	if handoffIndex < 0 {
+		return PocketVolumeSnapshotHandoff{}, ErrPocketVolumeSnapshotNotFound
+	}
+	handoff := snapshot.Handoffs[handoffIndex]
+	now := time.Now().UTC()
+	if handoff.Status == PocketVolumeSnapshotHandoffRequested && !handoff.ExpiresAt.After(now) {
+		handoff.Status = PocketVolumeSnapshotHandoffExpired
+		handoff.UpdatedAt = now
+		snapshot.Handoffs[handoffIndex] = handoff
+		volume.Snapshots[snapshotIndex] = snapshot
+		record.Volumes[volumeIndex] = volume
+		if _, err := c.store.SetPocketVolumes(record.ID, record.Volumes); err != nil {
+			return PocketVolumeSnapshotHandoff{}, err
+		}
+		c.auditExpiredSnapshotHandoffs(volume, snapshot.ID, []string{handoff.ID})
+		return handoff, nil
+	}
+	if handoff.Status == PocketVolumeSnapshotHandoffReceived {
+		if handoff.ReceiverNodeID == receipt.ReceiverNodeID && handoff.ReceiptSignature == receipt.Signature && handoff.ReceivedAt != nil && handoff.ReceivedAt.Equal(receipt.ReceivedAt) {
+			return handoff, nil
+		}
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off already has a different receiver receipt")
+	}
+	if handoff.Status != PocketVolumeSnapshotHandoffRequested {
+		return PocketVolumeSnapshotHandoff{}, fmt.Errorf("snapshot hand-off is %s", handoff.Status)
+	}
+	if receipt.ReceiverNodeID == "" || receipt.ReceiverNodeID != handoff.ReceiverNodeID || receipt.Signature == "" || receipt.ReceivedAt.IsZero() {
+		return PocketVolumeSnapshotHandoff{}, errors.New("receiver receipt does not match the snapshot hand-off")
+	}
+	if receipt.ReceivedAt.Before(handoff.CreatedAt) || receipt.ReceivedAt.After(now.Add(time.Minute)) {
+		return PocketVolumeSnapshotHandoff{}, errors.New("receiver receipt time is outside the permitted hand-off window")
+	}
+	control := c.store.ControlPlane()
+	if control == nil {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off control plane is unavailable")
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	receiver, ok := c.store.GetNode(receipt.ReceiverNodeID)
+	if !ok {
+		return PocketVolumeSnapshotHandoff{}, ErrNodeNotFound
+	}
+	if err := validateSnapshotHandoffNode(receiver, entity.ID, false); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	if err := verifySnapshotHandoffReceipt(receiver, snapshot, handoff, receipt); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	receivedAt := receipt.ReceivedAt.UTC()
+	handoff.Status = PocketVolumeSnapshotHandoffReceived
+	handoff.ReceivedAt = &receivedAt
+	handoff.ReceiptSignature = receipt.Signature
+	handoff.UpdatedAt = now
+	snapshot.Handoffs[handoffIndex] = handoff
+	volume.Snapshots[snapshotIndex] = snapshot
+	record.Volumes[volumeIndex] = volume
+	if _, err := c.store.SetPocketVolumes(record.ID, record.Volumes); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	c.auditApplicationVolume("APPLICATION_VOLUME_SNAPSHOT_HANDOFF_RECEIVED", volume, map[string]any{"snapshotId": snapshot.ID, "handoffId": handoff.ID, "targetComputerNodeId": handoff.TargetComputerNodeID, "receiverNodeId": handoff.ReceiverNodeID, "receivedAt": receivedAt})
+	return handoff, nil
+}
+
+// AttestVolumeSnapshotHandoff records a target Computer's signed result for
+// an external import or restore. It never receives a file path, archive byte,
+// temporary transport credential, or provider-private artifact reference.
+func (c *PocketController) AttestVolumeSnapshotHandoff(ctx context.Context, volumeID, snapshotID, handoffID string, input PocketVolumeSnapshotHandoffAttestationInput) (PocketVolumeSnapshotHandoff, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	record, volumeIndex, volume, err := c.snapshotEligibleVolume(volumeID)
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	snapshotIndex, snapshot, found := pocketVolumeSnapshotByID(volume, snapshotID)
+	if !found {
+		return PocketVolumeSnapshotHandoff{}, ErrPocketVolumeSnapshotNotFound
+	}
+	handoffIndex := -1
+	for index, candidate := range snapshot.Handoffs {
+		if candidate.ID == handoffID {
+			handoffIndex = index
+			break
+		}
+	}
+	if handoffIndex < 0 {
+		return PocketVolumeSnapshotHandoff{}, ErrPocketVolumeSnapshotNotFound
+	}
+	handoff := snapshot.Handoffs[handoffIndex]
+	if input.Stage != PocketVolumeSnapshotHandoffImported && input.Stage != PocketVolumeSnapshotHandoffRestored {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation stage must be imported or restored")
+	}
+	if input.ComputerNodeID == "" || input.ComputerNodeID != handoff.TargetComputerNodeID || input.OccurredAt.IsZero() || input.Signature == "" {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation does not match the target Computer")
+	}
+	now := time.Now().UTC()
+	if input.OccurredAt.After(now.Add(time.Minute)) || (handoff.ReceivedAt != nil && input.OccurredAt.Before(*handoff.ReceivedAt)) {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation time is outside the permitted window")
+	}
+	for _, existing := range handoff.Attestations {
+		if existing.Stage != input.Stage {
+			continue
+		}
+		if existing.ComputerNodeID == input.ComputerNodeID && existing.OccurredAt.Equal(input.OccurredAt) && existing.Signature == input.Signature {
+			return handoff, nil
+		}
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off already has a different target attestation")
+	}
+	if (input.Stage == PocketVolumeSnapshotHandoffImported && handoff.Status != PocketVolumeSnapshotHandoffReceived) || (input.Stage == PocketVolumeSnapshotHandoffRestored && handoff.Status != PocketVolumeSnapshotHandoffImported) {
+		return PocketVolumeSnapshotHandoff{}, fmt.Errorf("snapshot hand-off cannot attest %s while it is %s", input.Stage, handoff.Status)
+	}
+	control := c.store.ControlPlane()
+	if control == nil {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off control plane is unavailable")
+	}
+	entity, err := control.GetEntity()
+	if err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	target, ok := c.store.GetNode(input.ComputerNodeID)
+	if !ok {
+		return PocketVolumeSnapshotHandoff{}, ErrNodeNotFound
+	}
+	if err := validateSnapshotHandoffNode(target, entity.ID, true); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	if err := verifySnapshotHandoffAttestation(target, snapshot, handoff, input); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	input.OccurredAt = input.OccurredAt.UTC()
+	handoff.Status = input.Stage
+	handoff.Attestations = append(handoff.Attestations, PocketVolumeSnapshotHandoffAttestation(input))
+	handoff.UpdatedAt = now
+	snapshot.Handoffs[handoffIndex] = handoff
+	volume.Snapshots[snapshotIndex] = snapshot
+	record.Volumes[volumeIndex] = volume
+	if _, err := c.store.SetPocketVolumes(record.ID, record.Volumes); err != nil {
+		return PocketVolumeSnapshotHandoff{}, err
+	}
+	c.auditApplicationVolume("APPLICATION_VOLUME_SNAPSHOT_HANDOFF_"+strings.ToUpper(string(input.Stage)), volume, map[string]any{"snapshotId": snapshot.ID, "handoffId": handoff.ID, "targetComputerNodeId": handoff.TargetComputerNodeID, "occurredAt": input.OccurredAt})
+	return handoff, nil
+}
+
 func (c *PocketController) CancelVolumeSnapshotHandoff(ctx context.Context, volumeID, snapshotID, handoffID string) (PocketVolumeSnapshotHandoff, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -349,6 +764,9 @@ func (c *PocketController) CancelVolumeSnapshotHandoff(ctx context.Context, volu
 	}
 	if handoff.Status == PocketVolumeSnapshotHandoffCancelled {
 		return handoff, nil
+	}
+	if handoff.Status == PocketVolumeSnapshotHandoffReceived || handoff.Status == PocketVolumeSnapshotHandoffImported || handoff.Status == PocketVolumeSnapshotHandoffRestored {
+		return PocketVolumeSnapshotHandoff{}, errors.New("received snapshot hand-off cannot be cancelled")
 	}
 	handoff.Status = PocketVolumeSnapshotHandoffCancelled
 	handoff.UpdatedAt = time.Now().UTC()
@@ -427,6 +845,72 @@ func snapshotHandoffSigningPayload(snapshot PocketVolumeSnapshot, handoff Pocket
 		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
 		handoff.ReceiverCapability, string(handoff.Status), handoff.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}, "\x00")
+}
+
+func snapshotHandoffReceiptSigningPayload(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, receivedAt time.Time) string {
+	return strings.Join([]string{
+		"xallet-snapshot-handoff-receipt-v1", handoff.ID, handoff.Signature,
+		snapshot.ID, snapshot.VolumeID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
+		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
+		receivedAt.UTC().Format(time.RFC3339Nano),
+	}, "\x00")
+}
+
+func snapshotHandoffAttestationSigningPayload(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, attestation PocketVolumeSnapshotHandoffAttestationInput) string {
+	return strings.Join([]string{
+		"xallet-snapshot-handoff-attestation-v1", handoff.ID, handoff.Signature,
+		snapshot.ID, snapshot.VolumeID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
+		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
+		handoff.ReceiptSignature, string(attestation.Stage), attestation.ComputerNodeID,
+		attestation.OccurredAt.UTC().Format(time.RFC3339Nano),
+	}, "\x00")
+}
+
+func verifySnapshotHandoffReceipt(receiver NodeRecord, snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, receipt PocketVolumeSnapshotHandoffReceipt) error {
+	publicKey, err := base64.RawStdEncoding.DecodeString(receiver.PublicKey)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return errors.New("snapshot hand-off receiver has no valid public key")
+	}
+	signature, err := base64.RawStdEncoding.DecodeString(receipt.Signature)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return errors.New("snapshot hand-off receipt signature is invalid")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(snapshotHandoffReceiptSigningPayload(snapshot, handoff, receipt.ReceivedAt)), signature) {
+		return errors.New("snapshot hand-off receipt signature is invalid")
+	}
+	return nil
+}
+
+func verifySnapshotHandoffSource(source NodeRecord, snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff) error {
+	publicKey, err := base64.RawStdEncoding.DecodeString(source.PublicKey)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return errors.New("snapshot hand-off source has no valid public key")
+	}
+	signature, err := base64.RawStdEncoding.DecodeString(handoff.Signature)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return errors.New("snapshot hand-off source signature is invalid")
+	}
+	signed := handoff
+	signed.Status = PocketVolumeSnapshotHandoffRequested
+	if !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(snapshotHandoffSigningPayload(snapshot, signed)), signature) {
+		return errors.New("snapshot hand-off source signature is invalid")
+	}
+	return nil
+}
+
+func verifySnapshotHandoffAttestation(target NodeRecord, snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, attestation PocketVolumeSnapshotHandoffAttestationInput) error {
+	publicKey, err := base64.RawStdEncoding.DecodeString(target.PublicKey)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return errors.New("snapshot hand-off target has no valid public key")
+	}
+	signature, err := base64.RawStdEncoding.DecodeString(attestation.Signature)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return errors.New("snapshot hand-off target attestation signature is invalid")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(snapshotHandoffAttestationSigningPayload(snapshot, handoff, attestation)), signature) {
+		return errors.New("snapshot hand-off target attestation signature is invalid")
+	}
+	return nil
 }
 
 func (c *PocketController) snapshotEligibleVolume(volumeID string) (PocketRuntimeRecord, int, PocketVolumeRecord, error) {

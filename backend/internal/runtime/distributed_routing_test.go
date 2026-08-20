@@ -148,14 +148,12 @@ func TestReplicationPocketReconciliationWakeKinds(t *testing.T) {
 		{ID: "placement", Kind: "LOAD_PLACEMENT_UPDATED"},
 		{ID: "replicas", Kind: "LOAD_REPLICA_SET_UPDATED"},
 		{ID: "observation", Kind: "LOAD_OBSERVATION_UPDATED"},
+		{ID: "route", Kind: "ROUTE_LEASE_UPDATED"},
 	}
-	for _, id := range []string{"inventory", "intent", "placement", "replicas"} {
+	for _, id := range []string{"inventory", "intent", "placement", "replicas", "observation", "route"} {
 		if !replicationAffectsPocketReconciliation(events, []string{id}) {
 			t.Fatalf("replicated %s must wake Pocket reconciliation", id)
 		}
-	}
-	if replicationAffectsPocketReconciliation(events, []string{"observation"}) {
-		t.Fatal("Load observations must not wake reconciliation; they are monitor telemetry")
 	}
 	if replicationAffectsPocketReconciliation(events, []string{"missing"}) {
 		t.Fatal("unapplied replication events must not wake reconciliation")

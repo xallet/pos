@@ -577,12 +577,25 @@ export type XalletNearbySession = {
   advertiserNodeId: string;
   addresses: string[];
   state: XalletNearbySessionState;
+  discovery: 'manual' | 'mdns';
   capabilities: string[];
   limits: XalletNearbyLimits;
   createdAt: string;
   expiresAt: string;
   connectedUntil?: string;
   code: string;
+};
+
+// A LAN discovery observation is not a joined, trusted, or approved peer.
+// Its endpoint deliberately excludes the QR/manual URL fragment secret.
+export type XalletNearbyCandidate = {
+  id: string;
+  advertiserNodeId: string;
+  endpoint: string;
+  code: string;
+  capabilities: string[];
+  state: 'candidate';
+  observedAt: string;
 };
 
 export type XalletNearbyPeer = {
@@ -607,9 +620,10 @@ export type XalletNearbyFile = {
 };
 
 export type XalletNearbySnapshot = {
-  session: XalletNearbySession;
+  session?: XalletNearbySession;
   peers: XalletNearbyPeer[];
   files: XalletNearbyFile[];
+  candidates: XalletNearbyCandidate[];
 };
 
 export type XalletRegistryRunnerDriver = string;
@@ -646,7 +660,9 @@ export type XalletPocketSpec = {
 export type XalletPocketComposition = {
   mode?: 'strict' | 'loose';
   domain?: string;
-  placement?: { strategy?: 'prefer-local' };
+  // Distributed intent keeps Computer selection in the control plane; YAML
+  // still never names a live Computer or engine socket.
+  placement?: { strategy?: 'prefer-local' | 'distributed' };
   networks?: Record<string, XalletPocketNetwork>;
   volumes?: Record<string, XalletPocketLogicalVolume>;
 };

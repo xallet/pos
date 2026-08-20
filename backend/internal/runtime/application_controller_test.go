@@ -61,6 +61,7 @@ type fakeContainerListerEngine struct {
 	networks   []string
 	volumes    []string
 	appTags    map[string][]string
+	listErr    error
 }
 
 func (e *fakeContainerListerEngine) ListContainers(_ context.Context) ([]string, error) {
@@ -68,6 +69,9 @@ func (e *fakeContainerListerEngine) ListContainers(_ context.Context) ([]string,
 }
 
 func (e *fakeContainerListerEngine) ListPocketContainers(_ context.Context, applicationID string) ([]string, error) {
+	if e.listErr != nil {
+		return nil, e.listErr
+	}
 	return append([]string(nil), e.appTags[applicationID]...), nil
 }
 
@@ -226,6 +230,45 @@ func TestApplicationControllerCleansResidualContainers(t *testing.T) {
 	}
 	if len(removed) != 1 || removed[0] != "c-residual" {
 		t.Fatalf("expected only residual c-residual removed, got %v", removed)
+	}
+}
+
+func TestApplicationControllerSkipsUnavailableUnselectedEngine(t *testing.T) {
+	t.Parallel()
+
+	docker := &fakeContainerListerEngine{
+		fakeVolumeContainerEngine: &fakeVolumeContainerEngine{fakeContainerEngine: &fakeContainerEngine{
+			id: EngineDocker, mu: &sync.Mutex{}, ops: &[]string{},
+		}},
+		appTags: map[string][]string{"app-docker": {"docker-residual"}},
+	}
+	podman := &fakeContainerListerEngine{
+		fakeVolumeContainerEngine: &fakeVolumeContainerEngine{fakeContainerEngine: &fakeContainerEngine{
+			id: EnginePodman, mu: &sync.Mutex{}, ops: &[]string{},
+		}},
+		listErr: errors.New("podman daemon unavailable"),
+	}
+	controller := NewPocketController(
+		NewStore(HostDesktop, NewCatalog(nil)),
+		NewContainerEngineRegistry(docker, podman),
+	)
+
+	record := PocketRuntimeRecord{
+		ID:   "app-docker",
+		Plan: PocketPlan{Items: []PlannedItem{{ItemID: "probe", EngineID: EngineDocker}}},
+	}
+	if failures := controller.cleanupResidualContainers(context.Background(), record); len(failures) > 0 {
+		t.Fatalf("unselected unavailable engine must not block cleanup: %v", failures)
+	}
+
+	legacyRecord := PocketRuntimeRecord{
+		ID: "app-docker-legacy-plan",
+		Spec: PocketSpec{Items: map[string]PocketItem{
+			"probe": {Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}}},
+		}},
+	}
+	if failures := controller.cleanupResidualContainers(context.Background(), legacyRecord); len(failures) > 0 {
+		t.Fatalf("pinned spec must select cleanup engine when plan is absent: %v", failures)
 	}
 }
 

@@ -182,7 +182,8 @@ Core locality is normalized into portable intent rather than being inferred by
 each Computer: an omitted Network scope becomes `engine-local`; a
 `local-durable` Storage Core becomes `driver: xallet-local`, `scope: host`, and
 `access: single-writer`; `transferable-local` has the same local backing but
-records the only permitted future mobility operation as `transfer: snapshot`;
+records its only permitted mobility operation as `transfer: snapshot` through
+the explicit verified XSI handoff workflow;
 an `engine-local` Storage Core becomes `driver: engine-local`, `scope: engine`,
 and `access: single-writer`. An `external` Storage Core becomes
 `driver: external`, `scope: provider`, and requires a provider ID plus an
@@ -514,12 +515,37 @@ The existing Pocket gateway, route environment injection, `.xt` host
 mapping, network planning, visibility rules, and durable connection audit form
 the first XNI implementation.
 
-Both driver families are currently Computer-local. Once a Pocket Item has
-first been placed, `engine-local` networking is anchored to that Computer and
-OCI runtime, while `xallet` networking is anchored to that Computer's gateway.
-Placement and failover reject a move beyond those boundaries rather than
-pretending that `.xt` names create a peer tunnel. Entity-wide DNS and encrypted
-peer transport are future explicit XNI drivers.
+`prefer-local` remains the default composition strategy: it runs the Pocket's
+container Items as one managed local OCI composition. A composition may now
+declare `placement.strategy: distributed`. Its container Items materialize as
+independent portable Loads, so each Item can receive an explicit local or
+remote Computer placement through the existing signed placement command.
+The portable YAML still does not name a Computer.
+
+For a distributed Item connection, once both the consumer and provider have
+placements and the provider reports a fresh ready observation for its exact
+placement revision, the consumer Computer publishes and renews a route lease
+with the provider's `.xt` hostname, target Computer, protocol, declared
+published port, and expiry. A missing, stale, stopped, or unhealthy provider
+releases that source lease; stopping the source consumer releases it as well,
+even when its durable placement remains for a later restart. Cross-
+Computer connections currently require an entity-visible published HTTP or WS
+endpoint; replicas, portable build contexts, and cross-Computer `dependsOn`
+remain deliberately blocked until their own XNI drivers can model those
+semantics safely.
+
+The signed peer gateway can carry those route-scoped HTTP requests today. The
+source Computer realizes an active route as a credential-gated local proxy and
+injects its `.xt` host mapping plus route URL into the consuming Container at
+startup. The proxy strips that local credential and uses the signed peer
+gateway; the credential and proxy port are runtime-only and never appear in
+portable YAML or replication. A desired-running consumer remains `blocked`
+until every declared distributed peer route is active. `engine-local`
+networking remains anchored to its Computer and OCI runtime. Entity-wide DNS,
+encrypted tunnels, UDP, and isolated peer networks are future explicit XNI
+drivers. Docker and Podman are the currently verified consumer engines for
+that host mapping; an Item selected for an unsupported engine, including the
+current Apple Container adapter, blocks with an explicit XNI reason.
 
 ## XSI — Xallet Storage Interface
 
@@ -535,8 +561,10 @@ XSI owns:
 - `retain` and `application` lifecycle policy;
 - host and engine ownership records;
 - preventing unsafe runtime movement without export/import; and
-- future snapshot, restore, clone, quota, encryption, export/import,
-  replication, and migration operations.
+- snapshot, restore, and explicit verified snapshot import for
+  `transferable-local` volumes; and
+- future clone, quota, at-rest encryption, active replication, and live
+  migration operations.
 
 The initial drivers are:
 
@@ -549,9 +577,10 @@ Two storage contracts define the next portability boundary:
 - **transferable-local:** still an `xallet-local` host directory, but eligible
   only for an explicit, stopped-source snapshot workflow. Xallet can create a
   gzip/tar snapshot artifact, record its size and SHA-256 digest, list its
-  privacy-safe metadata, and restore it only to an empty stopped volume. The
-  artifact remains host-private; peer transfer/import and placement hand-off
-  are deliberately separate future operations. This is not live replication.
+  privacy-safe metadata, and restore it only to an empty stopped volume. A
+  selected Nearby Link can transfer it by a signed handoff; the target imports
+  and re-verifies the artifact before an explicit restore attestation. A
+  resulting placement change remains separate. This is not live replication.
 - **external / provider scope:** bytes remain owned by an external storage
   provider. A Pocket declares only `provider` and an opaque `reference`. An
   installed `storage` plugin may attest that this exact binding is available
@@ -581,18 +610,44 @@ on a paired or trusted receiver node. It may be inspected or cancelled through:
 
 `requested` means only that the control-plane intent is valid and ready for a
 Nearby client; it never means the archive was transmitted, imported, or that
-the workload may move. After expiry it becomes `expired`; cancellation is
-explicit and becomes `cancelled`. The intent carries no archive path, token,
-credentials, or file bytes and is audited at creation and cancellation.
+the workload may move. After the approved receiver Link peer has verified the
+signed handoff and put the bytes in its own private inbox, it submits a signed
+receipt to `POST`
+`/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/receipt`.
+Xallet records the handoff as `received`; that proves receipt by the selected
+Link peer, not target-Computer import, restore, or placement. After expiry it
+becomes `expired`; cancellation is explicit and becomes `cancelled`. The
+intent and receipt carry no archive path, token, credentials, file name, or
+file bytes and are audited.
+
+The target Computer's local storage provider then posts a signed generic
+attestation to `POST`
+`/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/attestations`.
+Only `imported` after `received`, and `restored` after `imported`, are valid.
+These attestations bind the source snapshot digest and receiver receipt to the
+target Computer key, but carry no local artifact reference. They do not move
+or start a Pocket; a resulting placement change remains an explicit operation.
+
+Before a target can restore, its paired Link stages the Nearby-received bytes
+at the target's fixed Xallet snapshot location and calls `POST`
+`/api/volumes/{volumeId}/snapshots/import` with only snapshot ID, size, and
+digest. xalletd independently verifies the staged archive before admitting it
+to the stopped local volume. This route accepts no file path or byte stream.
+The target daemon then submits `imported` or `restored` through its local
+`handoff-attestations` action. It verifies the source handoff signature and
+its own imported snapshot state before using its Computer key to send the
+attestation to the source's advertised XSI control endpoint.
 
 An XSI volume can attach to multiple Pockets only when its access policy allows
 that topology. A host-scoped directory is not automatically cross-node storage.
-Moving it to another host requires a future replication or export/import
-driver with explicit consistency semantics. Until then, first placement anchors
-a Pocket Item's local Storage Cores: `xallet-local` is anchored to its Computer,
-and `engine-local` is anchored to both its Computer and OCI runtime identity.
-Placement, guest changes, and failover reject a move across that boundary with a
-conflict rather than creating an empty replacement volume or risking data loss.
+Moving a `transferable-local` volume to another host requires the explicit
+snapshot handoff, verified target import, and empty stopped-volume restore
+described above, followed by a separate placement change. It is not live
+replication or automatic failover. `local-durable` and `engine-local` remain
+anchored to their Computer (and for `engine-local`, its OCI runtime identity);
+placement, guest changes, and failover reject a move across those boundaries
+with a conflict rather than creating an empty replacement volume or risking
+data loss.
 The operator diagnosis distinguishes the contracts: `transferable-local`
 reports that an explicit trusted-peer snapshot hand-off is still required;
 `local-durable` and `engine-local` report that they are non-portable and need a
@@ -757,12 +812,12 @@ The distributed runtime slice now has an explicit provider and route boundary:
 
 - runtime inventories publish XRI, XNI, and XSI interface support together
   with provider health and engine capabilities;
-- Pocket gateway routes receive durable, revisioned route leases containing
-  source/target node identity, published ports, expiry, and replication
-  events; and
+- Pocket gateway and distributed-Pocket routes receive durable, revisioned
+  route leases containing a portable `.xt` hostname, source/target Computer
+  identity, published ports, expiry, and replication events; and
 - `GET /api/route-leases` exposes the entity-visible route state for
   diagnostics and peer-aware routing. Clients can filter it by `pocketId`,
-  `nodeId`, `status`, or `activeOnly=true`; the same view is available at
+  `nodeId`, `hostname`, `status`, or `activeOnly=true`; the same view is available at
   `/api/pockets/{pocketId}/route-leases` and
   `/api/nodes/{nodeId}/route-leases`.
 - `GET /api/runtime/providers` presents the flattened, node-scoped provider
@@ -771,12 +826,14 @@ The distributed runtime slice now has an explicit provider and route boundary:
 
 The remaining sequence is:
 
-1. Move application services onto the same Item materialization path instead
-   of creating parallel application-only runtime records.
-2. Replicate full Pocket placement and observation across host peers, using
-   route leases to publish only current endpoint ownership.
-3. Add cross-node XNI/XSI drivers only when their security and consistency
-   contracts are explicit.
+1. Materialize legacy application services through the same Item path as
+   distributed Pocket container Items.
+2. Extend the peer local-proxy model to portable build contexts, replicas, and
+   dependency-readiness without weakening the route/placement boundary.
+3. Add storage
+   mobility drivers with their explicit security and consistency contracts.
+4. Add Windows and Linux platform node-key providers, plus opt-in mDNS
+   discovery that creates pairing candidates rather than trust.
 
 ### Compatibility boundary
 

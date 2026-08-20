@@ -34,7 +34,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("load registry catalog from %s: %v", registrySource.Description(), err)
 	}
-	store, err := runtime.NewStoreWithBackend(host, catalog, statePath, stateBackend)
+	keyStore := runtime.PlatformNodeKeyStore(statePath)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("XALLET_NODE_KEY_PROVIDER"))) {
+	case "", "platform":
+	case "file", "file-development":
+		keyStore = runtime.DevelopmentNodeKeyStore(statePath)
+	default:
+		log.Fatalf("unsupported XALLET_NODE_KEY_PROVIDER %q", os.Getenv("XALLET_NODE_KEY_PROVIDER"))
+	}
+	store, err := runtime.NewStoreWithBackendAndNodeKeyStore(host, catalog, statePath, stateBackend, keyStore)
 	if err != nil {
 		log.Fatalf("load runtime state: %v", err)
 	}

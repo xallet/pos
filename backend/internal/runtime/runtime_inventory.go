@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -946,6 +947,32 @@ func (s *Server) publishRemoteLoadEndpoint(control *ControlPlane, nodeID string)
 		ID:         "ep-sync-control-" + nodeID,
 		Capability: "sync.control",
 		URL:        s.controlAdvertiseURL + "/api/replication/events",
+		Enabled:    &enabled,
+	}); err != nil {
+		return err
+	}
+	if endpoint := s.peerGatewayEndpointURL(); endpoint != "" {
+		parsed, err := url.Parse(endpoint)
+		if err != nil {
+			return fmt.Errorf("parse peer gateway endpoint: %w", err)
+		}
+		// Cross-Computer XNI request bodies must never be sent to a plain HTTP
+		// peer gateway. Keep the endpoint record disabled on a local development
+		// URL so other Computers can diagnose why route binding is blocked.
+		peerGatewayEnabled := parsed.Scheme == "https"
+		if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
+			ID:         "ep-peer-gateway-" + nodeID,
+			Capability: peerGatewayCapability,
+			URL:        endpoint,
+			Enabled:    &peerGatewayEnabled,
+		}); err != nil {
+			return err
+		}
+	}
+	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
+		ID:         "ep-xsi-handoff-" + nodeID,
+		Capability: snapshotHandoffControlCapability,
+		URL:        s.controlAdvertiseURL + "/api/volumes",
 		Enabled:    &enabled,
 	}); err != nil {
 		return err

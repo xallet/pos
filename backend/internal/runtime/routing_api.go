@@ -87,6 +87,11 @@ func replicationAffectsPocketReconciliation(events []ReplicationEvent, applied [
 		"POCKET_INTENT_UPDATED",
 		"LOAD_PLACEMENT_UPDATED",
 		"LOAD_REPLICA_SET_UPDATED",
+		// A distributed XNI route becomes eligible only when its provider's
+		// replicated observation is fresh and ready. Wake the source consumer
+		// immediately on that transition instead of waiting for the next timer.
+		"LOAD_OBSERVATION_UPDATED",
+		"ROUTE_LEASE_UPDATED",
 	} {
 		if replicationAppliedKind(events, applied, kind) {
 			return true

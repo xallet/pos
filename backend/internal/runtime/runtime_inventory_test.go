@@ -957,8 +957,21 @@ func TestRemoteLoadCommandRequiresSignedCurrentPlacement(t *testing.T) {
 	for _, endpoint := range endpoints {
 		capabilities[endpoint.Capability] = endpoint.Enabled
 	}
-	if !capabilities["runtime.load.control"] || !capabilities["sync.control"] {
-		t.Fatalf("expected load and replication endpoints, got %+v", endpoints)
+	if !capabilities["runtime.load.control"] || !capabilities["sync.control"] || capabilities[peerGatewayCapability] || !capabilities[snapshotHandoffControlCapability] {
+		t.Fatalf("plain HTTP control URL must disable peer gateway while keeping local control endpoints available, got %+v", endpoints)
+	}
+	server.SetControlAdvertiseURL("https://desktop.example")
+	if err := server.publishRemoteLoadEndpoint(store.ControlPlane(), placement.TargetNodeID); err != nil {
+		t.Fatalf("publish secure control endpoints: %v", err)
+	}
+	endpoints, err = store.ControlPlane().ListEndpoints(placement.TargetNodeID)
+	if err != nil {
+		t.Fatalf("list secure advertised control endpoints: %v", err)
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.Capability == peerGatewayCapability && !endpoint.Enabled {
+			t.Fatalf("HTTPS control URL must enable peer gateway: %+v", endpoint)
+		}
 	}
 	// A signed command must be usable on first contact, before the ordinary
 	// placement replication stream reaches this host.

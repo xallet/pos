@@ -57,6 +57,7 @@ func TestRouteLeasePersistsRenewsReleasesAndReplicates(t *testing.T) {
 		FromService:  "web",
 		ToService:    "api",
 		Endpoint:     "http",
+		Hostname:     "api.pocket-main.xt",
 		Protocol:     "http",
 		GatewayPort:  18080,
 		BackendPorts: []int{28080, 28081},
@@ -73,7 +74,7 @@ func TestRouteLeasePersistsRenewsReleasesAndReplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get route lease: %v", err)
 	}
-	if saved.TargetNodeID != value.TargetNodeID || saved.GatewayPort != value.GatewayPort || len(saved.BackendPorts) != 2 {
+	if saved.TargetNodeID != value.TargetNodeID || saved.Hostname != value.Hostname || saved.GatewayPort != value.GatewayPort || len(saved.BackendPorts) != 2 {
 		t.Fatalf("route lease was not persisted: %+v", saved)
 	}
 
@@ -141,17 +142,23 @@ func TestRouteLeaseAPIListsByPocket(t *testing.T) {
 	if err := store.ControlPlane().UpsertRouteLease(RouteLease{
 		ID: "rlease_api", EntityID: "entity-main", PocketID: "pocket-api", RouteKey: "route-api",
 		SourceNodeID: "node-a", TargetNodeID: "node-b", FromService: "web", ToService: "api",
-		Endpoint: "http", Protocol: "http", Status: RouteLeaseActive,
+		Endpoint: "http", Hostname: "api.pocket-api.xt", Protocol: "http", Status: RouteLeaseActive,
 		ExpiresAt: time.Now().UTC().Add(time.Minute), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("upsert route lease: %v", err)
 	}
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
-	request := httptest.NewRequest(http.MethodGet, "/api/route-leases?pocketId=pocket-api", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/route-leases?pocketId=pocket-api&hostname=api.pocket-api.xt", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK || response.Body.Len() == 0 {
 		t.Fatalf("unexpected route lease response: status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result struct {
+		RouteLeases []RouteLease `json:"routeLeases"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.RouteLeases) != 1 || result.RouteLeases[0].Hostname != "api.pocket-api.xt" {
+		t.Fatalf("unexpected hostname-filtered route leases: %+v err=%v", result.RouteLeases, err)
 	}
 }
 
@@ -174,7 +181,7 @@ func TestPocketControllerPublishesRouteLeaseWithNodeOwnership(t *testing.T) {
 		Revision: 2,
 		Plan: PocketPlan{Routes: []PlannedRoute{{
 			Network: "private", FromService: "web", ToService: "api", Endpoint: "http",
-			Protocol: "http", Visibility: "entity", GatewayPort: 18443, BackendPorts: []int{28443},
+			Hostname: "api.pocket-controller.xt", Protocol: "http", Visibility: "entity", GatewayPort: 18443, BackendPorts: []int{28443},
 		}}},
 	}
 	if err := controller.refreshRouteLeases(record); err != nil {
@@ -188,7 +195,177 @@ func TestPocketControllerPublishesRouteLeaseWithNodeOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read local identity: %v", err)
 	}
-	if leases[0].SourceNodeID != identity.NodeID || leases[0].TargetNodeID != identity.NodeID || leases[0].Revision != record.Revision {
+	if leases[0].SourceNodeID != identity.NodeID || leases[0].TargetNodeID != identity.NodeID || leases[0].Hostname != "api.pocket-controller.xt" || leases[0].Revision != record.Revision {
 		t.Fatalf("unexpected route ownership: %+v identity=%s", leases[0], identity.NodeID)
+	}
+}
+
+func TestDistributedPocketRefreshesPeerRouteLeaseFromItemPlacements(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	if _, err := control.PutEntity(EntityInput{ID: "entity-routes", DisplayName: "Routes"}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	remoteKey := newTestNodeKey(t)
+	for _, node := range []NodeRecordInput{
+		{NodeID: identity.NodeID, EntityID: "entity-routes", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "remote-api", EntityID: "entity-routes", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", PublicKey: remoteKey.publicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+	} {
+		if _, err := store.UpsertNode(node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pocket, err := store.UpsertPocket(PocketInput{
+		ID:          "56565656-5656-4565-8565-565656565656",
+		Composition: &PocketComposition{Domain: "support.xt", Placement: PocketPlacement{Strategy: "distributed"}},
+		Items: []PocketItemInput{
+			{ID: "web", Kind: PocketItemContainer, Image: "example/web:1", Connects: []PocketItemConnection{{Item: "api", Endpoint: "http"}}},
+			{ID: "api", Kind: PocketItemContainer, Image: "example/api:1", Endpoints: map[string]EndpointSpec{"http": {Target: 8080, Published: 18080, Protocol: "http", Visibility: "entity"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pocket.Items) != 2 || len(pocket.Items[0].LoadIDs) != 1 || len(pocket.Items[1].LoadIDs) != 1 {
+		t.Fatalf("distributed Item Loads were not materialized: %#v", pocket)
+	}
+	store.SetDesiredStatus(pocket.Items[0].LoadIDs[0], StatusRunning)
+	for _, placement := range []LoadPlacement{
+		{LoadID: pocket.Items[0].LoadIDs[0], PocketID: pocket.PocketID, ServiceID: "web", EntityID: "entity-routes", TargetNodeID: identity.NodeID, EngineID: EngineDocker, Revision: 2, Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now},
+		{LoadID: pocket.Items[1].LoadIDs[0], PocketID: pocket.PocketID, ServiceID: "api", EntityID: "entity-routes", TargetNodeID: "remote-api", EngineID: EnginePodman, Revision: 3, Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := control.applyLoadPlacement(placement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := control.applyLoadObservation(LoadObservation{
+		LoadID: pocket.Items[1].LoadIDs[0], PocketID: pocket.PocketID, ItemID: "api", Kind: PocketItemContainer,
+		ServiceID: "api", EntityID: "entity-routes", NodeID: "remote-api", PlacementRevision: 3,
+		DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, ObservedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := control.ListRouteLeases(pocket.PocketID)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("distributed route leases = %#v, err=%v", leases, err)
+	}
+	lease := leases[0]
+	if lease.SourceNodeID != identity.NodeID || lease.TargetNodeID != "remote-api" || lease.Hostname != "api.support.xt" || lease.GatewayPort != 18080 || lease.Protocol != "http" || lease.Visibility != "entity" || lease.Status != RouteLeaseActive {
+		t.Fatalf("unexpected distributed route lease: %#v", lease)
+	}
+	if _, err := control.db.Exec(`DELETE FROM load_placements WHERE load_id=?`, pocket.Items[1].LoadIDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	released, err := control.GetRouteLease(lease.ID)
+	if err != nil || released.Status != RouteLeaseReleased {
+		t.Fatalf("missing provider placement must release source route: %#v err=%v", released, err)
+	}
+}
+
+func TestDistributedRouteLeaseRequiresFreshHealthyProviderObservation(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	if _, err := control.PutEntity(EntityInput{ID: "entity-route-health", DisplayName: "Route health"}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	control.now = func() time.Time { return now }
+	remoteKey := newTestNodeKey(t)
+	for _, node := range []NodeRecordInput{
+		{NodeID: identity.NodeID, EntityID: "entity-route-health", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+		{NodeID: "remote-api", EntityID: "entity-route-health", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementRemote, Platform: "linux", PublicKey: remoteKey.publicKey, TrustLevel: NodeTrustTrusted, LastSeen: now},
+	} {
+		if _, err := store.UpsertNode(node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pocket, err := store.UpsertPocket(PocketInput{ID: "58585858-5858-4585-8585-585858585858", Composition: &PocketComposition{Domain: "health.xt", Placement: PocketPlacement{Strategy: "distributed"}}, Items: []PocketItemInput{
+		{ID: "web", Kind: PocketItemContainer, Image: "example/web:1", Connects: []PocketItemConnection{{Item: "api", Endpoint: "http"}}},
+		{ID: "api", Kind: PocketItemContainer, Image: "example/api:1", Endpoints: map[string]EndpointSpec{"http": {Target: 8080, Published: 18080, Protocol: "http", Visibility: "entity"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetDesiredStatus(pocket.Items[0].LoadIDs[0], StatusRunning)
+	for _, placement := range []LoadPlacement{
+		{LoadID: pocket.Items[0].LoadIDs[0], PocketID: pocket.PocketID, ServiceID: "web", EntityID: "entity-route-health", TargetNodeID: identity.NodeID, EngineID: EngineDocker, Revision: 1, Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now},
+		{LoadID: pocket.Items[1].LoadIDs[0], PocketID: pocket.PocketID, ServiceID: "api", EntityID: "entity-route-health", TargetNodeID: "remote-api", EngineID: EnginePodman, Revision: 1, Status: LoadPlacementPlanned, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := control.applyLoadPlacement(placement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	if leases, err := control.ListRouteLeases(pocket.PocketID); err != nil || len(leases) != 0 {
+		t.Fatalf("route without provider observation = %#v, err=%v", leases, err)
+	}
+	providerLoadID := pocket.Items[1].LoadIDs[0]
+	if err := control.applyLoadObservation(LoadObservation{LoadID: providerLoadID, PocketID: pocket.PocketID, ItemID: "api", Kind: PocketItemContainer, ServiceID: "api", EntityID: "entity-route-health", NodeID: "remote-api", PlacementRevision: 1, DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, ObservedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := control.ListRouteLeases(pocket.PocketID)
+	if err != nil || len(leases) != 1 || leases[0].Status != RouteLeaseActive {
+		t.Fatalf("fresh healthy provider route = %#v, err=%v", leases, err)
+	}
+	if err := control.applyLoadObservation(LoadObservation{LoadID: providerLoadID, PocketID: pocket.PocketID, ItemID: "api", Kind: PocketItemContainer, ServiceID: "api", EntityID: "entity-route-health", NodeID: "remote-api", PlacementRevision: 1, DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthUnhealthy}, ObservedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := control.GetRouteLease(leases[0].ID); err != nil || lease.Status != RouteLeaseReleased {
+		t.Fatalf("unhealthy provider must release route: %#v err=%v", lease, err)
+	}
+	if err := control.applyLoadObservation(LoadObservation{LoadID: providerLoadID, PocketID: pocket.PocketID, ItemID: "api", Kind: PocketItemContainer, ServiceID: "api", EntityID: "entity-route-health", NodeID: "remote-api", PlacementRevision: 1, DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, ObservedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err = control.ListRouteLeases(pocket.PocketID)
+	if err != nil || len(leases) != 1 || leases[0].Status != RouteLeaseActive {
+		t.Fatalf("recovered provider route = %#v, err=%v", leases, err)
+	}
+	now = now.Add(loadObservationFailover + time.Second)
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := control.GetRouteLease(leases[0].ID); err != nil || lease.Status != RouteLeaseReleased {
+		t.Fatalf("stale provider must release route: %#v err=%v", lease, err)
+	}
+	if err := control.applyLoadObservation(LoadObservation{LoadID: providerLoadID, PocketID: pocket.PocketID, ItemID: "api", Kind: PocketItemContainer, ServiceID: "api", EntityID: "entity-route-health", NodeID: "remote-api", PlacementRevision: 1, DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, ObservedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err = control.ListRouteLeases(pocket.PocketID)
+	if err != nil || len(leases) != 1 || leases[0].Status != RouteLeaseActive {
+		t.Fatalf("fresh provider must reactivate route = %#v, err=%v", leases, err)
+	}
+	store.SetDesiredStatus(pocket.Items[0].LoadIDs[0], StatusStopped)
+	if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := control.GetRouteLease(leases[0].ID); err != nil || lease.Status != RouteLeaseReleased {
+		t.Fatalf("stopped consumer must release route: %#v err=%v", lease, err)
 	}
 }

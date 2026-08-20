@@ -55,21 +55,35 @@ type stateSnapshotStore interface {
 // keeps NewStore/NewPersistentStore working for existing callers and is what
 // xalletd uses once XALLET_STATE_BACKEND is set.
 func NewStoreWithBackend(host HostKind, catalog Catalog, statePath string, backend StateBackend) (*Store, error) {
+	return NewStoreWithBackendAndNodeKeyStore(host, catalog, statePath, backend, nil)
+}
+
+// NewStoreWithBackendAndNodeKeyStore permits the production daemon to select
+// a platform-backed signing-key provider before any persisted identity is
+// loaded. Passing nil keeps the explicit file-development provider used by
+// standalone tools and deterministic tests.
+func NewStoreWithBackendAndNodeKeyStore(host HostKind, catalog Catalog, statePath string, backend StateBackend, keyStore NodeKeyStore) (*Store, error) {
+	if keyStore == nil && backend != StateBackendMemory {
+		keyStore = newFileNodeKeyStore(statePath)
+	}
 	switch backend {
 	case StateBackendMemory:
 		return NewStore(host, catalog), nil
 	case StateBackendSQLite:
-		return newSQLiteBackendStore(host, catalog, statePath)
+		return newSQLiteBackendStore(host, catalog, statePath, keyStore)
 	default:
-		return newFSBackendStore(host, catalog, statePath)
+		return newFSBackendStore(host, catalog, statePath, keyStore)
 	}
 }
 
 // newFSBackendStore builds a store backed by a JSON snapshot (state.json) plus
 // a SQLite control plane (control.db). This is the historical default.
-func newFSBackendStore(host HostKind, catalog Catalog, statePath string) (*Store, error) {
+func newFSBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore) (*Store, error) {
 	store := NewStore(host, catalog)
 	store.statePath = statePath
+	if keyStore != nil {
+		store.nodeKeyStore = keyStore
+	}
 	if statePath == "" {
 		return store, nil
 	}
@@ -91,9 +105,12 @@ func newFSBackendStore(host HostKind, catalog Catalog, statePath string) (*Store
 
 // newSQLiteBackendStore builds a store whose runtime snapshot and control
 // plane both live in one SQLite database (control.db).
-func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string) (*Store, error) {
+func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore) (*Store, error) {
 	store := NewStore(host, catalog)
 	store.statePath = statePath
+	if keyStore != nil {
+		store.nodeKeyStore = keyStore
+	}
 
 	controlPlane, err := OpenControlPlane(statePath, store)
 	if err != nil {

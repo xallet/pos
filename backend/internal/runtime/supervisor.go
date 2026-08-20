@@ -45,6 +45,7 @@ type Supervisor struct {
 	virtualizers          *VirtualizerAdapterRegistry
 	plugins               *PluginRegistry
 	pocketController      *PocketController
+	peerRouteGateway      *PeerRouteGateway
 	endpointAdvertiseHost string
 	guestEnrollmentURL    string
 	guestEnrollmentMu     sync.RWMutex
@@ -89,6 +90,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		HypervisorQEMU: NewQEMUManager(nil),
 	}
 	supervisor.pocketController = NewPocketController(store, supervisor.containerEngines)
+	supervisor.peerRouteGateway = NewPeerRouteGateway()
 	supervisor.pocketController.SetRoot(root)
 	supervisor.packageAdapter = HostPackageAdapter{}
 	supervisor.virtualizers = NewVirtualizerAdapterRegistry()
@@ -155,6 +157,14 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	pocket, _ = s.store.GetPocketRecord(pocketID)
 	if err := s.reconcilePocketComposition(ctx, pocket); err != nil {
 		return err
+	}
+	if control := s.store.ControlPlane(); control != nil {
+		if err := control.RefreshDistributedRouteLeases(pocket.PocketID); err != nil {
+			return err
+		}
+		if s.peerRouteGateway != nil {
+			s.peerRouteGateway.Prune(control)
+		}
 	}
 	pocket, _ = s.store.GetPocketRecord(pocketID)
 	if err := s.reconcilePocketOrganizer(ctx, pocket); err != nil {

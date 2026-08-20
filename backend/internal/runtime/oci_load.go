@@ -25,6 +25,9 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 	service.Environment = mergedEnvironmentOverrides(service.Environment, s.diskEnvironmentForLoad(load.ID))
 	service.Volumes = append(service.Volumes, s.diskVolumesForLoad(load.ID)...)
 	spec.Items[ociLoadServiceID] = service
+	if err := s.prepareOCIPeerRoutes(load, spec.Name, ociLoadServiceID); err != nil {
+		return s.blockOCILoad(load.ID, "prepare XNI peer routes", err)
+	}
 	inventories := s.engines.List()
 	if len(inventories) == 0 {
 		inventories = s.engines.ProbeAll(ctx)
@@ -35,6 +38,13 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 			return s.blockOCILoad(load.ID, "plan managed application", err)
 		}
 		return s.failOCILoad(load.ID, "plan managed application", err)
+	}
+	if s.pocketController.hasPeerRouteItemRuntime(load.ID, ociLoadServiceID) {
+		for _, item := range plan.Items {
+			if item.ItemID == ociLoadServiceID && !supportsXTServiceHosts(item.EngineID) {
+				return s.blockOCILoad(load.ID, "prepare XNI peer routes", fmt.Errorf("engine %s does not have verified .xt peer-route host mapping", item.EngineID))
+			}
+		}
 	}
 	if err := s.verifyOCIExecutionFoundation(spec, plan); err != nil {
 		return s.blockOCILoad(load.ID, "resolve Computer OCI runtime", err)
@@ -86,7 +96,76 @@ func (s *Supervisor) verifyOCIExecutionFoundation(spec PocketSpec, plan PocketPl
 }
 
 func (s *Supervisor) stopOCILoad(ctx context.Context, load Manifest) (State, error) {
-	return s.stopManagedApplication(ctx, load)
+	state, err := s.stopManagedApplication(ctx, load)
+	if err == nil {
+		s.pocketController.ClearPeerRouteRuntime(load.ID)
+	}
+	return state, err
+}
+
+// prepareOCIPeerRoutes realizes only the active routes consumed by this local
+// distributed Item. The Basic credential stays in PocketController memory and
+// is injected at instance creation; neither the credential nor local proxy
+// port is persisted in the Pocket plan.
+func (s *Supervisor) prepareOCIPeerRoutes(load Manifest, applicationID, serviceID string) error {
+	control := s.store.ControlPlane()
+	if control == nil || s.peerRouteGateway == nil {
+		return nil
+	}
+	pocketID, item, found := s.store.loadPocketContext(load.ID)
+	if !found || !pocketCompositionDistributedForLoad(s.store, pocketID, item.ID) {
+		return nil
+	}
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	leases, err := control.ListRouteLeases(pocketID)
+	if err != nil {
+		return err
+	}
+	environment := map[string]string{}
+	hosts := map[string]string{}
+	required := make(map[string]bool, len(item.Connects))
+	for _, connection := range item.Connects {
+		required[connection.Item+"\x00"+connection.Endpoint] = false
+	}
+	for _, lease := range leases {
+		if lease.SourceNodeID != identity.NodeID || lease.FromService != item.ID || lease.Status != RouteLeaseActive || !lease.ExpiresAt.After(control.now()) {
+			continue
+		}
+		key := lease.ToService + "\x00" + lease.Endpoint
+		if _, expected := required[key]; expected {
+			required[key] = true
+		}
+		binding, err := s.peerRouteGateway.Bind(control, lease)
+		if err != nil {
+			return err
+		}
+		environment[routeEnvironmentName(lease.ToService, lease.Endpoint)] = binding.URL
+		hosts[binding.Hostname] = "host-gateway"
+	}
+	for connection, ready := range required {
+		if !ready {
+			parts := strings.SplitN(connection, "\x00", 2)
+			return fmt.Errorf("distributed peer route to %s.%s is not active", parts[0], parts[1])
+		}
+	}
+	s.pocketController.SetPeerRouteItemRuntime(applicationID, serviceID, environment, hosts)
+	return nil
+}
+
+func pocketCompositionDistributedForLoad(store *Store, pocketID, itemID string) bool {
+	pocket, found := store.GetPocketRecord(pocketID)
+	if !found || !pocketCompositionDistributed(pocket.Composition) {
+		return false
+	}
+	for _, item := range pocket.Items {
+		if item.ID == itemID {
+			return item.Kind == PocketItemContainer
+		}
+	}
+	return false
 }
 
 func (s *Supervisor) stopManagedApplication(ctx context.Context, load Manifest) (State, error) {

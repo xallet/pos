@@ -8,7 +8,9 @@ export default defineConfig({
   manifest: {
     name: 'Xallet',
     description: 'Xallet browser extension - control and command center for digital accounts',
-    permissions: ['storage', 'tabs', 'activeTab', 'scripting', 'runtime'],
+    // `runtime` is an API namespace, not a manifest permission. Firefox rejects
+    // it outright and Chrome does not require it for browser.runtime messaging.
+    permissions: ['storage', 'tabs', 'activeTab', 'scripting'],
     host_permissions: ['<all_urls>'],
     action: {
       default_title: 'Xallet',

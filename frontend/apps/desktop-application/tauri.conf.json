@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run daemon:build && npm run web:dev",
     "devUrl": "http://localhost:5190",
-    "beforeBuildCommand": "npm run daemon:build && npm run web:build",
+    "beforeBuildCommand": "npm run extensions:build && npm run daemon:build && npm run web:build",
     "frontendDist": "../../../dist/desktop/web"
   },
   "app": {
@@ -29,6 +29,7 @@
     "targets": "all",
     "resources": {
       "../../../dist/desktop/daemon/xalletd": "xalletd",
+      "../../../dist/extensions": "extensions",
       "../../../infra/registry": "infra/registry"
     },
     "icon": [

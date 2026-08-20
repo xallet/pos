@@ -100,7 +100,7 @@ func TestPairingAttachesLinksAndClassifiesGuestSyncPeer(t *testing.T) {
 	}
 }
 
-func TestPersistentStoreRejectsPreTopologyNodeState(t *testing.T) {
+func TestPersistentStoreRejectsPreProtectedKeyNodeState(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)
 	if err != nil {
@@ -112,7 +112,7 @@ func TestPersistentStoreRejectsPreTopologyNodeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = NewPersistentStore(HostDesktop, catalog, statePath)
-	if err == nil || !strings.Contains(err.Error(), "predates the Node/Peer topology") {
-		t.Fatalf("expected topology reset error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "predates protected node-key storage") {
+		t.Fatalf("expected protected-key storage reset error, got %v", err)
 	}
 }

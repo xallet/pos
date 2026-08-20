@@ -53,37 +53,57 @@ type PocketVolumeRecord struct {
 // transport may later move the artifact after the usual grant and approval
 // checks.
 type PocketVolumeSnapshot struct {
-	ID        string                        `json:"id"`
-	VolumeID  string                        `json:"volumeId"`
-	SizeBytes int64                         `json:"sizeBytes"`
-	SHA256    string                        `json:"sha256"`
-	Handoffs  []PocketVolumeSnapshotHandoff `json:"handoffs,omitempty"`
-	CreatedAt time.Time                     `json:"createdAt"`
+	ID         string                        `json:"id"`
+	VolumeID   string                        `json:"volumeId"`
+	SizeBytes  int64                         `json:"sizeBytes"`
+	SHA256     string                        `json:"sha256"`
+	Handoffs   []PocketVolumeSnapshotHandoff `json:"handoffs,omitempty"`
+	CreatedAt  time.Time                     `json:"createdAt"`
+	RestoredAt *time.Time                    `json:"restoredAt,omitempty"`
 }
 
 type PocketVolumeSnapshotHandoffStatus string
 
 const (
 	PocketVolumeSnapshotHandoffRequested PocketVolumeSnapshotHandoffStatus = "requested"
+	// Received confirms that the approved receiver Link peer has the archive in
+	// its private inbox. It deliberately does not mean that a target Computer
+	// imported, restored, or started the Pocket.
+	PocketVolumeSnapshotHandoffReceived PocketVolumeSnapshotHandoffStatus = "received"
+	// Imported and restored are signed target-Computer attestations. They never
+	// move a Pocket automatically; they make completed external storage work
+	// visible for an explicit later placement decision.
+	PocketVolumeSnapshotHandoffImported  PocketVolumeSnapshotHandoffStatus = "imported"
+	PocketVolumeSnapshotHandoffRestored  PocketVolumeSnapshotHandoffStatus = "restored"
 	PocketVolumeSnapshotHandoffCancelled PocketVolumeSnapshotHandoffStatus = "cancelled"
 	PocketVolumeSnapshotHandoffExpired   PocketVolumeSnapshotHandoffStatus = "expired"
 )
+
+type PocketVolumeSnapshotHandoffAttestation struct {
+	Stage          PocketVolumeSnapshotHandoffStatus `json:"stage"`
+	ComputerNodeID string                            `json:"computerNodeId"`
+	OccurredAt     time.Time                         `json:"occurredAt"`
+	Signature      string                            `json:"signature"`
+}
 
 // PocketVolumeSnapshotHandoff is a signed, expiring transfer intent. It has
 // no archive path, credentials, or file bytes: a paired Nearby client performs
 // the actual stream after receiving this metadata through its capability route.
 type PocketVolumeSnapshotHandoff struct {
-	ID                   string                            `json:"id"`
-	SnapshotID           string                            `json:"snapshotId"`
-	SourceComputerNodeID string                            `json:"sourceComputerNodeId"`
-	TargetComputerNodeID string                            `json:"targetComputerNodeId"`
-	ReceiverNodeID       string                            `json:"receiverNodeId"`
-	ReceiverCapability   string                            `json:"receiverCapability"`
-	Status               PocketVolumeSnapshotHandoffStatus `json:"status"`
-	ExpiresAt            time.Time                         `json:"expiresAt"`
-	Signature            string                            `json:"signature"`
-	CreatedAt            time.Time                         `json:"createdAt"`
-	UpdatedAt            time.Time                         `json:"updatedAt"`
+	ID                   string                                   `json:"id"`
+	SnapshotID           string                                   `json:"snapshotId"`
+	SourceComputerNodeID string                                   `json:"sourceComputerNodeId"`
+	TargetComputerNodeID string                                   `json:"targetComputerNodeId"`
+	ReceiverNodeID       string                                   `json:"receiverNodeId"`
+	ReceiverCapability   string                                   `json:"receiverCapability"`
+	Status               PocketVolumeSnapshotHandoffStatus        `json:"status"`
+	ExpiresAt            time.Time                                `json:"expiresAt"`
+	Signature            string                                   `json:"signature"`
+	ReceivedAt           *time.Time                               `json:"receivedAt,omitempty"`
+	ReceiptSignature     string                                   `json:"receiptSignature,omitempty"`
+	Attestations         []PocketVolumeSnapshotHandoffAttestation `json:"attestations,omitempty"`
+	CreatedAt            time.Time                                `json:"createdAt"`
+	UpdatedAt            time.Time                                `json:"updatedAt"`
 }
 
 type PocketVolumeAttachment struct {

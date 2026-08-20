@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,9 @@ use std::{
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_SESSION_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MAX_TRANSFERS: usize = 4;
+const NEARBY_MDNS_SERVICE_TYPE: &str = "_xallet-nearby._tcp.local.";
+const NEARBY_DISCOVERY_SCHEMA: &str = "xallet.nearby.discovery.v1";
+const NEARBY_CANDIDATE_TTL_SECONDS: i64 = 90;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +41,7 @@ pub struct NearbySession {
     advertiser_node_id: String,
     addresses: Vec<String>,
     state: String,
+    discovery: String,
     capabilities: Vec<String>,
     limits: NearbyLimits,
     created_at: DateTime<Utc>,
@@ -46,6 +51,21 @@ pub struct NearbySession {
     code: String,
     #[serde(skip)]
     secret: String,
+}
+
+/// A discovery-only LAN advertisement. Its endpoint intentionally has no
+/// session secret; joining still requires the out-of-band secret from the QR
+/// code or nearby URL fragment.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbyCandidate {
+    pub id: String,
+    advertiser_node_id: String,
+    endpoint: String,
+    code: String,
+    capabilities: Vec<String>,
+    state: String,
+    observed_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Serialize)]
@@ -87,6 +107,14 @@ pub struct NearbySnapshot {
     session: Option<NearbySession>,
     peers: Vec<NearbyPeer>,
     files: Vec<NearbyFile>,
+    candidates: Vec<NearbyCandidate>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbySnapshotArchive {
+    pub size: u64,
+    pub sha256: String,
 }
 
 struct NearbyState {
@@ -95,6 +123,7 @@ struct NearbyState {
     files: HashMap<String, NearbyFile>,
     session_bytes: u64,
     transfers: usize,
+    candidates: HashMap<String, NearbyCandidate>,
 }
 
 pub struct NearbyService {
@@ -102,6 +131,7 @@ pub struct NearbyService {
     state: Mutex<NearbyState>,
     active: AtomicBool,
     listener: Mutex<Option<TcpListener>>,
+    mdns: Mutex<Option<ServiceDaemon>>,
 }
 
 impl NearbyService {
@@ -114,9 +144,11 @@ impl NearbyService {
                 files: HashMap::new(),
                 session_bytes: 0,
                 transfers: 0,
+                candidates: HashMap::new(),
             }),
             active: AtomicBool::new(false),
             listener: Mutex::new(None),
+            mdns: Mutex::new(None),
         })
     }
 
@@ -146,11 +178,12 @@ impl NearbyService {
         let secret = random_value(24);
         let address = local_ipv4().unwrap_or_else(|| "127.0.0.1".into());
         let now = Utc::now();
-        let session = NearbySession {
+        let mut session = NearbySession {
             id: id.clone(),
             advertiser_node_id,
             addresses: vec![format!("http://{address}:{port}/nearby/{id}/#{secret}")],
             state: "open".into(),
+            discovery: "manual".into(),
             capabilities: vec!["nearby.file.send".into(), "nearby.file.receive".into()],
             limits: NearbyLimits {
                 max_file_bytes: MAX_FILE_BYTES,
@@ -171,12 +204,20 @@ impl NearbyService {
             state.files.clear();
             state.session_bytes = 0;
             state.transfers = 0;
+            state.candidates.clear();
         }
         *self
             .listener
             .lock()
             .map_err(|_| "nearby listener lock failed")? =
             Some(listener.try_clone().map_err(|error| error.to_string())?);
+
+        if self.start_discovery(&session, port, &address) {
+            session.discovery = "mdns".into();
+            if let Ok(mut state) = self.state.lock() {
+                state.session = Some(session.clone());
+            }
+        }
 
         let service = Arc::clone(self);
         let session_id = id.clone();
@@ -204,12 +245,21 @@ impl NearbyService {
             .lock()
             .map_err(|_| "nearby listener lock failed")?
             .take();
+        if let Some(daemon) = self
+            .mdns
+            .lock()
+            .map_err(|_| "nearby discovery lock failed")?
+            .take()
+        {
+            let _ = daemon.shutdown();
+        }
         let mut state = self.state.lock().map_err(|_| "nearby state lock failed")?;
         if let Some(session) = state.session.as_mut() {
             if session.state != "expired" {
                 session.state = "closed".into();
             }
         }
+        state.candidates.clear();
         Ok(())
     }
 
@@ -219,10 +269,13 @@ impl NearbyService {
         peers.sort_by_key(|peer| peer.joined_at);
         let mut files = state.files.values().cloned().collect::<Vec<_>>();
         files.sort_by_key(|file| file.created_at);
+        let mut candidates = state.candidates.values().cloned().collect::<Vec<_>>();
+        candidates.sort_by_key(|candidate| candidate.observed_at);
         Ok(NearbySnapshot {
             session: state.session.clone(),
             peers,
             files,
+            candidates,
         })
     }
 
@@ -292,6 +345,59 @@ impl NearbyService {
         &self.inbox_root
     }
 
+    // Stages a received Nearby file at Xallet's fixed target snapshot location.
+    // The caller provides the source handoff's expected digest and size, so a
+    // random received file cannot become an XSI archive merely by knowing an ID.
+    pub fn stage_received_snapshot(
+        &self,
+        file_id: &str,
+        snapshot_id: &str,
+        root: &Path,
+        expected_size: u64,
+        expected_sha256: &str,
+    ) -> Result<NearbySnapshotArchive, String> {
+        if !is_uuid_like(snapshot_id) {
+            return Err("snapshot id is invalid".into());
+        }
+        if !is_sha256(expected_sha256) {
+            return Err("snapshot handoff digest is invalid".into());
+        }
+        let file = self
+            .state
+            .lock()
+            .map_err(|_| "nearby state lock failed")?
+            .files
+            .get(file_id)
+            .cloned()
+            .ok_or_else(|| "Nearby file not found".to_string())?;
+        if file.owner_peer_id.is_none() {
+            return Err("only a received Nearby file can stage a snapshot".into());
+        }
+        let (size, sha256) = nearby_file_digest(&file.path)?;
+        if size != expected_size || !sha256.eq_ignore_ascii_case(expected_sha256) {
+            return Err("received archive does not match the snapshot handoff digest".into());
+        }
+        let directory = root.join(".xallet").join("storage").join("snapshots");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let target = directory.join(format!("{snapshot_id}.tar.gz"));
+        if target.exists() {
+            let (existing_size, existing_sha256) = nearby_file_digest(&target)?;
+            if existing_size == size && existing_sha256.eq_ignore_ascii_case(&sha256) {
+                return Ok(NearbySnapshotArchive { size, sha256 });
+            }
+            return Err("target snapshot archive already exists with different content".into());
+        }
+        let temporary = directory.join(format!(".{snapshot_id}.{}.part", random_value(8)));
+        fs::copy(&file.path, &temporary).map_err(|error| error.to_string())?;
+        let staged = nearby_file_digest(&temporary)?;
+        if staged.0 != size || !staged.1.eq_ignore_ascii_case(&sha256) {
+            let _ = fs::remove_file(&temporary);
+            return Err("staged snapshot archive integrity check failed".into());
+        }
+        fs::rename(&temporary, &target).map_err(|error| error.to_string())?;
+        Ok(NearbySnapshotArchive { size, sha256 })
+    }
+
     fn accept_loop(self: Arc<Self>, listener: TcpListener, session_id: String) {
         while self.session_active(&session_id) {
             match listener.accept() {
@@ -309,6 +415,98 @@ impl NearbyService {
                 }
                 Err(_) => break,
             }
+        }
+    }
+
+    /// mDNS is merely an opt-in LAN discovery hint. Failure to use multicast
+    /// must never prevent the explicit QR/URL sharing flow from working.
+    fn start_discovery(
+        self: &Arc<Self>,
+        session: &NearbySession,
+        port: u16,
+        address: &str,
+    ) -> bool {
+        // `127.0.0.1` is the explicit QR/manual fallback when a Computer has
+        // no LAN address. Advertising it in mDNS would create a candidate on
+        // every other Computer that can only reach itself.
+        if address == "127.0.0.1" {
+            return false;
+        }
+        let Ok(daemon) = ServiceDaemon::new() else {
+            return false;
+        };
+        let Ok(events) = daemon.browse(NEARBY_MDNS_SERVICE_TYPE) else {
+            let _ = daemon.shutdown();
+            return false;
+        };
+        let mut properties = HashMap::new();
+        properties.insert("schema".into(), NEARBY_DISCOVERY_SCHEMA.into());
+        properties.insert("session".into(), session.id.clone());
+        properties.insert("node".into(), session.advertiser_node_id.clone());
+        properties.insert("code".into(), session.code.clone());
+        properties.insert("capabilities".into(), session.capabilities.join(","));
+        // The secret deliberately stays in the share URL fragment, which is
+        // never sent to a server and never appears in mDNS TXT records.
+        let service_name = format!("Xallet {}", session.code);
+        let host_name = format!("xallet-nearby-{}.local.", session.id);
+        let info = match ServiceInfo::new(
+            NEARBY_MDNS_SERVICE_TYPE,
+            &service_name,
+            &host_name,
+            address,
+            port,
+            properties,
+        ) {
+            Ok(info) => info,
+            Err(_) => {
+                let _ = daemon.shutdown();
+                return false;
+            }
+        };
+        if daemon.register(info).is_err() {
+            let _ = daemon.shutdown();
+            return false;
+        }
+        if let Ok(mut slot) = self.mdns.lock() {
+            *slot = Some(daemon);
+        } else {
+            return false;
+        }
+        let service = Arc::clone(self);
+        let own_session_id = session.id.clone();
+        let _ = thread::Builder::new()
+            .name("xallet-nearby-discovery".into())
+            .spawn(move || service.discovery_loop(own_session_id, events));
+        true
+    }
+
+    fn discovery_loop(&self, own_session_id: String, events: mdns_sd::Receiver<ServiceEvent>) {
+        while self.session_active(&own_session_id) {
+            match events.recv_timeout(Duration::from_secs(1)) {
+                Ok(ServiceEvent::ServiceResolved(info)) => {
+                    if let Some(candidate) = nearby_candidate_from_service(&info, &own_session_id) {
+                        if let Ok(mut state) = self.state.lock() {
+                            state.candidates.insert(candidate.id.clone(), candidate);
+                        }
+                    }
+                }
+                Ok(ServiceEvent::ServiceRemoved(_, fullname)) => {
+                    if let Ok(mut state) = self.state.lock() {
+                        state.candidates.remove(&fullname);
+                    }
+                }
+                Ok(_) | Err(_) => {}
+            }
+            self.prune_discovery_candidates();
+        }
+    }
+
+    fn prune_discovery_candidates(&self) {
+        let cutoff = Utc::now() - ChronoDuration::seconds(NEARBY_CANDIDATE_TTL_SECONDS);
+        if let Ok(mut state) = self.state.lock() {
+            state
+                .candidates
+                .retain(|_, candidate| candidate.observed_at >= cutoff);
         }
     }
 
@@ -672,6 +870,24 @@ fn random_value(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(values)
 }
 
+fn nearby_file_digest(path: &Path) -> Result<(u64, String), String> {
+    let mut source = File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = source
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+        size += count as u64;
+    }
+    Ok((size, format!("{:x}", hasher.finalize())))
+}
+
 fn local_ipv4() -> Option<String> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:80").ok()?;
@@ -681,6 +897,58 @@ fn local_ipv4() -> Option<String> {
     } else {
         None
     }
+}
+
+fn nearby_candidate_from_service(
+    info: &ServiceInfo,
+    own_session_id: &str,
+) -> Option<NearbyCandidate> {
+    if info.get_property_val_str("schema")? != NEARBY_DISCOVERY_SCHEMA {
+        return None;
+    }
+    let session_id = info.get_property_val_str("session")?;
+    if session_id == own_session_id || !is_nearby_discovery_value(session_id, 64) {
+        return None;
+    }
+    let node_id = info.get_property_val_str("node")?;
+    if !is_nearby_discovery_value(node_id, 128) {
+        return None;
+    }
+    let code = info.get_property_val_str("code")?;
+    if !is_nearby_discovery_value(code, 16) {
+        return None;
+    }
+    // Nearby's current wire URL is IPv4-only. Do not offer a loopback,
+    // multicast, or unspecified address as a LAN candidate; those records
+    // cannot be used by another Computer and would make discovery lie.
+    let address = info.get_addresses_v4().into_iter().find(|address| {
+        !address.is_loopback() && !address.is_multicast() && !address.is_unspecified()
+    })?;
+    let host = address.to_string();
+    let capabilities = info
+        .get_property_val_str("capabilities")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|value| matches!(*value, "nearby.file.send" | "nearby.file.receive"))
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    Some(NearbyCandidate {
+        id: info.get_fullname().to_string(),
+        advertiser_node_id: node_id.to_string(),
+        endpoint: format!("http://{host}:{}/nearby/{session_id}/", info.get_port()),
+        code: code.to_string(),
+        capabilities,
+        state: "candidate".into(),
+        observed_at: Utc::now(),
+    })
+}
+
+fn is_nearby_discovery_value(value: &str, maximum_length: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= maximum_length
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 fn safe_name(value: &str) -> String {
@@ -728,6 +996,21 @@ fn hex(value: u8) -> Option<u8> {
         b'A'..=b'F' => Some(value - b'A' + 10),
         _ => None,
     }
+}
+
+fn is_uuid_like(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
@@ -934,6 +1217,47 @@ mod tests {
     }
 
     #[test]
+    fn mdns_candidate_excludes_the_session_secret() {
+        let properties = [
+            ("schema", NEARBY_DISCOVERY_SCHEMA),
+            ("session", "session-1"),
+            ("node", "node-1"),
+            ("code", "ABC123"),
+            ("capabilities", "nearby.file.send,nearby.file.receive"),
+        ];
+        let info = ServiceInfo::new(
+            NEARBY_MDNS_SERVICE_TYPE,
+            "Xallet ABC123",
+            "xallet-nearby-session-1.local.",
+            "192.0.2.25",
+            49200,
+            &properties[..],
+        )
+        .expect("discovery service");
+        let candidate =
+            nearby_candidate_from_service(&info, "other-session").expect("discovery candidate");
+        assert_eq!(candidate.advertiser_node_id, "node-1");
+        assert_eq!(
+            candidate.endpoint,
+            "http://192.0.2.25:49200/nearby/session-1/"
+        );
+        assert!(!candidate.endpoint.contains('#'));
+        assert_eq!(candidate.capabilities.len(), 2);
+        assert!(nearby_candidate_from_service(&info, "session-1").is_none());
+
+        let loopback = ServiceInfo::new(
+            NEARBY_MDNS_SERVICE_TYPE,
+            "Xallet loopback",
+            "xallet-nearby-loopback.local.",
+            "127.0.0.1",
+            49200,
+            &properties[..],
+        )
+        .expect("loopback discovery service");
+        assert!(nearby_candidate_from_service(&loopback, "other-session").is_none());
+    }
+
+    #[test]
     fn session_joins_approves_and_streams_an_upload() {
         let root = std::env::temp_dir().join(format!("xallet-nearby-test-{}", random_value(8)));
         let service = NearbyService::new(root.clone());
@@ -972,6 +1296,45 @@ mod tests {
         assert_eq!(snapshot.files.len(), 1);
         assert_eq!(
             fs::read_to_string(&snapshot.files[0].path).expect("read upload"),
+            "hello"
+        );
+        let (size, digest) = nearby_file_digest(&snapshot.files[0].path).expect("digest upload");
+        let snapshot_id = "550e8400-e29b-41d4-a716-446655440000";
+        assert!(service
+            .stage_received_snapshot(
+                &snapshot.files[0].id,
+                snapshot_id,
+                &root.join("wrong-target"),
+                size,
+                &"0".repeat(64),
+            )
+            .is_err());
+        assert!(service
+            .stage_received_snapshot(
+                &snapshot.files[0].id,
+                "../../outside",
+                &root.join("target"),
+                size,
+                &digest,
+            )
+            .is_err());
+        let staged = service
+            .stage_received_snapshot(
+                &snapshot.files[0].id,
+                snapshot_id,
+                &root.join("target"),
+                size,
+                &digest,
+            )
+            .expect("stage verified snapshot");
+        assert_eq!(staged.size, 5);
+        assert_eq!(staged.sha256, digest);
+        assert_eq!(
+            fs::read_to_string(
+                root.join("target/.xallet/storage/snapshots")
+                    .join(format!("{snapshot_id}.tar.gz")),
+            )
+            .expect("read staged archive"),
             "hello"
         );
         service.stop().expect("stop session");

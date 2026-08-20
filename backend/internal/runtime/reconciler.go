@@ -57,10 +57,19 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketComposition(probeContext, pocket)
 		cancel()
+		if control := s.store.ControlPlane(); control != nil {
+			_ = control.RefreshDistributedRouteLeases(pocket.PocketID)
+		}
 		pocket, _ = s.store.GetPocketRecord(pocket.PocketID)
 		probeContext, cancel = context.WithTimeout(ctx, 8*time.Second)
 		_ = s.reconcilePocketOrganizer(probeContext, pocket)
 		cancel()
+	}
+	// A deleted Pocket leaves no record to visit above. Prune independently of
+	// the Pocket loop so a released/expired source lease always closes its
+	// runtime-only listener, including after the last Pocket is removed.
+	if control := s.store.ControlPlane(); control != nil && s.peerRouteGateway != nil {
+		s.peerRouteGateway.Prune(control)
 	}
 
 	for _, load := range s.store.ListRuntimeManifestsForHost(s.host) {

@@ -14,8 +14,9 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
-    "build:extensions": "npm --workspace browser-extension --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build",
-    "build:extensions:firefox": "npm --workspace browser-extension --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build:firefox",
+    "build:extensions": "node scripts/build-extensions.mjs",
+    "build:extensions:chromium": "node scripts/build-extensions.mjs --target=chromium",
+    "build:extensions:firefox": "node scripts/build-extensions.mjs --target=firefox",
     "build:extensions:safari": "npm --workspace browser-extension --workspace @xallet/xallet-spoke-content-blocker --workspace xallet-spoke-presence --workspace @xallet/xallet-spoke-nodepod-runtime --workspace xallet-spoke-notes --workspace @xallet/xallet-web-container-runtime --workspace @xallet/xallet-spoke-provisioner --workspace @xallet/xallet-spoke-policy-index run build:safari",
     "lint": "turbo lint",
     "clean": "turbo clean"

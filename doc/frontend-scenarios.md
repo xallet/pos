@@ -130,10 +130,18 @@ events, and browser extension status.
 
 ### 2.4 Managing Browser Extension Links
 
-The desktop auto-launches a detected browser extension
-(unpacked build) and opens the browser to the extension, via
-`discoverBrowserExtensionDirs` + `launchBrowserExtension` (Rust side), and
-reports back a `browserLinks` state with link status per the browser installed.
+Every Desktop build runs `npm run build:extensions`, which creates a portable
+catalog in `dist/extensions`. It contains the Browser Link and every independent
+spoke for Chromium and Firefox, each with its own `INSTALL.md`. The packaged
+Desktop app carries that catalog as a resource; it does not rely on Node, npm,
+or a source checkout being present on the user's computer.
+
+The Browser Links view detects installed browsers and lets the user save the
+appropriate extension folder to `Desktop/Xallet Extensions`. Chromium folders
+are ready for Chrome, Edge, Brave, and Arc through **Load unpacked**. Firefox
+folders work with **Load Temporary Add-on**; a permanent Firefox release still
+requires Mozilla signing. Safari is intentionally not presented as an unpacked
+install because it needs a separately signed native Safari extension container.
 
 ### 2.5 Sync Events Timeline
 

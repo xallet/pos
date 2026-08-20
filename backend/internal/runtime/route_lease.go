@@ -43,6 +43,7 @@ func (c *PocketController) refreshRouteLeases(record PocketRuntimeRecord) error 
 			FromService:  route.FromService,
 			ToService:    route.ToService,
 			Endpoint:     route.Endpoint,
+			Hostname:     route.Hostname,
 			Protocol:     route.Protocol,
 			Visibility:   route.Visibility,
 			GatewayPort:  route.GatewayPort,
@@ -65,6 +66,131 @@ func (c *PocketController) releaseRouteLeases(pocketID string) error {
 		return nil
 	}
 	return control.ReleasePocketRouteLeases(pocketID, nil)
+}
+
+// RefreshDistributedRouteLeases derives entity-visible peer routes only from
+// explicit per-Item placements. A Pocket document names intent; a route is
+// usable only after both its consumer and provider Loads have been placed on
+// known Computers. The consumer Computer is the lease source and renews its
+// own routes, so a disconnected consumer cannot keep a stale route alive.
+func (c *ControlPlane) RefreshDistributedRouteLeases(pocketID string) error {
+	pocket, found := c.store.GetPocketRecord(strings.TrimSpace(pocketID))
+	if !found || !pocketCompositionDistributed(pocket.Composition) {
+		return nil
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return err
+	}
+	identity, err := c.store.LocalIdentity()
+	if err != nil {
+		return err
+	}
+	placements, err := c.ListLoadPlacements()
+	if err != nil {
+		return err
+	}
+	placementByLoadID := make(map[string]LoadPlacement, len(placements))
+	for _, placement := range placements {
+		placementByLoadID[placement.LoadID] = placement
+	}
+	items := make(map[string]PocketItem, len(pocket.Items))
+	for _, item := range pocket.Items {
+		items[item.ID] = item
+	}
+	domain := strings.TrimSpace(pocket.Composition.Domain)
+	if domain == "" {
+		domain = strings.TrimSpace(pocket.Name)
+		if domain == "" {
+			domain = pocket.PocketID
+		}
+		domain += ".xt"
+	}
+	now := c.now()
+	keep := map[string]bool{}
+	for _, consumer := range pocket.Items {
+		if consumer.Kind != PocketItemContainer {
+			continue
+		}
+		for _, consumerLoadID := range consumer.LoadIDs {
+			consumerPlacement, placed := placementByLoadID[consumerLoadID]
+			if !placed || consumerPlacement.EntityID != entity.ID || consumerPlacement.TargetNodeID != identity.NodeID {
+				continue
+			}
+			// The portable Item desired state is not enough here: Pocket actions
+			// update the local materialized Load's desired state. A stopped
+			// consumer must release its routes even while its placement record is
+			// retained for later restart.
+			consumerState, found := c.store.Get(consumerLoadID)
+			if !found || consumerState.DesiredStatus != StatusRunning {
+				continue
+			}
+			for _, connection := range consumer.Connects {
+				provider, exists := items[connection.Item]
+				if !exists || provider.Kind != PocketItemContainer || len(provider.LoadIDs) != 1 {
+					return fmt.Errorf("distributed Item %s connection to %s has no single container provider", consumer.ID, connection.Item)
+				}
+				providerPlacement, placed := placementByLoadID[provider.LoadIDs[0]]
+				if !placed || providerPlacement.EntityID != entity.ID {
+					continue
+				}
+				if providerPlacement.TargetNodeID == identity.NodeID {
+					// Same-Computer connectivity stays behind the local runtime
+					// driver; a peer route would only add an unnecessary trust hop.
+					continue
+				}
+				endpoint, exists := provider.Extension.Endpoints[connection.Endpoint]
+				if !exists {
+					return fmt.Errorf("distributed Item %s connection endpoint %s is not declared by %s", consumer.ID, connection.Endpoint, provider.ID)
+				}
+				if endpoint.Visibility != "entity" || (endpoint.Protocol != "http" && endpoint.Protocol != "ws") || endpoint.Published <= 0 {
+					return fmt.Errorf("distributed Item %s connection to %s.%s requires an entity-visible published http or ws endpoint", consumer.ID, provider.ID, connection.Endpoint)
+				}
+				// A placement says where a Load should run, not that it is actually
+				// serving. Do not give a consumer a route until the exact target
+				// Computer has reported this placement revision as fresh and ready.
+				// When it disappears or becomes unhealthy, omitting it from keep
+				// releases the source-owned route on this pass.
+				if !c.distributedProviderRouteReady(provider.LoadIDs[0], providerPlacement, now) {
+					continue
+				}
+				route := PlannedRoute{
+					Network: "xni.peer", FromService: consumer.ID, ToService: provider.ID,
+					Endpoint: connection.Endpoint, Protocol: endpoint.Protocol, Visibility: endpoint.Visibility,
+					Hostname: provider.ID + "." + domain, GatewayPort: endpoint.Published,
+				}
+				key := routeLeaseKey(pocket.PocketID, route)
+				keep[key] = true
+				revision := consumerPlacement.Revision*1_000_000 + providerPlacement.Revision
+				if err := c.UpsertRouteLease(RouteLease{
+					ID: routeLeaseID(pocket.PocketID, route), EntityID: entity.ID, PocketID: pocket.PocketID,
+					RouteKey: key, SourceNodeID: identity.NodeID, TargetNodeID: providerPlacement.TargetNodeID,
+					Network: route.Network, FromService: route.FromService, ToService: route.ToService,
+					Endpoint: route.Endpoint, Hostname: route.Hostname, Protocol: route.Protocol, Visibility: route.Visibility,
+					GatewayPort: route.GatewayPort, Revision: revision, Status: RouteLeaseActive,
+					ExpiresAt: now.Add(routeLeaseDuration), CreatedAt: now, UpdatedAt: now,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return c.ReleasePocketRouteLeasesForSource(pocket.PocketID, identity.NodeID, keep)
+}
+
+func (c *ControlPlane) distributedProviderRouteReady(loadID string, placement LoadPlacement, now time.Time) bool {
+	observation, err := c.GetLoadObservation(loadID, placement.TargetNodeID)
+	if err != nil || observation.EntityID != placement.EntityID ||
+		observation.PlacementRevision != placement.Revision ||
+		observation.Status != StatusRunning ||
+		!loadObservationFresh(observation, now, loadObservationFailover) {
+		return false
+	}
+	// A running Load without a configured health check is usable. A configured
+	// check must have become healthy; starting, unknown, and unhealthy states
+	// keep the route unavailable rather than turning a failed request into the
+	// consumer's first signal that its provider is down.
+	return observation.Health.Status == HealthHealthy || observation.Health.Status == HealthNotConfigured
 }
 
 func routeLeaseKey(pocketID string, route PlannedRoute) string {
@@ -103,22 +229,22 @@ func (c *ControlPlane) UpsertRouteLease(value RouteLease) error {
 	_, err := c.db.Exec(`
 		INSERT INTO route_leases(
 			id,entity_id,pocket_id,route_key,source_node_id,target_node_id,
-			network,from_service,to_service,endpoint,protocol,visibility,
+			network,from_service,to_service,endpoint,hostname,protocol,visibility,
 			gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			entity_id=excluded.entity_id,pocket_id=excluded.pocket_id,
 			route_key=excluded.route_key,source_node_id=excluded.source_node_id,
 			target_node_id=excluded.target_node_id,network=excluded.network,
 			from_service=excluded.from_service,to_service=excluded.to_service,
-			endpoint=excluded.endpoint,protocol=excluded.protocol,
+			endpoint=excluded.endpoint,hostname=excluded.hostname,protocol=excluded.protocol,
 			visibility=excluded.visibility,gateway_port=excluded.gateway_port,
 			backend_ports=excluded.backend_ports,revision=excluded.revision,
 			status=excluded.status,expires_at=excluded.expires_at,
 			updated_at=excluded.updated_at`,
 		value.ID, value.EntityID, value.PocketID, value.RouteKey,
 		value.SourceNodeID, value.TargetNodeID, value.Network, value.FromService,
-		value.ToService, value.Endpoint, value.Protocol, value.Visibility,
+		value.ToService, value.Endpoint, value.Hostname, value.Protocol, value.Visibility,
 		value.GatewayPort, jsonText(value.BackendPorts), value.Revision,
 		value.Status, timeText(value.ExpiresAt), timeText(value.CreatedAt),
 		value.UpdatedAt,
@@ -140,7 +266,7 @@ func scanRouteLease(row interface{ Scan(...any) error }) (RouteLease, error) {
 	err := row.Scan(
 		&value.ID, &value.EntityID, &value.PocketID, &value.RouteKey,
 		&value.SourceNodeID, &value.TargetNodeID, &value.Network,
-		&value.FromService, &value.ToService, &value.Endpoint, &value.Protocol,
+		&value.FromService, &value.ToService, &value.Endpoint, &value.Hostname, &value.Protocol,
 		&value.Visibility, &value.GatewayPort, &backendPorts, &value.Revision,
 		&value.Status, &expires, &created, &updated,
 	)
@@ -160,11 +286,11 @@ func scanRouteLease(row interface{ Scan(...any) error }) (RouteLease, error) {
 }
 
 func (c *ControlPlane) GetRouteLease(id string) (RouteLease, error) {
-	return scanRouteLease(c.db.QueryRow(`SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases WHERE id=?`, id))
+	return scanRouteLease(c.db.QueryRow(`SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,hostname,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases WHERE id=?`, id))
 }
 
 func (c *ControlPlane) ListRouteLeases(pocketID string) ([]RouteLease, error) {
-	query := `SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases`
+	query := `SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,hostname,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases`
 	args := []any{}
 	if pocketID != "" {
 		query += " WHERE pocket_id=?"
@@ -188,12 +314,26 @@ func (c *ControlPlane) ListRouteLeases(pocketID string) ([]RouteLease, error) {
 }
 
 func (c *ControlPlane) ReleasePocketRouteLeases(pocketID string, keep map[string]bool) error {
+	return c.releasePocketRouteLeases(pocketID, "", keep)
+}
+
+// ReleasePocketRouteLeasesForSource is used by a distributed Pocket source to
+// release only its own peer routes. Other Computers may concurrently own
+// routes for different Items in the same Pocket.
+func (c *ControlPlane) ReleasePocketRouteLeasesForSource(pocketID, sourceNodeID string, keep map[string]bool) error {
+	return c.releasePocketRouteLeases(pocketID, sourceNodeID, keep)
+}
+
+func (c *ControlPlane) releasePocketRouteLeases(pocketID, sourceNodeID string, keep map[string]bool) error {
 	leases, err := c.ListRouteLeases(pocketID)
 	if err != nil {
 		return err
 	}
 	now := c.now()
 	for _, lease := range leases {
+		if sourceNodeID != "" && lease.SourceNodeID != sourceNodeID {
+			continue
+		}
 		if keep[lease.RouteKey] || lease.Status == RouteLeaseReleased {
 			continue
 		}
@@ -213,22 +353,22 @@ func (c *ControlPlane) applyRouteLease(value RouteLease) error {
 	_, err := c.db.Exec(`
 		INSERT INTO route_leases(
 			id,entity_id,pocket_id,route_key,source_node_id,target_node_id,
-			network,from_service,to_service,endpoint,protocol,visibility,
+			network,from_service,to_service,endpoint,hostname,protocol,visibility,
 			gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			entity_id=excluded.entity_id,pocket_id=excluded.pocket_id,
 			route_key=excluded.route_key,source_node_id=excluded.source_node_id,
 			target_node_id=excluded.target_node_id,network=excluded.network,
 			from_service=excluded.from_service,to_service=excluded.to_service,
-			endpoint=excluded.endpoint,protocol=excluded.protocol,
+			endpoint=excluded.endpoint,hostname=excluded.hostname,protocol=excluded.protocol,
 			visibility=excluded.visibility,gateway_port=excluded.gateway_port,
 			backend_ports=excluded.backend_ports,revision=excluded.revision,
 			status=excluded.status,expires_at=excluded.expires_at,
 			updated_at=excluded.updated_at`,
 		value.ID, value.EntityID, value.PocketID, value.RouteKey,
 		value.SourceNodeID, value.TargetNodeID, value.Network, value.FromService,
-		value.ToService, value.Endpoint, value.Protocol, value.Visibility,
+		value.ToService, value.Endpoint, value.Hostname, value.Protocol, value.Visibility,
 		value.GatewayPort, jsonText(value.BackendPorts), value.Revision,
 		value.Status, timeText(value.ExpiresAt), timeText(value.CreatedAt),
 		value.UpdatedAt,

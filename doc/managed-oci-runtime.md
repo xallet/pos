@@ -135,9 +135,11 @@ Xallet combines the useful operational model of Docker Compose and Kubernetes:
   script wrapping an OCI CLI.
 
 Each controller remains host-scoped, while the entity control plane can now
-select a trusted host and dispatch signed desired state to it. Replicas,
-failover, migration, and entity ingress are not yet coordinated across hosts.
-Those additions extend this model without changing the workload format.
+select a trusted host and dispatch signed desired state to it. Entity ingress,
+fresh health observations, and explicit cross-Computer routes are coordinated
+through the control plane; the OCI engine itself remains private to the
+selected Computer. Distributed Pocket replicas, stateful migration, and
+automatic recovery remain separately constrained by their XNI/XSI contracts.
 
 The next internal scheduling unit is a **Pocket**. Each service replica compiles
 to a Pocket with a generated UUID, selected host and runtime, container
@@ -356,7 +358,7 @@ standalone multi-service applications on one Xallet host. The distributed
 control plane now publishes runtime inventory, selects a trusted compatible
 host, and dispatches signed start/stop intent for a UUID-addressed workload.
 Networked services can roll to a new revision before the previous instances
-are removed. Cross-host replica placement, conservative stale-host failover,
-and health-aware entity ingress are implemented. Automatic scale-down,
+are removed. Health-aware entity ingress and explicit per-Load cross-Computer
+placement are implemented. Distributed Pocket replicas, automatic scale-down,
 stateful volume migration, ACME certificate provisioning, and rolling
 replacement of fixed-host-port services remain future work.

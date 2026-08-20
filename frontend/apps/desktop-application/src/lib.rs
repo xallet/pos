@@ -106,6 +106,8 @@ struct DesktopRuntimeLayer {
     #[serde(default)]
     source_kind: String,
     #[serde(default)]
+    version: String,
+    #[serde(default)]
     manager_id: String,
     #[serde(default)]
     observed_at: String,
@@ -1269,6 +1271,142 @@ fn select_nearby_files(
     state.nearby.offer_files(files)
 }
 
+// Offers exactly one Xallet-owned XSI snapshot archive to the already-active
+// Nearby session. The daemon never returns a file path or streams this archive
+// over its control API: the Desktop Link derives the fixed local archive path
+// from the opaque snapshot UUID it already received in handoff metadata.
+#[tauri::command]
+fn offer_nearby_volume_snapshot(
+    state: State<'_, DesktopState>,
+    snapshot_id: String,
+) -> Result<NearbyFile, String> {
+    let archive = local_snapshot_archive(&state.root, &snapshot_id)?;
+    let mut offered = state.nearby.offer_files(vec![archive])?;
+    offered
+        .pop()
+        .ok_or_else(|| "Nearby did not offer the snapshot archive".to_string())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NearbyVolumeSnapshotImportInput {
+    volume_id: String,
+    snapshot_id: String,
+    nearby_file_id: String,
+    expected_size_bytes: u64,
+    expected_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NearbyVolumeSnapshotHandoffAttestationInput {
+    target_volume_id: String,
+    snapshot_id: String,
+    source_computer_node_id: String,
+    source_snapshot: Value,
+    handoff: Value,
+    stage: String,
+}
+
+// Receives an already-transferred Nearby snapshot into the target Computer's
+// fixed Xallet snapshot store, then asks xalletd to independently admit its
+// metadata after the daemon verifies the staged digest. No archive path or
+// bytes are supplied to the daemon API.
+#[tauri::command]
+fn import_nearby_volume_snapshot(
+    state: State<'_, DesktopState>,
+    input: NearbyVolumeSnapshotImportInput,
+) -> Result<Value, String> {
+    if !is_uuid_like(&input.volume_id) || !is_uuid_like(&input.snapshot_id) {
+        return Err("volume and snapshot ids are invalid".into());
+    }
+    if input.expected_sha256.len() != 64
+        || !input.expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("snapshot digest is invalid".into());
+    }
+    let staged = state.nearby.stage_received_snapshot(
+        &input.nearby_file_id,
+        &input.snapshot_id,
+        &state.root,
+        input.expected_size_bytes,
+        &input.expected_sha256,
+    )?;
+    gateway_request(
+        reqwest::Method::POST,
+        &format!("/api/volumes/{}/snapshots/import", input.volume_id),
+        Some(json!({
+            "id": input.snapshot_id,
+            "sizeBytes": staged.size,
+            "sha256": staged.sha256,
+        })),
+    )
+}
+
+// Delegates an imported/restored XSI handoff result to the target's own
+// xalletd. The daemon validates the source handoff, verifies its local snapshot
+// state, signs as the target Computer, and posts the result to the source.
+#[tauri::command]
+fn submit_nearby_volume_snapshot_handoff_attestation(
+    input: NearbyVolumeSnapshotHandoffAttestationInput,
+) -> Result<Value, String> {
+    if !is_uuid_like(&input.target_volume_id) || !is_uuid_like(&input.snapshot_id) {
+        return Err("target volume and snapshot ids are invalid".into());
+    }
+    if !matches!(input.stage.as_str(), "imported" | "restored") {
+        return Err("snapshot handoff stage must be imported or restored".into());
+    }
+    if input
+        .source_snapshot
+        .get("id")
+        .and_then(Value::as_str)
+        != Some(input.snapshot_id.as_str())
+    {
+        return Err("source snapshot does not match the staged snapshot".into());
+    }
+    gateway_request(
+        reqwest::Method::POST,
+        &format!(
+            "/api/volumes/{}/snapshots/{}/handoff-attestations",
+            input.target_volume_id, input.snapshot_id
+        ),
+        Some(json!({
+            "sourceComputerNodeId": input.source_computer_node_id,
+            "sourceSnapshot": input.source_snapshot,
+            "handoff": input.handoff,
+            "stage": input.stage,
+        })),
+    )
+}
+
+fn local_snapshot_archive(root: &Path, snapshot_id: &str) -> Result<PathBuf, String> {
+    if !is_uuid_like(snapshot_id) {
+        return Err("snapshot id is invalid".into());
+    }
+    let archive = root
+        .join(".xallet")
+        .join("storage")
+        .join("snapshots")
+        .join(format!("{snapshot_id}.tar.gz"));
+    let metadata = fs::symlink_metadata(&archive)
+        .map_err(|_| "snapshot archive is not available".to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        return Err("snapshot archive is not a regular local file".into());
+    }
+    Ok(archive)
+}
+
+fn is_uuid_like(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 #[tauri::command]
 async fn save_entity_recovery_file(
     app: AppHandle,
@@ -1320,9 +1458,30 @@ fn open_nearby_inbox(app: AppHandle, state: State<'_, DesktopState>) -> Result<(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BrowserExtensionDir {
+    id: String,
     package: String,
+    name: String,
     path: String,
     browser: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionCatalog {
+    #[serde(default)]
+    extensions: Vec<ExtensionCatalogEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionCatalogEntry {
+    id: String,
+    package: String,
+    name: String,
+    browser: String,
+    relative_path: String,
+    #[serde(default)]
+    installable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1348,71 +1507,81 @@ struct BrowserLinksState {
 }
 
 fn built_extension_dirs(root: &Path) -> Vec<BrowserExtensionDir> {
-    let ext_root = root
-        .join("frontend/exts/browser-extension")
-        .join(".output");
+    let ext_root = bundled_resource_root()
+        .map(|resources| resources.join("extensions"))
+        .filter(|path| path.join("catalog.json").is_file())
+        .unwrap_or_else(|| root.join("dist/extensions"));
+    let catalog_path = ext_root.join("catalog.json");
     let mut dirs = Vec::new();
-    let Ok(entries) = fs::read_dir(&ext_root) else {
+    let Ok(raw_catalog) = fs::read_to_string(catalog_path) else {
         return dirs;
     };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
+    let Ok(catalog) = serde_json::from_str::<ExtensionCatalog>(&raw_catalog) else {
+        return dirs;
+    };
+    for entry in catalog.extensions {
+        if !entry.installable || !matches!(entry.browser.as_str(), "chromium" | "firefox") {
             continue;
-        };
-        let browser = if name.starts_with("chrome") {
-            "chrome"
-        } else if name.starts_with("firefox") {
-            "firefox"
-        } else if name.starts_with("safari") {
-            "safari"
-        } else {
+        }
+        let relative_path = Path::new(&entry.relative_path);
+        if relative_path.is_absolute()
+            || relative_path
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
             continue;
-        };
-        if !entry.path().join("manifest.json").is_file() {
+        }
+        let path = ext_root.join(relative_path);
+        if !path.join("manifest.json").is_file() {
             continue;
         }
         dirs.push(BrowserExtensionDir {
-            package: "browser-extension".into(),
-            path: entry.path().display().to_string(),
-            browser: browser.into(),
+            id: entry.id,
+            package: entry.package,
+            name: entry.name,
+            path: path.display().to_string(),
+            browser: entry.browser,
         });
     }
-    dirs.sort_by(|left, right| left.browser.cmp(&right.browser));
+    dirs.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| left.browser.cmp(&right.browser))
+    });
     dirs
 }
 
 fn browser_load_steps(browser: &str) -> Vec<String> {
     match browser {
         "chrome" => vec![
-            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Save Xallet Browser Link to your Desktop below.".into(),
             "Open chrome://extensions in Chrome.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
         ],
         "edge" => vec![
-            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Save Xallet Browser Link to your Desktop below.".into(),
             "Open edge://extensions in Microsoft Edge.".into(),
             "Turn on Developer mode (left sidebar).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
         ],
         "brave" => vec![
-            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Save Xallet Browser Link to your Desktop below.".into(),
             "Open brave://extensions in Brave.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
         ],
         "arc" => vec![
-            "Make sure a Chromium build exists (npm run build:extensions).".into(),
+            "Save Xallet Browser Link to your Desktop below.".into(),
             "Open chrome://extensions in Arc.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the extension folder below.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
         ],
         "firefox" => vec![
-            "Make sure a Firefox build exists (npm run build:extensions:firefox).".into(),
+            "Save Xallet Browser Link to your Desktop below.".into(),
             "Open about:debugging#/runtime/this-firefox in Firefox.".into(),
             "Click \u{201c}Load Temporary Add-on\u{201d}.".into(),
-            "Select the manifest.json inside the extension folder below.".into(),
+            "Select manifest.json inside the saved Xallet Browser Link folder.".into(),
         ],
         _ => Vec::new(),
     }
@@ -1422,15 +1591,11 @@ fn detected_browsers(root: &Path) -> Vec<BrowserInfo> {
     let output_dirs = built_extension_dirs(root);
     let chrome_dir = output_dirs
         .iter()
-        .find(|dir| dir.browser == "chrome")
+        .find(|dir| dir.id == "browser-extension" && dir.browser == "chromium")
         .map(|dir| dir.path.clone());
     let firefox_dir = output_dirs
         .iter()
-        .find(|dir| dir.browser == "firefox")
-        .map(|dir| dir.path.clone());
-    let safari_dir = output_dirs
-        .iter()
-        .find(|dir| dir.browser == "safari")
+        .find(|dir| dir.id == "browser-extension" && dir.browser == "firefox")
         .map(|dir| dir.path.clone());
 
     let mut browsers = Vec::new();
@@ -1475,80 +1640,77 @@ fn detected_browsers(root: &Path) -> Vec<BrowserInfo> {
         path: Some("/Applications/Safari.app".into()),
         extension_url: "system settings > privacy & security > extensions".into(),
         load_steps: vec![
-            "Safari runs a WebExtension too (same JS/TS as Chrome/Firefox), not Swift logic.".into(),
-            "Build the WebExtension: npm run build:extensions:safari.".into(),
-            "Wrap it with a native Safari container: xcrun safari-web-extension-converter <safari build dir>.".into(),
-            "The converter generates an Xcode project with a thin Swift SafariWebExtensionHandler bridge.".into(),
-            "Distribute the resulting app via the App Store or a Developer ID signed build.".into(),
-            "Users enable it in System Settings \u{2192} Privacy & Security \u{2192} Extensions.".into(),
+            "Safari needs a separately signed native Safari extension app.".into(),
+            "It is not included in this unpacked-extension package yet.".into(),
+            "When available, install it like a normal macOS app, then enable it here.".into(),
         ],
-        output_dir: safari_dir,
+        output_dir: None,
     });
 
     browsers
 }
 
 fn find_browser_app(id: &str, name: &str) -> (bool, Option<String>) {
-    if cfg!(target_os = "macos") {
-        let paths = [
-            PathBuf::from("/Applications").join(format!("{name}.app")),
-            PathBuf::from("/Applications/Utilities").join(format!("{name}.app")),
-            Path::new(&format!(
-                "{}/Applications/{name}.app",
-                std::env::var("HOME").unwrap_or_default()
-            ))
-            .to_path_buf(),
-        ];
-        for path in paths {
-            if path.is_dir() {
-                return (true, Some(path.display().to_string()));
-            }
-        }
-        return (false, None);
+    #[cfg(target_os = "macos")]
+    {
+        return find_macos_browser_app(id, name);
     }
-    if cfg!(target_os = "windows") {
-        let programs = [
-            std::env::var("ProgramFiles").unwrap_or_default(),
-            std::env::var("ProgramFiles(x86)").unwrap_or_default(),
-            std::env::var("LOCALAPPDATA").unwrap_or_default(),
-        ];
-        let entries = match id {
-            "chrome" => vec![
-                ("Google/Chrome/Application/chrome.exe", 0),
-                ("Google/Chrome/Application/chrome.exe", 1),
-            ],
-            "edge" => vec![("Microsoft/Edge/Application/msedge.exe", 1)],
-            "brave" => vec![
-                ("BraveSoftware/Brave-Browser/Application/brave.exe", 0),
-                ("BraveSoftware/Brave-Browser/Application/brave.exe", 1),
-            ],
-            "firefox" => vec![("Mozilla Firefox/firefox.exe", 0)],
-            _ => Vec::new(),
-        };
-        for (relative, index) in entries {
-            let base = programs.get(index).map(String::as_str).unwrap_or("");
-            let path = PathBuf::from(base).join(relative.trim_start_matches('/'));
-            if path.is_file() {
-                return (true, Some(path.display().to_string()));
-            }
-        }
-        // Also search LOCALAPPDATA\...\Application
-        let local = programs.get(2).map(String::as_str).unwrap_or("");
-        let local_entries = match id {
-            "chrome" => vec!["Google/Chrome/Application/chrome.exe"],
-            "edge" => vec!["Microsoft/Edge/Application/msedge.exe"],
-            "brave" => vec!["BraveSoftware/Brave-Browser/Application/brave.exe"],
-            _ => Vec::new(),
-        };
-        for relative in local_entries {
-            let path = PathBuf::from(local).join(relative);
-            if path.is_file() {
-                return (true, Some(path.display().to_string()));
-            }
-        }
-        return (false, None);
+
+    #[cfg(target_os = "windows")]
+    {
+        return find_windows_browser_app(id);
     }
-    // Linux: check common paths and PATH
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    find_linux_browser_app(id)
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_browser_app(id: &str) -> (bool, Option<String>) {
+    let programs = [
+        std::env::var("ProgramFiles").unwrap_or_default(),
+        std::env::var("ProgramFiles(x86)").unwrap_or_default(),
+        std::env::var("LOCALAPPDATA").unwrap_or_default(),
+    ];
+    let entries = match id {
+        "chrome" => vec![
+            ("Google/Chrome/Application/chrome.exe", 0),
+            ("Google/Chrome/Application/chrome.exe", 1),
+        ],
+        "edge" => vec![("Microsoft/Edge/Application/msedge.exe", 1)],
+        "brave" => vec![
+            ("BraveSoftware/Brave-Browser/Application/brave.exe", 0),
+            ("BraveSoftware/Brave-Browser/Application/brave.exe", 1),
+        ],
+        "firefox" => vec![("Mozilla Firefox/firefox.exe", 0)],
+        _ => Vec::new(),
+    };
+    for (relative, index) in entries {
+        let base = programs.get(index).map(String::as_str).unwrap_or("");
+        let path = PathBuf::from(base).join(relative.trim_start_matches('/'));
+        if path.is_file() {
+            return (true, Some(path.display().to_string()));
+        }
+    }
+    // Also search LOCALAPPDATA\...\Application
+    let local = programs.get(2).map(String::as_str).unwrap_or("");
+    let local_entries = match id {
+        "chrome" => vec!["Google/Chrome/Application/chrome.exe"],
+        "edge" => vec!["Microsoft/Edge/Application/msedge.exe"],
+        "brave" => vec!["BraveSoftware/Brave-Browser/Application/brave.exe"],
+        _ => Vec::new(),
+    };
+    for relative in local_entries {
+        let path = PathBuf::from(local).join(relative);
+        if path.is_file() {
+            return (true, Some(path.display().to_string()));
+        }
+    }
+    (false, None)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn find_linux_browser_app(id: &str) -> (bool, Option<String>) {
     let candidates = match id {
         "chrome" => vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
         "edge" => vec!["microsoft-edge", "microsoft-edge-stable"],
@@ -1572,12 +1734,107 @@ fn find_browser_app(id: &str, name: &str) -> (bool, Option<String>) {
     (false, None)
 }
 
+#[cfg(target_os = "macos")]
+fn find_macos_browser_app(id: &str, name: &str) -> (bool, Option<String>) {
+    let Some(bundle_id) = browser_bundle_identifier(id) else {
+        return (false, None);
+    };
+
+    // Spotlight knows applications registered outside the usual folders. It is a
+    // fast first pass, but an app can be runnable before Spotlight has indexed it.
+    if let Some(path) = macos_spotlight_bundle_path(bundle_id) {
+        return (true, Some(path.display().to_string()));
+    }
+
+    // Do not use the bundle's display filename as its identity. In particular,
+    // users commonly rename Google Chrome.app to Chrome.app. Read the immutable
+    // CFBundleIdentifier from each local application bundle instead.
+    for applications_dir in macos_applications_directories() {
+        let Ok(entries) = fs::read_dir(applications_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || path.extension().and_then(|value| value.to_str()) != Some("app") {
+                continue;
+            }
+            if macos_bundle_identifier(&path).as_deref() == Some(bundle_id) {
+                return (true, Some(path.display().to_string()));
+            }
+        }
+    }
+
+    // A small compatibility fallback covers older or malformed application
+    // bundles whose Info.plist cannot be read by the metadata lookup above.
+    for applications_dir in macos_applications_directories() {
+        let path = applications_dir.join(format!("{name}.app"));
+        if path.is_dir() {
+            return (true, Some(path.display().to_string()));
+        }
+    }
+
+    (false, None)
+}
+
+#[cfg(target_os = "macos")]
+fn browser_bundle_identifier(id: &str) -> Option<&'static str> {
+    match id {
+        "chrome" => Some("com.google.Chrome"),
+        "edge" => Some("com.microsoft.edgemac"),
+        "brave" => Some("com.brave.Browser"),
+        "arc" => Some("company.thebrowser.Browser"),
+        "firefox" => Some("org.mozilla.firefox"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_applications_directories() -> Vec<PathBuf> {
+    let mut directories = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/Applications/Utilities"),
+    ];
+    if let Some(home) = env::var_os("HOME") {
+        directories.push(PathBuf::from(home).join("Applications"));
+    }
+    directories
+}
+
+#[cfg(target_os = "macos")]
+fn macos_spotlight_bundle_path(bundle_id: &str) -> Option<PathBuf> {
+    let query = format!("kMDItemCFBundleIdentifier == '{bundle_id}'");
+    let output = Command::new("/usr/bin/mdfind").arg(query).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(PathBuf::from)
+        .find(|path| path.is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bundle_identifier(app_path: &Path) -> Option<String> {
+    let info_plist = app_path.join("Contents/Info.plist");
+    let output = Command::new("/usr/libexec/PlistBuddy")
+        .args(["-c", "Print :CFBundleIdentifier"])
+        .arg(info_plist)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let identifier = String::from_utf8(output.stdout).ok()?;
+    let identifier = identifier.trim();
+    (!identifier.is_empty()).then(|| identifier.to_owned())
+}
+
 fn browser_link_state(root: &Path) -> BrowserLinksState {
     let browsers = detected_browsers(root);
     let extensions = built_extension_dirs(root);
     BrowserLinksState {
         any_built: !extensions.is_empty(),
-        build_command: "npm run build:extensions".into(),
+        build_command: "Extensions are bundled with this Xallet app.".into(),
         browsers,
         extensions,
     }
@@ -1612,8 +1869,8 @@ fn launch_browser_extension(state: State<'_, DesktopState>, browser_id: String) 
     };
     let Some(output_dir) = browser.output_dir.as_deref() else {
         return Err(format!(
-            "No unpacked build for {}. Run {} first, then reload this view.",
-            browser.name, "npm run build:extensions"
+            "No bundled extension is available for {}. Reinstall a complete Xallet desktop build.",
+            browser.name
         ));
     };
 
@@ -1627,6 +1884,81 @@ fn launch_browser_extension(state: State<'_, DesktopState>, browser_id: String) 
     };
 
     launch_extension_in_browser(path, output_dir, extension_flag)
+}
+
+fn desktop_export_root() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = env::var_os("HOME") {
+        return PathBuf::from(home).join("Desktop").join("Xallet Extensions");
+    }
+    desktop_data_root().join("Exports").join("Xallet Extensions")
+}
+
+fn filesystem_safe_name(name: &str) -> String {
+    let name = name
+        .chars()
+        .map(|character| {
+            if matches!(character, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        "Xallet Extension".into()
+    } else {
+        trimmed.into()
+    }
+}
+
+fn available_export_destination(root: &Path, name: &str) -> PathBuf {
+    let base = root.join(name);
+    if !base.exists() {
+        return base;
+    }
+    for suffix in 2..10_000 {
+        let candidate = root.join(format!("{name} {suffix}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    root.join(format!("{name} {}", Utc::now().timestamp()))
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        if source_path.is_dir() {
+            copy_directory(&source_path, &destination_path)?;
+        } else if source_path.is_file() {
+            fs::copy(&source_path, &destination_path).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn export_browser_extension(
+    state: State<'_, DesktopState>,
+    extension_id: String,
+    browser: String,
+) -> Result<String, String> {
+    let extension = built_extension_dirs(&state.root)
+        .into_iter()
+        .find(|entry| entry.id == extension_id && entry.browser == browser)
+        .ok_or_else(|| format!("No bundled {browser} extension named {extension_id} is available."))?;
+    let source = PathBuf::from(&extension.path);
+    let export_root = desktop_export_root();
+    fs::create_dir_all(&export_root).map_err(|error| error.to_string())?;
+    let destination_name = filesystem_safe_name(&format!("{} ({})", extension.name, extension.browser));
+    let destination = available_export_destination(&export_root, &destination_name);
+    copy_directory(&source, &destination)?;
+    Ok(destination.display().to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -1696,12 +2028,45 @@ pub fn run() {
             get_nearby_snapshot,
             approve_nearby_peer,
             select_nearby_files,
+            offer_nearby_volume_snapshot,
+            import_nearby_volume_snapshot,
+			submit_nearby_volume_snapshot_handoff_attestation,
             save_entity_recovery_file,
             open_nearby_inbox,
             get_browser_links,
             open_browser_path,
-            launch_browser_extension
+            launch_browser_extension,
+            export_browser_extension
         ])
         .run(tauri::generate_context!())
         .expect("error while running Xallet desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_uuid_like, local_snapshot_archive};
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn resolves_only_regular_uuid_addressed_local_snapshot_archives() {
+        let root = std::env::temp_dir().join(format!(
+            "xallet-desktop-snapshot-test-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let snapshot_id = "550e8400-e29b-41d4-a716-446655440000";
+        let archive = root
+            .join(".xallet")
+            .join("storage")
+            .join("snapshots")
+            .join(format!("{snapshot_id}.tar.gz"));
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        fs::write(&archive, b"snapshot").unwrap();
+
+        assert!(is_uuid_like(snapshot_id));
+        assert_eq!(local_snapshot_archive(&root, snapshot_id).unwrap(), archive);
+        assert!(local_snapshot_archive(&root, "../../private-file").is_err());
+        assert!(local_snapshot_archive(&root, "550e8400-e29b-41d4-a716-446655440001").is_err());
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }

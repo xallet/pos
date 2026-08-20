@@ -6,7 +6,6 @@ import {
   createEntity,
   createPasskey,
   DesktopActivity,
-  DesktopCapability,
   DesktopComputer,
   DesktopComputerDetail,
   EntitySecurity,
@@ -27,13 +26,11 @@ type HomeData = {
   security: EntitySecurity;
   computers: DesktopComputer[];
   computer?: DesktopComputerDetail;
-  capabilities: DesktopCapability[];
   activity: DesktopActivity[];
 };
 
 type Props = {
   onOpenBrowser: () => void;
-  onOpenAdvanced: () => void;
 };
 
 const recoveryKitFileName = (entityId: string) => `xallet-entity-${entityId.slice(0, 8)}-recovery-kit.json`;
@@ -57,7 +54,7 @@ async function saveRecoveryKit(fileName: string, descriptor: XalletEntityRecover
   return 'Downloaded by the browser';
 }
 
-export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
+export function MainPeerHome({ onOpenBrowser }: Props) {
   const [data, setData] = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,11 +68,11 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
     setLoading(true);
     try {
       const setup = await getEntity();
-      const [security, computers, capabilities, activity] = await Promise.all([
-        getEntitySecurity(), getComputers(), getCapabilities(), getActivity(),
+      const [security, computers, activity] = await Promise.all([
+        getEntitySecurity(), getComputers(), getActivity(),
       ]);
       const computer = computers[0] ? await getComputer(computers[0].nodeId) : undefined;
-      setData({ setup, security, computers, computer, capabilities, activity });
+      setData({ setup, security, computers, computer, activity });
       setMessage('');
     } catch (error) {
       if (isNotConfigured(error)) {
@@ -212,14 +209,6 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
   }
 
   const computer = data.computer ?? data.computers[0];
-  const software = data.computer?.software;
-  const organizers = data.capabilities.filter((item) => item.kind === 'organizer' && (!item.computerId || item.computerId === computer?.nodeId));
-  const packageForLayer = new Map<string, string>();
-  for (const pkg of software?.packages ?? []) {
-    for (const layerID of pkg.provides ?? []) packageForLayer.set(layerID, `${pkg.name}${pkg.version ? ` ${pkg.version}` : ''}`);
-  }
-  const readyCapabilities = data.capabilities.filter((item) => item.status === 'ready').length;
-  const needsSetup = data.capabilities.filter((item) => item.status !== 'ready');
 
   return (
     <section className="main-peer-home" aria-label="Main peer home">
@@ -242,7 +231,6 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
           <dl>
             <div><dt>Managers</dt><dd>{computer?.managerCount ?? 0}</dd></div>
             <div><dt>Layers</dt><dd>{computer?.layerCount ?? 0}</dd></div>
-            <div><dt>Organizers</dt><dd>{organizers.length + 1}</dd></div>
             <div><dt>Browser contexts</dt><dd>{computer?.availableBrowserContextCount ?? 0}</dd></div>
           </dl>
         </article>
@@ -258,42 +246,12 @@ export function MainPeerHome({ onOpenBrowser, onOpenAdvanced }: Props) {
           <button type="button" className="subtle" onClick={() => void saveExportedRecoveryKit()} disabled={busy === 'recovery' || !data.security.entity.seedConfigured}>{busy === 'recovery' ? 'Saving…' : 'Save recovery kit'}</button>
         </article>
 
-        <article className="home-card">
-          <p className="card-label">Available here</p>
-          <h4>{readyCapabilities} ready capabilities</h4>
-          <p>{needsSetup.length ? `${needsSetup.length} need setup or are unavailable on this computer.` : 'Everything Xallet found is ready to use.'}</p>
-          <button type="button" className="subtle" onClick={onOpenAdvanced}>See runtime details</button>
-        </article>
       </div>
 
       <section className="home-section">
         <div className="section-heading"><div><p className="card-label">Next steps</p><h4>Connect what matters</h4></div></div>
         <div className="next-steps">
           <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Layer bring browser context into your Entity.</span></button>
-          <button type="button" onClick={onOpenAdvanced}><strong>Explore what is available</strong><span>See the Organizers, Managers, and package or image Layers this computer can provide.</span></button>
-        </div>
-      </section>
-
-      <section className="home-section">
-        <div className="section-heading"><div><p className="card-label">What exists here</p><h4>Organizers coordinate Managers and Layers</h4></div></div>
-        <p className="software-intro">A Layer is usable software material: a Package Layer installed on this computer or an Image Layer registered for a container. Xallet only creates Containers when a Pocket needs them.</p>
-        <div className="software-grid">
-          <div>
-            <p className="software-label">Managers</p>
-            {software?.managers.slice(0, 4).map((manager) => <article className="software-row" key={manager.id}><strong>{manager.name}</strong><span>{manager.packageCount} package{manager.packageCount === 1 ? '' : 's'} · {manager.kind}</span></article>)}
-            {!software?.managers.length && <p className="empty-copy">No software Managers were detected yet.</p>}
-          </div>
-          <div>
-            <p className="software-label">Layers</p>
-            {software?.layers.slice(0, 5).map((layer) => <article className="software-row" key={layer.id}><strong>{layer.name}</strong><span>{layer.sourceKind === 'image' ? 'Image Layer' : 'Package Layer'}{packageForLayer.get(layer.id) ? ` · ${packageForLayer.get(layer.id)}` : ''}</span></article>)}
-            {!software?.layers.length && <p className="empty-copy">Xallet has not verified a Package or Image Layer yet.</p>}
-          </div>
-          <div>
-            <p className="software-label">Organizers</p>
-            <article className="software-row"><strong>Xallet local Organizer</strong><span>Coordinates the Managers on this Computer</span></article>
-            {organizers.slice(0, 4).map((organizer) => <article className="software-row" key={organizer.id}><strong>{organizer.name}</strong><span>{organizer.summary}</span></article>)}
-            {!organizers.length && <p className="empty-copy">No additional Organizer is registered yet.</p>}
-          </div>
         </div>
       </section>
 

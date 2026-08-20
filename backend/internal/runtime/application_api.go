@@ -182,6 +182,14 @@ func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := parts[0]
+	if len(parts) == 3 && parts[1] == "snapshots" && parts[2] == "import" {
+		s.handleVolumeSnapshotImport(w, r, id)
+		return
+	}
+	if len(parts) == 4 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoff-attestations" {
+		s.handleVolumeSnapshotHandoffSubmission(w, r, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "snapshots" {
 		s.handleVolumeSnapshots(w, r, id)
 		return
@@ -196,6 +204,14 @@ func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 5 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" {
 		s.handleVolumeSnapshotHandoff(w, r, id, parts[2], parts[4])
+		return
+	}
+	if len(parts) == 6 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "receipt" {
+		s.handleVolumeSnapshotHandoffReceipt(w, r, id, parts[2], parts[4])
+		return
+	}
+	if len(parts) == 6 && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "attestations" {
+		s.handleVolumeSnapshotHandoffAttestations(w, r, id, parts[2], parts[4])
 		return
 	}
 	if len(parts) != 1 {
@@ -245,6 +261,37 @@ func (s *Server) handleVolumeSnapshots(w http.ResponseWriter, r *http.Request, v
 	s.writeVolumeSnapshotResult(w, result, err)
 }
 
+func (s *Server) handleVolumeSnapshotImport(w http.ResponseWriter, r *http.Request, volumeID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var input PocketVolumeSnapshotImportInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	result, err := s.pocketController.ImportVolumeSnapshot(r.Context(), volumeID, input)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotHandoffSubmission(w http.ResponseWriter, r *http.Request, volumeID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input PocketVolumeSnapshotHandoffSubmitInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	result, err := control.SubmitVolumeSnapshotHandoffAttestation(r.Context(), volumeID, input)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
 func (s *Server) handleVolumeSnapshotRestore(w http.ResponseWriter, r *http.Request, volumeID, snapshotID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -281,6 +328,32 @@ func (s *Server) handleVolumeSnapshotHandoff(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	result, err := s.pocketController.CancelVolumeSnapshotHandoff(r.Context(), volumeID, snapshotID, handoffID)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotHandoffReceipt(w http.ResponseWriter, r *http.Request, volumeID, snapshotID, handoffID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var receipt PocketVolumeSnapshotHandoffReceipt
+	if !decodeBody(w, r, &receipt) {
+		return
+	}
+	result, err := s.pocketController.ConfirmVolumeSnapshotHandoff(r.Context(), volumeID, snapshotID, handoffID, receipt)
+	s.writeVolumeSnapshotResult(w, result, err)
+}
+
+func (s *Server) handleVolumeSnapshotHandoffAttestations(w http.ResponseWriter, r *http.Request, volumeID, snapshotID, handoffID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var input PocketVolumeSnapshotHandoffAttestationInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	result, err := s.pocketController.AttestVolumeSnapshotHandoff(r.Context(), volumeID, snapshotID, handoffID, input)
 	s.writeVolumeSnapshotResult(w, result, err)
 }
 

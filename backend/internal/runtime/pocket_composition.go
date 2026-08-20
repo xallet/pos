@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 )
 
 // pocketCompositionSpec compiles the public Pocket container-composition
@@ -12,6 +13,13 @@ import (
 // controller is an implementation detail; the public resource remains one
 // Pocket containing container Items.
 func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
+	if pocketCompositionDistributed(pocket.Composition) {
+		// Distributed Pockets intentionally do not become one local OCI
+		// application. Their container Items are materialized as independent
+		// portable Loads and are activated only by their own local or remote
+		// placement command.
+		return PocketSpec{}, false, nil
+	}
 	composition, err := compositionWithPocketCore(pocket.Composition, pocketCoreItems(pocket.Items))
 	if err != nil {
 		return PocketSpec{}, true, err
@@ -39,6 +47,10 @@ func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
 		spec.Items[item.ID] = cloneCompositionItem(item)
 	}
 	return spec, true, nil
+}
+
+func pocketCompositionDistributed(composition *PocketComposition) bool {
+	return composition != nil && strings.EqualFold(strings.TrimSpace(composition.Placement.Strategy), "distributed")
 }
 
 // compositionWithPocketCore lowers Core Items to the existing managed OCI
@@ -99,8 +111,9 @@ func coreStorageScope(value PocketCore) string {
 }
 
 // coreStorageTransfer records an explicit mobility contract. A transferable
-// local Core remains local until a future XSI snapshot export/import operation
-// completes; the marker must never be treated as live replication.
+// local Core remains local until the XSI snapshot handoff, target import, and
+// empty-volume restore complete; the marker must never be treated as live
+// replication or automatic placement movement.
 func coreStorageTransfer(value PocketCore) string {
 	if value.Class == "transferable-local" {
 		return "snapshot"
@@ -205,6 +218,9 @@ func (s *Store) BindCompositionPocket(pocketID, applicationID string) error {
 }
 
 func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket PocketRecord) error {
+	if pocketCompositionDistributed(pocket.Composition) {
+		return s.resolveDistributedPocketContainerFoundations(ctx, pocket)
+	}
 	spec, composed, err := pocketCompositionSpec(pocket)
 	if err != nil || !composed {
 		return err
@@ -245,6 +261,49 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 		return fmt.Errorf("save Pocket container composition: %w", err)
 	}
 	return s.store.BindCompositionPocket(pocket.PocketID, spec.Name)
+}
+
+// resolveDistributedPocketContainerFoundations resolves each portable
+// container Item against this Computer only. It never chooses a peer or
+// changes a placement; the existing signed Load placement flow retains that
+// authority. A receiving Computer can therefore prepare an inert Item and
+// start it only after admitting its signed command.
+func (s *Supervisor) resolveDistributedPocketContainerFoundations(ctx context.Context, pocket PocketRecord) error {
+	control := s.store.ControlPlane()
+	if control == nil {
+		return nil
+	}
+	inventories := s.engines.List()
+	if len(inventories) == 0 {
+		inventories = s.engines.ProbeAll(ctx)
+	}
+	available := make(map[EngineID]EngineInventory, len(inventories))
+	for _, inventory := range inventories {
+		if inventory.Available {
+			available[inventory.EngineID] = cloneEngineInventory(inventory)
+		}
+	}
+	for _, item := range pocket.Items {
+		if item.Kind != PocketItemContainer {
+			continue
+		}
+		driver := driverForPocketItem(item)
+		selected, _, selectErr := selectEngine(ociPlacementItem(driver), available)
+		state := PocketContainerRuntime{}
+		if selectErr != nil {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + selectErr.Error()}
+		} else if resolved, resolveErr := control.ResolveLocalOCIContainerRuntime(selected.EngineID); resolveErr != nil {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + resolveErr.Error(), EngineID: selected.EngineID}
+		} else if capacityErr := control.ValidateLocalOCIResourceCapacity(item.Resources); capacityErr != nil {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + capacityErr.Error(), EngineID: selected.EngineID}
+		} else {
+			state = resolved
+		}
+		if _, err := s.store.SetPocketItemContainerRuntime(pocket.PocketID, item.ID, state); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // resolvePocketContainerFoundations connects each planner-selected OCI engine

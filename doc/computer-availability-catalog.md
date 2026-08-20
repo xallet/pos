@@ -6,19 +6,22 @@ Loads.
 
 ```text
 Computer
-  └─ Organizer
-      └─ Manager
-          └─ Layer
-              └─ Container (created only for a Pocket)
+  ├─ Xallet local Organizer
+  │   └─ Manager
+  │       └─ Layer
+  │           └─ Container (created only for a Pocket)
+  └─ Additional Organizers
+      └─ local virtualizer or provider integration
 ```
 
 - **Computer** is the observed host or guest environment.
 - **Organizer** coordinates desired Pocket work. The built-in local Organizer
-  coordinates facilities on its Computer; registered integrations such as
-  Terraform, Kubernetes, Cloudflare, Vercel, and local virtualizers can add
-  Organizer capabilities.
-- **Manager** is an installed control surface an Organizer can use, such as a
-  package manager, browser manager, display manager, or a virtualizer engine.
+  coordinates its Computer's software Managers. Terraform, Kubernetes,
+  Cloudflare, Vercel, and local virtualizers are additional Organizers: they
+  are alternative ways to arrange a Pocket, not duplicate Layers.
+- **Manager** is an installed control surface the local Organizer can use,
+  such as a package manager, browser manager, or display manager. Its verified
+  Package/Image Layers appear beneath it in the catalog.
 - **Layer** is reusable software material. A product-facing Layer is either a
   **Package Layer** verified from installed software or an **Image Layer**
   registered for container use.

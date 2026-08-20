@@ -40,7 +40,10 @@ const (
 
 // PocketComposition contains Pocket-level container topology. It is not a
 // separate application resource: container Items in the enclosing Pocket are
-// compiled through the managed OCI controller as one composition.
+// compiled through the managed OCI controller as one composition. A
+// distributed composition keeps the same portable Item declaration but
+// materializes its container Items as independent Loads so a signed placement
+// can select a different trusted Computer for each Item.
 type PocketComposition struct {
 	Mode      string                      `json:"mode,omitempty"`
 	Domain    string                      `json:"domain,omitempty"`
@@ -1292,9 +1295,9 @@ func normalizePocketComposition(input *PocketComposition) (*PocketComposition, e
 	composition.Domain = strings.ToLower(strings.TrimSpace(composition.Domain))
 	composition.Placement.Strategy = strings.ToLower(strings.TrimSpace(composition.Placement.Strategy))
 	switch composition.Placement.Strategy {
-	case "", "prefer-local":
+	case "", "prefer-local", "distributed":
 	default:
-		return nil, errors.New("pocket composition placement strategy must be prefer-local")
+		return nil, errors.New("pocket composition placement strategy must be prefer-local or distributed")
 	}
 	for networkID, network := range composition.Networks {
 		networkID = strings.TrimSpace(networkID)
@@ -1308,8 +1311,34 @@ func normalizePocketComposition(input *PocketComposition) (*PocketComposition, e
 	return composition, nil
 }
 
+// Distributed container Items use one independently placed Load per replica.
+// Until the XNI proxy allocates and advertises per-replica listener ports,
+// published entity endpoints and cross-Item startup dependencies have no safe
+// distributed meaning. Rejecting them is preferable to silently collapsing
+// work back onto one Computer or exposing an ambiguous port.
+func validateDistributedPocketItems(composition *PocketComposition, items []PocketItem) error {
+	if !pocketCompositionDistributed(composition) {
+		return nil
+	}
+	for _, item := range items {
+		if item.Kind != PocketItemContainer {
+			continue
+		}
+		if item.Replicas > 1 {
+			return fmt.Errorf("distributed container Item %q replicas require the XNI replica gateway", item.ID)
+		}
+		if item.Build != nil {
+			return fmt.Errorf("distributed container Item %q build requires a portable build-context transfer", item.ID)
+		}
+		if len(item.DependsOn) > 0 {
+			return fmt.Errorf("distributed container Item %q dependsOn requires cross-Computer readiness routing", item.ID)
+		}
+	}
+	return nil
+}
+
 func (s *Store) materializePocketItemsLocked(pocket *PocketRecord, inert bool) error {
-	if pocket.Composition != nil {
+	if pocket.Composition != nil && !pocketCompositionDistributed(pocket.Composition) {
 		// Composition Items are materialized together by the managed OCI
 		// controller, preserving their dependency, network, and volume topology.
 		return nil
@@ -1418,6 +1447,12 @@ func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
 	}
 	if item.Organizer != "" {
 		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: &Driver{Kind: DriverRemoteControl, Reason: "managed by organizer Item " + item.Organizer}}
+	} else if item.Kind == PocketItemContainer {
+		// A distributed composition is portable intent. Its direct container
+		// fields are authoritative over an optional registry service with the
+		// same source ID, so every selected Computer receives the same OCI
+		// contract rather than a machine-local registry default.
+		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: driverForPocketItem(item)}
 	} else if _, ok := manifest.Hosts[s.host]; !ok {
 		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: driverForPocketItem(item)}
 	}
@@ -1464,7 +1499,31 @@ func driverForPocketItem(item PocketItem) *Driver {
 	switch item.Kind {
 	case PocketItemContainer:
 		base.Kind = DriverOCI
-		base.Image = stringValue("image")
+		base.Image = item.Image
+		if base.Image == "" {
+			base.Image = stringValue("image")
+		}
+		base.Build = cloneImageBuildSpec(item.Build)
+		base.PullPolicy = item.PullPolicy
+		base.Platform = item.Platform
+		base.Args = append([]string(nil), item.Command...)
+		base.Environment = cloneStringMap(item.Environment)
+		base.Secrets = cloneSecretReferences(item.Secrets)
+		base.Volumes = append([]VolumeSpec(nil), item.Volumes...)
+		base.Networks = append([]string(nil), item.Networks...)
+		base.Resources = item.Resources
+		base.Devices = append([]DeviceSpec(nil), item.Devices...)
+		base.ContainerHealth = cloneContainerHealthSpec(item.Health)
+		base.User = item.User
+		base.WorkingDir = item.WorkingDir
+		base.ReadOnly = item.ReadOnly
+		base.RunArgs = append([]string(nil), item.RunArgs...)
+		// Pocket Item replication already creates one Load per ordinal. Giving
+		// each generated OCI application the Item's replica count would multiply
+		// replicas on every selected Computer.
+		base.Replicas = 1
+		base.Engine = cloneEnginePlacement(item.Extension.Engine)
+		base.Endpoints = cloneEndpointSpecs(item.Extension.Endpoints)
 	case PocketItemVirtualizer:
 		provider := strings.TrimSpace(item.Provider)
 		if provider == "" {

@@ -2,6 +2,56 @@ package runtime
 
 import "testing"
 
+func TestDistributedPocketMaterializesPortableContainerItemLoads(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: distributed-api
+spec:
+  composition:
+    domain: distributed-api.xt
+    placement:
+      strategy: distributed
+  items:
+    - id: api
+      kind: container
+      image: example/api:1
+      command: [serve]
+      environment:
+        API_MODE: production
+      engine:
+        prefer: [podman]
+      endpoints:
+        http:
+          target: 8080
+          protocol: http
+          visibility: entity
+`))
+	if err != nil {
+		t.Fatalf("parse distributed Pocket: %v", err)
+	}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store distributed Pocket: %v", err)
+	}
+	if len(pocket.Items) != 1 || len(pocket.Items[0].LoadIDs) != 1 {
+		t.Fatalf("distributed container Item must materialize one Load: %#v", pocket)
+	}
+	load, found := store.GetRuntimeManifest(pocket.Items[0].LoadIDs[0])
+	if !found || load.ItemID != "api" {
+		t.Fatalf("distributed container Load manifest is missing or unbound: %#v", load)
+	}
+	driver := driverForPocketItem(pocket.Items[0])
+	if driver.Kind != DriverOCI || driver.Image != "example/api:1" || len(driver.Args) != 1 || driver.Args[0] != "serve" || driver.Environment["API_MODE"] != "production" || driver.Engine.Prefer[0] != EnginePodman || driver.Endpoints["http"].Target != 8080 {
+		t.Fatalf("direct container contract did not survive materialization: %#v", driver)
+	}
+	if _, composed, err := pocketCompositionSpec(pocket); err != nil || composed {
+		t.Fatalf("distributed Pocket must not compile to one local composition: composed=%t err=%v", composed, err)
+	}
+}
+
 func TestPocketCompositionCompilesContainerItems(t *testing.T) {
 	input, err := ParsePocketYAML([]byte(`
 apiVersion: xallet.io/v1alpha1

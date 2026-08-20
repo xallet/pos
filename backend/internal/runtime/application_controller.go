@@ -28,21 +28,68 @@ const (
 )
 
 type PocketController struct {
-	mu       sync.Mutex
-	store    *Store
-	engines  *ContainerEngineRegistry
-	gateway  *PocketGateway
-	localXSI XSI
-	root     string
+	mu             sync.Mutex
+	store          *Store
+	engines        *ContainerEngineRegistry
+	gateway        *PocketGateway
+	localXSI       XSI
+	root           string
+	peerRouteMu    sync.RWMutex
+	peerRouteItems map[string]map[string]peerRouteItemRuntime
+}
+
+type peerRouteItemRuntime struct {
+	Environment map[string]string
+	Hosts       map[string]string
 }
 
 func NewPocketController(store *Store, engines *ContainerEngineRegistry) *PocketController {
 	if engines == nil {
 		engines = NewContainerEngineRegistry()
 	}
-	controller := &PocketController{store: store, engines: engines, gateway: NewPocketGateway(), localXSI: LocalXSI{}, root: "."}
+	controller := &PocketController{store: store, engines: engines, gateway: NewPocketGateway(), localXSI: LocalXSI{}, root: ".", peerRouteItems: map[string]map[string]peerRouteItemRuntime{}}
 	controller.configureGatewayAudit()
 	return controller
+}
+
+// SetPeerRouteItemRuntime installs ephemeral peer-route credentials for one
+// local OCI application Item. These values are intentionally not placed in a
+// PocketSpec: the signed lease and its bearer credential are live Computer
+// state, never portable Pocket intent or durable configuration.
+func (c *PocketController) SetPeerRouteItemRuntime(applicationID, serviceID string, environment, hosts map[string]string) {
+	c.peerRouteMu.Lock()
+	defer c.peerRouteMu.Unlock()
+	if len(environment) == 0 && len(hosts) == 0 {
+		if services := c.peerRouteItems[applicationID]; services != nil {
+			delete(services, serviceID)
+			if len(services) == 0 {
+				delete(c.peerRouteItems, applicationID)
+			}
+		}
+		return
+	}
+	if c.peerRouteItems[applicationID] == nil {
+		c.peerRouteItems[applicationID] = map[string]peerRouteItemRuntime{}
+	}
+	c.peerRouteItems[applicationID][serviceID] = peerRouteItemRuntime{Environment: cloneStringMap(environment), Hosts: cloneStringMap(hosts)}
+}
+
+func (c *PocketController) ClearPeerRouteRuntime(applicationID string) {
+	c.peerRouteMu.Lock()
+	delete(c.peerRouteItems, applicationID)
+	c.peerRouteMu.Unlock()
+}
+
+func (c *PocketController) peerRouteItemRuntime(applicationID, serviceID string) peerRouteItemRuntime {
+	c.peerRouteMu.RLock()
+	value := c.peerRouteItems[applicationID][serviceID]
+	c.peerRouteMu.RUnlock()
+	return peerRouteItemRuntime{Environment: cloneStringMap(value.Environment), Hosts: cloneStringMap(value.Hosts)}
+}
+
+func (c *PocketController) hasPeerRouteItemRuntime(applicationID, serviceID string) bool {
+	runtime := c.peerRouteItemRuntime(applicationID, serviceID)
+	return len(runtime.Environment) > 0 || len(runtime.Hosts) > 0
 }
 
 func (c *PocketController) SetGateway(gateway *PocketGateway) {
@@ -204,9 +251,9 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          pocketRouteEnvironment(record.Plan, serviceID, service.Environment),
+				Environment:          c.pocketRuntimeRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: sensitiveEnvironment,
-				ExtraHosts:           pocketRouteHosts(record.Plan, serviceID),
+				ExtraHosts:           c.pocketRouteHosts(record.Plan, serviceID),
 				Endpoints:            c.gateway.Endpoints(record.ID, serviceID, replica, service.Extension.Endpoints),
 				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -399,9 +446,9 @@ func (c *PocketController) Update(
 				Image:                service.Image,
 				Platform:             service.Platform,
 				Command:              append([]string(nil), service.Command...),
-				Environment:          pocketRouteEnvironment(record.Plan, serviceID, service.Environment),
+				Environment:          c.pocketRuntimeRouteEnvironment(record.Plan, serviceID, service.Environment),
 				SensitiveEnvironment: secrets,
-				ExtraHosts:           pocketRouteHosts(record.Plan, serviceID),
+				ExtraHosts:           c.pocketRouteHosts(record.Plan, serviceID),
 				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
 				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
 				Networks:             c.resolveNetworks(record.ID, service.Networks),
@@ -931,11 +978,31 @@ func (c *PocketController) cleanupLoads(
 // must be swept before a fresh start can program external connectivity.
 func (c *PocketController) cleanupResidualContainers(ctx context.Context, record PocketRuntimeRecord) []string {
 	known := make(map[string]bool, len(record.Loads))
+	selectedEngines := make(map[EngineID]bool)
 	for _, instance := range record.Loads {
 		known[instance.EngineNativeID] = true
+		if instance.EngineID != "" {
+			selectedEngines[instance.EngineID] = true
+		}
+	}
+	for _, item := range record.Plan.Items {
+		if item.EngineID != "" {
+			selectedEngines[item.EngineID] = true
+		}
+	}
+	for _, item := range record.Spec.Items {
+		if item.Extension.Engine.Pin != "" {
+			selectedEngines[item.Extension.Engine.Pin] = true
+		}
 	}
 	failures := []string{}
 	for _, engine := range c.engines.List() {
+		// A Pocket pinned to one engine must remain operable when another
+		// installed engine is stopped. Inspect all engines only when the
+		// record has no placement information (legacy/unplanned state).
+		if len(selectedEngines) > 0 && !selectedEngines[engine.ID()] {
+			continue
+		}
 		lister, ok := engine.(PocketContainerLister)
 		if !ok {
 			continue
@@ -1259,12 +1326,23 @@ func pocketRouteEnvironment(plan PocketPlan, serviceID string, environment map[s
 	return resolved
 }
 
-func pocketRouteHosts(plan PocketPlan, serviceID string) map[string]string {
+func (c *PocketController) pocketRuntimeRouteEnvironment(plan PocketPlan, serviceID string, environment map[string]string) map[string]string {
+	resolved := pocketRouteEnvironment(plan, serviceID, environment)
+	for key, value := range c.peerRouteItemRuntime(plan.PocketID, serviceID).Environment {
+		resolved[key] = value
+	}
+	return resolved
+}
+
+func (c *PocketController) pocketRouteHosts(plan PocketPlan, serviceID string) map[string]string {
 	hosts := map[string]string{}
 	for _, route := range plan.Routes {
 		if route.FromService == serviceID {
 			hosts[route.Hostname] = "host-gateway"
 		}
+	}
+	for hostname, target := range c.peerRouteItemRuntime(plan.PocketID, serviceID).Hosts {
+		hosts[hostname] = target
 	}
 	return hosts
 }

@@ -42,6 +42,7 @@ func (s *Server) writeRouteLeaseCollection(w http.ResponseWriter, r *http.Reques
 		nodeID = strings.TrimSpace(query.Get("nodeId"))
 	}
 	status := strings.TrimSpace(query.Get("status"))
+	hostname := strings.TrimSpace(query.Get("hostname"))
 	activeOnly, _ := strconv.ParseBool(query.Get("activeOnly"))
 	filtered := make([]RouteLease, 0, len(values))
 	for _, value := range values {
@@ -49,6 +50,9 @@ func (s *Server) writeRouteLeaseCollection(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		if status != "" && string(value.Status) != status {
+			continue
+		}
+		if hostname != "" && value.Hostname != hostname {
 			continue
 		}
 		if activeOnly && value.Status != RouteLeaseActive {
