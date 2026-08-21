@@ -231,7 +231,7 @@ func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
 	if control == nil {
 		return true
 	}
-	available, message := control.RequiredLayersAvailable(pocketID, load.ItemID)
+	available, message := control.RequiredBuildersAvailable(pocketID, load.ItemID)
 	if !available {
 		if message == "" {
 			message = "required Computer Layer is unavailable"

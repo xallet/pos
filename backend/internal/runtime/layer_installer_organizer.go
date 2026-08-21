@@ -25,7 +25,7 @@ type layerInstallDefinition struct {
 }
 
 type layerInstallPlan struct {
-	Requirement PocketLayerRequirement `json:"requirement"`
+	Requirement PocketBuilderRequirement `json:"requirement"`
 	ServiceID   string                 `json:"serviceId,omitempty"`
 	Driver      *Driver                `json:"driver,omitempty"`
 	Recipe      *layerInstallRecipe    `json:"recipe,omitempty"`
@@ -63,7 +63,7 @@ func isLayerInstallerOrganizerInput(item PocketItemInput) bool {
 		(item.Plugin != nil && strings.TrimSpace(item.Plugin.Source) == layerInstallerOrganizerID)
 }
 
-func layerInstallerRequirements(item PocketItem) ([]PocketLayerRequirement, error) {
+func layerInstallerRequirements(item PocketItem) ([]PocketBuilderRequirement, error) {
 	raw, found := item.Configuration["install"]
 	if !found {
 		return nil, errors.New("layer installer requires configuration.install")
@@ -72,7 +72,7 @@ func layerInstallerRequirements(item PocketItem) ([]PocketLayerRequirement, erro
 	if err != nil {
 		return nil, err
 	}
-	var requirements []PocketLayerRequirement
+	var requirements []PocketBuilderRequirement
 	if err := json.Unmarshal(payload, &requirements); err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func layerInstallerRequirements(item PocketItem) ([]PocketLayerRequirement, erro
 		return nil, errors.New("layer installer requires at least one Layer requirement")
 	}
 	for index := range requirements {
-		value, err := normalizePocketLayerRequirement(requirements[index])
+		value, err := normalizePocketBuilderRequirement(requirements[index])
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +107,7 @@ func (s *Supervisor) reconcilePocketLayerInstaller(ctx context.Context, pocket P
 	if control == nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusBlocked, "Computer inventory is unavailable")
 	}
-	resolved, err := control.LayerRequirementsRuntime(requirements)
+	resolved, err := control.BuilderRequirementsRuntime(requirements)
 	if err == nil && resolved.Status == "ready" {
 		state.Status, state.Message, state.UpdatedAt = StatusRunning, "required Computer Layers are already available", time.Now().UTC()
 		state.Observation = PocketOrganizerObservation{DesiredCount: len(requirements), ReadyCount: len(requirements)}
@@ -152,7 +152,7 @@ func (s *Supervisor) reconcilePocketLayerInstaller(ctx context.Context, pocket P
 			return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "verify service Layer "+step.Requirement.Capability+": "+err.Error())
 		}
 	}
-	resolved, err = control.LayerRequirementsRuntime(requirements)
+	resolved, err = control.BuilderRequirementsRuntime(requirements)
 	if err != nil || resolved.Status != "ready" {
 		message := "installed packages but required Layer was not verified"
 		if err != nil {
@@ -168,7 +168,7 @@ func (s *Supervisor) reconcilePocketLayerInstaller(ctx context.Context, pocket P
 	return err
 }
 
-func (s *Supervisor) planLayerInstall(control *ControlPlane, requirements []PocketLayerRequirement) ([]layerInstallPlan, error) {
+func (s *Supervisor) planLayerInstall(control *ControlPlane, requirements []PocketBuilderRequirement) ([]layerInstallPlan, error) {
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
 		return nil, err
@@ -225,7 +225,7 @@ func (s *Supervisor) planLayerInstall(control *ControlPlane, requirements []Pock
 // publisher supplied for a Layer capability. A service may provide multiple
 // capabilities, but an ambiguous capability is rejected rather than selected
 // by registry order.
-func (s *Supervisor) layerInstallServiceFor(requirement PocketLayerRequirement) (Manifest, *Driver, bool, error) {
+func (s *Supervisor) layerInstallServiceFor(requirement PocketBuilderRequirement) (Manifest, *Driver, bool, error) {
 	var selected Manifest
 	var selectedDriver *Driver
 	for _, service := range s.store.catalog.List() {

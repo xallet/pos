@@ -129,7 +129,7 @@ func TestObserveLocalOCIResourcesUsesSafeRuntimeObjects(t *testing.T) {
 		t.Fatalf("expected one managed container observation, got %+v", objects)
 	}
 	object := objects[0]
-	if object.RuntimeID != EnginePodman || object.LayerID != ociLayerID(EnginePodman) || object.Status != "running" || object.Health != "healthy" || object.Ownership != "managed" || object.CPUPercent != 12.5 || object.MemoryBytes != uint64(10.5*1024*1024) || !object.CPUObserved || !object.MemoryObserved {
+	if object.RuntimeID != EnginePodman || object.PackageID != ociPackageID(EnginePodman) || object.Status != "running" || object.Health != "healthy" || object.Ownership != "managed" || object.CPUPercent != 12.5 || object.MemoryBytes != uint64(10.5*1024*1024) || !object.CPUObserved || !object.MemoryObserved {
 		t.Fatalf("unexpected managed container observation: %+v", object)
 	}
 	if strings.Contains(object.ID, "native-private-container-id") || object.Name != "" {
@@ -284,7 +284,7 @@ func TestContainerObservationRequiresExplicitOwnership(t *testing.T) {
 		{Kind: HostRuntimeKindContainer, Source: "xallet-runtime", Ownership: "observed"},
 		{Kind: HostRuntimeKindLayer, Source: "host", Ownership: "observed"},
 		{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", Name: "private-process"},
-		{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", PID: 1234, ParentID: "layer:1"},
+		{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", PID: 1234, ParentID: "package:1"},
 	} {
 		if err := validateContainerOwnership([]HostRuntimeObject{object}); err == nil {
 			t.Fatalf("container ownership/source must be explicit and coherent: %+v", object)

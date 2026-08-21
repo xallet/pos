@@ -48,18 +48,18 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		return HostRuntimeInventory{}, err
 	}
 	observedAt := c.now()
-	layers := discoverComputerToolchainLayers(ctx, observedAt)
+	packages := discoverComputerToolchainPackages(ctx, observedAt)
 	previous, previousErr := c.GetHostRuntimeInventory(identity.NodeID)
 	previousHealth := ComputerHealth{}
 	if previousErr == nil {
 		previousHealth = previous.Computer.Health
 	}
 	if previousErr == nil {
-		layers = append(layers, c.reobserveServiceLayers(ctx, previous.Layers, observedAt)...)
+		packages = append(packages, c.reobserveServicePackages(ctx, previous.Packages, observedAt)...)
 	}
 	capabilities := []string{"runtime.oci"}
-	for _, layer := range layers {
-		capabilities = append(capabilities, layer.Capabilities...)
+	for _, pkg := range packages {
+		capabilities = append(capabilities, pkg.Capabilities...)
 	}
 	displayProbe := probeHostRuntimeDisplayContext(ctx)
 	capabilities = append(capabilities, displayProbe.NodeCapabilities()...)
@@ -111,23 +111,26 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		EntityID:     entity.ID,
 		Computer:     computer,
 		Engines:      cloneEngineInventories(engines),
-		Layers:       layers,
+		Packages:     packages,
 		DisplayProbe: displayProbe,
 		ObservedAt:   observedAt,
 	}
-	var managerRelations []HostRuntimeRelation
-	value.Managers, value.Packages, managerRelations = discoverPackageManagers(ctx)
-	value.Managers = append(value.Managers, computerBrowserManagers(observedAt)...)
-	value.Managers = append(value.Managers, displayRuntimeManagers(displayProbe, observedAt)...)
-	value.Layers = append(value.Layers, computerOCILayers(engines, observedAt)...)
-	virtualizerManagers, virtualizerLayers, virtualizerRelations := computerVirtualizerManagers(observedAt)
-	value.Managers = append(value.Managers, virtualizerManagers...)
-	value.Layers = append(value.Layers, virtualizerLayers...)
+	var packageRelations []HostRuntimeRelation
+	managerPackages, installations, managerRelations := discoverPackageManagers(ctx)
+	value.Installations = installations
+	value.Packages = append(value.Packages, managerPackages...)
+	value.Packages = append(value.Packages, computerBrowserManagers(observedAt)...)
+	value.Packages = append(value.Packages, displayRuntimeOrganizers(displayProbe, observedAt)...)
+	value.Packages = append(value.Packages, computerOCIPackages(engines, observedAt)...)
+	virtualizerPackages, virtualizerRelations := computerVirtualizerPackages(observedAt)
+	value.Packages = append(value.Packages, virtualizerPackages...)
 	value.Relations = append(value.Relations, managerRelations...)
 	value.Relations = append(value.Relations, virtualizerRelations...)
-	value.Relations = append(value.Relations, browserManagerPackageRelations(value.Managers, value.Packages, observedAt)...)
-	value.Layers, managerRelations = linkToolchainLayers(value.Layers, value.Packages, observedAt)
-	value.Relations = append(value.Relations, managerRelations...)
+	value.Relations = append(value.Relations, browserManagerPackageRelations(value.Packages, value.Installations, observedAt)...)
+	value.Packages, packageRelations = linkToolchainPackages(value.Packages, value.Installations, observedAt)
+	value.Relations = append(value.Relations, packageRelations...)
+	value.Packages = mergeRuntimePackages(value.Packages)
+	value.Relations = mergeRuntimeRelations(value.Relations)
 	if previousErr == nil {
 		value.Computer.BrowserContexts = append([]ComputerBrowserContext(nil), previous.Computer.BrowserContexts...)
 		value.Computer.GuestComputers = cloneComputerGuests(previous.Computer.GuestComputers)
@@ -281,13 +284,13 @@ func computerHealthEquivalent(left, right ComputerHealth) bool {
 	return true
 }
 
-func (c *ControlPlane) reobserveServiceLayers(ctx context.Context, previous []HostRuntimeLayer, observedAt time.Time) []HostRuntimeLayer {
-	layers := []HostRuntimeLayer{}
+func (c *ControlPlane) reobserveServicePackages(ctx context.Context, previous []HostRuntimePackage, observedAt time.Time) []HostRuntimePackage {
+	layers := []HostRuntimePackage{}
 	for _, layer := range previous {
-		if !strings.HasPrefix(layer.ID, "layer:service/") {
+		if !strings.HasPrefix(layer.ID, "package:service/") {
 			continue
 		}
-		serviceID := strings.TrimPrefix(layer.ID, "layer:service/")
+		serviceID := strings.TrimPrefix(layer.ID, "package:service/")
 		service, found := c.store.catalog.GetByServiceID(serviceID)
 		if !found {
 			continue
@@ -309,7 +312,7 @@ func (c *ControlPlane) reobserveServiceLayers(ctx context.Context, previous []Ho
 		if len(capabilities) == 0 {
 			continue
 		}
-		layers = append(layers, HostRuntimeLayer{Schema: "xallet.runtime.layer.v1", ID: layer.ID, Name: serviceID, Kind: "service", SourceKind: "package", Version: version, Capabilities: capabilities, ObservedAt: observedAt})
+		layers = append(layers, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: layer.ID, Name: serviceID, Kind: "service", SourceKind: "package", Version: version, Capabilities: capabilities, ObservedAt: observedAt})
 	}
 	return layers
 }
@@ -322,9 +325,14 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
 		return errors.New("runtime inventory must belong to a host node in the entity")
 	}
-	if err := validateContainerOwnership(value.Objects); err != nil {
+	ownershipValue := any(value.Containers)
+	if len(value.Containers) == 0 && len(value.Objects) > 0 {
+		ownershipValue = value.Objects
+	}
+	if err := validateContainerOwnership(ownershipValue); err != nil {
 		return err
 	}
+	normalizeRuntimeInventoryAliases(&value)
 	c.syncComputerInventory(&value)
 	payload, err := json.Marshal(value.Engines)
 	if err != nil {
@@ -334,11 +342,19 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
-	objectsPayload, err := json.Marshal(value.Objects)
+	packagesPayload, err := json.Marshal(value.Packages)
 	if err != nil {
 		return err
 	}
-	layersPayload, err := json.Marshal(value.Layers)
+	workersPayload, err := json.Marshal(value.Workers)
+	if err != nil {
+		return err
+	}
+	containersPayload, err := json.Marshal(value.Containers)
+	if err != nil {
+		return err
+	}
+	objectsPayload, err := json.Marshal(value.Objects)
 	if err != nil {
 		return err
 	}
@@ -346,11 +362,7 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
-	managersPayload, err := json.Marshal(value.Managers)
-	if err != nil {
-		return err
-	}
-	packagesPayload, err := json.Marshal(value.Packages)
+	installationsPayload, err := json.Marshal(value.Installations)
 	if err != nil {
 		return err
 	}
@@ -359,15 +371,17 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 		return err
 	}
 	_, err = c.db.Exec(
-		`INSERT INTO host_runtime_inventories(node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,environment=excluded.environment,engines=excluded.engines,objects=excluded.objects,layers=excluded.layers,relations=excluded.relations,managers=excluded.managers,packages=excluded.packages,display=excluded.display,observed_at=excluded.observed_at`,
+		`INSERT INTO host_runtime_inventories(node_id,entity_id,environment,engines,packages,workers,containers,objects,relations,installations,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,environment=excluded.environment,engines=excluded.engines,packages=excluded.packages,workers=excluded.workers,containers=excluded.containers,objects=excluded.objects,relations=excluded.relations,installations=excluded.installations,display=excluded.display,observed_at=excluded.observed_at`,
 		value.NodeID,
 		value.EntityID,
 		string(environmentPayload),
 		string(payload),
+		string(packagesPayload),
+		string(workersPayload),
+		string(containersPayload),
 		string(objectsPayload),
-		string(layersPayload),
 		string(relationsPayload),
-		string(managersPayload), string(packagesPayload),
+		string(installationsPayload),
 		string(displayPayload),
 		timeText(value.ObservedAt),
 	)
@@ -378,25 +392,43 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 // development model. A Computer may observe any OCI container, but a
 // container must declare whether it is Xallet-managed or externally observed;
 // source is provenance, not an implicit ownership fallback.
-func validateContainerOwnership(objects []HostRuntimeObject) error {
-	for _, object := range objects {
-		if object.Kind != HostRuntimeKindContainer && object.Kind != HostRuntimeKindNetwork && object.Kind != HostRuntimeKindVolume {
-			return errors.New("Computer inventory objects must be OCI container, network, or volume observations")
+func validateContainerOwnership(value any) error {
+	var containers []HostRuntimeContainer
+	legacy := false
+	switch values := value.(type) {
+	case []HostRuntimeContainer:
+		containers = values
+	case []HostRuntimeObject:
+		legacy = true
+		for _, object := range values {
+			if object.Kind == HostRuntimeKindNetwork || object.Kind == HostRuntimeKindVolume {
+				continue
+			}
+			if object.Kind != HostRuntimeKindContainer || object.Ownership == "" || object.Name != "" || object.PID != 0 || object.ParentID != "" {
+				return errors.New("Container observation ownership/source must be explicit and privacy-safe")
+			}
+			if object.Ownership == "managed" && object.Source != "xallet-runtime" {
+				return errors.New("managed Container observation must come from xallet-runtime")
+			}
+			if object.Ownership == "observed" && object.Source != "oci-runtime" {
+				return errors.New("observed Container observation must come from oci-runtime")
+			}
 		}
-		if object.Name != "" || object.PID != 0 || object.ParentID != "" {
-			return errors.New("Computer OCI observations must not include host process details")
+		for _, object := range values {
+			containers = append(containers, HostRuntimeContainer{ID: object.ID, ManagerID: object.ManagerID, Status: object.Status, Health: object.Health, Ownership: object.Ownership})
 		}
-		switch object.Ownership {
+	default:
+		return errors.New("unsupported Container observation shape")
+	}
+	for _, container := range containers {
+		if !legacy && (container.ID == "" || container.ManagerID == "") {
+			return errors.New("Container observation requires its identity and Manager Package")
+		}
+		switch container.Ownership {
 		case "managed":
-			if object.Source != "xallet-runtime" {
-				return errors.New("managed OCI resource observation must use xallet-runtime source")
-			}
 		case "observed":
-			if object.Source != "oci-runtime" {
-				return errors.New("observed OCI resource observation must use oci-runtime source")
-			}
 		default:
-			return errors.New("OCI resource observation ownership must be managed or observed")
+			return errors.New("Container observation ownership must be managed or observed")
 		}
 	}
 	return nil
@@ -434,19 +466,19 @@ func (c *ControlPlane) RecordVerifiedServiceLayer(ctx context.Context, serviceID
 		return err
 	}
 	now := time.Now().UTC()
-	layerID := "layer:service/" + serviceID
-	layers := make([]HostRuntimeLayer, 0, len(inventory.Layers)+1)
-	for _, layer := range inventory.Layers {
+	layerID := "package:service/" + serviceID
+	layers := make([]HostRuntimePackage, 0, len(inventory.Packages)+1)
+	for _, layer := range inventory.Packages {
 		if layer.ID != layerID {
 			layers = append(layers, layer)
 		}
 	}
-	layers = append(layers, HostRuntimeLayer{
-		Schema: "xallet.runtime.layer.v1", ID: layerID, Name: serviceID, Kind: "service",
+	layers = append(layers, HostRuntimePackage{
+		Schema: "xallet.runtime.package.v1", ID: layerID, Name: serviceID, Kind: "service",
 		Version: version, Capabilities: provided, ObservedAt: now,
 	})
 	sort.Slice(layers, func(i, j int) bool { return layers[i].ID < layers[j].ID })
-	inventory.Layers = layers
+	inventory.Packages = layers
 	inventory.ObservedAt = now
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return err
@@ -468,11 +500,11 @@ func runtimeAndBuildCapabilities(capabilities []string) []string {
 
 func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInventory, error) {
 	var value HostRuntimeInventory
-	var environment, engines, objects, layers, relations, managers, packages, displayPayload, observed string
+	var environment, engines, packages, workers, containers, objects, relations, installations, displayPayload, observed string
 	err := c.db.QueryRow(
-		`SELECT node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
+		`SELECT node_id,entity_id,environment,engines,packages,workers,containers,objects,relations,installations,display,observed_at FROM host_runtime_inventories WHERE node_id=?`,
 		nodeID,
-	).Scan(&value.NodeID, &value.EntityID, &environment, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed)
+	).Scan(&value.NodeID, &value.EntityID, &environment, &engines, &packages, &workers, &containers, &objects, &relations, &installations, &displayPayload, &observed)
 	if err != nil {
 		return value, err
 	}
@@ -484,18 +516,19 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 	if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 		return HostRuntimeInventory{}, err
 	}
-	if objects != "" {
-		if err := json.Unmarshal([]byte(objects), &value.Objects); err != nil {
-			return HostRuntimeInventory{}, err
-		}
-		if err := validateContainerOwnership(value.Objects); err != nil {
-			return HostRuntimeInventory{}, err
-		}
-	}
-	_ = json.Unmarshal([]byte(layers), &value.Layers)
-	_ = json.Unmarshal([]byte(relations), &value.Relations)
-	_ = json.Unmarshal([]byte(managers), &value.Managers)
 	_ = json.Unmarshal([]byte(packages), &value.Packages)
+	_ = json.Unmarshal([]byte(workers), &value.Workers)
+	_ = json.Unmarshal([]byte(containers), &value.Containers)
+	_ = json.Unmarshal([]byte(objects), &value.Objects)
+	_ = json.Unmarshal([]byte(relations), &value.Relations)
+	_ = json.Unmarshal([]byte(installations), &value.Installations)
+	ownershipValue := any(value.Containers)
+	if len(value.Containers) == 0 && len(value.Objects) > 0 {
+		ownershipValue = value.Objects
+	}
+	if err := validateContainerOwnership(ownershipValue); err != nil {
+		return HostRuntimeInventory{}, err
+	}
 	if displayPayload != "" {
 		if err := json.Unmarshal([]byte(displayPayload), &value.DisplayProbe); err != nil {
 			return HostRuntimeInventory{}, err
@@ -510,7 +543,7 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 }
 
 func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, error) {
-	rows, err := c.db.Query(`SELECT node_id,entity_id,environment,engines,objects,layers,relations,managers,packages,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
+	rows, err := c.db.Query(`SELECT node_id,entity_id,environment,engines,packages,workers,containers,objects,relations,installations,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -518,8 +551,8 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 	values := []HostRuntimeInventory{}
 	for rows.Next() {
 		var value HostRuntimeInventory
-		var environment, engines, objects, layers, relations, managers, packages, displayPayload, observed string
-		if err := rows.Scan(&value.NodeID, &value.EntityID, &environment, &engines, &objects, &layers, &relations, &managers, &packages, &displayPayload, &observed); err != nil {
+		var environment, engines, packages, workers, containers, objects, relations, installations, displayPayload, observed string
+		if err := rows.Scan(&value.NodeID, &value.EntityID, &environment, &engines, &packages, &workers, &containers, &objects, &relations, &installations, &displayPayload, &observed); err != nil {
 			return nil, err
 		}
 		if environment != "" {
@@ -530,18 +563,19 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 		if err := json.Unmarshal([]byte(engines), &value.Engines); err != nil {
 			return nil, err
 		}
-		if objects != "" {
-			if err := json.Unmarshal([]byte(objects), &value.Objects); err != nil {
-				return nil, err
-			}
-			if err := validateContainerOwnership(value.Objects); err != nil {
-				return nil, err
-			}
-		}
-		_ = json.Unmarshal([]byte(layers), &value.Layers)
-		_ = json.Unmarshal([]byte(relations), &value.Relations)
-		_ = json.Unmarshal([]byte(managers), &value.Managers)
 		_ = json.Unmarshal([]byte(packages), &value.Packages)
+		_ = json.Unmarshal([]byte(workers), &value.Workers)
+		_ = json.Unmarshal([]byte(containers), &value.Containers)
+		_ = json.Unmarshal([]byte(objects), &value.Objects)
+		_ = json.Unmarshal([]byte(relations), &value.Relations)
+		_ = json.Unmarshal([]byte(installations), &value.Installations)
+		ownershipValue := any(value.Containers)
+		if len(value.Containers) == 0 && len(value.Objects) > 0 {
+			ownershipValue = value.Objects
+		}
+		if err := validateContainerOwnership(ownershipValue); err != nil {
+			return nil, err
+		}
 		if displayPayload != "" {
 			if err := json.Unmarshal([]byte(displayPayload), &value.DisplayProbe); err != nil {
 				return nil, err
@@ -611,13 +645,11 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 		if inventory, found := byNodeID[node.NodeID]; found {
 			entry.ObservedAt = inventory.ObservedAt
 			entry.Health = inventory.Computer.Health
-			for _, manager := range inventory.Computer.Managers {
-				if manager.ManagerType != "virtualizer" {
+			for _, pkg := range inventory.Computer.Packages {
+				if packageHasRole(pkg, PackageRoleManager) && pkg.SourceKind != "virtualization" {
 					entry.ManagerCount++
 				}
-			}
-			for _, layer := range inventory.Computer.Layers {
-				if isProductSoftwareLayer(layer) {
+				if packageHasRole(pkg, PackageRoleBuilder) || packageHasRole(pkg, PackageRoleWorker) {
 					entry.LayerCount++
 				}
 			}
@@ -718,11 +750,17 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 		computer.BrowserContexts[index].Capabilities = append([]string(nil), value.Computer.BrowserContexts[index].Capabilities...)
 	}
 	computer.GuestComputers = cloneComputerGuests(value.Computer.GuestComputers)
+	computer.Managers = append([]HostRuntimeManager(nil), value.Computer.Managers...)
+	computer.Layers = append([]HostRuntimeLayer(nil), value.Computer.Layers...)
+	computer.Objects = append([]HostRuntimeObject(nil), value.Computer.Objects...)
 	computer.Health.Reasons = append([]string(nil), value.Computer.Health.Reasons...)
 	computer.Health.PlacementReasons = append([]string(nil), value.Computer.Health.PlacementReasons...)
 	value.Engines = cloneEngineInventories(value.Engines)
+	value.Packages = cloneHostRuntimePackages(value.Packages)
+	value.Workers = append([]HostRuntimeWorker(nil), value.Workers...)
+	value.Containers = append([]HostRuntimeContainer(nil), value.Containers...)
 	value.Objects = append([]HostRuntimeObject(nil), value.Objects...)
-	value.Layers = cloneHostRuntimeLayers(value.Layers)
+	value.Installations = append([]HostRuntimeInstallation(nil), value.Installations...)
 	value.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
 	value.Computer = computer
 	value.DisplayProbe = display
@@ -748,17 +786,139 @@ func (c *ControlPlane) syncComputerInventory(value *HostRuntimeInventory) {
 	if value == nil {
 		return
 	}
+	normalizeRuntimeInventoryAliases(value)
 	value.Computer.Engines = cloneEngineInventories(value.Engines)
+	value.Computer.Installations = append([]HostRuntimeInstallation(nil), value.Installations...)
+	value.Computer.Packages = cloneHostRuntimePackages(value.Packages)
 	value.Computer.Managers = append([]HostRuntimeManager(nil), value.Managers...)
-	value.Computer.Packages = append([]HostRuntimePackage(nil), value.Packages...)
+	value.Computer.Layers = append([]HostRuntimeLayer(nil), value.Layers...)
+	value.Computer.Workers = append([]HostRuntimeWorker(nil), value.Workers...)
+	value.Computer.Containers = append([]HostRuntimeContainer(nil), value.Containers...)
 	value.Computer.Objects = append([]HostRuntimeObject(nil), value.Objects...)
-	value.Computer.Layers = cloneHostRuntimeLayers(value.Layers)
 	value.Computer.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
 	value.Computer.DisplayProbe = value.DisplayProbe
 	value.Computer.Health = summarizeComputerHealth(*value, c.now())
 }
 
+// normalizeRuntimeInventoryAliases bridges older in-process observers while
+// the Package-role model settles. It is intentionally one-way: public JSON is
+// emitted from Packages/Workers/Containers, while old aliases stay internal.
+func normalizeRuntimeInventoryAliases(value *HostRuntimeInventory) {
+	if value == nil {
+		return
+	}
+	if len(value.Packages) == 0 && len(value.Layers) > 0 {
+		value.Packages = append(value.Packages, value.Layers...)
+	}
+	known := map[string]bool{}
+	for _, pkg := range value.Packages {
+		known[pkg.ID] = true
+	}
+	for _, manager := range value.Managers {
+		if manager.ID == "" {
+			continue
+		}
+		found := false
+		for index := range value.Packages {
+			if value.Packages[index].ID != manager.ID {
+				continue
+			}
+			value.Packages[index].Kind = manager.Kind
+			value.Packages[index].ManagerType = manager.ManagerType
+			value.Packages[index].Roles = append(value.Packages[index].Roles, PackageRoleManager)
+			if value.Packages[index].SourceKind == "" {
+				value.Packages[index].SourceKind = managerSourceKind(manager.ManagerType)
+			}
+			found = true
+			break
+		}
+		if !found {
+			manager.Kind = HostRuntimeKindManager
+			manager.Roles = append(manager.Roles, PackageRoleManager)
+			manager.SourceKind = managerSourceKind(manager.ManagerType)
+			value.Packages = append(value.Packages, manager)
+		}
+		known[manager.ID] = true
+	}
+	if len(value.Managers) == 0 {
+		for _, pkg := range value.Packages {
+			if !packageHasRole(pkg, PackageRoleManager) {
+				continue
+			}
+			if pkg.SourceKind == "engine" || pkg.Kind == "oci" {
+				continue
+			}
+			managerType := pkg.ManagerType
+			if managerType == "" {
+				switch pkg.SourceKind {
+				case "virtualization":
+					managerType = "virtualizer"
+				case "engine":
+					managerType = "oci"
+				case "browser":
+					managerType = "browser"
+				case "installer":
+					managerType = "installer"
+				}
+				if managerType == "" {
+					switch pkg.Kind {
+					case "virtualization":
+						managerType = "virtualizer"
+					case "oci":
+						managerType = "oci"
+					}
+				}
+			}
+			value.Managers = append(value.Managers, HostRuntimeManager{Schema: pkg.Schema, ID: pkg.ID, Name: pkg.Name, ManagerType: managerType, Version: pkg.Version, Capabilities: append([]string(nil), pkg.Capabilities...), Ownership: pkg.Ownership, ObservedAt: pkg.ObservedAt})
+		}
+	}
+	if len(value.Containers) == 0 && len(value.Objects) > 0 {
+		for index, object := range value.Objects {
+			if object.Kind != HostRuntimeKindContainer {
+				continue
+			}
+			if object.ID == "" {
+				object.ID = fmt.Sprintf("container:observed/legacy/%d", index)
+			}
+			if object.ManagerID == "" {
+				object.ManagerID = "package:oci/unknown"
+			}
+			value.Containers = append(value.Containers, HostRuntimeContainer{
+				Schema: "xallet.runtime.container.v1", ID: object.ID, ManagerID: object.ManagerID, RuntimeID: object.RuntimeID,
+				Status: object.Status, Health: object.Health, Ownership: object.Ownership, CPUPercent: object.CPUPercent,
+				MemoryBytes: object.MemoryBytes, CPUObserved: object.CPUObserved, MemoryObserved: object.MemoryObserved, ObservedAt: object.ObservedAt,
+			})
+		}
+	}
+	if len(value.Objects) == 0 && len(value.Containers) > 0 {
+		for _, container := range value.Containers {
+			value.Objects = append(value.Objects, HostRuntimeObject{
+				Schema: "xallet.runtime.object.v1", ID: container.ID, Kind: HostRuntimeKindContainer,
+				ManagerID: container.ManagerID, PackageID: container.ManagerID, RuntimeID: container.RuntimeID,
+				Status: container.Status, Health: container.Health, Source: map[string]string{"managed": "xallet-runtime", "observed": "oci-runtime"}[container.Ownership], Ownership: container.Ownership, CPUPercent: container.CPUPercent,
+				MemoryBytes: container.MemoryBytes, CPUObserved: container.CPUObserved, MemoryObserved: container.MemoryObserved, ObservedAt: container.ObservedAt,
+			})
+		}
+	}
+}
+
+func managerSourceKind(managerType string) string {
+	switch managerType {
+	case "virtualizer":
+		return "virtualization"
+	case "oci":
+		return "engine"
+	case "browser":
+		return "browser"
+	case "installer":
+		return "installer"
+	default:
+		return "package"
+	}
+}
+
 func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) ComputerHealth {
+	normalizeRuntimeInventoryAliases(&inventory)
 	health := ComputerHealth{Status: "healthy", ObservedAt: inventory.ObservedAt}
 	if !runtimeInventoryObservedFresh(inventory.ObservedAt, now) {
 		health.Status = "stale"
@@ -785,6 +945,31 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 			health.Reasons = append(health.Reasons, "OCI runtime "+string(runtime.EngineID)+" is "+enginePlacementHealth(runtime))
 		}
 	}
+	for _, container := range inventory.Containers {
+		health.ObservedContainerCount++
+		switch container.Ownership {
+		case "managed":
+			health.ManagedContainerCount++
+			health.ManagedCPUPercent += container.CPUPercent
+			health.ManagedMemoryBytes += container.MemoryBytes
+			health.ManagedCPUMetricsObserved = health.ManagedCPUMetricsObserved || container.CPUObserved
+			health.ManagedMemoryMetricsObserved = health.ManagedMemoryMetricsObserved || container.MemoryObserved
+			if strings.EqualFold(container.Health, "unhealthy") {
+				health.UnhealthyContainerCount++
+			}
+		case "observed":
+			health.ExternalContainerCount++
+			health.ExternalCPUPercent += container.CPUPercent
+			health.ExternalMemoryBytes += container.MemoryBytes
+			health.ExternalCPUMetricsObserved = health.ExternalCPUMetricsObserved || container.CPUObserved
+			health.ExternalMemoryMetricsObserved = health.ExternalMemoryMetricsObserved || container.MemoryObserved
+			if strings.EqualFold(container.Health, "unhealthy") {
+				health.ExternalUnhealthyContainerCount++
+			}
+		}
+	}
+	// Transitional Object observations still carry network and volume
+	// ownership until those resources have their own typed Computer records.
 	for _, object := range inventory.Objects {
 		switch object.Kind {
 		case HostRuntimeKindNetwork:
@@ -793,38 +978,11 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 			} else if object.Ownership == "observed" {
 				health.ExternalNetworkCount++
 			}
-			continue
 		case HostRuntimeKindVolume:
 			if object.Ownership == "managed" {
 				health.ManagedVolumeCount++
 			} else if object.Ownership == "observed" {
 				health.ExternalVolumeCount++
-			}
-			continue
-		case HostRuntimeKindContainer:
-			// Continue into the resource-pressure calculation below.
-		default:
-			continue
-		}
-		health.ObservedContainerCount++
-		switch object.Ownership {
-		case "managed":
-			health.ManagedContainerCount++
-			health.ManagedCPUPercent += object.CPUPercent
-			health.ManagedMemoryBytes += object.MemoryBytes
-			health.ManagedCPUMetricsObserved = health.ManagedCPUMetricsObserved || object.CPUObserved
-			health.ManagedMemoryMetricsObserved = health.ManagedMemoryMetricsObserved || object.MemoryObserved
-			if strings.EqualFold(object.Health, "unhealthy") {
-				health.UnhealthyContainerCount++
-			}
-		case "observed":
-			health.ExternalContainerCount++
-			health.ExternalCPUPercent += object.CPUPercent
-			health.ExternalMemoryBytes += object.MemoryBytes
-			health.ExternalCPUMetricsObserved = health.ExternalCPUMetricsObserved || object.CPUObserved
-			health.ExternalMemoryMetricsObserved = health.ExternalMemoryMetricsObserved || object.MemoryObserved
-			if strings.EqualFold(object.Health, "unhealthy") {
-				health.ExternalUnhealthyContainerCount++
 			}
 		}
 	}
@@ -841,8 +999,8 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 		}
 	}
 	if health.ResourcePressureKnown {
-		for _, object := range inventory.Objects {
-			if object.Kind == HostRuntimeKindContainer && strings.EqualFold(object.Status, "running") && (!object.CPUObserved || !object.MemoryObserved) {
+		for _, container := range inventory.Containers {
+			if strings.EqualFold(container.Status, "running") && (!container.CPUObserved || !container.MemoryObserved) {
 				health.ResourcePressureKnown = false
 				health.ResourcePressureReason = "one or more running Containers have incomplete CPU or memory metrics"
 				break
@@ -867,12 +1025,71 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 	return health
 }
 
-func cloneHostRuntimeLayers(values []HostRuntimeLayer) []HostRuntimeLayer {
-	cloned := append([]HostRuntimeLayer(nil), values...)
+func cloneHostRuntimePackages(values []HostRuntimePackage) []HostRuntimePackage {
+	cloned := append([]HostRuntimePackage(nil), values...)
 	for index := range cloned {
+		cloned[index].Roles = append([]PackageRole(nil), values[index].Roles...)
 		cloned[index].Capabilities = append([]string(nil), values[index].Capabilities...)
 	}
 	return cloned
+}
+
+func uniquePackageRoles(values []PackageRole) []PackageRole {
+	seen := map[PackageRole]bool{}
+	result := make([]PackageRole, 0, len(values))
+	for _, role := range values {
+		if !seen[role] {
+			seen[role] = true
+			result = append(result, role)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
+	return result
+}
+
+func mergeRuntimePackages(values []HostRuntimePackage) []HostRuntimePackage {
+	byID := map[string]HostRuntimePackage{}
+	for _, pkg := range values {
+		if pkg.ID == "" {
+			continue
+		}
+		if existing, ok := byID[pkg.ID]; ok && existing.ObservedAt.After(pkg.ObservedAt) {
+			continue
+		}
+		pkg.Roles = uniquePackageRoles(pkg.Roles)
+		pkg.Capabilities = uniqueSortedStrings(pkg.Capabilities)
+		byID[pkg.ID] = pkg
+	}
+	result := make([]HostRuntimePackage, 0, len(byID))
+	for _, pkg := range byID {
+		result = append(result, pkg)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
+func mergeRuntimeRelations(values []HostRuntimeRelation) []HostRuntimeRelation {
+	byKey := map[string]HostRuntimeRelation{}
+	for _, relation := range values {
+		if relation.From == "" || relation.To == "" || relation.Kind == "" {
+			continue
+		}
+		key := relation.From + "\x00" + relation.Kind + "\x00" + relation.To
+		if existing, ok := byKey[key]; !ok || existing.ObservedAt.Before(relation.ObservedAt) {
+			byKey[key] = relation
+		}
+	}
+	result := make([]HostRuntimeRelation, 0, len(byKey))
+	for _, relation := range byKey {
+		result = append(result, relation)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].From == result[j].From {
+			return result[i].To < result[j].To
+		}
+		return result[i].From < result[j].From
+	})
+	return result
 }
 
 func (s *Server) handleRuntimeInventories(w http.ResponseWriter, r *http.Request) {

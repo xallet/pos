@@ -22,7 +22,7 @@ func TestPocketCommandOrganizerRequiresApprovalThenVerifiesLayer(t *testing.T) {
 	}
 	// Hide the already observed Go runtime so the first reconciliation proves
 	// that the command is approval-gated. A subsequent refresh re-observes it.
-	inventory.Layers = nil
+	inventory.Packages = nil
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("apply inventory: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestPocketCommandOrganizerAcceptsWindowsCMD(t *testing.T) {
 func TestPocketCommandOrganizerDoesNotTreatShellAsManager(t *testing.T) {
 	plan, managerIDs, err := pocketCommandOrganizerPlan("pocket", "item", pocketCommandOrganizerConfiguration{
 		Commands: []pocketCommandOrganizerCommand{{ID: "command", Run: map[string]LoadScriptVariant{currentHostPlatform(): {Shell: LoadShellZsh, Script: "true"}}}},
-		Verify:   pocketCommandOrganizerVerify{Layers: []PocketLayerRequirement{{Capability: "runtime.go"}}},
+		Verify:   pocketCommandOrganizerVerify{Layers: []PocketBuilderRequirement{{Capability: "runtime.go"}}},
 	}, nil)
 	if err != nil || len(plan.Tasks) != 1 || len(managerIDs) != 0 {
 		t.Fatalf("shell Organizer plan should not require a Manager: plan=%+v managers=%v err=%v", plan, managerIDs, err)

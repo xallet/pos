@@ -34,8 +34,8 @@ func TestGuestEnrollmentClaimsBindsAndPublishesInventory(t *testing.T) {
 		Schema: "xallet.runtime.manager.v1", ID: virtualizerID, Name: "QEMU", ManagerType: "virtualizer",
 		Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
 	})
-	parentInventory.Layers = append(parentInventory.Layers, HostRuntimeLayer{
-		Schema: "xallet.runtime.layer.v1", ID: virtualizerLayerID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
+	parentInventory.Packages = append(parentInventory.Packages, HostRuntimePackage{
+		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
 		Kind: "virtualization", ManagerID: virtualizerID, Capabilities: []string{"virtualization.qemu"}, ObservedAt: now,
 	})
 	if err := parentControl.applyHostRuntimeInventory(parentInventory); err != nil {
@@ -120,8 +120,8 @@ func TestQEMUVirtualMachineReceivesGuestEnrollmentFirmwareBootstrap(t *testing.T
 		Schema: "xallet.runtime.manager.v1", ID: managerID, Name: "QEMU", ManagerType: "virtualizer",
 		Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
 	})
-	inventory.Layers = append(inventory.Layers, HostRuntimeLayer{
-		Schema: "xallet.runtime.layer.v1", ID: virtualizerLayerID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{
+		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
 		Kind: "virtualization", ManagerID: managerID, Capabilities: []string{"virtualization.qemu"}, ObservedAt: now,
 	})
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {

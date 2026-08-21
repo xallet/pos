@@ -171,12 +171,12 @@ func probeComputerNetwork() ComputerNetwork {
 	return value
 }
 
-// computerBrowserManagers reports browser applications as observed Computer
-// Managers. A browser may be installed by another package manager, but its
+// computerBrowserManagers reports browser applications as observed Manager
+// Packages. A browser may be installed by another package manager, but its
 // runtime role is to manage browser contexts, tabs, and extension capabilities.
-func computerBrowserManagers(observedAt time.Time) []HostRuntimeManager {
+func computerBrowserManagers(observedAt time.Time) []HostRuntimePackage {
 	candidates := computerBrowserCandidates()
-	result := make([]HostRuntimeManager, 0, len(candidates))
+	result := make([]HostRuntimePackage, 0, len(candidates))
 	for _, candidate := range candidates {
 		available := false
 		for _, path := range candidate.paths {
@@ -196,10 +196,10 @@ func computerBrowserManagers(observedAt time.Time) []HostRuntimeManager {
 			}
 		}
 		if available {
-			result = append(result, HostRuntimeManager{
-				Schema: "xallet.runtime.manager.v1", ID: browserManagerID(candidate.id),
-				Name: candidate.name, ManagerType: "browser", Capabilities: []string{"browser.runtime"},
-				Ownership: "observed", ObservedAt: observedAt,
+			result = append(result, HostRuntimePackage{
+				Schema: "xallet.runtime.package.v1", ID: browserManagerID(candidate.id),
+				Name: candidate.name, Roles: []PackageRole{PackageRoleManager}, SourceKind: "browser", Capabilities: []string{"browser.runtime"},
+				Ownership: "observed", Status: "available", ObservedAt: observedAt,
 			})
 		}
 	}
@@ -207,21 +207,21 @@ func computerBrowserManagers(observedAt time.Time) []HostRuntimeManager {
 	return result
 }
 
-func browserManagerID(browser string) string { return "manager:browser/" + browser }
+func browserManagerID(browser string) string { return "package:manager/browser/" + browser }
 
 // browserManagerPackageRelations links an installer-observed package to the
 // app Manager it provides. The relation is emitted only when both sides were
 // independently observed, so it never guesses that a package manager owns a
 // browser merely because that browser happens to be installed.
-func browserManagerPackageRelations(managers []HostRuntimeManager, packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {
+func browserManagerPackageRelations(managers []HostRuntimePackage, installations []HostRuntimeInstallation, observedAt time.Time) []HostRuntimeRelation {
 	browsers := map[string]bool{}
 	for _, manager := range managers {
-		if manager.ManagerType == "browser" {
+		if packageHasRole(manager, PackageRoleManager) && manager.SourceKind == "browser" {
 			browsers[manager.ID] = true
 		}
 	}
 	relations := []HostRuntimeRelation{}
-	for _, pkg := range packages {
+	for _, pkg := range installations {
 		candidate := browserManagerID(normalizeBrowserContextBrowser(pkg.Name))
 		if !browsers[candidate] {
 			continue

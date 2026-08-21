@@ -89,8 +89,8 @@ func TestPublishLocalRuntimeInventoryRegistersTrustedHost(t *testing.T) {
 	if !isSynchronizingPeer(node) {
 		t.Fatalf("runtime main peer must synchronize control-plane state: %+v", node)
 	}
-	if !containsRuntimeLayer(inventory.Computer.Layers, ociLayerID(EngineDocker), "oci.containers") {
-		t.Fatalf("expected Docker OCI Layer in Computer graph, got %+v", inventory.Computer.Layers)
+	if !containsRuntimeLayer(inventory.Computer.Packages, ociPackageID(EngineDocker), "oci.containers") {
+		t.Fatalf("expected Docker OCI Layer in Computer graph, got %+v", inventory.Computer.Packages)
 	}
 	for _, manager := range inventory.Computer.Managers {
 		if manager.ManagerType == "oci" {
@@ -285,11 +285,11 @@ func TestComputerInventoryUsesControlPlaneClockForFreshness(t *testing.T) {
 
 func TestComputerOCILayersExposeEngineIdentity(t *testing.T) {
 	now := time.Now().UTC()
-	layers := computerOCILayers([]EngineInventory{
+	layers := computerOCIPackages([]EngineInventory{
 		{EngineID: EnginePodman, Available: true, Health: "healthy", Version: "5.4.0", Capabilities: []string{"image.oci"}, ObservedAt: now},
 		{EngineID: EngineDocker, Available: false, Error: "not installed", ObservedAt: now},
 	}, now)
-	if len(layers) != 1 || layers[0].ID != ociLayerID(EnginePodman) || layers[0].RuntimeID != EnginePodman || !containsString(layers[0].Capabilities, "oci.containers") {
+	if len(layers) != 1 || layers[0].ID != ociPackageID(EnginePodman) || layers[0].RuntimeID != EnginePodman || !containsString(layers[0].Capabilities, "oci.containers") {
 		t.Fatalf("unexpected OCI Layers: %+v", layers)
 	}
 }
@@ -303,7 +303,7 @@ func containsRuntimeManager(values []HostRuntimeManager, id, managerType string)
 	return false
 }
 
-func containsRuntimeLayer(values []HostRuntimeLayer, id, capability string) bool {
+func containsRuntimeLayer(values []HostRuntimePackage, id, capability string) bool {
 	for _, value := range values {
 		if value.ID == id && containsString(value.Capabilities, capability) {
 			return true
@@ -605,7 +605,7 @@ func TestRecordVerifiedServiceLayerPersistsPortableObservation(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir)
 	if err := control.RecordVerifiedServiceLayer(context.Background(), "xallet.host.acme-cli", []string{"runtime.acme-cli", "host.package.acme"}, "acme"); err != nil {
-		t.Fatalf("record service layer: %v", err)
+		t.Fatalf("record service package: %v", err)
 	}
 	if _, err := control.PublishLocalRuntimeInventory(nil); err != nil {
 		t.Fatalf("refresh service layer inventory: %v", err)
@@ -614,8 +614,8 @@ func TestRecordVerifiedServiceLayerPersistsPortableObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get updated inventory: %v", err)
 	}
-	for _, layer := range updated.Layers {
-		if layer.ID != "layer:service/xallet.host.acme-cli" {
+	for _, layer := range updated.Packages {
+		if layer.ID != "package:service/xallet.host.acme-cli" {
 			continue
 		}
 		if layer.Version != "acme 1.2.3" || len(layer.Capabilities) != 1 || layer.Capabilities[0] != "runtime.acme-cli" || layer.ManagerID != "" {
@@ -623,7 +623,7 @@ func TestRecordVerifiedServiceLayerPersistsPortableObservation(t *testing.T) {
 		}
 		return
 	}
-	t.Fatalf("service Layer not persisted: %+v", updated.Layers)
+	t.Fatalf("service Layer not persisted: %+v", updated.Packages)
 }
 
 func TestBrowserLinkAvailabilityAttachesToHostEnvironment(t *testing.T) {

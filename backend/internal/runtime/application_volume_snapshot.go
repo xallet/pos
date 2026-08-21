@@ -46,7 +46,7 @@ func (c *PocketController) CreateVolumeSnapshot(ctx context.Context, volumeID st
 		return PocketVolumeSnapshot{}, fmt.Errorf("prepare volume %s for snapshot: %w", volume.ID, err)
 	}
 
-	snapshot := PocketVolumeSnapshot{ID: uuid.NewString(), VolumeID: volume.ID, CreatedAt: time.Now().UTC()}
+	snapshot := PocketVolumeSnapshot{ID: uuid.NewString(), VolumeID: volume.ID, ManifestID: volume.ManifestID, CreatedAt: time.Now().UTC()}
 	archivePath := c.volumeSnapshotPath(snapshot.ID)
 	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
 		return PocketVolumeSnapshot{}, err
@@ -105,6 +105,9 @@ func (c *PocketController) RestoreVolumeSnapshot(ctx context.Context, volumeID, 
 	if snapshot.ID == "" || snapshot.VolumeID != volume.ID {
 		return PocketVolumeSnapshot{}, ErrPocketVolumeSnapshotNotFound
 	}
+	if snapshot.ManifestID != volume.ManifestID {
+		return PocketVolumeSnapshot{}, errors.New("volume snapshot belongs to a different logical volume")
+	}
 	archivePath := c.volumeSnapshotPath(snapshot.ID)
 	size, digest, err := snapshotFileDigest(archivePath)
 	if err != nil {
@@ -156,6 +159,13 @@ func (c *PocketController) ImportVolumeSnapshot(ctx context.Context, volumeID st
 	if _, err := uuid.Parse(strings.TrimSpace(input.ID)); err != nil || input.SizeBytes <= 0 || len(input.SHA256) != sha256.Size*2 {
 		return PocketVolumeSnapshot{}, errors.New("snapshot import metadata is invalid")
 	}
+	manifestID := strings.TrimSpace(input.VolumeManifestID)
+	if manifestID == "" {
+		return PocketVolumeSnapshot{}, errors.New("snapshot import requires the source volume manifest id")
+	}
+	if manifestID != volume.ManifestID {
+		return PocketVolumeSnapshot{}, errors.New("snapshot import belongs to a different logical volume")
+	}
 	if _, err := hex.DecodeString(input.SHA256); err != nil {
 		return PocketVolumeSnapshot{}, errors.New("snapshot import digest is invalid")
 	}
@@ -163,12 +173,12 @@ func (c *PocketController) ImportVolumeSnapshot(ctx context.Context, volumeID st
 		if existing.ID != input.ID {
 			continue
 		}
-		if existing.SizeBytes == input.SizeBytes && existing.SHA256 == strings.ToLower(input.SHA256) {
+		if existing.SizeBytes == input.SizeBytes && existing.ManifestID == manifestID && existing.SHA256 == strings.ToLower(input.SHA256) {
 			return existing, nil
 		}
 		return PocketVolumeSnapshot{}, errors.New("snapshot id already belongs to a different archive")
 	}
-	snapshot := PocketVolumeSnapshot{ID: input.ID, VolumeID: volume.ID, SizeBytes: input.SizeBytes, SHA256: strings.ToLower(input.SHA256), CreatedAt: time.Now().UTC()}
+	snapshot := PocketVolumeSnapshot{ID: input.ID, VolumeID: volume.ID, ManifestID: manifestID, SizeBytes: input.SizeBytes, SHA256: strings.ToLower(input.SHA256), CreatedAt: time.Now().UTC()}
 	if err := c.verifyVolumeSnapshotArtifact(snapshot); err != nil {
 		return PocketVolumeSnapshot{}, err
 	}
@@ -243,6 +253,7 @@ type PocketVolumeSnapshotHandoffReceipt struct {
 type PocketVolumeSnapshotHandoffAttestationInput struct {
 	Stage          PocketVolumeSnapshotHandoffStatus `json:"stage"`
 	ComputerNodeID string                            `json:"computerNodeId"`
+	TargetVolumeID string                            `json:"targetVolumeId"`
 	OccurredAt     time.Time                         `json:"occurredAt"`
 	Signature      string                            `json:"signature"`
 }
@@ -251,9 +262,10 @@ type PocketVolumeSnapshotHandoffAttestationInput struct {
 // already staged at the target Computer's fixed Xallet snapshot location.
 // Archive bytes and source paths never cross this API boundary.
 type PocketVolumeSnapshotImportInput struct {
-	ID        string `json:"id"`
-	SizeBytes int64  `json:"sizeBytes"`
-	SHA256    string `json:"sha256"`
+	ID               string `json:"id"`
+	VolumeManifestID string `json:"volumeManifestId,omitempty"`
+	SizeBytes        int64  `json:"sizeBytes"`
+	SHA256           string `json:"sha256"`
 }
 
 // PocketVolumeSnapshotHandoffSubmitInput is supplied to the target Computer
@@ -269,7 +281,7 @@ type PocketVolumeSnapshotHandoffSubmitInput struct {
 // SignVolumeSnapshotHandoffAttestation creates the target Computer signature
 // consumed by the source handoff record. A target-local storage provider calls
 // this only after it has completed and verified its private import or restore.
-func (c *ControlPlane) SignVolumeSnapshotHandoffAttestation(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, stage PocketVolumeSnapshotHandoffStatus, occurredAt time.Time) (PocketVolumeSnapshotHandoffAttestationInput, error) {
+func (c *ControlPlane) SignVolumeSnapshotHandoffAttestation(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, targetVolumeID string, stage PocketVolumeSnapshotHandoffStatus, occurredAt time.Time) (PocketVolumeSnapshotHandoffAttestationInput, error) {
 	if stage != PocketVolumeSnapshotHandoffImported && stage != PocketVolumeSnapshotHandoffRestored {
 		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("snapshot hand-off attestation stage must be imported or restored")
 	}
@@ -280,6 +292,9 @@ func (c *ControlPlane) SignVolumeSnapshotHandoffAttestation(snapshot PocketVolum
 	if identity.NodeID != handoff.TargetComputerNodeID {
 		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("local Computer is not the snapshot hand-off target")
 	}
+	if strings.TrimSpace(targetVolumeID) == "" {
+		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("target volume id is required for snapshot hand-off attestation")
+	}
 	privateKey, err := base64.RawStdEncoding.DecodeString(identity.PrivateKey)
 	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
 		return PocketVolumeSnapshotHandoffAttestationInput{}, errors.New("local Computer has no valid signing key")
@@ -287,7 +302,7 @@ func (c *ControlPlane) SignVolumeSnapshotHandoffAttestation(snapshot PocketVolum
 	if occurredAt.IsZero() {
 		occurredAt = c.now()
 	}
-	attestation := PocketVolumeSnapshotHandoffAttestationInput{Stage: stage, ComputerNodeID: identity.NodeID, OccurredAt: occurredAt.UTC()}
+	attestation := PocketVolumeSnapshotHandoffAttestationInput{Stage: stage, ComputerNodeID: identity.NodeID, TargetVolumeID: strings.TrimSpace(targetVolumeID), OccurredAt: occurredAt.UTC()}
 	attestation.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(ed25519.PrivateKey(privateKey), []byte(snapshotHandoffAttestationSigningPayload(snapshot, handoff, attestation))))
 	return attestation, nil
 }
@@ -348,6 +363,10 @@ func (c *ControlPlane) SubmitVolumeSnapshotHandoffAttestation(ctx context.Contex
 	if input.Stage != PocketVolumeSnapshotHandoffImported && input.Stage != PocketVolumeSnapshotHandoffRestored {
 		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off submission stage must be imported or restored")
 	}
+	targetVolumeID = strings.TrimSpace(targetVolumeID)
+	if targetVolumeID == "" {
+		return PocketVolumeSnapshotHandoff{}, errors.New("target volume id is required for snapshot hand-off submission")
+	}
 	identity, err := c.store.LocalIdentity()
 	if err != nil {
 		return PocketVolumeSnapshotHandoff{}, err
@@ -379,6 +398,9 @@ func (c *ControlPlane) SubmitVolumeSnapshotHandoffAttestation(ctx context.Contex
 	if err != nil {
 		return PocketVolumeSnapshotHandoff{}, err
 	}
+	if input.SourceSnapshot.ManifestID == "" || input.SourceSnapshot.ManifestID != volume.ManifestID {
+		return PocketVolumeSnapshotHandoff{}, errors.New("source snapshot does not match the target logical volume")
+	}
 	var localSnapshot PocketVolumeSnapshot
 	for _, candidate := range volume.Snapshots {
 		if candidate.ID == input.SourceSnapshot.ID {
@@ -386,13 +408,13 @@ func (c *ControlPlane) SubmitVolumeSnapshotHandoffAttestation(ctx context.Contex
 			break
 		}
 	}
-	if localSnapshot.ID == "" || localSnapshot.SizeBytes != input.SourceSnapshot.SizeBytes || !strings.EqualFold(localSnapshot.SHA256, input.SourceSnapshot.SHA256) {
+	if localSnapshot.ID == "" || localSnapshot.SizeBytes != input.SourceSnapshot.SizeBytes || !strings.EqualFold(localSnapshot.SHA256, input.SourceSnapshot.SHA256) || localSnapshot.ManifestID != input.SourceSnapshot.ManifestID {
 		return PocketVolumeSnapshotHandoff{}, errors.New("target Computer has not imported the verified source snapshot")
 	}
 	if input.Stage == PocketVolumeSnapshotHandoffRestored && localSnapshot.RestoredAt == nil {
 		return PocketVolumeSnapshotHandoff{}, errors.New("target Computer has not restored the source snapshot")
 	}
-	attestation, err := c.SignVolumeSnapshotHandoffAttestation(input.SourceSnapshot, input.Handoff, input.Stage, c.now())
+	attestation, err := c.SignVolumeSnapshotHandoffAttestation(input.SourceSnapshot, input.Handoff, targetVolumeID, input.Stage, c.now())
 	if err != nil {
 		return PocketVolumeSnapshotHandoff{}, err
 	}
@@ -665,8 +687,11 @@ func (c *PocketController) AttestVolumeSnapshotHandoff(ctx context.Context, volu
 	if input.Stage != PocketVolumeSnapshotHandoffImported && input.Stage != PocketVolumeSnapshotHandoffRestored {
 		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation stage must be imported or restored")
 	}
-	if input.ComputerNodeID == "" || input.ComputerNodeID != handoff.TargetComputerNodeID || input.OccurredAt.IsZero() || input.Signature == "" {
+	if input.ComputerNodeID == "" || input.ComputerNodeID != handoff.TargetComputerNodeID || strings.TrimSpace(input.TargetVolumeID) == "" || input.OccurredAt.IsZero() || input.Signature == "" {
 		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation does not match the target Computer")
+	}
+	if snapshot.ManifestID != volume.ManifestID {
+		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off attestation does not match the source logical volume")
 	}
 	now := time.Now().UTC()
 	if input.OccurredAt.After(now.Add(time.Minute)) || (handoff.ReceivedAt != nil && input.OccurredAt.Before(*handoff.ReceivedAt)) {
@@ -676,7 +701,7 @@ func (c *PocketController) AttestVolumeSnapshotHandoff(ctx context.Context, volu
 		if existing.Stage != input.Stage {
 			continue
 		}
-		if existing.ComputerNodeID == input.ComputerNodeID && existing.OccurredAt.Equal(input.OccurredAt) && existing.Signature == input.Signature {
+		if existing.ComputerNodeID == input.ComputerNodeID && existing.TargetVolumeID == input.TargetVolumeID && existing.OccurredAt.Equal(input.OccurredAt) && existing.Signature == input.Signature {
 			return handoff, nil
 		}
 		return PocketVolumeSnapshotHandoff{}, errors.New("snapshot hand-off already has a different target attestation")
@@ -841,7 +866,7 @@ func snapshotHandoffReceiverAvailable(endpoints []NodeEndpoint) bool {
 
 func snapshotHandoffSigningPayload(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff) string {
 	return strings.Join([]string{
-		handoff.ID, handoff.SnapshotID, snapshot.VolumeID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
+		handoff.ID, handoff.SnapshotID, snapshot.VolumeID, snapshot.ManifestID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
 		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
 		handoff.ReceiverCapability, string(handoff.Status), handoff.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}, "\x00")
@@ -850,7 +875,7 @@ func snapshotHandoffSigningPayload(snapshot PocketVolumeSnapshot, handoff Pocket
 func snapshotHandoffReceiptSigningPayload(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, receivedAt time.Time) string {
 	return strings.Join([]string{
 		"xallet-snapshot-handoff-receipt-v1", handoff.ID, handoff.Signature,
-		snapshot.ID, snapshot.VolumeID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
+		snapshot.ID, snapshot.VolumeID, snapshot.ManifestID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
 		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
 		receivedAt.UTC().Format(time.RFC3339Nano),
 	}, "\x00")
@@ -859,9 +884,9 @@ func snapshotHandoffReceiptSigningPayload(snapshot PocketVolumeSnapshot, handoff
 func snapshotHandoffAttestationSigningPayload(snapshot PocketVolumeSnapshot, handoff PocketVolumeSnapshotHandoff, attestation PocketVolumeSnapshotHandoffAttestationInput) string {
 	return strings.Join([]string{
 		"xallet-snapshot-handoff-attestation-v1", handoff.ID, handoff.Signature,
-		snapshot.ID, snapshot.VolumeID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
+		snapshot.ID, snapshot.VolumeID, snapshot.ManifestID, snapshot.SHA256, fmt.Sprintf("%d", snapshot.SizeBytes),
 		handoff.SourceComputerNodeID, handoff.TargetComputerNodeID, handoff.ReceiverNodeID,
-		handoff.ReceiptSignature, string(attestation.Stage), attestation.ComputerNodeID,
+		handoff.ReceiptSignature, string(attestation.Stage), attestation.ComputerNodeID, attestation.TargetVolumeID,
 		attestation.OccurredAt.UTC().Format(time.RFC3339Nano),
 	}, "\x00")
 }

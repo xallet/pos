@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-var layerRequirementPattern = regexp.MustCompile(`^([a-z][a-z0-9.-]*)(?:(>=|<=|==|=)([0-9][0-9A-Za-z.+-]*))?$`)
+var builderRequirementPattern = regexp.MustCompile(`^([a-z][a-z0-9.-]*)(?:(>=|<=|==|=)([0-9][0-9A-Za-z.+-]*))?$`)
 
-func splitLayerRequirement(value string) (string, string) {
+func splitBuilderRequirement(value string) (string, string) {
 	value = strings.TrimSpace(value)
 	for _, operator := range []string{">=", "<=", "==", "="} {
 		if index := strings.Index(value, operator); index > 0 {
@@ -19,26 +19,26 @@ func splitLayerRequirement(value string) (string, string) {
 	return value, ""
 }
 
-func normalizePocketLayerRequirement(input PocketLayerRequirement) (PocketLayerRequirement, error) {
+func normalizePocketBuilderRequirement(input PocketBuilderRequirement) (PocketBuilderRequirement, error) {
 	input.Capability = strings.ToLower(strings.TrimSpace(input.Capability))
 	input.Version = strings.TrimSpace(input.Version)
 	if input.Capability == "" {
-		return PocketLayerRequirement{}, errors.New("layer capability is required")
+		return PocketBuilderRequirement{}, errors.New("builder capability is required")
 	}
-	if !isPortableLayerCapability(input.Capability) {
-		return PocketLayerRequirement{}, fmt.Errorf("layer capability %q must begin with runtime., build., oci., or virtualization.", input.Capability)
+	if !isPortableBuilderCapability(input.Capability) {
+		return PocketBuilderRequirement{}, fmt.Errorf("builder capability %q must begin with runtime., build., oci., or virtualization.", input.Capability)
 	}
-	match := layerRequirementPattern.FindStringSubmatch(input.Capability + input.Version)
+	match := builderRequirementPattern.FindStringSubmatch(input.Capability + input.Version)
 	if match == nil || match[1] != input.Capability {
-		return PocketLayerRequirement{}, fmt.Errorf("invalid layer requirement %q%s", input.Capability, input.Version)
+		return PocketBuilderRequirement{}, fmt.Errorf("invalid builder requirement %q%s", input.Capability, input.Version)
 	}
 	if input.Version == "=" {
-		return PocketLayerRequirement{}, fmt.Errorf("layer requirement %q has no version", input.Capability)
+		return PocketBuilderRequirement{}, fmt.Errorf("builder requirement %q has no version", input.Capability)
 	}
 	return input, nil
 }
 
-func isPortableLayerCapability(capability string) bool {
+func isPortableBuilderCapability(capability string) bool {
 	for _, prefix := range []string{"runtime.", "build.", "oci.", "virtualization."} {
 		if strings.HasPrefix(capability, prefix) {
 			return true
@@ -47,10 +47,10 @@ func isPortableLayerCapability(capability string) bool {
 	return false
 }
 
-// layerVersionMatches compares numeric release components. Version command
+// packageVersionMatches compares numeric release components. Version command
 // output is normalized by extracting its first version-like token, so vendor
 // text never becomes portable placement data.
-func layerVersionMatches(actual, requirement string) bool {
+func packageVersionMatches(actual, requirement string) bool {
 	if requirement == "" {
 		return true
 	}
@@ -61,7 +61,7 @@ func layerVersionMatches(actual, requirement string) bool {
 			break
 		}
 	}
-	compare := compareLayerVersions(actual, requirement)
+	compare := comparePackageVersions(actual, requirement)
 	switch operator {
 	case ">=":
 		return compare >= 0
@@ -74,7 +74,7 @@ func layerVersionMatches(actual, requirement string) bool {
 
 var firstVersionPattern = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
 
-func compareLayerVersions(left, right string) int {
+func comparePackageVersions(left, right string) int {
 	left, right = firstVersionPattern.FindString(left), firstVersionPattern.FindString(right)
 	if left == "" || right == "" {
 		return -1
@@ -102,33 +102,37 @@ func compareLayerVersions(left, right string) int {
 	return 0
 }
 
-func (c *ControlPlane) layerRequirementsForPocketItem(pocketID, itemID string) ([]PocketLayerRequirement, error) {
+func (c *ControlPlane) builderRequirementsForPocketItem(pocketID, itemID string) ([]PocketBuilderRequirement, error) {
 	pocket, ok := c.store.GetPocketRecord(pocketID)
 	if !ok {
 		return nil, ErrPocketNotFound
 	}
 	for _, item := range pocket.Items {
 		if item.ID == itemID {
-			return append([]PocketLayerRequirement(nil), item.Uses.Layers...), nil
+			requirements := item.Uses.Builders
+			if len(requirements) == 0 {
+				requirements = item.Uses.Packages
+			}
+			return append([]PocketBuilderRequirement(nil), requirements...), nil
 		}
 	}
 	return nil, errors.New("Pocket Item not found")
 }
 
-// LayerUseRuntime resolves portable interpreter/compiler/toolchain intent
+// BuilderUseRuntime resolves portable interpreter/compiler/toolchain intent
 // against the local Computer. It never returns executable paths.
-func (c *ControlPlane) LayerUseRuntime(pocketID, itemID string) (PocketItemUseRuntime, error) {
-	requirements, err := c.layerRequirementsForPocketItem(pocketID, itemID)
+func (c *ControlPlane) BuilderUseRuntime(pocketID, itemID string) (PocketItemUseRuntime, error) {
+	requirements, err := c.builderRequirementsForPocketItem(pocketID, itemID)
 	if err != nil {
 		return PocketItemUseRuntime{}, err
 	}
-	return c.LayerRequirementsRuntime(requirements)
+	return c.BuilderRequirementsRuntime(requirements)
 }
 
-// LayerRequirementsRuntime resolves arbitrary portable requirements against
+// BuilderRequirementsRuntime resolves arbitrary portable requirements against
 // the local Computer. Organizers use this before and after installation.
-func (c *ControlPlane) LayerRequirementsRuntime(requirements []PocketLayerRequirement) (PocketItemUseRuntime, error) {
-	state := PocketItemUseRuntime{Status: "ready", Message: "all required Layers are available"}
+func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRequirement) (PocketItemUseRuntime, error) {
+	state := PocketItemUseRuntime{Status: "ready", Message: "all required Builder Packages are available"}
 	if len(requirements) == 0 {
 		return state, nil
 	}
@@ -148,30 +152,30 @@ func (c *ControlPlane) LayerRequirementsRuntime(requirements []PocketLayerRequir
 	}
 	for _, requirement := range requirements {
 		found := false
-		for _, layer := range inventory.Computer.Layers {
-			if !containsStringValue(layer.Capabilities, requirement.Capability) || !layerVersionMatches(layer.Version, requirement.Version) {
+		for _, pkg := range inventory.Computer.Packages {
+			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) || !packageVersionMatches(pkg.Version, requirement.Version) {
 				continue
 			}
 			found = true
 			state.Candidates = append(state.Candidates, PocketItemUseTarget{
-				ComputerNodeID: inventory.NodeID, ManagerID: layer.ManagerID, LayerID: layer.ID,
-				Capability: requirement.Capability, Version: layer.Version,
+				ComputerNodeID: inventory.NodeID, ManagerID: pkg.InstalledBy, PackageID: pkg.ID,
+				Capability: requirement.Capability, Version: pkg.Version,
 			})
 		}
 		if !found {
 			state.Status = string(StatusBlocked)
-			state.Message = "required Layer " + requirement.Capability + requirement.Version + " is unavailable"
+			state.Message = "required Builder Package " + requirement.Capability + requirement.Version + " is unavailable"
 		}
 	}
 	return state, nil
 }
 
-func (c *ControlPlane) RequiredLayersAvailable(pocketID, itemID string) (bool, string) {
-	requirements, err := c.layerRequirementsForPocketItem(pocketID, itemID)
+func (c *ControlPlane) RequiredBuildersAvailable(pocketID, itemID string) (bool, string) {
+	requirements, err := c.builderRequirementsForPocketItem(pocketID, itemID)
 	if err != nil || len(requirements) == 0 {
 		return err == nil, ""
 	}
-	state, err := c.LayerRequirementsRuntime(requirements)
+	state, err := c.BuilderRequirementsRuntime(requirements)
 	if err != nil {
 		return false, err.Error()
 	}

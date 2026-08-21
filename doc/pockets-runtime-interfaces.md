@@ -628,11 +628,34 @@ These attestations bind the source snapshot digest and receiver receipt to the
 target Computer key, but carry no local artifact reference. They do not move
 or start a Pocket; a resulting placement change remains an explicit operation.
 
+After a `restored` attestation, an operator can complete the storage move with
+`POST /api/loads/{loadId}/placement/move`:
+
+```json
+{
+  "targetNodeId": "target-computer-node-uuid",
+  "targetVolumeId": "target-volume-uuid",
+  "storageHandoffId": "snapshot-handoff-uuid"
+}
+```
+
+The source Load must be stopped, the target must be the handoff target, and
+the handoff must still be unexpired. Xallet verifies that the signed restored
+attestation names the target volume UUID and that the source snapshot's
+logical volume manifest matches the Pocket Core. The endpoint only records a
+new placement revision; it does not start the Load or dispatch to the target.
+Call the existing approval-aware `POST /api/loads/{loadId}/placement/dispatch`
+after the move when the target should run. A missing, stale, mismatched, or
+unsigned proof remains a placement conflict; no empty replacement volume or
+automatic relocation is inferred.
+
 Before a target can restore, its paired Link stages the Nearby-received bytes
 at the target's fixed Xallet snapshot location and calls `POST`
-`/api/volumes/{volumeId}/snapshots/import` with only snapshot ID, size, and
-digest. xalletd independently verifies the staged archive before admitting it
-to the stopped local volume. This route accepts no file path or byte stream.
+`/api/volumes/{volumeId}/snapshots/import` with the source snapshot ID,
+logical `volumeManifestId`, size, and digest. xalletd independently verifies
+the staged archive and requires that logical identity to match the target
+volume before admitting it to the stopped local volume. This route accepts no
+file path or byte stream.
 The target daemon then submits `imported` or `restored` through its local
 `handoff-attestations` action. It verifies the source handoff signature and
 its own imported snapshot state before using its Computer key to send the
@@ -642,8 +665,8 @@ An XSI volume can attach to multiple Pockets only when its access policy allows
 that topology. A host-scoped directory is not automatically cross-node storage.
 Moving a `transferable-local` volume to another host requires the explicit
 snapshot handoff, verified target import, and empty stopped-volume restore
-described above, followed by a separate placement change. It is not live
-replication or automatic failover. `local-durable` and `engine-local` remain
+described above, followed by the explicit placement-move request. It is not
+live replication or automatic failover. `local-durable` and `engine-local` remain
 anchored to their Computer (and for `engine-local`, its OCI runtime identity);
 placement, guest changes, and failover reject a move across those boundaries
 with a conflict rather than creating an empty replacement volume or risking

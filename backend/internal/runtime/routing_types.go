@@ -452,15 +452,21 @@ type HostRuntimeInventory struct {
 	// It does not contain host names, addresses, browser profiles, cookies, or
 	// any other account/session material. Node identity and declared
 	// capabilities remain separate from this current observation.
-	Computer     Computer              `json:"computer"`
-	Engines      []EngineInventory     `json:"engines"`
-	Objects      []HostRuntimeObject   `json:"objects"`
-	Layers       []HostRuntimeLayer    `json:"layers"`
-	Relations    []HostRuntimeRelation `json:"relations"`
-	Managers     []HostRuntimeManager  `json:"managers"`
-	Packages     []HostRuntimePackage  `json:"packages"`
-	DisplayProbe HostRuntimeDisplay    `json:"displayProbe"`
-	ObservedAt   time.Time             `json:"observedAt"`
+	Computer      Computer                  `json:"computer"`
+	Engines       []EngineInventory         `json:"engines"`
+	Packages      []HostRuntimePackage      `json:"packages"`
+	Workers       []HostRuntimeWorker       `json:"workers"`
+	Containers    []HostRuntimeContainer    `json:"containers"`
+	Relations     []HostRuntimeRelation     `json:"relations"`
+	Installations []HostRuntimeInstallation `json:"installationObservations,omitempty"`
+	// Deprecated internal aliases retained while the Package-role inventory is
+	// assembled by older observers and tests. They are never part of the
+	// public Computer JSON contract.
+	Managers     []HostRuntimeManager `json:"-"`
+	Layers       []HostRuntimeLayer   `json:"-"`
+	Objects      []HostRuntimeObject  `json:"-"`
+	DisplayProbe HostRuntimeDisplay   `json:"displayProbe"`
+	ObservedAt   time.Time            `json:"observedAt"`
 }
 
 // Computer is the observed execution environment of a node. It is
@@ -481,22 +487,25 @@ type Computer struct {
 	Network             ComputerNetwork            `json:"network"`
 	Processes           ComputerProcessObservation `json:"processes,omitempty"`
 	Engines             []EngineInventory          `json:"engines,omitempty"`
-	Managers            []HostRuntimeManager       `json:"managers,omitempty"`
 	Packages            []HostRuntimePackage       `json:"packages,omitempty"`
-	Objects             []HostRuntimeObject        `json:"objects,omitempty"`
+	Workers             []HostRuntimeWorker        `json:"workers,omitempty"`
+	Containers          []HostRuntimeContainer     `json:"containers,omitempty"`
+	Installations       []HostRuntimeInstallation  `json:"installationObservations,omitempty"`
+	Managers            []HostRuntimeManager       `json:"-"`
+	Layers              []HostRuntimeLayer         `json:"-"`
+	Objects             []HostRuntimeObject        `json:"-"`
 	// OCIResourceObservation describes the completeness of the most recent
 	// read-only OCI Container, Network, and Volume enumeration. It is separate
-	// from Computer inventory freshness: telemetry cannot make engine or Manager
+	// from Computer inventory freshness: telemetry cannot make engine or Package
 	// state fresh.
 	OCIResourceObservation ComputerOCIResourceObservation `json:"ociResourceObservation,omitempty"`
-	Layers                 []HostRuntimeLayer             `json:"layers,omitempty"`
 	Relations              []HostRuntimeRelation          `json:"relations,omitempty"`
 	DisplayProbe           HostRuntimeDisplay             `json:"displayProbe,omitempty"`
 	Health                 ComputerHealth                 `json:"health"`
 	// GuestComputers are virtualized execution environments owned by this
 	// Computer. They intentionally contain no guest network address, account,
 	// or disk path. A guest's own Xallet host inventory remains authoritative
-	// for its Managers and Layers once it is paired.
+	// for its Packages once it is paired.
 	GuestComputers []ComputerGuest `json:"guestComputers,omitempty"`
 	// BrowserContexts are consented, paired browser-link attachments. Unlike
 	// Browsers, these say that an Xallet browser capability is currently being
@@ -587,7 +596,8 @@ type ComputerBrowserContext struct {
 	ID             string    `json:"id"`
 	ComputerNodeID string    `json:"computerNodeId"`
 	Browser        string    `json:"browser"`
-	ManagerID      string    `json:"managerId"`
+	PackageID      string    `json:"packageId"`
+	ManagerID      string    `json:"managerId,omitempty"`
 	LinkNodeID     string    `json:"linkNodeId"`
 	Status         string    `json:"status"`
 	Capabilities   []string  `json:"capabilities,omitempty"`
@@ -601,12 +611,48 @@ type ComputerBrowserContext struct {
 type ComputerGuest struct {
 	ID                   string    `json:"id"`
 	VirtualizerLoadID    string    `json:"virtualizerLoadId"`
-	VirtualizerManagerID string    `json:"virtualizerManagerId"`
+	VirtualizerPackageID string    `json:"virtualizerPackageId"`
+	VirtualizerManagerID string    `json:"virtualizerManagerId,omitempty"`
 	Hypervisor           string    `json:"hypervisor"`
 	HostNodeID           string    `json:"hostNodeId,omitempty"`
 	Status               string    `json:"status"`
 	ObservedAt           time.Time `json:"observedAt"`
 }
+
+type PackageRole string
+
+const (
+	PackageRoleOrganizer PackageRole = "organizer"
+	PackageRoleManager   PackageRole = "manager"
+	PackageRoleBuilder   PackageRole = "builder"
+	PackageRoleWorker    PackageRole = "worker"
+)
+
+type HostRuntimePackage struct {
+	Schema string `json:"schema"`
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	// Kind, ManagerID, and ManagerType are transitional fields used by the
+	// legacy internal observers while they migrate to Roles and PackageID.
+	Kind         string        `json:"-"`
+	ManagerID    string        `json:"-"`
+	ManagerType  string        `json:"-"`
+	Roles        []PackageRole `json:"roles"`
+	SourceKind   string        `json:"sourceKind,omitempty"` // package, image, engine, virtualization, system
+	Version      string        `json:"version,omitempty"`
+	InstalledBy  string        `json:"installedBy,omitempty"`
+	RuntimeID    EngineID      `json:"runtimeId,omitempty"`
+	Capabilities []string      `json:"capabilities,omitempty"`
+	Ownership    string        `json:"ownership,omitempty"`
+	Status       string        `json:"status,omitempty"`
+	ObservedAt   time.Time     `json:"observedAt"`
+}
+
+// Transitional aliases. Product-facing inventory uses HostRuntimePackage
+// with explicit PackageRole values; these names keep older internal code
+// compiling while each observer is migrated.
+type HostRuntimeManager = HostRuntimePackage
+type HostRuntimeLayer = HostRuntimePackage
 
 const (
 	HostRuntimeKindLayer       = "layer"
@@ -617,49 +663,67 @@ const (
 	HostRuntimeKindVolume      = "volume"
 )
 
-// HostRuntimeObject is an observed host runtime item. Observed objects are
-// read-only until explicitly adopted; managed objects may be reconciled by
-// Xallet. Kind identifies layer, virtualizer, manager, or container objects
-// without coupling the inventory to one platform.
+// HostRuntimeObject is the legacy read-only resource observation shape. New
+// inventory writers normalize these facts into Containers, Workers, and
+// Relations; it remains an internal bridge for existing observers/tests.
 type HostRuntimeObject struct {
-	Schema      string   `json:"schema"`
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"`
-	Name        string   `json:"name,omitempty"`
-	PID         int      `json:"pid,omitempty"`
-	ParentID    string   `json:"parentId,omitempty"`
-	ManagerID   string   `json:"managerId,omitempty"`
-	LayerID     string   `json:"layerId,omitempty"`
-	RuntimeID   EngineID `json:"runtimeId,omitempty"`
-	Status      string   `json:"status,omitempty"`
-	Health      string   `json:"health,omitempty"`
-	Source      string   `json:"source,omitempty"`
-	Ownership   string   `json:"ownership"` // observed or managed
-	CPUPercent  float64  `json:"cpuPercent,omitempty"`
-	MemoryBytes uint64   `json:"memoryBytes,omitempty"`
-	// CPUObserved and MemoryObserved state exactly which pressure dimensions
-	// this sample contains. A zero value without its corresponding flag is
-	// unknown, never evidence that the Computer is idle. Placement uses a
-	// Computer's pressure only when every running Container supplied both.
+	Schema         string    `json:"schema"`
+	ID             string    `json:"id"`
+	Kind           string    `json:"kind"`
+	Name           string    `json:"name,omitempty"`
+	PID            int       `json:"pid,omitempty"`
+	ParentID       string    `json:"parentId,omitempty"`
+	ManagerID      string    `json:"managerId,omitempty"`
+	PackageID      string    `json:"packageId,omitempty"`
+	LayerID        string    `json:"layerId,omitempty"`
+	RuntimeID      EngineID  `json:"runtimeId,omitempty"`
+	Status         string    `json:"status,omitempty"`
+	Health         string    `json:"health,omitempty"`
+	Source         string    `json:"source,omitempty"`
+	Ownership      string    `json:"ownership"`
+	CPUPercent     float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes    uint64    `json:"memoryBytes,omitempty"`
 	CPUObserved    bool      `json:"cpuObserved,omitempty"`
 	MemoryObserved bool      `json:"memoryObserved,omitempty"`
 	ObservedAt     time.Time `json:"observedAt"`
 }
 
-type HostRuntimeLayer struct {
-	Schema string `json:"schema"`
-	ID     string `json:"id"`
-	Name   string `json:"name,omitempty"`
-	Kind   string `json:"kind"` // interpreter, compiler, toolchain, runtime, oci
-	// SourceKind names the material that supplies the Layer. Product-facing
-	// Layers are package- or image-backed; engine and virtualization values are
-	// retained only for internal placement evidence.
-	SourceKind   string    `json:"sourceKind,omitempty"` // package, image, engine, virtualization
-	Version      string    `json:"version,omitempty"`
-	ManagerID    string    `json:"managerId,omitempty"`
-	RuntimeID    EngineID  `json:"runtimeId,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	ObservedAt   time.Time `json:"observedAt"`
+// HostRuntimeWorker is a live instance of a Worker Package. It describes
+// active work, never installed software. Process names and executable paths
+// remain local and are not included in the entity graph.
+type HostRuntimeWorker struct {
+	Schema         string    `json:"schema"`
+	ID             string    `json:"id"`
+	PackageID      string    `json:"packageId"`
+	ContainerID    string    `json:"containerId,omitempty"`
+	ManagerID      string    `json:"managerId,omitempty"`
+	PID            int       `json:"pid,omitempty"`
+	Status         string    `json:"status"`
+	Health         string    `json:"health,omitempty"`
+	Ownership      string    `json:"ownership"`
+	CPUPercent     float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes    uint64    `json:"memoryBytes,omitempty"`
+	CPUObserved    bool      `json:"cpuObserved,omitempty"`
+	MemoryObserved bool      `json:"memoryObserved,omitempty"`
+	ObservedAt     time.Time `json:"observedAt"`
+}
+
+// HostRuntimeContainer is an isolation boundary created and supervised by a
+// Manager Package. It is not a software role and may contain zero or more
+// Worker instances.
+type HostRuntimeContainer struct {
+	Schema         string    `json:"schema"`
+	ID             string    `json:"id"`
+	ManagerID      string    `json:"managerId"`
+	RuntimeID      EngineID  `json:"runtimeId,omitempty"`
+	Status         string    `json:"status"`
+	Health         string    `json:"health,omitempty"`
+	Ownership      string    `json:"ownership"`
+	CPUPercent     float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes    uint64    `json:"memoryBytes,omitempty"`
+	CPUObserved    bool      `json:"cpuObserved,omitempty"`
+	MemoryObserved bool      `json:"memoryObserved,omitempty"`
+	ObservedAt     time.Time `json:"observedAt"`
 }
 
 type HostRuntimeRelation struct {
@@ -672,25 +736,24 @@ type HostRuntimeRelation struct {
 	ObservedAt time.Time `json:"observedAt"`
 }
 
-type HostRuntimeManager struct {
-	Schema       string    `json:"schema"`
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	ManagerType  string    `json:"managerType"`
-	Version      string    `json:"version,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	Ownership    string    `json:"ownership"`
-	ObservedAt   time.Time `json:"observedAt"`
-}
-
-type HostRuntimePackage struct {
+type HostRuntimeInstallation struct {
 	Schema     string    `json:"schema"`
 	ID         string    `json:"id"`
+	PackageID  string    `json:"packageId"`
+	ManagerID  string    `json:"managerId,omitempty"`
 	Name       string    `json:"name"`
 	Version    string    `json:"version,omitempty"`
-	ManagerID  string    `json:"managerId"`
 	Status     string    `json:"status"`
 	ObservedAt time.Time `json:"observedAt"`
+}
+
+func packageHasRole(pkg HostRuntimePackage, role PackageRole) bool {
+	for _, candidate := range pkg.Roles {
+		if candidate == role {
+			return true
+		}
+	}
+	return pkg.ManagerType == string(role) || pkg.Kind == string(role)
 }
 
 type HostRuntimeDisplay struct {
@@ -762,10 +825,31 @@ type LoadFailoverResult struct {
 }
 
 type LoadPlacementInput struct {
-	PreferredNodeID string   `json:"preferredNodeId,omitempty"`
-	GuestComputerID string   `json:"guestComputerId,omitempty"`
-	ExcludeNodeID   string   `json:"-"`
-	ExcludeNodeIDs  []string `json:"-"`
+	PreferredNodeID string `json:"preferredNodeId,omitempty"`
+	GuestComputerID string `json:"guestComputerId,omitempty"`
+	// StorageHandoffID and TargetVolumeID are an explicit proof that a
+	// transferable-local XSI volume was restored on the requested Computer.
+	// They are never inferred from placement or from a portable Pocket file.
+	StorageHandoffID string   `json:"storageHandoffId,omitempty"`
+	TargetVolumeID   string   `json:"targetVolumeId,omitempty"`
+	ExcludeNodeID    string   `json:"-"`
+	ExcludeNodeIDs   []string `json:"-"`
+}
+
+// LoadPlacementMoveInput is the explicit, operator-facing storage move
+// contract. The destination volume is already provisioned and restored; this
+// request only changes the durable placement after XSI has recorded its
+// signed handoff proof.
+type LoadPlacementMoveInput struct {
+	TargetNodeID     string `json:"targetNodeId"`
+	TargetVolumeID   string `json:"targetVolumeId"`
+	StorageHandoffID string `json:"storageHandoffId"`
+}
+
+type LoadPlacementMoveResult struct {
+	Placement        LoadPlacement `json:"placement"`
+	StorageHandoffID string        `json:"storageHandoffId"`
+	TargetVolumeID   string        `json:"targetVolumeId"`
 }
 
 // LoadPlacementCandidate is a privacy-safe explanation of one Computer's

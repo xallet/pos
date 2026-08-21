@@ -38,7 +38,7 @@ export type XalletV1Permission = {
 
 export type XalletV1Capability = {
   id: string;
-  kind: 'layer' | 'plugin' | 'virtualizer';
+  kind: 'package' | 'plugin' | 'organizer' | 'runtime';
   name: string;
   status: string;
   computerId?: string;

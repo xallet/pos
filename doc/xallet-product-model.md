@@ -58,16 +58,17 @@ Read [Xallet Seed v1](xallet-seed.md) for the recovery and derivation contract.
 
 ### Software on a Computer
 
-A **Manager** owns a local software ecosystem, such as Homebrew, APT, or a
-browser application. A **Package** is an installed artifact reported by that
-Manager. A **Layer** is the independently verified capability that Xallet can
-actually use, such as `runtime.python` or `runtime.node`.
+Every software unit observed by Xallet is a **Package**. Packages are
+categorized by role: **Organizers** coordinate the environment (shells,
+webviews, displays, virtualizers); **Managers** install or control software
+(browsers, installers, package managers, container managers); **Builders**
+provide runtimes and engines; and **Workers** perform user, business,
+automation, or service work.
 
-Packages are never started as Loads. A Pocket requests the Layer it needs. The
-Layer Installer Organizer selects an available Manager and a trusted package
-recipe, asks the user for approval, refreshes Computer inventory, and verifies
-the Layer before the Pocket continues. This preserves the user's existing
-software and avoids exposing arbitrary package commands as a product API.
+A **Container** is an optional isolation boundary managed by a Manager. A
+running Package is observed as a Worker instance with health, capabilities,
+resource state, and events. Reusable execution capabilities belong to Builder
+Packages; Layer is not part of the product vocabulary.
 
 ### What you can do with it
 

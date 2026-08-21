@@ -167,6 +167,14 @@ func computerHasBrowserManager(computer Computer, managerID string) bool {
 			return true
 		}
 	}
+	for _, pkg := range computer.Packages {
+		if pkg.ID != managerID {
+			continue
+		}
+		if pkg.ManagerType == "browser" || pkg.Kind == "browser" || packageHasRole(pkg, PackageRoleManager) {
+			return true
+		}
+	}
 	return false
 }
 

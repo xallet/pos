@@ -7,28 +7,28 @@ import (
 	"time"
 )
 
-func TestPocketLayerRequirementAcceptsConciseVersionedSyntax(t *testing.T) {
-	var requirement PocketLayerRequirement
+func TestPocketBuilderRequirementAcceptsConciseVersionedSyntax(t *testing.T) {
+	var requirement PocketBuilderRequirement
 	if err := json.Unmarshal([]byte(`"runtime.python>=3.12"`), &requirement); err != nil {
 		t.Fatalf("decode concise requirement: %v", err)
 	}
-	value, err := normalizePocketLayerRequirement(requirement)
+	value, err := normalizePocketBuilderRequirement(requirement)
 	if err != nil || value.Capability != "runtime.python" || value.Version != ">=3.12" {
 		t.Fatalf("normalized requirement=%+v err=%v", value, err)
 	}
-	if !layerVersionMatches("Python 3.12.4", value.Version) || layerVersionMatches("Python 3.11.9", value.Version) {
+	if !packageVersionMatches("Python 3.12.4", value.Version) || packageVersionMatches("Python 3.11.9", value.Version) {
 		t.Fatal("unexpected layer version matching")
 	}
 }
 
-func TestPocketLayerRequirementAcceptsExecutionFoundationCapabilities(t *testing.T) {
+func TestPocketBuilderRequirementAcceptsExecutionFoundationCapabilities(t *testing.T) {
 	for _, capability := range []string{"oci.containers", "virtualization.linux"} {
-		value, err := normalizePocketLayerRequirement(PocketLayerRequirement{Capability: capability})
+		value, err := normalizePocketBuilderRequirement(PocketBuilderRequirement{Capability: capability})
 		if err != nil || value.Capability != capability {
 			t.Fatalf("normalize %q = %+v, %v", capability, value, err)
 		}
 	}
-	if _, err := normalizePocketLayerRequirement(PocketLayerRequirement{Capability: "browser.context"}); err == nil {
+	if _, err := normalizePocketBuilderRequirement(PocketBuilderRequirement{Capability: "browser.context"}); err == nil {
 		t.Fatal("browser context is not a portable Layer requirement")
 	}
 }
@@ -47,12 +47,12 @@ func TestOCILayerRequirementResolvesThroughComputerManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish inventory: %v", err)
 	}
-	state, err := control.LayerRequirementsRuntime([]PocketLayerRequirement{{Capability: "oci.containers"}})
+	state, err := control.BuilderRequirementsRuntime([]PocketBuilderRequirement{{Capability: "oci.containers"}})
 	if err != nil || state.Status != "ready" || len(state.Candidates) != 1 {
 		t.Fatalf("resolve OCI Layer = %+v, %v", state, err)
 	}
 	candidate := state.Candidates[0]
-	if candidate.ManagerID != "" || candidate.LayerID != ociLayerID(EnginePodman) || candidate.ComputerNodeID != inventory.NodeID {
+	if candidate.ManagerID != "" || candidate.PackageID != ociPackageID(EnginePodman) || candidate.ComputerNodeID != inventory.NodeID {
 		t.Fatalf("unexpected OCI Layer candidate: %+v", candidate)
 	}
 }
@@ -71,12 +71,12 @@ func TestLayerRequirementDoesNotResolveFromStaleComputerInventory(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory.Layers = []HostRuntimeLayer{{Schema: "xallet.runtime.layer.v1", ID: toolchainLayerID("python"), Name: "Python", Kind: "interpreter", Version: "3.12.4", Capabilities: []string{"runtime.python"}, ObservedAt: time.Now().UTC()}}
+	inventory.Packages = []HostRuntimePackage{{Schema: "xallet.runtime.package.v1", ID: toolchainPackageID("python"), Name: "Python", Kind: "interpreter", Version: "3.12.4", Capabilities: []string{"runtime.python"}, ObservedAt: time.Now().UTC()}}
 	inventory.ObservedAt = time.Now().UTC().Add(-runtimeInventoryFreshness - time.Second)
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatal(err)
 	}
-	state, err := control.LayerRequirementsRuntime([]PocketLayerRequirement{{Capability: "runtime.python", Version: ">=3.12"}})
+	state, err := control.BuilderRequirementsRuntime([]PocketBuilderRequirement{{Capability: "runtime.python", Version: ">=3.12"}})
 	if err != nil || state.Status != string(StatusBlocked) || state.Message != "Computer inventory is stale; required Layers cannot be resolved" || len(state.Candidates) != 0 {
 		t.Fatalf("stale Layer resolution must be blocked: state=%+v err=%v", state, err)
 	}
@@ -96,16 +96,16 @@ func TestLayerUseBlocksMissingCompatibleComputerLayer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish inventory: %v", err)
 	}
-	inventory.Layers = []HostRuntimeLayer{{Schema: "xallet.runtime.layer.v1", ID: toolchainLayerID("python"), Name: "Python", Kind: "interpreter", Version: "Python 3.11.9", Capabilities: []string{"runtime.python"}, ObservedAt: time.Now().UTC()}}
+	inventory.Packages = []HostRuntimePackage{{Schema: "xallet.runtime.package.v1", ID: toolchainPackageID("python"), Name: "Python", Kind: "interpreter", Version: "Python 3.11.9", Capabilities: []string{"runtime.python"}, ObservedAt: time.Now().UTC()}}
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("apply test inventory: %v", err)
 	}
 	pocketID := "550e8400-e29b-41d4-a716-446655440001"
-	pocket, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: "running", Uses: PocketItemUses{Layers: []PocketLayerRequirement{{Capability: "runtime.python", Version: ">=3.12"}}}}}})
+	pocket, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: "running", Uses: PocketItemUses{Layers: []PocketBuilderRequirement{{Capability: "runtime.python", Version: ">=3.12"}}}}}})
 	if err != nil {
 		t.Fatalf("upsert pocket: %v", err)
 	}
-	state, err := control.LayerUseRuntime(pocketID, "worker")
+	state, err := control.BuilderUseRuntime(pocketID, "worker")
 	if err != nil || state.Status != string(StatusBlocked) {
 		t.Fatalf("incompatible layer state=%+v err=%v", state, err)
 	}
@@ -131,8 +131,8 @@ func TestLayerUseBlocksMissingCompatibleComputerLayer(t *testing.T) {
 	_ = pocket
 }
 
-func TestLinkToolchainLayersRequiresPackageAndBinaryEvidence(t *testing.T) {
-	layers, relations := linkToolchainLayers([]HostRuntimeLayer{{ID: toolchainLayerID("python"), Kind: "interpreter"}}, []HostRuntimePackage{{ID: "package:homebrew/python@3.12", Name: "python@3.12", ManagerID: "manager:homebrew"}}, time.Now().UTC())
+func TestLinkToolchainPackagesRequiresPackageAndBinaryEvidence(t *testing.T) {
+	layers, relations := linkToolchainPackages([]HostRuntimePackage{{ID: toolchainPackageID("python"), Kind: "interpreter"}}, []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", Name: "python@3.12", ManagerID: "manager:homebrew"}}, time.Now().UTC())
 	if layers[0].ManagerID != "manager:homebrew" || len(relations) != 1 || relations[0].To != layers[0].ID {
 		t.Fatalf("toolchain package relation: layers=%+v relations=%+v", layers, relations)
 	}

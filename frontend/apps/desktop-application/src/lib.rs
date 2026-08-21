@@ -70,19 +70,15 @@ struct DesktopService {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DesktopRuntimeObject {
+struct DesktopRuntimeWorker {
     #[serde(default)]
     schema: String,
     id: String,
-    kind: String,
+	package_id: String,
     #[serde(default)]
-    name: String,
-    #[serde(default)]
-    parent_id: String,
+    container_id: String,
     #[serde(default)]
     manager_id: String,
-    #[serde(default)]
-    layer_id: String,
     #[serde(default)]
     status: String,
     ownership: String,
@@ -96,11 +92,10 @@ struct DesktopRuntimeObject {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DesktopRuntimeLayer {
+struct DesktopRuntimePackage {
     #[serde(default)]
     schema: String,
     id: String,
-    kind: String,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -108,7 +103,9 @@ struct DesktopRuntimeLayer {
     #[serde(default)]
     version: String,
     #[serde(default)]
-    manager_id: String,
+    roles: Vec<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
     #[serde(default)]
     observed_at: String,
 }
@@ -137,13 +134,11 @@ struct DesktopRuntimeInventory {
     node_id: String,
     entity_id: String,
     #[serde(default)]
-    objects: Vec<DesktopRuntimeObject>,
+    workers: Vec<DesktopRuntimeWorker>,
     #[serde(default)]
-    layers: Vec<DesktopRuntimeLayer>,
+    containers: Vec<DesktopRuntimeContainer>,
     #[serde(default)]
     relations: Vec<DesktopRuntimeRelation>,
-    #[serde(default)]
-    managers: Vec<DesktopRuntimeManager>,
     #[serde(default)]
     packages: Vec<DesktopRuntimePackage>,
     observed_at: String,
@@ -151,28 +146,12 @@ struct DesktopRuntimeInventory {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DesktopRuntimeManager {
+struct DesktopRuntimeContainer {
     id: String,
-    name: String,
-    manager_type: String,
-    #[serde(default)]
-    version: String,
-    #[serde(default)]
-    binary: String,
-    #[serde(default)]
-    capabilities: Vec<String>,
-    ownership: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopRuntimePackage {
-    id: String,
-    name: String,
-    #[serde(default)]
-    version: String,
     manager_id: String,
     status: String,
+    #[serde(default)]
+    health: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

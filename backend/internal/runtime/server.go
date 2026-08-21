@@ -438,6 +438,10 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		s.handleLoadPlacementDispatch(w, r, load)
 		return
 	}
+	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "move" {
+		s.handleLoadPlacementMove(w, r, load)
+		return
+	}
 	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "candidates" {
 		s.handleLoadPlacementCandidates(w, r, load)
 		return
@@ -1319,7 +1323,7 @@ func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 		return view, true
 	}
 	for index := range view.Items {
-		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Layers) == 0 {
+		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Packages) == 0 {
 			continue
 		}
 		runtime, err := control.ItemUseRuntime(pocketID, view.Items[index].ID)

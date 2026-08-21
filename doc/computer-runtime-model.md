@@ -5,9 +5,7 @@
 > document retains the lower-level placement and reconciliation model.
 
 Status: target architecture. This document defines the vocabulary and ownership
-model that future runtime changes must follow. It intentionally does not add a
-second public API or claim that every part of the current implementation has
-already been migrated.
+model that runtime changes must follow while Xallet is in development.
 
 ## Purpose
 
@@ -28,17 +26,22 @@ Computer
   ├─ Xallet Runtime
   │   └─ Organizers
   ├─ Managers
-  ├─ Layers
+  ├─ Packages
+  │   ├─ Organizers
+  │   ├─ Managers
+  │   ├─ Builders
+  │   └─ Workers
   └─ Containers
 ```
 
-An Organizer selects and invokes a Manager when the work needs an installed
-application. Runtime engines expose execution Layers directly; an OCI runtime
-Layer can create Containers through its named engine adapter.
+Every software unit observed on a Computer is a **Package**. Its role describes
+what it does; its runtime state describes whether it is installed, available,
+or running. A running Package is a **Worker** instance. A **Container** is an
+optional isolation boundary around a Worker, not a software role.
 
 ```text
-Organizer → Manager → Layer
-OCI runtime Layer ──creates──> Container
+Organizer → Manager → Builder → Worker
+Manager ──creates/manages──> Container ──contains──> Worker
 ```
 
 This is an operational relationship, not an assertion that an Organizer owns
@@ -247,6 +250,25 @@ guest host-node ID. The guest's own `xalletd` publishes its Managers and
 Layers. This preserves the boundary: the parent never infers a guest address,
 copies a guest disk path, or treats a VM process as an OCI engine.
 
+### Package roles
+
+The role is a functional classification of a Package. A Package may expose
+more than one role when it genuinely performs more than one function; the
+inventory records each role rather than inventing duplicate software objects.
+
+- **Organizer** — coordinates or exposes the execution environment. Examples
+  include shells, webviews, native display surfaces, filesystems, networks,
+  and virtualizers.
+- **Manager** — installs, supervises, hosts, or controls software. Examples
+  include browsers, installers, package managers, and container managers.
+- **Builder** — provides a runtime or execution engine. Examples include
+  Node.js, Python, V8, Java, compilers, and workflow engines.
+- **Worker** — performs the actual user, business, automation, or service
+  function. Examples include web applications, scripts, agents, background
+  jobs, and data processors.
+
+These roles replace the former use of Layer as a general product category.
+
 ### Manager
 
 A Manager is an installed application or control surface that Xallet can
@@ -261,23 +283,20 @@ Manager types include:
 - **virtualizer** — OrbStack, WSL, Docker Desktop's virtual-machine facility;
   supplies virtualized execution environments.
 
-OCI engines—Podman, Docker Engine/Desktop, containerd, and Apple Container—
-are **runtime identities** that implement the `oci.containers` Layer. They are
-not Computer Managers. Likewise sh, bash, zsh, PowerShell, and Windows
-`cmd.exe` are not Managers: they are shell execution variants used by the
-`xallet.shell` Organizer.
+OCI engines—Podman, Docker Engine/Desktop, containerd, and Apple Container—are
+Container Managers. Likewise sh, bash, zsh, PowerShell, and Windows `cmd.exe`
+are Organizer packages: they expose shell execution rather than being Workers.
 
 The type describes the Manager's role, not who installed it. For example,
 Homebrew may install Chrome, but Chrome remains a Browser Manager and Homebrew
 remains an Installer Manager.
 
-### Layer
+### Builder capabilities
 
-A Layer is a reusable, versioned execution foundation that is available on a
-Computer. It is a capability, not a program instance and not the installer
-which supplied it.
+A Builder Package provides a reusable, versioned execution capability. It is
+not a program instance and not the installer which supplied it.
 
-Examples:
+Examples include:
 
 - `runtime.python@3.12`, `runtime.php@8.4`, and `runtime.node@22`;
 - `build.go@1.24` or a compiler/toolchain capability;
@@ -289,14 +308,21 @@ instead record the runtime identity that implements them. The same Layer may be
 supplied by different Managers on different Computers: Python can come from
 Homebrew, Apt, Nix, or the operating system.
 
-Xallet Layers are not OCI image filesystem layers. Documentation and APIs must
-refer to the latter as **image layers**.
+Xallet software Packages are not OCI image filesystem layers. Documentation and
+APIs must refer to the latter as **image layers**.
+
+### Worker and running state
+
+A Worker is the active form of a Worker Package. Xallet observes its lifecycle,
+health, resource usage, start time, runtime/process identity, capabilities, and
+events. A Worker may run directly on a Computer, inside a virtual Computer, or
+inside a Container. The same Package may produce multiple Worker instances.
 
 ### Container
 
-A Container is a concrete isolated application environment created from an OCI
-image. It has processes, configuration, mounts, networks, and a lifecycle. It
-consumes the `oci.containers` Layer. It is not itself a Layer.
+A Container is a concrete isolated application environment created and managed
+by a Container Manager. It has processes, configuration, mounts, networks, and
+a lifecycle. It contains Workers; it is not itself a Worker or Package role.
 
 Computer monitoring reports Xallet-managed Containers and, where an engine
 supports it, other externally owned Containers. External Containers are

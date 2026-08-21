@@ -11,15 +11,15 @@ export type DesktopComputer = {
   trustLevel: string;
   observedAt?: string;
   health: { status: string; inventoryFresh: boolean; readyRuntimeCount?: number; placementReady: boolean; reasons?: string[] };
-  managerCount?: number;
-  layerCount?: number;
+	packageCount?: number;
   availableBrowserContextCount?: number;
 };
 
 export type DesktopComputerSoftware = {
-  managers: Array<{ id: string; name: string; kind: string; version?: string; packageCount: number; capabilities?: string[] }>;
-  packages: Array<{ id: string; name: string; version?: string; status: string; managerId: string; provides?: string[] }>;
-  layers: Array<{ id: string; name: string; kind: string; sourceKind?: string; version?: string; managerId?: string; capabilities?: string[] }>;
+  packages: Array<{ id: string; name: string; roles: Array<'organizer' | 'manager' | 'builder' | 'worker'>; sourceKind?: string; version?: string; capabilities?: string[] }>;
+  workers: Array<{ id: string; packageId: string; containerId?: string; status: string; health?: string }>;
+  containers: Array<{ id: string; managerId: string; status: string; health?: string }>;
+  installations: Array<{ id: string; packageId: string; name: string; version?: string; status: string; provides?: string[] }>;
 };
 
 export type DesktopComputerDetail = DesktopComputer & { software: DesktopComputerSoftware };

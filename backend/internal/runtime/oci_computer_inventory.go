@@ -8,34 +8,35 @@ import (
 	"time"
 )
 
-// computerOCILayers describes each available OCI implementation as an
-// execution Layer. Podman, Docker, and Apple Container are runtime engines:
-// their stable runtime identity belongs to the Layer, rather than creating a
-// Manager record for an implementation Xallet executes through directly.
-func computerOCILayers(engines []EngineInventory, observedAt time.Time) []HostRuntimeLayer {
-	layers := make([]HostRuntimeLayer, 0, len(engines))
+// computerOCIPackages describes each available OCI implementation as a
+// Manager Package. Docker, Podman, and Apple Container create and supervise
+// Containers; their engine identity remains an adapter detail on the Package.
+func computerOCIPackages(engines []EngineInventory, observedAt time.Time) []HostRuntimePackage {
+	packages := make([]HostRuntimePackage, 0, len(engines))
 	for _, engine := range engines {
 		if !engine.Available {
 			continue
 		}
-		layerID := ociLayerID(engine.EngineID)
-		layers = append(layers, HostRuntimeLayer{
-			Schema:       "xallet.runtime.layer.v1",
-			ID:           layerID,
-			Name:         ociEngineName(engine.EngineID) + " OCI Containers",
-			Kind:         "oci",
+		packageID := ociPackageID(engine.EngineID)
+		packages = append(packages, HostRuntimePackage{
+			Schema:       "xallet.runtime.package.v1",
+			ID:           packageID,
+			Name:         ociEngineName(engine.EngineID),
+			Roles:        []PackageRole{PackageRoleManager, PackageRoleBuilder},
 			SourceKind:   "engine",
 			Version:      strings.TrimSpace(engine.Version),
 			RuntimeID:    engine.EngineID,
 			Capabilities: uniqueSortedStrings(append([]string{"oci.containers", "runtime.oci", "runtime.oci." + string(engine.EngineID)}, engine.Capabilities...)),
+			Ownership:    "observed",
+			Status:       "available",
 			ObservedAt:   observedAt,
 		})
 	}
-	sort.Slice(layers, func(i, j int) bool { return layers[i].ID < layers[j].ID })
-	return layers
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages
 }
 
-func ociLayerID(engine EngineID) string { return "layer:oci/" + string(engine) }
+func ociPackageID(engine EngineID) string { return "package:oci/" + string(engine) }
 
 func ociEngineName(engine EngineID) string {
 	switch engine {
@@ -51,7 +52,7 @@ func ociEngineName(engine EngineID) string {
 }
 
 // ResolveLocalOCIContainerRuntime turns a planner-selected engine into the
-// explicit Computer → OCI Layer execution trail for a container Item. The
+// explicit Computer → OCI Manager Package execution trail for a container Item. The
 // engine registry remains an adapter detail; a container is only eligible when
 // that adapter is backed by the currently observed Computer graph.
 func (c *ControlPlane) ResolveLocalOCIContainerRuntime(engine EngineID) (PocketContainerRuntime, error) {
@@ -112,26 +113,30 @@ func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID)
 	if !engineReadyForPlacement(runtime) {
 		return PocketContainerRuntime{}, fmt.Errorf("OCI engine %s is not ready on this Computer: %s", engine, enginePlacementHealth(runtime))
 	}
-	layerID := ociLayerID(engine)
-	layerFound := false
-	for _, layer := range inventory.Computer.Layers {
-		if layer.ID != layerID || layer.Kind != "oci" || layer.RuntimeID != engine || !containsStringValue(layer.Capabilities, "oci.containers") {
+	packageID := ociPackageID(engine)
+	packageFound := false
+	packages := append([]HostRuntimePackage(nil), inventory.Computer.Packages...)
+	packages = append(packages, inventory.Packages...)
+	packages = append(packages, inventory.Layers...)
+	packages = append(packages, inventory.Computer.Layers...)
+	for _, pkg := range packages {
+		if pkg.ID != packageID || (!packageHasRole(pkg, PackageRoleManager) && pkg.Kind != "oci" && pkg.SourceKind != "engine" && containsStringValue(pkg.Capabilities, "oci.containers") == false) || (pkg.RuntimeID != "" && pkg.RuntimeID != engine) || !containsStringValue(pkg.Capabilities, "oci.containers") {
 			continue
 		}
-		layerFound = true
-		if layer.ObservedAt.After(observedAt) {
-			observedAt = layer.ObservedAt
+		packageFound = true
+		if pkg.ObservedAt.After(observedAt) {
+			observedAt = pkg.ObservedAt
 		}
 		break
 	}
-	if !layerFound {
-		return PocketContainerRuntime{}, fmt.Errorf("OCI runtime Layer %s is unavailable on this Computer", layerID)
+	if !packageFound {
+		return PocketContainerRuntime{}, fmt.Errorf("OCI Container Manager %s is unavailable on this Computer", packageID)
 	}
 	return PocketContainerRuntime{
 		Status:         "ready",
-		Message:        "OCI runtime Layer is available",
+		Message:        "OCI Container Manager is available",
 		ComputerNodeID: inventory.NodeID,
-		LayerID:        layerID,
+		PackageID:      packageID,
 		EngineID:       engine,
 		ObservedAt:     observedAt,
 	}, nil

@@ -719,7 +719,7 @@ export type XalletPocketPackage = string | {
 
 export type XalletPocketItemInput = {
   id?: string;
-  kind: 'layer' | 'container' | 'virtualizer' | 'organizer';
+  kind: 'builder' | 'container' | 'virtualizer' | 'organizer';
   name?: string;
   source?: string;
   runner?: string;

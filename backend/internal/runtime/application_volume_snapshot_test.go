@@ -160,7 +160,7 @@ func TestLinkStagedSnapshotImportsOnlyVerifiedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := PocketVolumeSnapshotImportInput{ID: snapshotID, SizeBytes: size, SHA256: digest}
+	input := PocketVolumeSnapshotImportInput{ID: snapshotID, VolumeManifestID: volume.ManifestID, SizeBytes: size, SHA256: digest}
 	imported, err := controller.ImportVolumeSnapshot(context.Background(), volume.ID, input)
 	if err != nil || imported.ID != snapshotID || imported.SHA256 != digest {
 		t.Fatalf("imported snapshot=%+v err=%v", imported, err)
@@ -370,7 +370,7 @@ func TestSnapshotHandoffRecordsOnlySignedReceiverReceipt(t *testing.T) {
 		t.Fatalf("different receipt retry must be rejected, got %v", err)
 	}
 	importedAt := time.Now().UTC()
-	imported := PocketVolumeSnapshotHandoffAttestationInput{Stage: PocketVolumeSnapshotHandoffImported, ComputerNodeID: "target-computer", OccurredAt: importedAt}
+	imported := PocketVolumeSnapshotHandoffAttestationInput{Stage: PocketVolumeSnapshotHandoffImported, ComputerNodeID: "target-computer", TargetVolumeID: volume.ID, OccurredAt: importedAt}
 	imported.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(targetPrivate, []byte(snapshotHandoffAttestationSigningPayload(snapshot, confirmed, imported))))
 	invalidImport := imported
 	invalidImport.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(targetPrivate, []byte("wrong attestation")))
@@ -391,7 +391,7 @@ func TestSnapshotHandoffRecordsOnlySignedReceiverReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	restoredAt := time.Now().UTC()
-	restored := PocketVolumeSnapshotHandoffAttestationInput{Stage: PocketVolumeSnapshotHandoffRestored, ComputerNodeID: "target-computer", OccurredAt: restoredAt}
+	restored := PocketVolumeSnapshotHandoffAttestationInput{Stage: PocketVolumeSnapshotHandoffRestored, ComputerNodeID: "target-computer", TargetVolumeID: volume.ID, OccurredAt: restoredAt}
 	restored.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(targetPrivate, []byte(snapshotHandoffAttestationSigningPayload(snapshot, confirmed, restored))))
 	body, err := json.Marshal(restored)
 	if err != nil {
@@ -421,9 +421,9 @@ func TestTargetComputerSignsSnapshotHandoffAttestation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	snapshot := PocketVolumeSnapshot{ID: "snapshot-1", VolumeID: "volume-1", SizeBytes: 5, SHA256: strings.Repeat("a", 64)}
+	snapshot := PocketVolumeSnapshot{ID: "snapshot-1", VolumeID: "volume-1", ManifestID: "data", SizeBytes: 5, SHA256: strings.Repeat("a", 64)}
 	handoff := PocketVolumeSnapshotHandoff{ID: "handoff-1", SnapshotID: snapshot.ID, Signature: "source-signature", SourceComputerNodeID: "source", TargetComputerNodeID: identity.NodeID, ReceiverNodeID: "receiver", ReceiptSignature: "receiver-signature"}
-	attestation, err := control.SignVolumeSnapshotHandoffAttestation(snapshot, handoff, PocketVolumeSnapshotHandoffImported, now)
+	attestation, err := control.SignVolumeSnapshotHandoffAttestation(snapshot, handoff, "78787878-7878-4787-8787-787878787878", PocketVolumeSnapshotHandoffImported, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,12 +432,12 @@ func TestTargetComputerSignsSnapshotHandoffAttestation(t *testing.T) {
 		t.Fatal(err)
 	}
 	signature, _ := base64.RawStdEncoding.DecodeString(attestation.Signature)
-	if attestation.ComputerNodeID != identity.NodeID || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(snapshotHandoffAttestationSigningPayload(snapshot, handoff, attestation)), signature) {
+	if attestation.ComputerNodeID != identity.NodeID || attestation.TargetVolumeID != "78787878-7878-4787-8787-787878787878" || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(snapshotHandoffAttestationSigningPayload(snapshot, handoff, attestation)), signature) {
 		t.Fatalf("invalid target attestation: %+v", attestation)
 	}
 	wrongTarget := handoff
 	wrongTarget.TargetComputerNodeID = "other-computer"
-	if _, err := control.SignVolumeSnapshotHandoffAttestation(snapshot, wrongTarget, PocketVolumeSnapshotHandoffImported, now); err == nil {
+	if _, err := control.SignVolumeSnapshotHandoffAttestation(snapshot, wrongTarget, "78787878-7878-4787-8787-787878787878", PocketVolumeSnapshotHandoffImported, now); err == nil {
 		t.Fatal("local Computer must not attest another target's handoff")
 	}
 	if _, err := control.PutEntity(EntityInput{ID: "entity-attestation", DisplayName: "Attestation"}); err != nil {
@@ -533,7 +533,7 @@ func TestTargetComputerSubmitsImportedHandoffAttestationToSource(t *testing.T) {
 	if err := os.WriteFile(targetArchive, sourceArchive, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := targetController.ImportVolumeSnapshot(context.Background(), targetVolume.ID, PocketVolumeSnapshotImportInput{ID: sourceSnapshot.ID, SizeBytes: sourceSnapshot.SizeBytes, SHA256: sourceSnapshot.SHA256}); err != nil {
+	if _, err := targetController.ImportVolumeSnapshot(context.Background(), targetVolume.ID, PocketVolumeSnapshotImportInput{ID: sourceSnapshot.ID, VolumeManifestID: sourceSnapshot.ManifestID, SizeBytes: sourceSnapshot.SizeBytes, SHA256: sourceSnapshot.SHA256}); err != nil {
 		t.Fatal(err)
 	}
 	enabled := true

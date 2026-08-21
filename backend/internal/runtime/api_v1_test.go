@@ -86,10 +86,9 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	observedAt := time.Now().UTC()
 	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
 		NodeID: setup.ComputerRegistration.ComputerID, EntityID: setup.Entity.ID, ObservedAt: observedAt,
-		Managers:  []HostRuntimeManager{{ID: "manager:homebrew", Name: "Homebrew", ManagerType: "installer", Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}},
-		Packages:  []HostRuntimePackage{{ID: "package:homebrew/python@3.12", Name: "python@3.12", Version: "3.12.10", Status: "installed", ManagerID: "manager:homebrew", ObservedAt: observedAt}},
-		Layers:    []HostRuntimeLayer{{ID: "layer:toolchain/python", Name: "Python", Kind: "interpreter", Version: "Python 3.12.10", ManagerID: "manager:homebrew", Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
-		Relations: []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "layer:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
+		Packages:      []HostRuntimePackage{{ID: packageManagerID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
+		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
+		Relations:     []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "package:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +98,8 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	var computer V1ComputerDetail
 	decode(response, &computer)
-	if len(computer.Software.Managers) != 1 || computer.Software.Managers[0].PackageCount != 1 || len(computer.Software.Packages) != 1 || !slices.Contains(computer.Software.Packages[0].Provides, "layer:toolchain/python") || len(computer.Software.Layers) != 1 {
-		t.Fatalf("computer software did not retain Manager/package/Layer relationships: %#v", computer.Software)
+	if len(computer.Software.Packages) != 2 || len(computer.Software.Installations) != 1 || !slices.Contains(computer.Software.Installations[0].Provides, "package:toolchain/python") {
+		t.Fatalf("computer software did not retain Package relationships: %#v", computer.Software)
 	}
 	response = request(http.MethodGet, "/v1/entity/security", nil)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"seedConfigured":true`)) {

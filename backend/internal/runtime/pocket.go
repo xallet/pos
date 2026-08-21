@@ -94,36 +94,42 @@ type PocketItemState struct {
 // lowers network and storage uses to the OCI planner's existing network and
 // logical-volume contracts; display remains a typed attachment intent.
 type PocketItemUses struct {
-	Network string                    `json:"network,omitempty"`
-	Storage []PocketStorageAttachment `json:"storage,omitempty"`
-	Display string                    `json:"display,omitempty"`
-	Browser *PocketBrowserUse         `json:"browser,omitempty"`
-	Layers  []PocketLayerRequirement  `json:"layers,omitempty"`
+	Network  string                     `json:"network,omitempty"`
+	Storage  []PocketStorageAttachment  `json:"storage,omitempty"`
+	Display  string                     `json:"display,omitempty"`
+	Browser  *PocketBrowserUse          `json:"browser,omitempty"`
+	Packages []PocketBuilderRequirement `json:"packages,omitempty"`
+	Builders []PocketBuilderRequirement `json:"builders,omitempty"`
+	// Layers is a temporary decode-only alias for manifests written before the
+	// Package taxonomy was adopted. New manifests should use builders/packages.
+	Layers []PocketBuilderRequirement `json:"layers,omitempty"`
 }
 
-// PocketLayerRequirement names a portable executable capability. It does not
+// PocketBuilderRequirement names a portable executable capability. It does not
 // carry a local executable path; that is resolved against a target Computer.
 // It accepts concise YAML such as `runtime.python>=3.12`.
-type PocketLayerRequirement struct {
+type PocketBuilderRequirement struct {
 	Capability string `json:"capability"`
 	Version    string `json:"version,omitempty"`
 }
 
-func (r *PocketLayerRequirement) UnmarshalJSON(data []byte) error {
+type PocketLayerRequirement = PocketBuilderRequirement
+
+func (r *PocketBuilderRequirement) UnmarshalJSON(data []byte) error {
 	var concise string
 	if err := json.Unmarshal(data, &concise); err == nil {
-		capability, version := splitLayerRequirement(concise)
+		capability, version := splitBuilderRequirement(concise)
 		r.Capability, r.Version = capability, version
 		return nil
 	}
-	type raw PocketLayerRequirement
+	type raw PocketBuilderRequirement
 	var value raw
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	*r = PocketLayerRequirement(value)
+	*r = PocketBuilderRequirement(value)
 	return nil
 }
 
@@ -143,6 +149,7 @@ type PocketContainerRuntime struct {
 	Status          string    `json:"status"`
 	Message         string    `json:"message,omitempty"`
 	ComputerNodeID  string    `json:"computerNodeId,omitempty"`
+	PackageID       string    `json:"packageId,omitempty"`
 	LayerID         string    `json:"layerId,omitempty"`
 	GuestComputerID string    `json:"guestComputerId,omitempty"`
 	EngineID        EngineID  `json:"engineId,omitempty"`
@@ -176,6 +183,7 @@ type PocketItemUseTarget struct {
 	ComputerNodeID string `json:"computerNodeId"`
 	ManagerID      string `json:"managerId"`
 	ContextID      string `json:"contextId"`
+	PackageID      string `json:"packageId,omitempty"`
 	LayerID        string `json:"layerId,omitempty"`
 	Capability     string `json:"capability,omitempty"`
 	Version        string `json:"version,omitempty"`
@@ -746,7 +754,9 @@ func clonePocketCore(core []PocketCore) []PocketCore {
 
 func clonePocketItemUses(uses PocketItemUses) PocketItemUses {
 	uses.Storage = append([]PocketStorageAttachment(nil), uses.Storage...)
-	uses.Layers = append([]PocketLayerRequirement(nil), uses.Layers...)
+	uses.Packages = append([]PocketBuilderRequirement(nil), uses.Packages...)
+	uses.Builders = append([]PocketBuilderRequirement(nil), uses.Builders...)
+	uses.Layers = append([]PocketBuilderRequirement(nil), uses.Layers...)
 	if uses.Browser != nil {
 		browser := *uses.Browser
 		browser.Capabilities = append([]string(nil), uses.Browser.Capabilities...)
@@ -1243,8 +1253,11 @@ func normalizePocketItemUses(input PocketItemUses, core map[string]PocketCore) (
 		input.Browser = &browser
 	}
 	seenLayers := map[string]bool{}
-	for index := range input.Layers {
-		requirement, err := normalizePocketLayerRequirement(input.Layers[index])
+	requirements := append(append([]PocketBuilderRequirement(nil), input.Packages...), input.Builders...)
+	requirements = append(requirements, input.Layers...)
+	input.Layers = nil
+	for index := range requirements {
+		requirement, err := normalizePocketBuilderRequirement(requirements[index])
 		if err != nil {
 			return PocketItemUses{}, err
 		}
@@ -1253,9 +1266,10 @@ func normalizePocketItemUses(input PocketItemUses, core map[string]PocketCore) (
 			return PocketItemUses{}, fmt.Errorf("duplicate layer requirement %q", key)
 		}
 		seenLayers[key] = true
-		input.Layers[index] = requirement
+		requirements[index] = requirement
 	}
-	input.Layers = append([]PocketLayerRequirement(nil), input.Layers...)
+	input.Packages = append([]PocketBuilderRequirement(nil), requirements...)
+	input.Builders = append([]PocketBuilderRequirement(nil), requirements...)
 	input.Storage = append([]PocketStorageAttachment(nil), input.Storage...)
 	return input, nil
 }

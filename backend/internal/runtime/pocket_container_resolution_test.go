@@ -29,7 +29,7 @@ func TestResolveLocalOCIContainerRuntimeUsesComputerRuntimeLayer(t *testing.T) {
 	}
 	if resolved.Status != "ready" ||
 		resolved.ComputerNodeID != inventory.NodeID ||
-		resolved.LayerID != ociLayerID(EnginePodman) ||
+		resolved.PackageID != ociPackageID(EnginePodman) ||
 		resolved.EngineID != EnginePodman {
 		t.Fatalf("unexpected OCI container execution resolution: %+v", resolved)
 	}
@@ -103,7 +103,7 @@ func TestPocketCompositionBlocksUntilComputerOCIExecutionFoundationExists(t *tes
 		t.Fatalf("expected materialized resolved Pocket, got %+v", ready)
 	}
 	execution := ready.Items[0].Runtime.Container
-	if execution.Status != "ready" || execution.LayerID != ociLayerID(EngineDocker) || execution.EngineID != EngineDocker {
+	if execution.Status != "ready" || execution.PackageID != ociPackageID(EngineDocker) || execution.EngineID != EngineDocker {
 		t.Fatalf("unexpected resolved container runtime: %+v", execution)
 	}
 }

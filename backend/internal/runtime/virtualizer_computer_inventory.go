@@ -8,11 +8,10 @@ import (
 	"time"
 )
 
-// computerVirtualizerManagers observes installed virtualizer control surfaces
-// separately from OCI runtime Layers. A product may expose both facets (for example
-// Docker Desktop or OrbStack); they retain distinct Manager IDs because one
-// creates guest Computers while the other creates Containers.
-func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []HostRuntimeLayer, []HostRuntimeRelation) {
+// computerVirtualizerPackages observes virtualizers as Packages with both
+// Organizer and Manager roles: they expose a virtual Computer environment and
+// create and supervise that environment.
+func computerVirtualizerPackages(observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
 	type candidate struct {
 		id, name, binary string
 	}
@@ -34,8 +33,7 @@ func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []
 			candidate{id: string(HypervisorLima), name: "Lima", binary: "limactl"},
 		)
 	}
-	managers := []HostRuntimeManager{}
-	layers := []HostRuntimeLayer{}
+	packages := []HostRuntimePackage{}
 	relations := []HostRuntimeRelation{}
 	for _, candidate := range candidates {
 		if candidate.binary != "" {
@@ -43,8 +41,7 @@ func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []
 				continue
 			}
 		}
-		managerID := virtualizerManagerID(candidate.id)
-		layerID := virtualizerLayerID(candidate.id)
+		packageID := virtualizerPackageID(candidate.id)
 		capabilities := uniqueSortedStrings([]string{
 			"virtualization.manage",
 			"virtualization." + candidate.id,
@@ -52,32 +49,29 @@ func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []
 			"computer.guest.lifecycle",
 			"computer.guest.execute",
 		})
-		managers = append(managers, HostRuntimeManager{
-			Schema: "xallet.runtime.manager.v1", ID: managerID, Name: candidate.name,
-			ManagerType: "virtualizer", Capabilities: capabilities, Ownership: "observed", ObservedAt: observedAt,
-		})
-		layers = append(layers, HostRuntimeLayer{
-			Schema: "xallet.runtime.layer.v1", ID: layerID, Name: candidate.name + " Virtualization",
-			Kind: "virtualization", SourceKind: "virtualization", ManagerID: managerID,
-			Capabilities: uniqueSortedStrings([]string{"virtualization.linux", "virtualization." + candidate.id}), ObservedAt: observedAt,
-		})
-		relations = append(relations, HostRuntimeRelation{
-			Schema: "xallet.runtime.relation.v1", From: managerID, To: layerID, Kind: "provides",
-			Evidence: []string{"manager.probe"}, Confidence: "high", ObservedAt: observedAt,
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: packageID, Name: candidate.name,
+			Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization",
+			ManagerID: packageID, ManagerType: "virtualizer", Kind: "virtualizer",
+			Capabilities: uniqueSortedStrings(append(capabilities, "virtualization.linux")), Ownership: "observed", Status: "available", ObservedAt: observedAt,
 		})
 	}
-	sort.Slice(managers, func(i, j int) bool { return managers[i].ID < managers[j].ID })
-	sort.Slice(layers, func(i, j int) bool { return layers[i].ID < layers[j].ID })
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
 	sort.Slice(relations, func(i, j int) bool { return relations[i].From < relations[j].From })
-	return managers, layers, relations
+	return packages, relations
 }
 
-func virtualizerManagerID(id string) string {
-	return "manager:virtualizer/" + strings.ToLower(strings.TrimSpace(id))
+// computerVirtualizerManagers is the transitional adapter for the older
+// inventory assembly path. The normalized source is one role-bearing Package.
+func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []HostRuntimePackage, []HostRuntimeRelation) {
+	packages, relations := computerVirtualizerPackages(observedAt)
+	return append([]HostRuntimeManager(nil), packages...), packages, relations
 }
 
-func virtualizerLayerID(id string) string {
-	return "layer:virtualization/" + strings.ToLower(strings.TrimSpace(id))
+func virtualizerPackageID(id string) string {
+	return "package:virtualization/" + strings.ToLower(strings.TrimSpace(id))
 }
+
+func virtualizerManagerID(id string) string { return virtualizerPackageID(id) }
 
 func guestComputerID(loadID string) string { return "computer:guest/" + strings.TrimSpace(loadID) }

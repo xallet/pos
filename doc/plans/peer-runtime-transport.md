@@ -78,14 +78,20 @@ snapshot -> requested -> received -> imported -> restored -> placement move
   provider verifies the snapshot digest and stores an opaque local artifact.
 - `restored` will require an empty stopped `transferable-local` destination.
 - Only after `restored` can a new placement use that target's new local XSI
-  anchor. There is never an automatic replacement volume or live migration.
+  anchor. The operator completes that transition with
+  `POST /api/loads/{loadId}/placement/move`, naming the target Computer,
+  target volume UUID, and handoff UUID. Xallet checks the stopped source,
+  logical volume manifest, expiry, and signed restored attestation before
+  writing a new placement revision. There is never an automatic replacement
+  volume or live migration.
 
 The backend records signed `received`, `imported`, and `restored` state
 transitions. The desktop Link now implements the concrete source offer and
 target receive/stage/import path through Nearby, while target xalletd signs
 and submits the latter two attestations after its own digest verification.
 An explicit placement move remains a separate XSI operation; transfer
-completion must never start or relocate a Pocket by itself.
+completion must never start or relocate a Pocket by itself. Starting the
+relocated Load is a separate approval-aware placement dispatch.
 
 ## Discovery and key providers
 

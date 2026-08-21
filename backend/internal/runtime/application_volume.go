@@ -53,8 +53,12 @@ type PocketVolumeRecord struct {
 // transport may later move the artifact after the usual grant and approval
 // checks.
 type PocketVolumeSnapshot struct {
-	ID         string                        `json:"id"`
-	VolumeID   string                        `json:"volumeId"`
+	ID       string `json:"id"`
+	VolumeID string `json:"volumeId"`
+	// ManifestID is the portable logical volume identity. VolumeID is a
+	// Computer-local runtime UUID and must never be used to bind a snapshot
+	// to a different Computer's destination.
+	ManifestID string                        `json:"volumeManifestId"`
 	SizeBytes  int64                         `json:"sizeBytes"`
 	SHA256     string                        `json:"sha256"`
 	Handoffs   []PocketVolumeSnapshotHandoff `json:"handoffs,omitempty"`
@@ -82,6 +86,7 @@ const (
 type PocketVolumeSnapshotHandoffAttestation struct {
 	Stage          PocketVolumeSnapshotHandoffStatus `json:"stage"`
 	ComputerNodeID string                            `json:"computerNodeId"`
+	TargetVolumeID string                            `json:"targetVolumeId"`
 	OccurredAt     time.Time                         `json:"occurredAt"`
 	Signature      string                            `json:"signature"`
 }

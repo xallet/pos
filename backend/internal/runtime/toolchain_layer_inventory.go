@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// discoverComputerToolchainLayers observes locally available language and
+// discoverComputerToolchainPackages observes locally available language and
 // compiler surfaces. It records portable identity, kind, version, and
 // capabilities only: executable paths remain local implementation detail.
-func discoverComputerToolchainLayers(ctx context.Context, observedAt time.Time) []HostRuntimeLayer {
+func discoverComputerToolchainPackages(ctx context.Context, observedAt time.Time) []HostRuntimePackage {
 	type candidate struct {
 		id           string
 		name         string
@@ -32,7 +32,7 @@ func discoverComputerToolchainLayers(ctx context.Context, observedAt time.Time) 
 		{id: "clang", name: "Clang", kind: "compiler", commands: []string{"clang"}, versionArgs: []string{"--version"}, capabilities: []string{"build.c", "build.cpp", "build.objective-c"}},
 		{id: "rust", name: "Rust", kind: "toolchain", commands: []string{"rustc"}, versionArgs: []string{"--version"}, capabilities: []string{"runtime.rust", "build.rust"}},
 	}
-	layers := make([]HostRuntimeLayer, 0, len(candidates))
+	packages := make([]HostRuntimePackage, 0, len(candidates))
 	for _, candidate := range candidates {
 		for _, command := range candidate.commands {
 			if _, err := exec.LookPath(command); err != nil {
@@ -44,19 +44,19 @@ func discoverComputerToolchainLayers(ctx context.Context, observedAt time.Time) 
 			if err != nil {
 				continue
 			}
-			layers = append(layers, HostRuntimeLayer{
-				Schema: "xallet.runtime.layer.v1", ID: toolchainLayerID(candidate.id), Name: candidate.name,
-				Kind: candidate.kind, SourceKind: "package", Version: normalizeToolchainVersion(string(output)),
+			packages = append(packages, HostRuntimePackage{
+				Schema: "xallet.runtime.package.v1", ID: toolchainPackageID(candidate.id), Name: candidate.name,
+				Roles: []PackageRole{PackageRoleBuilder}, SourceKind: candidate.kind, Version: normalizeToolchainVersion(string(output)),
 				Capabilities: uniqueSortedStrings(candidate.capabilities), ObservedAt: observedAt,
 			})
 			break
 		}
 	}
-	sort.Slice(layers, func(i, j int) bool { return layers[i].ID < layers[j].ID })
-	return layers
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages
 }
 
-func toolchainLayerID(name string) string { return "layer:toolchain/" + name }
+func toolchainPackageID(name string) string { return "package:toolchain/" + name }
 
 func normalizeToolchainVersion(output string) string {
 	output = strings.TrimSpace(strings.ReplaceAll(output, "\n", " "))
@@ -66,30 +66,39 @@ func normalizeToolchainVersion(output string) string {
 	return output
 }
 
-// linkToolchainLayers relates independently observed installer packages to
-// executable Layers. A package is evidence of installation; the Layer proves
-// the runtime is usable now.
-func linkToolchainLayers(layers []HostRuntimeLayer, packages []HostRuntimePackage, observedAt time.Time) ([]HostRuntimeLayer, []HostRuntimeRelation) {
+// linkToolchainPackages relates independently observed installer packages to
+// executable Builder Packages. An installation is evidence of installation;
+// the Package proves that the runtime is usable now.
+func linkToolchainPackages(packages []HostRuntimePackage, installations []HostRuntimeInstallation, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
 	byName := map[string]int{}
-	for index, layer := range layers {
-		byName[strings.TrimPrefix(layer.ID, "layer:toolchain/")] = index
+	for index, pkg := range packages {
+		byName[strings.TrimPrefix(pkg.ID, "package:toolchain/")] = index
 	}
 	relations := []HostRuntimeRelation{}
-	for _, pkg := range packages {
-		name := canonicalToolchainName(pkg.Name)
+	for _, installation := range installations {
+		name := canonicalToolchainName(installation.Name)
 		index, found := byName[name]
 		if !found {
 			continue
 		}
-		if layers[index].ManagerID == "" {
-			layers[index].ManagerID = pkg.ManagerID
+		if packages[index].InstalledBy == "" {
+			packages[index].InstalledBy = installation.ManagerID
+			if packages[index].InstalledBy == "" {
+				packages[index].InstalledBy = installation.PackageID
+			}
+		}
+		if packages[index].ManagerID == "" {
+			packages[index].ManagerID = installation.ManagerID
+			if packages[index].ManagerID == "" {
+				packages[index].ManagerID = installation.PackageID
+			}
 		}
 		relations = append(relations, HostRuntimeRelation{
-			Schema: "xallet.runtime.relation.v1", From: pkg.ID, To: layers[index].ID,
+			Schema: "xallet.runtime.relation.v1", From: installation.ID, To: packages[index].ID,
 			Kind: "provides", Evidence: []string{"package.inventory", "binary.probe"}, Confidence: "high", ObservedAt: observedAt,
 		})
 	}
-	return layers, relations
+	return packages, relations
 }
 
 func canonicalToolchainName(value string) string {

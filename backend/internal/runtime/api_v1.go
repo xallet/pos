@@ -67,14 +67,29 @@ type V1Capability struct {
 }
 
 // V1ComputerSoftware is the safe, product-level view of software Xallet
-// observed on a Computer. A Package is installed evidence; a Layer is the
-// separately verified capability the Package or Manager can make available.
-// Clients request Layers through Pockets, rather than issuing arbitrary
-// package-manager commands.
+// observed on a Computer. Every software unit is a Package; role-bearing
+// Packages can be installed evidence, execution environments, or active work
+// definitions. Workers and Containers are separate live observations.
 type V1ComputerSoftware struct {
-	Managers []V1SoftwareManager `json:"managers"`
-	Packages []V1SoftwarePackage `json:"packages"`
-	Layers   []V1SoftwareLayer   `json:"layers"`
+	// Transitional views kept while clients adopt role-bearing Packages.
+	Managers      []V1SoftwareManager   `json:"managers,omitempty"`
+	Packages      []V1SoftwarePackage   `json:"packages"`
+	Layers        []V1SoftwareLayer     `json:"layers,omitempty"`
+	Workers       []V1SoftwareWorker    `json:"workers"`
+	Containers    []V1SoftwareContainer `json:"containers"`
+	Installations []V1Installation      `json:"installations"`
+}
+
+type V1SoftwarePackage struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Roles        []PackageRole `json:"roles"`
+	SourceKind   string        `json:"sourceKind,omitempty"`
+	Version      string        `json:"version,omitempty"`
+	Capabilities []string      `json:"capabilities,omitempty"`
+	Status       string        `json:"status,omitempty"`
+	ManagerID    string        `json:"managerId,omitempty"`
+	Provides     []string      `json:"provides,omitempty"`
 }
 
 type V1SoftwareManager struct {
@@ -86,15 +101,6 @@ type V1SoftwareManager struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
-type V1SoftwarePackage struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Version   string   `json:"version,omitempty"`
-	Status    string   `json:"status"`
-	ManagerID string   `json:"managerId"`
-	Provides  []string `json:"provides,omitempty"`
-}
-
 type V1SoftwareLayer struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -103,6 +109,30 @@ type V1SoftwareLayer struct {
 	Version      string   `json:"version,omitempty"`
 	ManagerID    string   `json:"managerId,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+type V1Installation struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version,omitempty"`
+	Status    string   `json:"status"`
+	PackageID string   `json:"packageId"`
+	Provides  []string `json:"provides,omitempty"`
+}
+
+type V1SoftwareWorker struct {
+	ID          string `json:"id"`
+	PackageID   string `json:"packageId"`
+	ContainerID string `json:"containerId,omitempty"`
+	Status      string `json:"status"`
+	Health      string `json:"health,omitempty"`
+}
+
+type V1SoftwareContainer struct {
+	ID        string `json:"id"`
+	ManagerID string `json:"managerId"`
+	Status    string `json:"status"`
+	Health    string `json:"health,omitempty"`
 }
 
 type V1ComputerDetail struct {
@@ -885,7 +915,7 @@ func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts
 		if entry.NodeID == parts[1] {
 			inventory, inventoryErr := control.GetHostRuntimeInventory(entry.NodeID)
 			if inventoryErr != nil {
-				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Managers: []V1SoftwareManager{}, Packages: []V1SoftwarePackage{}, Layers: []V1SoftwareLayer{}}}, http.StatusOK)
+				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Packages: []V1SoftwarePackage{}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}}}, http.StatusOK)
 				return
 			}
 			v1Write(w, v1ComputerDetail(entry, inventory), http.StatusOK)
@@ -897,61 +927,61 @@ func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts
 
 func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) V1ComputerDetail {
 	software := V1ComputerSoftware{
-		Managers: make([]V1SoftwareManager, 0, len(inventory.Managers)),
-		Packages: make([]V1SoftwarePackage, 0, len(inventory.Packages)),
-		Layers:   make([]V1SoftwareLayer, 0, len(inventory.Layers)),
+		Managers:      make([]V1SoftwareManager, 0, len(inventory.Managers)),
+		Packages:      make([]V1SoftwarePackage, 0, len(inventory.Packages)),
+		Layers:        make([]V1SoftwareLayer, 0, len(inventory.Layers)),
+		Workers:       make([]V1SoftwareWorker, 0, len(inventory.Workers)),
+		Containers:    make([]V1SoftwareContainer, 0, len(inventory.Containers)),
+		Installations: make([]V1Installation, 0, len(inventory.Installations)),
 	}
-	packageCounts := map[string]int{}
 	provides := map[string][]string{}
-	for _, pkg := range inventory.Packages {
-		packageCounts[pkg.ManagerID]++
-	}
 	for _, relation := range inventory.Relations {
 		if relation.Kind == "provides" {
 			provides[relation.From] = append(provides[relation.From], relation.To)
 		}
 	}
-	for _, manager := range inventory.Managers {
-		if manager.ManagerType == "virtualizer" {
-			continue
-		}
-		software.Managers = append(software.Managers, V1SoftwareManager{
-			ID: manager.ID, Name: manager.Name, Kind: manager.ManagerType, Version: manager.Version,
-			PackageCount: packageCounts[manager.ID], Capabilities: append([]string(nil), manager.Capabilities...),
-		})
-	}
-	for _, pkg := range inventory.Packages {
-		software.Packages = append(software.Packages, V1SoftwarePackage{
-			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, ManagerID: pkg.ManagerID,
+	for _, pkg := range inventory.Installations {
+		software.Installations = append(software.Installations, V1Installation{
+			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, PackageID: pkg.PackageID,
 			Provides: append([]string(nil), provides[pkg.ID]...),
 		})
 	}
-	for _, layer := range inventory.Layers {
-		if !isProductSoftwareLayer(layer) {
-			continue
-		}
-		software.Layers = append(software.Layers, V1SoftwareLayer{
-			ID: layer.ID, Name: layer.Name, Kind: layer.Kind, SourceKind: layer.SourceKind, Version: layer.Version, ManagerID: layer.ManagerID,
-			Capabilities: append([]string(nil), layer.Capabilities...),
+	packageCounts := map[string]int{}
+	for _, pkg := range inventory.Packages {
+		packageCounts[pkg.ManagerID]++
+	}
+	for _, manager := range inventory.Managers {
+		software.Managers = append(software.Managers, V1SoftwareManager{ID: manager.ID, Name: manager.Name, Kind: manager.ManagerType, Version: manager.Version, PackageCount: packageCounts[manager.ID], Capabilities: append([]string(nil), manager.Capabilities...)})
+	}
+	for _, pkg := range inventory.Packages {
+		software.Packages = append(software.Packages, V1SoftwarePackage{
+			ID: pkg.ID, Name: pkg.Name, Roles: append([]PackageRole(nil), pkg.Roles...), SourceKind: pkg.SourceKind, Version: pkg.Version,
+			Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, ManagerID: pkg.ManagerID, Provides: append([]string(nil), provides[pkg.ID]...),
 		})
 	}
-	sort.Slice(software.Managers, func(i, j int) bool { return software.Managers[i].ID < software.Managers[j].ID })
+	for _, layer := range inventory.Layers {
+		if !isProductSoftwarePackage(layer) {
+			continue
+		}
+		software.Layers = append(software.Layers, V1SoftwareLayer{ID: layer.ID, Name: layer.Name, Kind: layer.Kind, SourceKind: layer.SourceKind, Version: layer.Version, ManagerID: layer.ManagerID, Capabilities: append([]string(nil), layer.Capabilities...)})
+	}
+	for _, worker := range inventory.Workers {
+		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, ContainerID: worker.ContainerID, Status: worker.Status, Health: worker.Health})
+	}
+	for _, container := range inventory.Containers {
+		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerID: container.ManagerID, Status: container.Status, Health: container.Health})
+	}
+	sort.Slice(software.Installations, func(i, j int) bool { return software.Installations[i].ID < software.Installations[j].ID })
 	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
+	sort.Slice(software.Workers, func(i, j int) bool { return software.Workers[i].ID < software.Workers[j].ID })
+	sort.Slice(software.Containers, func(i, j int) bool { return software.Containers[i].ID < software.Containers[j].ID })
+	sort.Slice(software.Managers, func(i, j int) bool { return software.Managers[i].ID < software.Managers[j].ID })
 	sort.Slice(software.Layers, func(i, j int) bool { return software.Layers[i].ID < software.Layers[j].ID })
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
 }
 
-// isProductSoftwareLayer keeps executor plumbing out of the software catalog.
-// OCI engines and virtualizer foundations are still retained in inventory for
-// placement, but a user-facing Layer is material Xallet can use: an installed
-// package (when verified) or a registered image.
-func isProductSoftwareLayer(layer HostRuntimeLayer) bool {
-	switch layer.Kind {
-	case "oci", "virtualization":
-		return false
-	default:
-		return true
-	}
+func isProductSoftwarePackage(pkg HostRuntimePackage) bool {
+	return len(pkg.Roles) > 0
 }
 
 func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, computerID string) {
@@ -1005,19 +1035,19 @@ func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, pa
 		values = append(values, v1CapabilityFromPlugin(plugin))
 	}
 	for _, inventory := range inventories {
-		for _, manager := range inventory.Managers {
-			if manager.ManagerType == "virtualizer" {
-				values = append(values, v1CapabilityFromVirtualizerManager(manager, inventory.NodeID))
+		for _, pkg := range inventory.Packages {
+			if packageHasRole(pkg, PackageRoleOrganizer) && pkg.SourceKind == "virtualization" {
+				values = append(values, v1CapabilityFromVirtualizerPackage(pkg, inventory.NodeID))
 			}
 		}
 		for _, engine := range inventory.Engines {
 			values = append(values, v1CapabilityFromEngine(engine, inventory.NodeID))
 		}
-		for _, layer := range inventory.Layers {
-			if !isProductSoftwareLayer(layer) {
+		for _, pkg := range inventory.Packages {
+			if !isProductSoftwarePackage(pkg) {
 				continue
 			}
-			values = append(values, v1CapabilityFromLayer(layer, inventory.NodeID))
+			values = append(values, v1CapabilityFromPackage(pkg, inventory.NodeID))
 		}
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
@@ -1072,13 +1102,13 @@ func v1CapabilityFromPlugin(plugin PluginManifest) V1Capability {
 	return V1Capability{ID: "plugin:" + plugin.ID, Kind: kind, Name: title, Status: "available", Title: title + " is available", Summary: summary, NextAction: "create_pocket", Capabilities: append([]string(nil), plugin.Capabilities...), UpdatedAt: time.Now().UTC()}
 }
 
-func v1CapabilityFromVirtualizerManager(manager HostRuntimeManager, computerID string) V1Capability {
+func v1CapabilityFromVirtualizerPackage(pkg HostRuntimePackage, computerID string) V1Capability {
 	return V1Capability{
-		ID: "organizer:" + manager.ID + ":" + computerID, Kind: "organizer", Name: manager.Name,
-		Status: "available", Title: manager.Name + " is available",
+		ID: "organizer:" + pkg.ID + ":" + computerID, Kind: "organizer", Name: pkg.Name,
+		Status: "available", Title: pkg.Name + " is available",
 		Summary:    "This local Organizer can create and manage isolated Computers for a Pocket.",
 		NextAction: "create_pocket", ComputerID: computerID,
-		Capabilities: append([]string(nil), manager.Capabilities...), UpdatedAt: manager.ObservedAt,
+		Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt,
 	}
 }
 
@@ -1092,14 +1122,14 @@ func v1CapabilityFromEngine(engine EngineInventory, computerID string) V1Capabil
 	return V1Capability{ID: "runtime:" + string(engine.EngineID) + ":" + computerID, Kind: "runtime", Name: string(engine.EngineID), Status: status, Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), engine.Capabilities...), UpdatedAt: engine.ObservedAt}
 }
 
-func v1CapabilityFromLayer(layer HostRuntimeLayer, computerID string) V1Capability {
-	title, summary, action := layer.Name+" is available", "Xallet can use this capability when a Pocket needs it.", "create_pocket"
-	if containsStringValue(layer.Capabilities, "browser.runtime") {
-		title, summary, action = layer.Name+" is available", "Connect a browser context when a Pocket needs browser work.", "connect_browser"
-	} else if containsStringValue(layer.Capabilities, "oci.containers") {
+func v1CapabilityFromPackage(pkg HostRuntimePackage, computerID string) V1Capability {
+	title, summary, action := pkg.Name+" is available", "Xallet can use this Package when a Pocket needs it.", "create_pocket"
+	if containsStringValue(pkg.Capabilities, "browser.runtime") {
+		title, summary, action = pkg.Name+" is available", "Connect a browser context when a Pocket needs browser work.", "connect_browser"
+	} else if containsStringValue(pkg.Capabilities, "oci.containers") {
 		title, summary = "Container runtime available", "Xallet can use this runtime for container Pockets."
 	}
-	return V1Capability{ID: "layer:" + layer.ID + ":" + computerID, Kind: "layer", Name: layer.Name, Status: "ready", Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), layer.Capabilities...), UpdatedAt: layer.ObservedAt}
+	return V1Capability{ID: "package:" + pkg.ID + ":" + computerID, Kind: "package", Name: pkg.Name, Status: "ready", Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt}
 }
 
 func v1ActivityFromAudit(entry AuditEntry) V1Activity {

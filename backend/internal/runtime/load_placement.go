@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const runtimeInventoryFreshness = 2 * time.Minute
@@ -170,7 +172,7 @@ func (c *ControlPlane) PlanLoadPlacement(
 	input LoadPlacementInput,
 ) (LoadPlacement, error) {
 	if input.GuestComputerID != "" {
-		return c.PlanGuestLoadPlacement(load, driver, input.GuestComputerID)
+		return c.PlanGuestLoadPlacement(load, driver, input.GuestComputerID, input)
 	}
 	entity, err := c.GetEntity()
 	if err != nil {
@@ -224,7 +226,7 @@ func (c *ControlPlane) PlanLoadPlacement(
 		}
 		engine, reason, selectErr := selectEngine(ociPlacementItem(driver), available)
 		if selectErr == nil {
-			if constraintErr := c.validateLoadPlacementCoreAnchors(load.ID, node.NodeID, engine.EngineID, ""); constraintErr != nil {
+			if constraintErr := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, node.NodeID, engine.EngineID, "", input); constraintErr != nil {
 				if firstCoreConstraint == nil {
 					firstCoreConstraint = constraintErr
 				}
@@ -287,7 +289,7 @@ func (c *ControlPlane) PlanLoadPlacement(
 		return left.node.NodeID < right.node.NodeID
 	})
 	selected := candidates[0]
-	if err := c.validateLoadPlacementCoreAnchors(load.ID, selected.node.NodeID, selected.engine.EngineID, ""); err != nil {
+	if err := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, selected.node.NodeID, selected.engine.EngineID, "", input); err != nil {
 		return LoadPlacement{}, err
 	}
 	now := c.now()
@@ -312,13 +314,57 @@ func (c *ControlPlane) PlanLoadPlacement(
 		return LoadPlacement{}, err
 	}
 	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
-		"targetNodeId":    placement.TargetNodeID,
-		"guestComputerId": placement.GuestComputerID,
-		"engineId":        placement.EngineID,
-		"revision":        placement.Revision,
+		"targetNodeId":     placement.TargetNodeID,
+		"guestComputerId":  placement.GuestComputerID,
+		"engineId":         placement.EngineID,
+		"revision":         placement.Revision,
+		"storageHandoffId": strings.TrimSpace(input.StorageHandoffID),
+		"targetVolumeId":   strings.TrimSpace(input.TargetVolumeID),
 	})
 	c.control("LOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"loadId": load.ID})
 	return placement, nil
+}
+
+// handleLoadPlacementMove completes the control-plane half of an explicit
+// transferable-local storage move. The archive transfer and restore happen
+// before this request; the existing placement dispatch endpoint remains a
+// separate, approval-aware action for starting the Load.
+func (s *Server) handleLoadPlacementMove(w http.ResponseWriter, r *http.Request, load Manifest) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input LoadPlacementMoveInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	input.TargetNodeID = strings.TrimSpace(input.TargetNodeID)
+	input.TargetVolumeID = strings.TrimSpace(input.TargetVolumeID)
+	input.StorageHandoffID = strings.TrimSpace(input.StorageHandoffID)
+	if input.TargetNodeID == "" || input.TargetVolumeID == "" || input.StorageHandoffID == "" {
+		http.Error(w, "targetNodeId, targetVolumeId, and storageHandoffId are required", http.StatusBadRequest)
+		return
+	}
+	driver, err := s.supervisor.driverFor(load)
+	if err != nil || driver.Kind != DriverOCI {
+		http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+		return
+	}
+	placement, err := control.PlanLoadPlacement(load, driver, LoadPlacementInput{
+		PreferredNodeID:  input.TargetNodeID,
+		StorageHandoffID: input.StorageHandoffID,
+		TargetVolumeID:   input.TargetVolumeID,
+	})
+	if err != nil {
+		routingError(w, err)
+		return
+	}
+	writeJSON(w, LoadPlacementMoveResult{Placement: placement, StorageHandoffID: input.StorageHandoffID, TargetVolumeID: input.TargetVolumeID}, http.StatusOK)
 }
 
 // validateComputerResourceCapacity rejects only requests that exceed a
@@ -381,7 +427,7 @@ func parseResourceMemoryBytes(value string) (uint64, bool) {
 // PlanGuestLoadPlacement selects only the trusted host node bound to the
 // requested guest Computer. It does not fall back to another compatible host:
 // choosing a different Computer is a separate placement decision.
-func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, guestComputerID string) (LoadPlacement, error) {
+func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, guestComputerID string, placementInput LoadPlacementInput) (LoadPlacement, error) {
 	if driver == nil || driver.Kind != DriverOCI {
 		return LoadPlacement{}, errors.New("guest placement requires an OCI runtime definition")
 	}
@@ -419,7 +465,7 @@ func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, gue
 	if !found || node.EntityID != entity.ID || !isRuntimePeer(node) || node.TrustLevel != NodeTrustTrusted {
 		return LoadPlacement{}, errors.New("guest Computer is not bound to a trusted host in this entity")
 	}
-	if err := c.validateLoadPlacementCoreAnchors(load.ID, node.NodeID, resolved.EngineID, guestComputerID); err != nil {
+	if err := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, node.NodeID, resolved.EngineID, guestComputerID, placementInput); err != nil {
 		return LoadPlacement{}, err
 	}
 	now := c.now()
@@ -459,7 +505,11 @@ func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, gue
 // applies it while it builds candidates, so an anchored Item can still select
 // its compatible current Computer when a lower-pressure remote one exists.
 func (c *ControlPlane) validateLoadPlacementCoreAnchors(loadID, targetNodeID string, targetEngineID EngineID, targetGuestComputerID string) error {
-	if err := c.validateLocalStoragePlacement(loadID, targetNodeID, targetEngineID, targetGuestComputerID); err != nil {
+	return c.validateLoadPlacementCoreAnchorsWithInput(loadID, targetNodeID, targetEngineID, targetGuestComputerID, LoadPlacementInput{})
+}
+
+func (c *ControlPlane) validateLoadPlacementCoreAnchorsWithInput(loadID, targetNodeID string, targetEngineID EngineID, targetGuestComputerID string, input LoadPlacementInput) error {
+	if err := c.validateLocalStoragePlacement(loadID, targetNodeID, targetEngineID, targetGuestComputerID, input); err != nil {
 		return err
 	}
 	return c.validateLocalNetworkPlacement(loadID, targetNodeID, targetEngineID, targetGuestComputerID)
@@ -497,7 +547,7 @@ func ociPlacementItem(driver *Driver) PocketItem {
 // Only a later change to the anchor is rejected. `transferable-local` has a
 // snapshot artifact contract, but stays anchored until an approved peer
 // hand-off completes. Other local classes are not implicitly portable.
-func (c *ControlPlane) validateLocalStoragePlacement(loadID, targetNodeID string, targetEngineID EngineID, targetGuestComputerID string) error {
+func (c *ControlPlane) validateLocalStoragePlacement(loadID, targetNodeID string, targetEngineID EngineID, targetGuestComputerID string, input LoadPlacementInput) error {
 	pocketID, item, found := c.store.loadPocketItemContext(loadID)
 	if !found || len(item.Uses.Storage) == 0 {
 		return nil
@@ -528,6 +578,12 @@ func (c *ControlPlane) validateLocalStoragePlacement(loadID, targetNodeID string
 	if !anchored {
 		return nil
 	}
+	if input.StorageHandoffID != "" || input.TargetVolumeID != "" {
+		if err := c.validateVerifiedStorageMove(loadID, targetNodeID, input); err != nil {
+			return err
+		}
+		return nil
+	}
 	return fmt.Errorf(
 		"%w: Pocket %s Item %s uses %s anchored to Computer %s%s; %s",
 		ErrCrossComputerStoragePlacement,
@@ -538,6 +594,67 @@ func (c *ControlPlane) validateLocalStoragePlacement(loadID, targetNodeID string
 		storagePlacementEngineAnchor(existing, storage),
 		storageRelocationRequirement(storage),
 	)
+}
+
+// validateVerifiedStorageMove is the only path that can release a local XSI
+// anchor. It requires a stopped source Load, one transferable-local volume,
+// and a restored target attestation whose logical manifest and destination
+// volume match the requested placement.
+func (c *ControlPlane) validateVerifiedStorageMove(loadID, targetNodeID string, input LoadPlacementInput) error {
+	handoffID := strings.TrimSpace(input.StorageHandoffID)
+	targetVolumeID := strings.TrimSpace(input.TargetVolumeID)
+	if handoffID == "" || targetVolumeID == "" {
+		return fmt.Errorf("%w: storageHandoffId and targetVolumeId are required for a storage move", ErrCrossComputerStoragePlacement)
+	}
+	if _, err := uuid.Parse(targetVolumeID); err != nil {
+		return fmt.Errorf("%w: targetVolumeId must be a volume UUID", ErrCrossComputerStoragePlacement)
+	}
+	state, found := c.store.Get(loadID)
+	if !found || state.DesiredStatus != StatusStopped || state.Status != StatusStopped {
+		return fmt.Errorf("%w: stop Load %s before moving its storage", ErrCrossComputerStoragePlacement, loadID)
+	}
+	pocketID, item, found := c.store.loadPocketItemContext(loadID)
+	if !found {
+		return fmt.Errorf("%w: Load %s has no Pocket storage context", ErrCrossComputerStoragePlacement, loadID)
+	}
+	pocket, found := c.store.GetPocketRecord(pocketID)
+	if !found {
+		return fmt.Errorf("%w: Pocket %s was not found", ErrCrossComputerStoragePlacement, pocketID)
+	}
+	storage := localStoragePlacementCores(pocketStorageCores(pocket, item.Uses.Storage))
+	if len(storage) != 1 || storage[0].Class != "transferable-local" {
+		return fmt.Errorf("%w: an explicit move requires exactly one transferable-local storage Core", ErrCrossComputerStoragePlacement)
+	}
+	pocketRuntime, err := c.store.GetPocketRuntime(pocketID)
+	if err != nil {
+		return err
+	}
+	if pocketRuntime.Desired != PocketStopped || (pocketRuntime.Status != PocketStopped && pocketRuntime.Status != PocketPlanned) {
+		return fmt.Errorf("%w: stop Pocket %s before moving its storage", ErrCrossComputerStoragePlacement, pocketID)
+	}
+	volume, found := pocketVolumeByManifestID(pocketRuntime, storage[0].ID)
+	if !found {
+		return fmt.Errorf("%w: source volume %s was not found", ErrCrossComputerStoragePlacement, storage[0].ID)
+	}
+	if volume.Driver != "xallet-local" || volume.Scope != "host" || volume.Transfer != "snapshot" || len(volume.Attachments) != 0 {
+		return fmt.Errorf("%w: source volume %s is not a stopped transferable-local volume", ErrCrossComputerStoragePlacement, volume.ManifestID)
+	}
+	for _, snapshot := range volume.Snapshots {
+		if snapshot.ManifestID != volume.ManifestID {
+			continue
+		}
+		for _, handoff := range snapshot.Handoffs {
+			if handoff.ID != handoffID || handoff.TargetComputerNodeID != targetNodeID || handoff.Status != PocketVolumeSnapshotHandoffRestored || !handoff.ExpiresAt.After(c.now()) {
+				continue
+			}
+			for _, attestation := range handoff.Attestations {
+				if attestation.Stage == PocketVolumeSnapshotHandoffRestored && attestation.ComputerNodeID == targetNodeID && attestation.TargetVolumeID == targetVolumeID && strings.TrimSpace(attestation.Signature) != "" {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("%w: restored signed handoff %s for target Computer %s and volume %s was not found", ErrCrossComputerStoragePlacement, handoffID, targetNodeID, targetVolumeID)
 }
 
 type storagePlacementCore struct {

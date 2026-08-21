@@ -114,8 +114,8 @@ func (c *ControlPlane) ItemUseRuntime(pocketID, itemID string) (*PocketItemRunti
 		_ = use // validates this is a declared browser use before exposing it.
 		runtime.Uses["browser"] = state
 	}
-	if len(item.Uses.Layers) > 0 {
-		state, err := c.LayerUseRuntime(pocketID, itemID)
+	if len(item.Uses.Packages) > 0 {
+		state, err := c.BuilderUseRuntime(pocketID, itemID)
 		if err != nil {
 			return nil, err
 		}

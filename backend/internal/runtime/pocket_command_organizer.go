@@ -28,7 +28,8 @@ type pocketCommandOrganizerCommand struct {
 }
 
 type pocketCommandOrganizerVerify struct {
-	Layers []PocketLayerRequirement `json:"layers"`
+	Packages []PocketBuilderRequirement `json:"packages"`
+	Layers   []PocketBuilderRequirement `json:"layers,omitempty"`
 }
 
 func isPocketCommandOrganizer(item PocketItem) bool {
@@ -53,10 +54,12 @@ func parsePocketCommandOrganizerConfiguration(raw map[string]any) (pocketCommand
 	if err := decoder.Decode(&value); err != nil {
 		return pocketCommandOrganizerConfiguration{}, err
 	}
+	value.Verify.Packages = append(append([]PocketBuilderRequirement(nil), value.Verify.Packages...), value.Verify.Layers...)
+	value.Verify.Layers = nil
 	if len(value.Commands) == 0 {
 		return pocketCommandOrganizerConfiguration{}, errors.New("configuration.commands requires at least one command")
 	}
-	if len(value.Verify.Layers) == 0 {
+	if len(value.Verify.Packages) == 0 {
 		return pocketCommandOrganizerConfiguration{}, errors.New("configuration.verify.layers requires at least one Layer requirement")
 	}
 	commandIDs := map[string]bool{}
@@ -86,12 +89,12 @@ func parsePocketCommandOrganizerConfiguration(raw map[string]any) (pocketCommand
 			}
 		}
 	}
-	for index := range value.Verify.Layers {
-		requirement, err := normalizePocketLayerRequirement(value.Verify.Layers[index])
+	for index := range value.Verify.Packages {
+		requirement, err := normalizePocketBuilderRequirement(value.Verify.Packages[index])
 		if err != nil {
 			return pocketCommandOrganizerConfiguration{}, err
 		}
-		value.Verify.Layers[index] = requirement
+		value.Verify.Packages[index] = requirement
 	}
 	return value, nil
 }
@@ -141,7 +144,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	}{ComputerNodeID: identity.NodeID, Plan: plan})
 	digest := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(digest[:])
-	resolved, resolveErr := control.LayerRequirementsRuntime(configuration.Verify.Layers)
+	resolved, resolveErr := control.BuilderRequirementsRuntime(configuration.Verify.Packages)
 	if state.Status == StatusRunning && state.Fingerprint == fingerprint && resolveErr == nil && resolved.Status == "ready" {
 		return nil
 	}
@@ -170,7 +173,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after command execution: "+err.Error())
 	}
-	resolved, err = control.LayerRequirementsRuntime(configuration.Verify.Layers)
+	resolved, err = control.BuilderRequirementsRuntime(configuration.Verify.Packages)
 	if err != nil || resolved.Status != "ready" {
 		message := "Pocket Organizer commands completed but required Layers were not verified"
 		if err != nil {
@@ -185,7 +188,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	state.Fingerprint = fingerprint
 	state.ComputerNodeID = identity.NodeID
 	state.ManagerIDs = managerIDs
-	state.Observation = PocketOrganizerObservation{DesiredCount: len(configuration.Verify.Layers), ReadyCount: len(configuration.Verify.Layers)}
+	state.Observation = PocketOrganizerObservation{DesiredCount: len(configuration.Verify.Packages), ReadyCount: len(configuration.Verify.Packages)}
 	state.UpdatedAt = s.now()
 	if _, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, item.ID, state); err != nil {
 		return err
@@ -194,7 +197,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	if entityErr == nil {
 		control.audit(entity.ID, "POCKET_ORGANIZER_COMMANDS_EXECUTED", pocket.PocketID, map[string]any{
 			"itemId": item.ID, "computerNodeId": identity.NodeID, "managerIds": managerIDs,
-			"commandIds": pocketCommandIDs(configuration.Commands), "layers": configuration.Verify.Layers,
+			"commandIds": pocketCommandIDs(configuration.Commands), "layers": configuration.Verify.Packages,
 		})
 	}
 	return nil

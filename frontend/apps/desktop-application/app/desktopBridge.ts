@@ -67,18 +67,16 @@ export type DesktopRuntimeInventory = {
   schema: string;
   nodeId: string;
   entityId: string;
-  objects: DesktopRuntimeObject[];
-  layers: DesktopRuntimeLayer[];
-  relations: DesktopRuntimeRelation[];
-  managers: DesktopRuntimeManager[];
-  packages: DesktopRuntimePackage[];
-  observedAt: string;
+	packages: DesktopRuntimePackage[];
+	workers: DesktopRuntimeWorker[];
+	containers: DesktopRuntimeContainer[];
+	relations: DesktopRuntimeRelation[];
+	observedAt: string;
 };
-export type DesktopRuntimeObject = { id: string; kind: string; name?: string; pid?: number; parentId?: string; managerId?: string; layerId?: string; status?: string; ownership: string; cpuPercent?: number; memoryBytes?: number };
-export type DesktopRuntimeLayer = { id: string; name?: string; kind: string; sourceKind?: string; version?: string; managerId?: string };
 export type DesktopRuntimeRelation = { from: string; to: string; kind: string; evidence?: string[]; confidence?: string };
-export type DesktopRuntimeManager = { id: string; name: string; managerType: string; version?: string; binary?: string; capabilities: string[]; ownership: string };
-export type DesktopRuntimePackage = { id: string; name: string; version?: string; managerId: string; status: string };
+export type DesktopRuntimePackage = { id: string; name: string; roles: Array<'organizer' | 'manager' | 'builder' | 'worker'>; sourceKind?: string; version?: string; capabilities?: string[]; status?: string };
+export type DesktopRuntimeWorker = { id: string; packageId: string; containerId?: string; managerId?: string; status: string; health?: string };
+export type DesktopRuntimeContainer = { id: string; managerId: string; status: string; health?: string };
 
 export type DesktopService = {
   id: string;
