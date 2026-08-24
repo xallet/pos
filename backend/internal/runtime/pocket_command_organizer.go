@@ -13,7 +13,7 @@ import (
 
 // shellOrganizerID is the built-in Organizer for Pocket-owned, reviewed shell
 // commands. It is intentionally an Organizer, never a generic workload
-// runner: all commands require an expected verified Layer outcome.
+// runner: all commands require an expected verified Builder Package outcome.
 const shellOrganizerID = "xallet.shell"
 
 type pocketCommandOrganizerConfiguration struct {
@@ -28,8 +28,7 @@ type pocketCommandOrganizerCommand struct {
 }
 
 type pocketCommandOrganizerVerify struct {
-	Packages []PocketBuilderRequirement `json:"packages"`
-	Layers   []PocketBuilderRequirement `json:"layers,omitempty"`
+	Builders []PocketBuilderRequirement `json:"builders"`
 }
 
 func isPocketCommandOrganizer(item PocketItem) bool {
@@ -54,13 +53,11 @@ func parsePocketCommandOrganizerConfiguration(raw map[string]any) (pocketCommand
 	if err := decoder.Decode(&value); err != nil {
 		return pocketCommandOrganizerConfiguration{}, err
 	}
-	value.Verify.Packages = append(append([]PocketBuilderRequirement(nil), value.Verify.Packages...), value.Verify.Layers...)
-	value.Verify.Layers = nil
 	if len(value.Commands) == 0 {
 		return pocketCommandOrganizerConfiguration{}, errors.New("configuration.commands requires at least one command")
 	}
-	if len(value.Verify.Packages) == 0 {
-		return pocketCommandOrganizerConfiguration{}, errors.New("configuration.verify.layers requires at least one Layer requirement")
+	if len(value.Verify.Builders) == 0 {
+		return pocketCommandOrganizerConfiguration{}, errors.New("configuration.verify.builders requires at least one Builder requirement")
 	}
 	commandIDs := map[string]bool{}
 	for index := range value.Commands {
@@ -89,12 +86,12 @@ func parsePocketCommandOrganizerConfiguration(raw map[string]any) (pocketCommand
 			}
 		}
 	}
-	for index := range value.Verify.Packages {
-		requirement, err := normalizePocketBuilderRequirement(value.Verify.Packages[index])
+	for index := range value.Verify.Builders {
+		requirement, err := normalizePocketBuilderRequirement(value.Verify.Builders[index])
 		if err != nil {
 			return pocketCommandOrganizerConfiguration{}, err
 		}
-		value.Verify.Packages[index] = requirement
+		value.Verify.Builders[index] = requirement
 	}
 	return value, nil
 }
@@ -134,7 +131,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	if err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusBlocked, "Computer inventory is unavailable")
 	}
-	plan, managerIDs, err := pocketCommandOrganizerPlan(pocket.PocketID, item.ID, configuration, inventory.Computer.Managers)
+	plan, managerIDs, err := pocketCommandOrganizerPlan(pocket.PocketID, item.ID, configuration, inventory.Computer.Packages)
 	if err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusBlocked, err.Error())
 	}
@@ -144,12 +141,12 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	}{ComputerNodeID: identity.NodeID, Plan: plan})
 	digest := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(digest[:])
-	resolved, resolveErr := control.BuilderRequirementsRuntime(configuration.Verify.Packages)
+	resolved, resolveErr := control.BuilderRequirementsRuntime(configuration.Verify.Builders)
 	if state.Status == StatusRunning && state.Fingerprint == fingerprint && resolveErr == nil && resolved.Status == "ready" {
 		return nil
 	}
 	state.ComputerNodeID = identity.NodeID
-	state.ManagerIDs = managerIDs
+	state.ManagerPackageIDs = managerIDs
 	if organizerRequiresApproval(pocketOrganizerFromItem(item)) {
 		if err := s.requirePocketOrganizerItemApproval(pocket, item.ID, state, fingerprint, "execute"); err != nil {
 			return err
@@ -173,9 +170,9 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after command execution: "+err.Error())
 	}
-	resolved, err = control.BuilderRequirementsRuntime(configuration.Verify.Packages)
+	resolved, err = control.BuilderRequirementsRuntime(configuration.Verify.Builders)
 	if err != nil || resolved.Status != "ready" {
-		message := "Pocket Organizer commands completed but required Layers were not verified"
+		message := "Pocket Organizer commands completed but required Builder Packages were not verified"
 		if err != nil {
 			message += ": " + err.Error()
 		} else if resolved.Message != "" {
@@ -184,11 +181,11 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, message)
 	}
 	state.Status = StatusRunning
-	state.Message = "Pocket Organizer commands completed and required Computer Layers are verified"
+	state.Message = "Pocket Organizer commands completed and required Builder Packages are verified"
 	state.Fingerprint = fingerprint
 	state.ComputerNodeID = identity.NodeID
-	state.ManagerIDs = managerIDs
-	state.Observation = PocketOrganizerObservation{DesiredCount: len(configuration.Verify.Packages), ReadyCount: len(configuration.Verify.Packages)}
+	state.ManagerPackageIDs = managerIDs
+	state.Observation = PocketOrganizerObservation{DesiredCount: len(configuration.Verify.Builders), ReadyCount: len(configuration.Verify.Builders)}
 	state.UpdatedAt = s.now()
 	if _, err := s.store.SetPocketItemOrganizerState(pocket.PocketID, item.ID, state); err != nil {
 		return err
@@ -196,17 +193,19 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 	entity, entityErr := control.GetEntity()
 	if entityErr == nil {
 		control.audit(entity.ID, "POCKET_ORGANIZER_COMMANDS_EXECUTED", pocket.PocketID, map[string]any{
-			"itemId": item.ID, "computerNodeId": identity.NodeID, "managerIds": managerIDs,
-			"commandIds": pocketCommandIDs(configuration.Commands), "layers": configuration.Verify.Packages,
+			"itemId": item.ID, "computerNodeId": identity.NodeID, "managerPackageIds": managerIDs,
+			"commandIds": pocketCommandIDs(configuration.Commands), "builders": configuration.Verify.Builders,
 		})
 	}
 	return nil
 }
 
-func pocketCommandOrganizerPlan(pocketID, itemID string, configuration pocketCommandOrganizerConfiguration, managers []HostRuntimeManager) (LoadPlan, []string, error) {
+func pocketCommandOrganizerPlan(pocketID, itemID string, configuration pocketCommandOrganizerConfiguration, packages []HostRuntimePackage) (LoadPlan, []string, error) {
 	available := map[string]bool{}
-	for _, manager := range managers {
-		available[manager.ID] = true
+	for _, pkg := range packages {
+		if packageHasRole(pkg, PackageRoleManager) {
+			available[pkg.ID] = true
+		}
 	}
 	tasks := make([]LoadTask, 0, len(configuration.Commands))
 	managerIDs := []string{}

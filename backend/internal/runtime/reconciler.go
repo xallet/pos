@@ -234,7 +234,7 @@ func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
 	available, message := control.RequiredBuildersAvailable(pocketID, load.ItemID)
 	if !available {
 		if message == "" {
-			message = "required Computer Layer is unavailable"
+			message = "required Computer Package is unavailable"
 		}
 		s.store.SetStatus(load.ID, StatusBlocked, message)
 		return false

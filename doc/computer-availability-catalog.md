@@ -6,34 +6,30 @@ Loads.
 
 ```text
 Computer
-  ├─ Xallet local Organizer
-  │   └─ Manager
-  │       └─ Layer
-  │           └─ Container (created only for a Pocket)
-  └─ Additional Organizers
-      └─ local virtualizer or provider integration
+  ├─ Packages
+  │   ├─ Organizer
+  │   ├─ Manager
+  │   ├─ Builder
+  │   └─ Worker
+  └─ Containers (created only for a Pocket)
 ```
 
 - **Computer** is the observed host or guest environment.
-- **Organizer** coordinates desired Pocket work. The built-in local Organizer
-  coordinates its Computer's software Managers. Terraform, Kubernetes,
-  Cloudflare, Vercel, and local virtualizers are additional Organizers: they
-  are alternative ways to arrange a Pocket, not duplicate Layers.
-- **Manager** is an installed control surface the local Organizer can use,
-  such as a package manager, browser manager, or display manager. Its verified
-  Package/Image Layers appear beneath it in the catalog.
-- **Layer** is reusable software material. A product-facing Layer is either a
-  **Package Layer** verified from installed software or an **Image Layer**
-  registered for container use.
+- **Package** is every observed software unit. A Package has one or more roles:
+  Organizer, Manager, Builder, or Worker.
+- **Organizer** Packages coordinate the execution environment. **Manager**
+  Packages install, supervise, host, or control software. **Builder** Packages
+  supply runtimes and execution engines. **Worker** Packages describe software
+  that performs active work.
 - **Container** is materialized only when a Pocket asks for it. Its live state
-  belongs to a Load/monitoring view, never the availability catalog.
+  belongs to a Load/monitoring view, never the availability catalog. It is a
+  Manager-created isolation boundary, not a Package role.
 
-Engines and runtimes are implementation details attached to their Organizer,
-Manager, or Layer. For example, Docker's engine is used to create a Container;
-it is not itself a user-facing Layer. Likewise, a virtualizer's execution
-foundation is placement evidence, not a second “Virtualization Layer” beside
-the virtualizer a user already sees as an Organizer.
+Engines and runtimes are observed through their Packages. For example, Docker
+is a Manager Package that creates Containers. A virtualizer is both an
+Organizer and Manager Package: it coordinates a virtual Computer and manages
+the execution boundary that makes it possible.
 
 The current host inventory retains engine and virtualizer evidence internally
 for safe placement and reconciliation. The desktop and `/v1` Computer software
-projection intentionally exclude that plumbing from their Layer lists.
+projection intentionally keep provider-native plumbing out of product views.

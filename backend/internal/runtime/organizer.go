@@ -45,8 +45,8 @@ func pocketOrganizerFromItem(item PocketItem) *PocketOrganizer {
 }
 
 func (s *Supervisor) reconcilePocketOrganizerItem(ctx context.Context, pocket PocketRecord, item PocketItem) error {
-	if isLayerInstallerOrganizer(item) {
-		return s.reconcilePocketLayerInstaller(ctx, pocket, item)
+	if isBuilderInstallerOrganizer(item) {
+		return s.reconcilePocketBuilderInstaller(ctx, pocket, item)
 	}
 	if isPocketCommandOrganizer(item) {
 		return s.reconcilePocketCommandOrganizer(ctx, pocket, item)

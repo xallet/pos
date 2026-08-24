@@ -115,12 +115,8 @@ func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID)
 	}
 	packageID := ociPackageID(engine)
 	packageFound := false
-	packages := append([]HostRuntimePackage(nil), inventory.Computer.Packages...)
-	packages = append(packages, inventory.Packages...)
-	packages = append(packages, inventory.Layers...)
-	packages = append(packages, inventory.Computer.Layers...)
-	for _, pkg := range packages {
-		if pkg.ID != packageID || (!packageHasRole(pkg, PackageRoleManager) && pkg.Kind != "oci" && pkg.SourceKind != "engine" && containsStringValue(pkg.Capabilities, "oci.containers") == false) || (pkg.RuntimeID != "" && pkg.RuntimeID != engine) || !containsStringValue(pkg.Capabilities, "oci.containers") {
+	for _, pkg := range inventory.Computer.Packages {
+		if pkg.ID != packageID || !packageHasRole(pkg, PackageRoleManager) || pkg.RuntimeID != engine || !containsStringValue(pkg.Capabilities, "oci.containers") {
 			continue
 		}
 		packageFound = true

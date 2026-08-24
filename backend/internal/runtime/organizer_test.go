@@ -123,7 +123,7 @@ func TestPocketOrganizerRequiresApprovalForApplyAndRemove(t *testing.T) {
 	pocketID := uuid.NewString()
 	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{
 		organizerItem(plugin, "required", "running"),
-		{ID: "deferred-layer", Kind: PocketItemLayer, Organizer: "terraform", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "echo"}},
+		{ID: "deferred-worker", Kind: PocketItemWorker, Organizer: "terraform", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "echo"}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestPocketSupportsMultipleOrganizerItems(t *testing.T) {
 	if _, err := store.UpsertPocket(PocketInput{ID: pocketID, Items: []PocketItemInput{
 		first, second,
 		{ID: "api", Kind: PocketItemContainer, Organizer: "terraform"},
-		{ID: "cluster-addon", Kind: PocketItemLayer, Organizer: "kubernetes"},
+		{ID: "cluster-addon", Kind: PocketItemWorker, Organizer: "kubernetes"},
 	}}); err != nil {
 		t.Fatal(err)
 	}

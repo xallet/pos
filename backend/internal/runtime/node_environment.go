@@ -197,7 +197,7 @@ func computerBrowserManagers(observedAt time.Time) []HostRuntimePackage {
 		}
 		if available {
 			result = append(result, HostRuntimePackage{
-				Schema: "xallet.runtime.package.v1", ID: browserManagerID(candidate.id),
+				Schema: "xallet.runtime.package.v1", ID: browserManagerPackageID(candidate.id),
 				Name: candidate.name, Roles: []PackageRole{PackageRoleManager}, SourceKind: "browser", Capabilities: []string{"browser.runtime"},
 				Ownership: "observed", Status: "available", ObservedAt: observedAt,
 			})
@@ -207,7 +207,50 @@ func computerBrowserManagers(observedAt time.Time) []HostRuntimePackage {
 	return result
 }
 
-func browserManagerID(browser string) string { return "package:manager/browser/" + browser }
+func browserManagerPackageID(browser string) string { return "package:manager/browser/" + browser }
+
+// browserBuilderPackages projects the execution engine bundled inside each
+// observed browser application. The browser remains the Manager; its web and
+// JavaScript engine is the Builder that can execute browser Workers.
+func browserBuilderPackages(packages []HostRuntimePackage, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
+	builders := []HostRuntimePackage{}
+	relations := []HostRuntimeRelation{}
+	for _, manager := range packages {
+		if !packageHasRole(manager, PackageRoleManager) || manager.SourceKind != "browser" {
+			continue
+		}
+		browserID := strings.TrimPrefix(manager.ID, "package:manager/browser/")
+		engineName, capabilities := browserEngineDefinition(browserID)
+		if engineName == "" {
+			continue
+		}
+		builderID := "package:builder/browser-engine/" + browserID
+		builders = append(builders, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: builderID, Name: engineName,
+			Roles: []PackageRole{PackageRoleBuilder}, SourceKind: "browser-engine",
+			Capabilities: capabilities, Ownership: manager.Ownership, Status: manager.Status, ObservedAt: observedAt,
+		})
+		relations = append(relations, HostRuntimeRelation{
+			Schema: "xallet.runtime.relation.v1", From: manager.ID, To: builderID,
+			Kind: "hosts", Evidence: []string{"application.bundle"}, Confidence: "high", ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(builders, func(i, j int) bool { return builders[i].ID < builders[j].ID })
+	return builders, relations
+}
+
+func browserEngineDefinition(browserID string) (string, []string) {
+	switch browserID {
+	case "google-chrome", "chromium", "microsoft-edge", "brave":
+		return "Chromium Web Engine", []string{"runtime.chromium", "runtime.javascript", "runtime.v8", "runtime.web"}
+	case "firefox":
+		return "Gecko Web Engine", []string{"runtime.gecko", "runtime.javascript", "runtime.spidermonkey", "runtime.web"}
+	case "safari":
+		return "WebKit Web Engine", []string{"runtime.javascript", "runtime.javascriptcore", "runtime.web", "runtime.webkit"}
+	default:
+		return "", nil
+	}
+}
 
 // browserManagerPackageRelations links an installer-observed package to the
 // app Manager it provides. The relation is emitted only when both sides were
@@ -222,7 +265,7 @@ func browserManagerPackageRelations(managers []HostRuntimePackage, installations
 	}
 	relations := []HostRuntimeRelation{}
 	for _, pkg := range installations {
-		candidate := browserManagerID(normalizeBrowserContextBrowser(pkg.Name))
+		candidate := browserManagerPackageID(normalizeBrowserContextBrowser(pkg.Name))
 		if !browsers[candidate] {
 			continue
 		}

@@ -32,10 +32,10 @@ adapter; Xallet does not hardcode a particular storage backend.
 
 ## Runtime model
 
-A disk is composed from independent layers (mirrors the display plan's surface
-layers):
+A disk is composed from independent packages (mirrors the display plan's surface
+packages):
 
-| Layer | Responsibility | Examples |
+| Package | Responsibility | Examples |
 | --- | --- | --- |
 | Placement | Where the disk lives and who supervises it | host directory, OCI named volume, VM block image, remote/cloud drive mount |
 | Format | Data and filesystem layout | raw, qcow2, ext4, xfs, zfs, directory bind, FUSE/WebDAV view |
@@ -47,16 +47,16 @@ layers):
 | Security | Encryption, sealing, access control | LUKS/DM-crypt, native VM encryption, provider OAuth/token, per-entity grants |
 | Audit | Accountable history | provision/attach/detach/mount/remove events |
 
-These layers are capability-driven. A request must fail clearly when the
-selected placement or format cannot satisfy a requested layer (for example,
+These packages are capability-driven. A request must fail clearly when the
+selected placement or format cannot satisfy a requested package (for example,
 requesting snapshots on a raw disk whose adapter does not support them, or
 block-level resize on a remote drive that only exposes files).
 
-## Remote drives at the account layer
+## Remote drives at the account boundary
 
 NetDrive-style capability: an entity's **storage provider accounts** (Google
 Drive, Dropbox, Box, S3, OneDrive, etc.) are managed as **drives** on the entity
-account layer — next to other provider accounts Xallet already links. A drive
+account boundary — next to other provider accounts Xallet already links. A drive
 is a live, provider-backed folder plus its auth (token stored via registry
 `secrets`), capacity, and capability set.
 
@@ -64,7 +64,7 @@ Any drive can then be **picked as a disk** for packages (host processes),
 containers (OCI), and virtualisers (VM), independent of workload kind:
 
 ```
-Drive (entity account layer)
+Drive (entity account boundary)
   ├─ provider account link + auth (registry secrets)
   ├─ live remote folder / capacity / capability set
   └─ selected as a Disk backing for:
@@ -107,7 +107,7 @@ Disk {
 }
 ```
 
-`Drive` is modeled alongside on the entity account layer:
+`Drive` is modeled alongside the entity account boundary:
 
 ```
 Drive {
@@ -139,7 +139,7 @@ mechanisms:
 | `prepareVirtualMachineDisk` / `vmDiskFormat` | qcow2 for QEMU, raw for vz, `vm-disk.img` | the `vm` placement adapter (provision + format) |
 | `createVMSnapshot`/`listVMSnapshots`/`restoreVMSnapshot` | qemu-img snapshot of a VM disk | the snapshot capability on `vm`-backed disks |
 | `VirtualMachineState.Disk` | per-workload VM disk persisted in state | disk attachment record on the VM workload |
-| provider storage accounts | entity/provider links exist at the account layer | the `drive` account-layer resource + mount adapter |
+| provider storage accounts | entity/provider links exist at the account boundary | the `drive` account resource + mount adapter |
 
 ## D0: consolidation gate
 
@@ -178,7 +178,7 @@ and both continue to attach to their workloads after a daemon restart.
       which workloads may attach a disk and with what read-only policy).
 
 Acceptance: a disk can be provisioned on each placement, attached to a running
-workload, detached, and removed; requesting an unsupported layer fails with an
+workload, detached, and removed; requesting an unsupported package fails with an
 explicit message rather than approximating it.
 
 ## D2: snapshots, restore, retention
@@ -215,7 +215,7 @@ logged or committed.
 A `drive` placement so an entity's provider storage accounts can be live-mounted
 as disks for packages, containers, and virtualisers.
 
-- [x] `Drive` account-layer resource: list/link a storage provider account
+- [x] `Drive` account-package resource: list/link a storage provider account
       (Google Drive, Dropbox, Box, S3, OneDrive, ...) with provider +
       providerAccountId (aligned with the routing model), secretRef, rootFolder,
       capability flags, and persisted status; `/api/drives` CRUD.
@@ -245,7 +245,7 @@ as disks for packages, containers, and virtualisers.
 - [ ] Snapshot/backup of a drive-backed disk uses the provider's native snapshot
       or an archive copy, reported `unsupported` when unavailable.
 
-Acceptance: a linked storage account is visible as a drive at the entity layer,
+Acceptance: a linked storage account is visible as a drive at the entity package,
 can be mounted as a disk for a process, a container, and a VM without provider
 code in Xallet core, and every mount is granted and audited.
 

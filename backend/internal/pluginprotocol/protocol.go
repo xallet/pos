@@ -14,20 +14,18 @@ const Version = "xallet.plugin.v1"
 type Kind string
 
 const (
-	// KindLayer is a live execution layer, such as a host process.
-	KindLayer Kind = "layer"
+	// KindWorker identifies active work performed by a Worker Package.
+	KindWorker Kind = "worker"
 	// KindOrganizer identifies a control-plane provider that plans, applies,
 	// observes, and removes the Items assigned to it. Organizers are not live
 	// Loads themselves; their resource observations update those remote Loads.
 	KindOrganizer Kind = "organizer"
 	// KindManager identifies an app, installer, or engine that creates,
-	// supervises, or provides runtime layers.
+	// supervises, or provides Packages.
 	KindManager     Kind = "manager"
 	KindVirtualizer Kind = "virtualizer"
 	KindContainer   Kind = "container"
-	// KindPackage is retained for compatibility with early package-provider
-	// manifests. Package records are managed artifacts; new package plugins
-	// should advertise KindManager when they operate a package manager.
+	// KindPackage identifies a plugin that observes or provides Packages.
 	KindPackage Kind = "package"
 	KindNetwork Kind = "network"
 	KindStorage Kind = "storage"

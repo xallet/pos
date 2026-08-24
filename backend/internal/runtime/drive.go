@@ -23,7 +23,7 @@ const (
 	DriveError  DriveStatus = "error"
 )
 
-// Drive is an entity account-layer resource representing a linked storage
+// Drive is an entity account resource representing a linked storage
 // provider account (Google Drive, Dropbox, Box, S3, OneDrive, ...). A drive can
 // be picked as the backing for a Disk that packages, containers, or virtualisers
 // mount -- the NetDrive capability.

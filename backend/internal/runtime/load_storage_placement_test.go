@@ -29,7 +29,7 @@ func TestPlanLoadPlacementAllowsVerifiedTransferableStorageMove(t *testing.T) {
 		}
 	}
 	for _, nodeID := range []string{identity.NodeID, "move-target"} {
-		if err := control.applyHostRuntimeInventory(HostRuntimeInventory{NodeID: nodeID, EntityID: "entity-move", ObservedAt: now, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}}); err != nil {
+		if err := control.applyHostRuntimeInventory(HostRuntimeInventory{NodeID: nodeID, EntityID: "entity-move", ObservedAt: now, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -176,7 +176,7 @@ func TestPlanLoadPlacementAllowsFirstPlacementOfLocalPocketStorage(t *testing.T)
 	if _, err := store.UpsertNode(NodeRecordInput{NodeID: identity.NodeID, EntityID: "entity-1", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{NodeID: identity.NodeID, EntityID: "entity-1", ObservedAt: now, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}}); err != nil {
+	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{NodeID: identity.NodeID, EntityID: "entity-1", ObservedAt: now, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	pocket, err := store.UpsertPocket(PocketInput{ID: "52525252-5252-4525-8525-525252525252", Items: []PocketItemInput{
@@ -216,8 +216,8 @@ func TestPlanLoadPlacementKeepsCompatibleXSIAnchorWhenAnotherComputerHasLessPres
 		}
 	}
 	for _, inventory := range []HostRuntimeInventory{
-		{NodeID: identity.NodeID, EntityID: "entity-1", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "xallet-runtime", Ownership: "managed", CPUPercent: 80, CPUObserved: true, MemoryObserved: true}}},
-		{NodeID: "lower-pressure-computer", EntityID: "entity-1", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "xallet-runtime", Ownership: "managed", CPUPercent: 1, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: identity.NodeID, EntityID: "entity-1", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "managed", CPUPercent: 80, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: "lower-pressure-computer", EntityID: "entity-1", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "managed", CPUPercent: 1, CPUObserved: true, MemoryObserved: true}}},
 	} {
 		if err := control.applyHostRuntimeInventory(inventory); err != nil {
 			t.Fatal(err)

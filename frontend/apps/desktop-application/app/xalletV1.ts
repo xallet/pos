@@ -11,14 +11,16 @@ export type DesktopComputer = {
   trustLevel: string;
   observedAt?: string;
   health: { status: string; inventoryFresh: boolean; readyRuntimeCount?: number; placementReady: boolean; reasons?: string[] };
-	packageCount?: number;
+  packageCount?: number;
+  managerPackageCount?: number;
+  builderPackageCount?: number;
   availableBrowserContextCount?: number;
 };
 
 export type DesktopComputerSoftware = {
   packages: Array<{ id: string; name: string; roles: Array<'organizer' | 'manager' | 'builder' | 'worker'>; sourceKind?: string; version?: string; capabilities?: string[] }>;
   workers: Array<{ id: string; packageId: string; containerId?: string; status: string; health?: string }>;
-  containers: Array<{ id: string; managerId: string; status: string; health?: string }>;
+  containers: Array<{ id: string; managerPackageId: string; status: string; health?: string }>;
   installations: Array<{ id: string; packageId: string; name: string; version?: string; status: string; provides?: string[] }>;
 };
 

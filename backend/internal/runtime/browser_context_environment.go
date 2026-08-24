@@ -40,7 +40,7 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	if err != nil {
 		return err
 	}
-	managerID := browserManagerID(browser)
+	managerID := browserManagerPackageID(browser)
 	if !computerHasBrowserManager(inventory.Computer, managerID) {
 		return fmt.Errorf("browser manager %q is not observed on this Computer", managerID)
 	}
@@ -50,14 +50,14 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 		observedAt = now
 	}
 	context := ComputerBrowserContext{
-		ID:             browserContextID(source.NodeID, managerID),
-		ComputerNodeID: identity.NodeID,
-		Browser:        browser,
-		ManagerID:      managerID,
-		LinkNodeID:     source.NodeID,
-		Status:         "available",
-		Capabilities:   browserContextCapabilities(source.Capabilities, payloadCapabilities(event.Payload["capabilities"])),
-		ObservedAt:     observedAt,
+		ID:               browserContextID(source.NodeID, managerID),
+		ComputerNodeID:   identity.NodeID,
+		Browser:          browser,
+		ManagerPackageID: managerID,
+		LinkNodeID:       source.NodeID,
+		Status:           "available",
+		Capabilities:     browserContextCapabilities(source.Capabilities, payloadCapabilities(event.Payload["capabilities"])),
+		ObservedAt:       observedAt,
 	}
 	contexts := inventory.Computer.BrowserContexts[:0]
 	for _, existing := range inventory.Computer.BrowserContexts {
@@ -69,7 +69,7 @@ func (c *ControlPlane) ObserveLocalBrowserContext(event ControlEvent) error {
 	inventory.Computer.BrowserContexts = contexts
 	// A browser-link heartbeat proves only this external attachment is alive.
 	// It must not make the whole Computer inventory look fresh: it says
-	// nothing about OCI engines, display facilities, packages, or layers.
+	// nothing about OCI engines, display facilities, or unrelated Packages.
 	// The per-context ObservedAt field is the attachment's freshness clock.
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return err
@@ -162,16 +162,11 @@ func normalizeBrowserContextBrowser(value string) string {
 }
 
 func computerHasBrowserManager(computer Computer, managerID string) bool {
-	for _, manager := range computer.Managers {
-		if manager.ID == managerID && manager.ManagerType == "browser" {
-			return true
-		}
-	}
 	for _, pkg := range computer.Packages {
 		if pkg.ID != managerID {
 			continue
 		}
-		if pkg.ManagerType == "browser" || pkg.Kind == "browser" || packageHasRole(pkg, PackageRoleManager) {
+		if pkg.SourceKind == "browser" && packageHasRole(pkg, PackageRoleManager) {
 			return true
 		}
 	}

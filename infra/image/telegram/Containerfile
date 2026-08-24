@@ -6,7 +6,7 @@ WORKDIR /usr/src
 ARG TELEGRAM_API_REF=master
 ARG TELEGRAM_API_URL=https://github.com/tdlib/telegram-bot-api.git
 
-# Install build dependencies in a separate layer for better caching
+# Install build dependencies in a separate build stage for better caching
 RUN set -xe \
  && apk add --no-cache --update \
     alpine-sdk \

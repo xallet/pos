@@ -18,7 +18,7 @@ func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "11111111-1111-4111-8111-111111111111",
-		Items: []PocketItemInput{{ID: "media", Kind: PocketItemLayer, Source: "ffmpeg", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "ffmpeg"}}},
+		Items: []PocketItemInput{{ID: "media", Kind: PocketItemWorker, Source: "ffmpeg", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "ffmpeg"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestPocketItemChangeReplacesLoadAndStopsPreviousLoad(t *testing.T) {
 
 	second, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "media", Kind: PocketItemLayer, Source: "imagemagick", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "convert"}}},
+		Items: []PocketItemInput{{ID: "media", Kind: PocketItemWorker, Source: "imagemagick", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "convert"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestReplicatedPocketIntentMaterializesLoadsInertly(t *testing.T) {
 	pocket, err := source.UpsertPocket(PocketInput{
 		ID: "12121212-1212-4212-8212-121212121212",
 		Items: []PocketItemInput{{
-			ID: "worker", Kind: PocketItemLayer, Source: "worker",
+			ID: "worker", Kind: PocketItemWorker, Source: "worker",
 			DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"},
 		}},
 	})
@@ -96,7 +96,7 @@ func TestRemotePocketCommandAdmitsItsPortableIntentBeforeActivation(t *testing.T
 	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	source := NewStore(HostDesktop, catalog)
 	pocket, err := source.UpsertPocket(PocketInput{ID: "34343434-3434-4343-8343-343434343434", Items: []PocketItemInput{{
-		ID: "worker", Kind: PocketItemLayer, Source: service.ServiceID, DesiredStatus: string(StatusRunning),
+		ID: "worker", Kind: PocketItemWorker, Source: service.ServiceID, DesiredStatus: string(StatusRunning),
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestPocketItemRemovalHidesLoadAndRetiresRuntimeState(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "22222222-2222-4222-8222-222222222222",
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"}}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemWorker, Source: "worker", DesiredStatus: string(StatusRunning), Configuration: map[string]any{"command": "worker"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	first, err := store.UpsertPocket(PocketInput{
 		ID:    "33333333-3333-4333-8333-333333333333",
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 2, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemWorker, Replicas: 2, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 
 	second, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 3, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemWorker, Replicas: 3, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestPocketItemReplicaScalingPreservesExistingLoads(t *testing.T) {
 
 	third, err := store.UpsertPocket(PocketInput{
 		ID:    first.PocketID,
-		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemLayer, Replicas: 1, Source: "worker", DesiredStatus: string(StatusRunning)}},
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemWorker, Replicas: 1, Source: "worker", DesiredStatus: string(StatusRunning)}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -11,7 +11,7 @@ state. Provisioning belongs to an Organizer Item, either registry-backed or
 through explicit approved Pocket commands; `spec.setup` does not exist.
 
 When an Item is materialized on a node, Xallet creates a live **Load**. A Load
-is the observed runtime realization of an Item: an active execution layer, a
+is the observed runtime realization of an Item: an active execution package, a
 live container, or a running virtualizer.
 
 A Pocket is Xallet's user-defined placement, identity, lifecycle, networking,
@@ -48,7 +48,7 @@ The rules are:
    the Items are container-based; heterogeneous Items may use compatible
    adapters within the same Pocket.
 3. A Pocket can contain heterogeneous Items, such as an organizer Item, a
-   layer Item, a container Item, and a virtualizer Item. Prerequisites are
+   package Item, a container Item, and a virtualizer Item. Prerequisites are
    declared through an Organizer Item and verified against the Computer.
 4. An Item replica normally compiles to one Load. Three replicas produce three
    Load UUIDs under the same Item and Pocket.
@@ -70,7 +70,7 @@ requests therefore share one runtime path.
 
 ```text
 Pocket = user-defined execution intent
-  └── Item = organizer, foundation, layer, container, or virtualizer
+  └── Item = organizer, foundation, package, container, or virtualizer
         └── Load = live runtime realization on a node
 ```
 
@@ -127,7 +127,7 @@ spec:
               linux: { shell: bash, script: sudo apt-get install -y nodejs }
               windows: { shell: cmd, script: winget install OpenJS.NodeJS }
         verify:
-          layers: [runtime.node]
+          packages: [runtime.node]
     - id: terraform
       kind: organizer
       plugin:
@@ -158,7 +158,7 @@ with `Content-Type: application/json`:
 {
   "name": "customer-support",
   "items": [
-    { "id": "prepare-node", "kind": "organizer", "source": "xallet.shell", "approval": "required", "configuration": { "commands": [{ "id": "install-node", "run": { "darwin": { "shell": "zsh", "script": "brew install node" } } }], "verify": { "layers": ["runtime.node"] } } },
+    { "id": "prepare-node", "kind": "organizer", "source": "xallet.shell", "approval": "required", "configuration": { "commands": [{ "id": "install-node", "run": { "darwin": { "shell": "zsh", "script": "brew install node" } } }], "verify": { "packages": ["runtime.node"] } } },
     { "id": "terraform", "kind": "organizer", "plugin": { "source": "xallet.io/terraform", "version": "^0.1.0" }, "cwd": "infra/customer-support" },
     { "id": "support-api", "kind": "container", "source": "support-api", "organizer": "terraform", "desiredStatus": "running" }
   ]
@@ -349,14 +349,14 @@ what runtime record it materializes:
 
 | Item kind | Materializes | Meaning |
 | --- | --- | --- |
-| `layer`, `container`, `virtualizer` | `Load` | A schedulable live package, container, or virtualizer runtime. |
+| `package`, `container`, `virtualizer` | `Load` | A schedulable live package, container, or virtualizer runtime. |
 | `organizer` | `State` | A control-plane observation and approval state; it never becomes a Load. |
 
 Organizer Items own provisioning state. A registry-backed organizer selects a
 Computer Manager through its Service runner; `xallet.shell` executes an
 explicit, approved Pocket command plan using a declared shell variant. Both
 record the selected Computer, any explicitly selected Manager, approval,
-audit, and verified Layer observations in Organizer State.
+audit, and verified Package observations in Organizer State.
 
 A Load has its own identity, provider-native identity, placement, lifecycle,
 health, and resource observations. An organizer State has plugin/provider
@@ -371,7 +371,7 @@ container, or virtualizer for that Item.
 
 Plugins are not a fifth live runtime kind. They are separately installed
 provider components that implement operations for an organizer, manager,
-layer, virtualizer, container, network, or storage boundary. A Cloudflare or
+package, virtualizer, container, network, or storage boundary. A Cloudflare or
 Terraform plugin therefore implements Pocket control-plane intent; it does
 not create a new `plugin` Load kind.
 
@@ -504,7 +504,7 @@ XNI has two initial driver families:
 - **engine-local:** ask the selected XRI adapter to create and attach a native
   Docker, Podman, or Apple Container network. It cannot span engines.
 - **xallet:** attach the Pocket to the Xallet gateway and stable `.xt` naming
-  layer. This can connect separate Docker and Podman Pockets on one host
+  package. This can connect separate Docker and Podman Pockets on one host
   without claiming they share a native bridge.
 
 The network identity belongs to the Pocket. Individual containers receive the
@@ -811,7 +811,7 @@ The first Pocket runtime boundary is now active in `xalletd`:
 - each Load exposes a `LoadSpec` and `LoadObservation`, while provider
   manifests remain internal adapter definitions;
 - the reconciler runs Organizer state, then discovers materialized Items and
-  routes them to layer, OCI, or virtualizer adapters; and
+  routes them to package, OCI, or virtualizer adapters; and
 - Item `loadIds` and runtime observations survive persistence and restart.
 
 The completed runtime work includes:
@@ -822,7 +822,7 @@ The completed runtime work includes:
   creating replacement Loads for changed Items;
 - replica scale-up and scale-down with stopped retired Loads; and
 - registry and Pocket-command Organizer provisioning with explicit approval,
-  audit, and post-execution Layer verification, without package Loads.
+  audit, and post-execution Package verification, without package Loads.
 - Organizer Item plugins for Cloudflare Workers and Vercel projects,
   plus a Terraform organizer that can use Terraform provider ecosystems.
 - standalone `xallet.plugin.v1` provider plugins for Cloudflare and Vercel,

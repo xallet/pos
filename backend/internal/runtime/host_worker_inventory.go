@@ -1,0 +1,108 @@
+package runtime
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+const localRuntimePackageID = "package:organizer/xalletd"
+
+// observeLocalRuntimeWorkers projects software that Xallet already owns into
+// the Computer graph. It deliberately does not publish arbitrary host process
+// names or command lines: unmanaged host processes remain aggregate telemetry.
+func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeWorker, []HostRuntimeRelation) {
+	packages := []HostRuntimePackage{{
+		Schema: "xallet.runtime.package.v1", ID: localRuntimePackageID, Name: "Xallet Runtime",
+		Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager, PackageRoleWorker}, SourceKind: "system",
+		Capabilities: []string{"computer.inventory", "process.monitor", "process.supervise", "pocket.reconcile"},
+		Ownership:    "managed", Status: "available", ObservedAt: observedAt,
+	}}
+	workers := []HostRuntimeWorker{{
+		Schema: "xallet.runtime.worker.v1", ID: "worker:xalletd/" + runtimeIdentifierSegment(nodeID),
+		PackageID: localRuntimePackageID, ManagerPackageID: localRuntimePackageID,
+		Status: string(StatusRunning), Health: string(HealthHealthy), Ownership: "managed", ObservedAt: observedAt,
+	}}
+	relations := []HostRuntimeRelation{{
+		Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: workers[0].ID,
+		Kind: "instantiates", Evidence: []string{"xallet.runtime"}, Confidence: "high", ObservedAt: observedAt,
+	}}
+	if store == nil {
+		return packages, workers, relations
+	}
+	for _, state := range store.List() {
+		if state.Process == nil || state.Process.ExitedAt != nil || state.Status != StatusRunning {
+			continue
+		}
+		serviceID := strings.TrimSpace(state.ServiceID)
+		if serviceID == "" {
+			serviceID = state.LoadID
+		}
+		packageID := "package:worker/process/" + runtimeIdentifierSegment(serviceID)
+		name := serviceID
+		capabilities := []string{"process.direct"}
+		if manifest, found := store.catalog.GetByServiceID(state.ServiceID); found {
+			if strings.TrimSpace(manifest.Name) != "" {
+				name = manifest.Name
+			}
+			capabilities = uniqueSortedStrings(append(capabilities, manifest.Capabilities...))
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: packageID, Name: name,
+			Roles: []PackageRole{PackageRoleWorker}, SourceKind: "process", InstalledBy: localRuntimePackageID,
+			Capabilities: capabilities, Ownership: "managed", Status: "available", ObservedAt: observedAt,
+		})
+		workerID := "worker:process/" + runtimeIdentifierSegment(state.LoadID)
+		health := string(state.Health.Status)
+		if health == "" {
+			health = string(HealthUnknown)
+		}
+		workers = append(workers, HostRuntimeWorker{
+			Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: packageID, ManagerPackageID: localRuntimePackageID,
+			Status: string(state.Status), Health: health, Ownership: "managed", ObservedAt: observedAt,
+		})
+		relations = append(relations,
+			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: packageID, Kind: "supervises", Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
+			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: packageID, To: workerID, Kind: "instantiates", Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
+		)
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	sort.Slice(workers, func(i, j int) bool { return workers[i].ID < workers[j].ID })
+	return packages, workers, relations
+}
+
+// localRuntimePackageRelations records which Manager Packages the local
+// Organizer coordinates. Both endpoints must have been independently observed.
+func localRuntimePackageRelations(packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {
+	result := []HostRuntimeRelation{}
+	for _, pkg := range packages {
+		if pkg.ID == localRuntimePackageID || !packageHasRole(pkg, PackageRoleManager) {
+			continue
+		}
+		result = append(result, HostRuntimeRelation{
+			Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: pkg.ID,
+			Kind: "coordinates", Evidence: []string{"computer.inventory"}, Confidence: "high", ObservedAt: observedAt,
+		})
+	}
+	return result
+}
+
+func runtimeIdentifierSegment(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	var result strings.Builder
+	lastDash := false
+	for _, character := range value {
+		if (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '-' || character == '_' || character == '.' {
+			result.WriteRune(character)
+			lastDash = character == '-'
+		} else if result.Len() > 0 && !lastDash {
+			result.WriteByte('-')
+			lastDash = true
+		}
+	}
+	segment := strings.Trim(result.String(), "-")
+	if segment == "" {
+		return "unknown"
+	}
+	return segment
+}

@@ -1,0 +1,169 @@
+package runtime
+
+import (
+	"testing"
+	"time"
+)
+
+func TestObserveLocalRuntimeWorkersProjectsOnlyManagedDirectProcesses(t *testing.T) {
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	manifest := Manifest{
+		ID: "load-agent", ServiceID: "personal-agent", Name: "Personal Agent",
+		Capabilities: []string{"agent.monitor"}, Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true}},
+	}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{manifest}))
+	store.SetProcessStarted(manifest.ID, 4242, "private-process-identity", []string{"/private/path/agent", "--secret"})
+
+	packages, workers, relations := observeLocalRuntimeWorkers(store, "main node", now)
+	workerPackageID := "package:worker/process/personal-agent"
+	workerID := "worker:process/load-agent"
+
+	if !hasRuntimePackage(packages, localRuntimePackageID, PackageRoleOrganizer) || !hasRuntimePackage(packages, workerPackageID, PackageRoleWorker) {
+		t.Fatalf("managed runtime Packages were not projected: %+v", packages)
+	}
+	worker, found := runtimeWorkerByID(workers, workerID)
+	if !found || worker.PackageID != workerPackageID || worker.Status != string(StatusRunning) {
+		t.Fatalf("managed direct process was not projected as a Worker: %+v", workers)
+	}
+	if worker.PID != 0 {
+		t.Fatalf("host-private PID entered the Computer graph: %+v", worker)
+	}
+	if !hasRuntimeRelation(relations, localRuntimePackageID, workerPackageID, "supervises") || !hasRuntimeRelation(relations, workerPackageID, workerID, "instantiates") {
+		t.Fatalf("direct Worker relationships are incomplete: %+v", relations)
+	}
+	for _, pkg := range packages {
+		if pkg.ID == workerPackageID && (!testStringPresent(pkg.Capabilities, "process.direct") || !testStringPresent(pkg.Capabilities, "agent.monitor")) {
+			t.Fatalf("registry capabilities were not attached to managed Worker Package: %+v", pkg)
+		}
+	}
+}
+
+func TestManagedContainerUsesRegistryBackedWorkerPackage(t *testing.T) {
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	manifest := Manifest{ID: "load-api", ServiceID: "notes-api", Name: "Notes API", Capabilities: []string{"notes.read"}}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{manifest}))
+	store.pocketRuntimes["notes"] = PocketRuntimeRecord{ID: "notes", Loads: []Load{{
+		LoadID: "load-api", ServiceID: "notes-api", EngineID: EngineDocker, EngineNativeID: "native-123",
+	}}}
+
+	known := knownManagedContainerRuntimes(store)
+	managed := known[EngineDocker]["native-123"]
+	if managed.LoadID != "load-api" || managed.ServiceID != "notes-api" {
+		t.Fatalf("managed Container lost its Load identity: %+v", managed)
+	}
+	pkg := observedContainerWorkerPackage(store, "container:xallet/docker/hash", ociPackageID(EngineDocker), EngineDocker, "managed", managed, now)
+	if pkg.ID != "package:worker/service/notes-api" || pkg.Name != "Notes API" || pkg.SourceKind != "service" || !testStringPresent(pkg.Capabilities, "notes.read") {
+		t.Fatalf("managed Container did not resolve to its registry Worker Package: %+v", pkg)
+	}
+
+	external := observedContainerWorkerPackage(store, "container:observed/docker/hash", ociPackageID(EngineDocker), EngineDocker, "observed", managedContainerRuntime{}, now)
+	if external.ID != "package:worker/observed/docker/hash" || external.Name != "Container Worker" || external.SourceKind != "image" {
+		t.Fatalf("external Container must remain anonymous and image-backed: %+v", external)
+	}
+}
+
+func TestContainerObservationRefreshDropsTransientGraphState(t *testing.T) {
+	workers := []HostRuntimeWorker{
+		{ID: "worker:process/direct"},
+		{ID: "worker:xallet/docker/stale", ContainerID: "container:xallet/docker/stale"},
+	}
+	if retained := retainDirectWorkers(workers); len(retained) != 1 || retained[0].ID != "worker:process/direct" {
+		t.Fatalf("Container Worker survived a fresh observation: %+v", retained)
+	}
+	packages := []HostRuntimePackage{
+		{ID: "package:worker/process/direct"},
+		{ID: "package:worker:unrelated"},
+		{ID: "package:worker/xallet/docker/stale"},
+		{ID: "package:worker/observed/docker/stale"},
+	}
+	retainedPackages := retainNonContainerWorkerPackages(packages)
+	if len(retainedPackages) != 2 {
+		t.Fatalf("transient Container Packages survived a fresh observation: %+v", retainedPackages)
+	}
+	relations := []HostRuntimeRelation{
+		{From: localRuntimePackageID, To: "package:worker/process/direct", Kind: "supervises"},
+		{From: "container:xallet/docker/stale", To: "worker:xallet/docker/stale", Kind: "contains"},
+	}
+	retainedRelations := retainNonContainerObservationRelations(relations)
+	if len(retainedRelations) != 1 || retainedRelations[0].Kind != "supervises" {
+		t.Fatalf("transient Container relations survived a fresh observation: %+v", retainedRelations)
+	}
+}
+
+func TestVirtualizerProviderCapabilitiesDescribeProviderDepth(t *testing.T) {
+	tests := map[string][]string{
+		string(HypervisorVirtualization): {"virtualization.apple", "display.native"},
+		string(HypervisorQEMU):           {"virtualization.qemu", "display.vnc"},
+		string(HypervisorLima):           {"virtualization.lima", "storage.mount"},
+		string(HypervisorUTM):            {"virtualization.utm", "virtualization.snapshot"},
+		"orbstack":                       {"virtualization.orbstack", "oci.containers"},
+		"wsl":                            {"virtualization.wsl", "virtualization.linux"},
+	}
+	for provider, expected := range tests {
+		capabilities := virtualizerProviderCapabilities(provider)
+		for _, capability := range expected {
+			if !testStringPresent(capabilities, capability) {
+				t.Fatalf("provider %s is missing capability %s: %v", provider, capability, capabilities)
+			}
+		}
+	}
+}
+
+func TestBrowserApplicationExposesManagerToBuilderRelationship(t *testing.T) {
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	managerID := browserManagerPackageID("google-chrome")
+	managers := []HostRuntimePackage{{
+		ID: managerID, Name: "Google Chrome", Roles: []PackageRole{PackageRoleManager},
+		SourceKind: "browser", Ownership: "observed", Status: "available", ObservedAt: now,
+	}}
+	builders, relations := browserBuilderPackages(managers, now)
+	builderID := "package:builder/browser-engine/google-chrome"
+	if !hasRuntimePackage(builders, builderID, PackageRoleBuilder) || len(builders) != 1 {
+		t.Fatalf("browser engine was not projected as a Builder Package: %+v", builders)
+	}
+	if !testStringPresent(builders[0].Capabilities, "runtime.v8") || !testStringPresent(builders[0].Capabilities, "runtime.web") {
+		t.Fatalf("browser Builder capabilities are incomplete: %+v", builders[0])
+	}
+	if !hasRuntimeRelation(relations, managerID, builderID, "hosts") {
+		t.Fatalf("browser Manager does not host its Builder: %+v", relations)
+	}
+	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{Packages: append(managers, builders...), Relations: relations}); err != nil {
+		t.Fatalf("browser application graph is invalid: %v", err)
+	}
+}
+
+func hasRuntimePackage(packages []HostRuntimePackage, id string, role PackageRole) bool {
+	for _, pkg := range packages {
+		if pkg.ID == id && packageHasRole(pkg, role) {
+			return true
+		}
+	}
+	return false
+}
+
+func runtimeWorkerByID(workers []HostRuntimeWorker, id string) (HostRuntimeWorker, bool) {
+	for _, worker := range workers {
+		if worker.ID == id {
+			return worker, true
+		}
+	}
+	return HostRuntimeWorker{}, false
+}
+
+func hasRuntimeRelation(relations []HostRuntimeRelation, from, to, kind string) bool {
+	for _, relation := range relations {
+		if relation.From == from && relation.To == to && relation.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func testStringPresent(values []string, expected string) bool {
+	for _, value := range values {
+		if value == expected {
+			return true
+		}
+	}
+	return false
+}

@@ -262,8 +262,8 @@ func TestDockerManagedOCILoadAcceptance(t *testing.T) {
 	}
 	observationID := managedContainerObservationID(EngineDocker, nativeID)
 	found := false
-	for _, object := range observed.Computer.Objects {
-		if object.ID == observationID && object.Source == "xallet-runtime" && object.Ownership == "managed" {
+	for _, container := range observed.Computer.Containers {
+		if container.ID == observationID && container.Ownership == "managed" {
 			found = true
 			break
 		}
@@ -273,8 +273,8 @@ func TestDockerManagedOCILoadAcceptance(t *testing.T) {
 	}
 	externalObservationID := observedContainerObservationID(EngineDocker, externalNativeID)
 	externalFound := false
-	for _, object := range observed.Computer.Objects {
-		if object.ID == externalObservationID && object.Source == "oci-runtime" && object.Ownership == "observed" {
+	for _, container := range observed.Computer.Containers {
+		if container.ID == externalObservationID && container.Ownership == "observed" {
 			externalFound = true
 			break
 		}
@@ -294,9 +294,9 @@ func TestDockerManagedOCILoadAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe cleanup: %v", err)
 	}
-	for _, object := range observed.Computer.Objects {
-		if object.ID == observationID {
-			t.Fatalf("stopped managed Docker container remained in Computer monitor: %+v", object)
+	for _, container := range observed.Computer.Containers {
+		if container.ID == observationID {
+			t.Fatalf("stopped managed Docker container remained in Computer monitor: %+v", container)
 		}
 	}
 }

@@ -22,7 +22,7 @@ func hasCapabilityPrefix(values []string, prefix string) bool {
 }
 
 // ResolveLocalVirtualizerRuntime verifies that a requested hypervisor is
-// backed by an observed Computer Manager and its virtualization Layer.
+// backed by an observed virtualizer Package with Organizer and Manager roles.
 func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (PocketVirtualizerRuntime, error) {
 	id := strings.ToLower(strings.TrimSpace(string(hypervisor)))
 	if id == "" {
@@ -39,55 +39,29 @@ func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (
 	if !inventory.Computer.Health.InventoryFresh {
 		return PocketVirtualizerRuntime{}, errors.New("Computer inventory is stale; virtualizer runtime cannot be resolved")
 	}
-	managerID, layerID := virtualizerManagerID(id), virtualizerPackageID(id)
+	packageID := virtualizerPackageID(id)
 	observedAt := inventory.ObservedAt
-	managerFound := false
-	for _, manager := range inventory.Computer.Managers {
-		if manager.ID != managerID || manager.ManagerType != "virtualizer" || !containsStringValue(manager.Capabilities, "virtualization.manage") {
+	packageFound := false
+	for _, pkg := range inventory.Computer.Packages {
+		if pkg.ID != packageID || pkg.SourceKind != "virtualization" || !packageHasRole(pkg, PackageRoleOrganizer) || !packageHasRole(pkg, PackageRoleManager) || !containsStringValue(pkg.Capabilities, "virtualization."+id) {
 			continue
 		}
-		managerFound = true
-		if manager.ObservedAt.After(observedAt) {
-			observedAt = manager.ObservedAt
+		packageFound = true
+		if pkg.ObservedAt.After(observedAt) {
+			observedAt = pkg.ObservedAt
 		}
 		break
 	}
-	if !managerFound {
-		packages := inventory.Computer.Packages
-		if len(packages) == 0 {
-			packages = inventory.Packages
-		}
-		for _, pkg := range packages {
-			if pkg.ID == managerID && (pkg.ManagerType == "virtualizer" || pkg.Kind == "virtualization" || pkg.SourceKind == "virtualization" || containsStringValue(pkg.Capabilities, "virtualization.manage") || hasCapabilityPrefix(pkg.Capabilities, "virtualization.")) {
-				managerFound = true
-				break
-			}
-		}
-	}
-	if !managerFound {
-		return PocketVirtualizerRuntime{}, fmt.Errorf("Virtualizer Manager %s is not observed on this Computer", managerID)
-	}
-	layerFound := false
-	for _, layer := range inventory.Computer.Packages {
-		if layer.ID != layerID || (layer.ManagerID != "" && layer.ManagerID != managerID) || !containsStringValue(layer.Capabilities, "virtualization."+id) {
-			continue
-		}
-		layerFound = true
-		if layer.ObservedAt.After(observedAt) {
-			observedAt = layer.ObservedAt
-		}
-		break
-	}
-	if !layerFound {
-		return PocketVirtualizerRuntime{}, fmt.Errorf("virtualization Layer %s supplied by %s is unavailable on this Computer", layerID, managerID)
+	if !packageFound {
+		return PocketVirtualizerRuntime{}, fmt.Errorf("virtualizer Package %s is unavailable on this Computer", packageID)
 	}
 	return PocketVirtualizerRuntime{
-		Status:         "ready",
-		Message:        "virtualizer execution foundation is available",
-		ComputerNodeID: inventory.NodeID,
-		ManagerID:      managerID,
-		Hypervisor:     id,
-		ObservedAt:     observedAt,
+		Status:           "ready",
+		Message:          "virtualizer execution foundation is available",
+		ComputerNodeID:   inventory.NodeID,
+		ManagerPackageID: packageID,
+		Hypervisor:       id,
+		ObservedAt:       observedAt,
 	}, nil
 }
 
@@ -107,33 +81,21 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 	if err != nil {
 		return ComputerGuest{}, err
 	}
-	managerFound := false
-	for _, manager := range inventory.Computer.Managers {
-		if manager.ID == managerID && manager.ManagerType == "virtualizer" {
-			managerFound = true
+	packageFound := false
+	for _, pkg := range inventory.Computer.Packages {
+		if pkg.ID == managerID && pkg.SourceKind == "virtualization" && packageHasRole(pkg, PackageRoleManager) {
+			packageFound = true
 			break
 		}
 	}
-	if !managerFound {
-		packages := inventory.Computer.Packages
-		if len(packages) == 0 {
-			packages = inventory.Packages
-		}
-		for _, pkg := range packages {
-			if pkg.ID == managerID && (pkg.ManagerType == "virtualizer" || pkg.Kind == "virtualization" || pkg.SourceKind == "virtualization" || containsStringValue(pkg.Capabilities, "virtualization.manage") || hasCapabilityPrefix(pkg.Capabilities, "virtualization.")) {
-				managerFound = true
-				break
-			}
-		}
-	}
-	if !managerFound {
-		return ComputerGuest{}, fmt.Errorf("virtualizer Manager %s is not observed on this Computer", managerID)
+	if !packageFound {
+		return ComputerGuest{}, fmt.Errorf("virtualizer Package %s is not observed on this Computer", managerID)
 	}
 	now := time.Now().UTC()
 	guest := ComputerGuest{
 		ID:                   guestComputerID(loadID),
 		VirtualizerLoadID:    loadID,
-		VirtualizerManagerID: managerID,
+		VirtualizerPackageID: managerID,
 		Hypervisor:           strings.ToLower(strings.TrimSpace(string(hypervisor))),
 		Status:               string(status),
 		ObservedAt:           now,
@@ -174,7 +136,7 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return ComputerGuest{}, err
 	}
-	c.audit(inventory.EntityID, "COMPUTER_GUEST_OBSERVED", identity.NodeID, map[string]any{"guestComputerId": guest.ID, "virtualizerLoadId": loadID, "managerId": managerID, "status": status})
+	c.audit(inventory.EntityID, "COMPUTER_GUEST_OBSERVED", identity.NodeID, map[string]any{"guestComputerId": guest.ID, "virtualizerLoadId": loadID, "managerPackageId": managerID, "status": status})
 	return guest, nil
 }
 
@@ -312,7 +274,7 @@ func (s *Supervisor) observeVirtualMachineGuest(load Manifest, driver *Driver, s
 	if err != nil {
 		return
 	}
-	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.ManagerID, driver.Hypervisor, status)
+	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.ManagerPackageID, driver.Hypervisor, status)
 	if err != nil {
 		return
 	}

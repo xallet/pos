@@ -156,7 +156,7 @@
       "properties": {
         "id": {"type": "string", "minLength": 1},
         "group": {"enum": ["core", "edge"]},
-        "kind": {"enum": ["network", "storage", "display", "layer", "container", "virtualizer", "organizer"]},
+        "kind": {"enum": ["network", "storage", "display", "worker", "container", "virtualizer", "organizer"]},
         "name": {"type": "string"},
         "source": {"type": "string"},
         "runner": {"type": "string"},

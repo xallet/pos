@@ -885,8 +885,8 @@ export default defineBackground(() => {
     return `manager:browser/${browserName}`;
   }
 
-  async function browserContextId(nodeId: string, managerId: string) {
-    const digest = await sha256Hex(`xallet:browser-context/v1:${nodeId}:${managerId}`);
+  async function browserContextId(nodeId: string, managerPackageId: string) {
+    const digest = await sha256Hex(`xallet:browser-context/v1:${nodeId}:${managerPackageId}`);
     return `browser-context-${digest.slice(0, 24)}`;
   }
 

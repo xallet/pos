@@ -23,34 +23,34 @@ const (
 // consented live context selected for a browser-use Item; it contains no
 // profile, URL, tab, cookie, token, or filesystem data.
 type BrowserBinding struct {
-	PocketID       string               `json:"pocketId"`
-	ItemID         string               `json:"itemId"`
-	ComputerNodeID string               `json:"computerNodeId"`
-	ManagerID      string               `json:"managerId"`
-	ContextID      string               `json:"contextId"`
-	LinkNodeID     string               `json:"linkNodeId"`
-	Capabilities   []string             `json:"capabilities"`
-	Status         BrowserBindingStatus `json:"status"`
-	CreatedAt      time.Time            `json:"createdAt"`
-	UpdatedAt      time.Time            `json:"updatedAt"`
-	ApprovedAt     *time.Time           `json:"approvedAt,omitempty"`
-	RejectedAt     *time.Time           `json:"rejectedAt,omitempty"`
-	ReleasedAt     *time.Time           `json:"releasedAt,omitempty"`
+	PocketID         string               `json:"pocketId"`
+	ItemID           string               `json:"itemId"`
+	ComputerNodeID   string               `json:"computerNodeId"`
+	ManagerPackageID string               `json:"managerPackageId"`
+	ContextID        string               `json:"contextId"`
+	LinkNodeID       string               `json:"linkNodeId"`
+	Capabilities     []string             `json:"capabilities"`
+	Status           BrowserBindingStatus `json:"status"`
+	CreatedAt        time.Time            `json:"createdAt"`
+	UpdatedAt        time.Time            `json:"updatedAt"`
+	ApprovedAt       *time.Time           `json:"approvedAt,omitempty"`
+	RejectedAt       *time.Time           `json:"rejectedAt,omitempty"`
+	ReleasedAt       *time.Time           `json:"releasedAt,omitempty"`
 }
 
 type BrowserContextCandidate struct {
-	ComputerNodeID string    `json:"computerNodeId"`
-	ManagerID      string    `json:"managerId"`
-	ContextID      string    `json:"contextId"`
-	LinkNodeID     string    `json:"linkNodeId"`
-	Capabilities   []string  `json:"capabilities"`
-	ObservedAt     time.Time `json:"observedAt"`
+	ComputerNodeID   string    `json:"computerNodeId"`
+	ManagerPackageID string    `json:"managerPackageId"`
+	ContextID        string    `json:"contextId"`
+	LinkNodeID       string    `json:"linkNodeId"`
+	Capabilities     []string  `json:"capabilities"`
+	ObservedAt       time.Time `json:"observedAt"`
 }
 
 type BrowserBindingSelectionInput struct {
-	ComputerNodeID string `json:"computerNodeId"`
-	ManagerID      string `json:"managerId"`
-	ContextID      string `json:"contextId"`
+	ComputerNodeID   string `json:"computerNodeId"`
+	ManagerPackageID string `json:"managerPackageId"`
+	ContextID        string `json:"contextId"`
 }
 
 // ItemUseRuntime returns the public, resolver-neutral view of an Item's
@@ -90,14 +90,14 @@ func (c *ControlPlane) ItemUseRuntime(pocketID, itemID string) (*PocketItemRunti
 			return nil, candidateErr
 		}
 		for _, candidate := range candidates {
-			state.Candidates = append(state.Candidates, PocketItemUseTarget{ComputerNodeID: candidate.ComputerNodeID, ManagerID: candidate.ManagerID, ContextID: candidate.ContextID})
+			state.Candidates = append(state.Candidates, PocketItemUseTarget{ComputerNodeID: candidate.ComputerNodeID, ManagerPackageID: candidate.ManagerPackageID, ContextID: candidate.ContextID})
 		}
 		binding, found, bindingErr := c.GetBrowserBinding(pocketID, itemID)
 		if bindingErr != nil {
 			return nil, bindingErr
 		}
 		if found {
-			state.Selected = &PocketItemUseTarget{ComputerNodeID: binding.ComputerNodeID, ManagerID: binding.ManagerID, ContextID: binding.ContextID}
+			state.Selected = &PocketItemUseTarget{ComputerNodeID: binding.ComputerNodeID, ManagerPackageID: binding.ManagerPackageID, ContextID: binding.ContextID}
 			switch binding.Status {
 			case BrowserBindingPending:
 				state.Status, state.Message = string(StatusApprovalRequired), "selected use awaits approval"
@@ -114,12 +114,12 @@ func (c *ControlPlane) ItemUseRuntime(pocketID, itemID string) (*PocketItemRunti
 		_ = use // validates this is a declared browser use before exposing it.
 		runtime.Uses["browser"] = state
 	}
-	if len(item.Uses.Packages) > 0 {
+	if len(item.Uses.Builders) > 0 {
 		state, err := c.BuilderUseRuntime(pocketID, itemID)
 		if err != nil {
 			return nil, err
 		}
-		runtime.Uses["layers"] = state
+		runtime.Uses["builders"] = state
 	}
 	if len(runtime.Uses) == 0 && runtime.Container == nil {
 		return nil, errors.New("Item has no resolvable uses")
@@ -149,7 +149,7 @@ func (c *ControlPlane) BrowserContextCandidates(pocketID, itemID string) ([]Brow
 			continue
 		}
 		values = append(values, BrowserContextCandidate{
-			ComputerNodeID: inventory.NodeID, ManagerID: context.ManagerID, ContextID: context.ID,
+			ComputerNodeID: inventory.NodeID, ManagerPackageID: context.ManagerPackageID, ContextID: context.ID,
 			LinkNodeID: context.LinkNodeID, Capabilities: append([]string(nil), context.Capabilities...), ObservedAt: context.ObservedAt,
 		})
 	}
@@ -162,12 +162,12 @@ func (c *ControlPlane) SelectBrowserBinding(pocketID, itemID string, input Brows
 		return BrowserBinding{}, err
 	}
 	input.ComputerNodeID = strings.TrimSpace(input.ComputerNodeID)
-	input.ManagerID = strings.TrimSpace(input.ManagerID)
+	input.ManagerPackageID = strings.TrimSpace(input.ManagerPackageID)
 	input.ContextID = strings.TrimSpace(input.ContextID)
 	var selected *BrowserContextCandidate
 	for index := range candidates {
 		candidate := &candidates[index]
-		if candidate.ComputerNodeID == input.ComputerNodeID && candidate.ManagerID == input.ManagerID && candidate.ContextID == input.ContextID {
+		if candidate.ComputerNodeID == input.ComputerNodeID && candidate.ManagerPackageID == input.ManagerPackageID && candidate.ContextID == input.ContextID {
 			selected = candidate
 			break
 		}
@@ -177,10 +177,10 @@ func (c *ControlPlane) SelectBrowserBinding(pocketID, itemID string, input Brows
 	}
 	use, _ := c.browserUseForPocketItem(pocketID, itemID)
 	now := c.now()
-	binding := BrowserBinding{PocketID: pocketID, ItemID: itemID, ComputerNodeID: selected.ComputerNodeID, ManagerID: selected.ManagerID, ContextID: selected.ContextID, LinkNodeID: selected.LinkNodeID, Capabilities: append([]string(nil), use.Capabilities...), Status: BrowserBindingPending, CreatedAt: now, UpdatedAt: now}
+	binding := BrowserBinding{PocketID: pocketID, ItemID: itemID, ComputerNodeID: selected.ComputerNodeID, ManagerPackageID: selected.ManagerPackageID, ContextID: selected.ContextID, LinkNodeID: selected.LinkNodeID, Capabilities: append([]string(nil), use.Capabilities...), Status: BrowserBindingPending, CreatedAt: now, UpdatedAt: now}
 	if previous, found, err := c.GetBrowserBinding(pocketID, itemID); err != nil {
 		return BrowserBinding{}, err
-	} else if found && previous.ContextID == binding.ContextID && previous.ManagerID == binding.ManagerID && previous.ComputerNodeID == binding.ComputerNodeID {
+	} else if found && previous.ContextID == binding.ContextID && previous.ManagerPackageID == binding.ManagerPackageID && previous.ComputerNodeID == binding.ComputerNodeID {
 		binding.CreatedAt = previous.CreatedAt
 	}
 	if err := c.putBrowserBinding(binding); err != nil {
@@ -209,7 +209,7 @@ func (c *ControlPlane) DecideBrowserBinding(pocketID, itemID string, approve boo
 		}
 		valid := false
 		for _, candidate := range candidates {
-			if candidate.ContextID == binding.ContextID && candidate.ManagerID == binding.ManagerID && candidate.ComputerNodeID == binding.ComputerNodeID {
+			if candidate.ContextID == binding.ContextID && candidate.ManagerPackageID == binding.ManagerPackageID && candidate.ComputerNodeID == binding.ComputerNodeID {
 				valid = true
 				break
 			}
@@ -254,7 +254,7 @@ func (c *ControlPlane) GetBrowserBinding(pocketID, itemID string) (BrowserBindin
 	var binding BrowserBinding
 	var capabilities, created, updated string
 	var approved, rejected, released sql.NullString
-	err := c.db.QueryRow(`SELECT computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at FROM browser_bindings WHERE pocket_id=? AND item_id=?`, pocketID, itemID).Scan(&binding.ComputerNodeID, &binding.ManagerID, &binding.ContextID, &binding.LinkNodeID, &capabilities, &binding.Status, &created, &updated, &approved, &rejected, &released)
+	err := c.db.QueryRow(`SELECT computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at FROM browser_bindings WHERE pocket_id=? AND item_id=?`, pocketID, itemID).Scan(&binding.ComputerNodeID, &binding.ManagerPackageID, &binding.ContextID, &binding.LinkNodeID, &capabilities, &binding.Status, &created, &updated, &approved, &rejected, &released)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BrowserBinding{}, false, nil
 	}
@@ -305,7 +305,7 @@ func (c *ControlPlane) browserUseForPocketItem(pocketID, itemID string) (PocketB
 		return PocketBrowserUse{}, ErrPocketNotFound
 	}
 	for _, item := range pocket.Items {
-		if item.ID == itemID && item.Uses.Browser != nil && item.Kind == PocketItemLayer && item.Source == "xallet.browser-use" {
+		if item.ID == itemID && item.Uses.Browser != nil && item.Kind == PocketItemWorker && item.Source == "xallet.browser-use" {
 			return *item.Uses.Browser, nil
 		}
 	}
@@ -313,10 +313,10 @@ func (c *ControlPlane) browserUseForPocketItem(pocketID, itemID string) (PocketB
 }
 
 func browserContextEligible(computer Computer, context ComputerBrowserContext, use PocketBrowserUse, now time.Time) bool {
-	if context.Status != "available" || !browserContextObservedFresh(context.ObservedAt, now) || !computerHasBrowserManager(computer, context.ManagerID) {
+	if context.Status != "available" || !browserContextObservedFresh(context.ObservedAt, now) || !computerHasBrowserManager(computer, context.ManagerPackageID) {
 		return false
 	}
-	if use.Manager != "" && use.Manager != context.ManagerID {
+	if use.Manager != "" && use.Manager != context.ManagerPackageID {
 		return false
 	}
 	for _, capability := range use.Capabilities {
@@ -334,7 +334,7 @@ func (c *ControlPlane) putBrowserBinding(binding BrowserBinding) error {
 	} else {
 		capabilities = encoded
 	}
-	_, err := c.db.Exec(`INSERT INTO browser_bindings(pocket_id,item_id,computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pocket_id,item_id) DO UPDATE SET computer_node_id=excluded.computer_node_id,manager_id=excluded.manager_id,context_id=excluded.context_id,link_node_id=excluded.link_node_id,capabilities=excluded.capabilities,status=excluded.status,updated_at=excluded.updated_at,approved_at=excluded.approved_at,rejected_at=excluded.rejected_at,released_at=excluded.released_at`, binding.PocketID, binding.ItemID, binding.ComputerNodeID, binding.ManagerID, binding.ContextID, binding.LinkNodeID, capabilities, binding.Status, timeText(binding.CreatedAt), timeText(binding.UpdatedAt), nullableTimeText(binding.ApprovedAt), nullableTimeText(binding.RejectedAt), nullableTimeText(binding.ReleasedAt))
+	_, err := c.db.Exec(`INSERT INTO browser_bindings(pocket_id,item_id,computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pocket_id,item_id) DO UPDATE SET computer_node_id=excluded.computer_node_id,manager_id=excluded.manager_id,context_id=excluded.context_id,link_node_id=excluded.link_node_id,capabilities=excluded.capabilities,status=excluded.status,updated_at=excluded.updated_at,approved_at=excluded.approved_at,rejected_at=excluded.rejected_at,released_at=excluded.released_at`, binding.PocketID, binding.ItemID, binding.ComputerNodeID, binding.ManagerPackageID, binding.ContextID, binding.LinkNodeID, capabilities, binding.Status, timeText(binding.CreatedAt), timeText(binding.UpdatedAt), nullableTimeText(binding.ApprovedAt), nullableTimeText(binding.RejectedAt), nullableTimeText(binding.ReleasedAt))
 	return err
 }
 
@@ -343,7 +343,7 @@ func (c *ControlPlane) auditBrowserBinding(kind string, binding BrowserBinding) 
 	if err != nil {
 		return
 	}
-	c.audit(entity.ID, kind, binding.PocketID+":"+binding.ItemID, map[string]any{"computerNodeId": binding.ComputerNodeID, "managerId": binding.ManagerID, "contextId": binding.ContextID, "linkNodeId": binding.LinkNodeID, "status": binding.Status})
+	c.audit(entity.ID, kind, binding.PocketID+":"+binding.ItemID, map[string]any{"computerNodeId": binding.ComputerNodeID, "managerPackageId": binding.ManagerPackageID, "contextId": binding.ContextID, "linkNodeId": binding.LinkNodeID, "status": binding.Status})
 }
 
 // Small JSON helpers keep persistence of browser capabilities consistently typed.

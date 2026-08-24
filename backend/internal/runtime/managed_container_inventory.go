@@ -55,14 +55,13 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 
 	now := c.now()
 	containers := make([]HostRuntimeContainer, 0, len(inventory.Containers))
-	objects := make([]HostRuntimeObject, 0, len(inventory.Objects))
-	workers := make([]HostRuntimeWorker, 0, len(inventory.Workers))
-	packages := append([]HostRuntimePackage(nil), inventory.Packages...)
-	relations := append([]HostRuntimeRelation(nil), inventory.Relations...)
+	workers := retainDirectWorkers(inventory.Workers)
+	packages := retainNonContainerWorkerPackages(inventory.Packages)
+	relations := retainNonContainerObservationRelations(inventory.Relations)
 	containerObservationComplete := true
 	availableEngineCount := 0
 	engineObservations := []ComputerContainerEngineObservation{}
-	knownManagedIDs := knownManagedContainerIDs(c.store)
+	knownManaged := knownManagedContainerRuntimes(c.store)
 	for _, engineInventory := range inventory.Engines {
 		if ctx.Err() != nil {
 			containerObservationComplete = false
@@ -138,43 +137,41 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 				engineObservation.ContainerStatus = "timed-out"
 				break
 			}
-			managed := managedIDs[nativeID] || knownManagedIDs[engine.ID()][nativeID]
+			managedRuntime, knownRuntime := knownManaged[engine.ID()][nativeID]
+			managed := managedIDs[nativeID] || knownRuntime
 			objectID, source, ownership := observedContainerObservationID(engine.ID(), nativeID), "oci-runtime", "observed"
 			if managed {
 				objectID, source, ownership = managedContainerObservationID(engine.ID(), nativeID), "xallet-runtime", "managed"
 			}
 			managerID := ociPackageID(engine.ID())
 			containers = append(containers, HostRuntimeContainer{
-				Schema:         "xallet.runtime.container.v1",
-				ID:             objectID,
-				ManagerID:      managerID,
-				RuntimeID:      engine.ID(),
-				Status:         state.Status,
-				Health:         state.Health,
-				Ownership:      ownership,
-				CPUPercent:     cpuPercent,
-				MemoryBytes:    memoryBytes,
-				CPUObserved:    cpuObserved,
-				MemoryObserved: memoryObserved,
-				ObservedAt:     now,
+				Schema:           "xallet.runtime.container.v1",
+				ID:               objectID,
+				ManagerPackageID: managerID,
+				RuntimeID:        engine.ID(),
+				Status:           state.Status,
+				Health:           state.Health,
+				Ownership:        ownership,
+				CPUPercent:       cpuPercent,
+				MemoryBytes:      memoryBytes,
+				CPUObserved:      cpuObserved,
+				MemoryObserved:   memoryObserved,
+				ObservedAt:       now,
 			})
 			relations = append(relations, HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: managerID, To: objectID, Kind: "creates", Evidence: []string{source}, Confidence: "high", ObservedAt: now})
 			if state.Running {
-				workerPackageID := containerWorkerPackageID(objectID)
-				packages = append(packages, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: workerPackageID, Name: "Container Worker", Roles: []PackageRole{PackageRoleWorker}, SourceKind: "image", InstalledBy: managerID, RuntimeID: engine.ID(), Ownership: ownership, Status: "available", ObservedAt: now})
+				workerPackage := observedContainerWorkerPackage(c.store, objectID, managerID, engine.ID(), ownership, managedRuntime, now)
+				packages = append(packages, workerPackage)
 				workerID := "worker:" + strings.TrimPrefix(objectID, "container:")
-				workers = append(workers, HostRuntimeWorker{Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: workerPackageID, ContainerID: objectID, ManagerID: managerID, Status: state.Status, Health: state.Health, Ownership: ownership, CPUPercent: cpuPercent, MemoryBytes: memoryBytes, CPUObserved: cpuObserved, MemoryObserved: memoryObserved, ObservedAt: now})
-				relations = append(relations, HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: objectID, To: workerID, Kind: "contains", Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now})
+				workers = append(workers, HostRuntimeWorker{Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: workerPackage.ID, ContainerID: objectID, ManagerPackageID: managerID, Status: state.Status, Health: state.Health, Ownership: ownership, CPUPercent: cpuPercent, MemoryBytes: memoryBytes, CPUObserved: cpuObserved, MemoryObserved: memoryObserved, ObservedAt: now})
+				relations = append(relations,
+					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: workerPackage.ID, To: workerID, Kind: "instantiates", Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
+					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: objectID, To: workerID, Kind: "contains", Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
+				)
 			}
 		}
 		networkStatus := observeOCIResourceStatus(ctx, engine, "network")
 		volumeStatus := observeOCIResourceStatus(ctx, engine, "volume")
-		if networkObjects, _ := observeOCIResourceObjects(ctx, engine, HostRuntimeKindNetwork, now); networkObjects != nil {
-			objects = append(objects, networkObjects...)
-		}
-		if volumeObjects, _ := observeOCIResourceObjects(ctx, engine, HostRuntimeKindVolume, now); volumeObjects != nil {
-			objects = append(objects, volumeObjects...)
-		}
 		engineObservation.NetworkStatus = networkStatus
 		engineObservation.VolumeStatus = volumeStatus
 		engineObservations = append(engineObservations, engineObservation)
@@ -203,15 +200,6 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 	sort.Slice(workers, func(i, j int) bool { return workers[i].ID < workers[j].ID })
 	inventory.Containers = containers
 	inventory.Workers = workers
-	for _, container := range containers {
-		source := "oci-runtime"
-		if container.Ownership == "managed" {
-			source = "xallet-runtime"
-		}
-		objects = append(objects, HostRuntimeObject{Schema: "xallet.runtime.object.v1", ID: container.ID, Kind: HostRuntimeKindContainer, PackageID: container.ManagerID, ManagerID: container.ManagerID, RuntimeID: container.RuntimeID, Status: container.Status, Health: container.Health, Source: source, Ownership: container.Ownership, CPUPercent: container.CPUPercent, MemoryBytes: container.MemoryBytes, CPUObserved: container.CPUObserved, MemoryObserved: container.MemoryObserved, ObservedAt: container.ObservedAt})
-	}
-	sort.Slice(objects, func(i, j int) bool { return objects[i].ID < objects[j].ID })
-	inventory.Objects = objects
 	inventory.Packages = mergeRuntimePackages(packages)
 	inventory.Relations = mergeRuntimeRelations(relations)
 	sort.Slice(engineObservations, func(i, j int) bool { return engineObservations[i].EngineID < engineObservations[j].EngineID })
@@ -256,54 +244,17 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 	return cloneHostRuntimeInventory(inventory), nil
 }
 
-func observeOCIResourceObjects(ctx context.Context, engine ContainerEngine, kind string, observedAt time.Time) ([]HostRuntimeObject, string) {
-	var managedIDs, observedIDs []string
-	if lister, ok := engine.(ContainerResourceLister); ok {
-		if kind == HostRuntimeKindNetwork {
-			managedIDs, _ = lister.ListNetworks(ctx)
-		} else {
-			managedIDs, _ = lister.ListVolumes(ctx)
-		}
-	}
-	managed := map[string]bool{}
-	for _, id := range managedIDs {
-		managed[id] = true
-	}
-	status := "unsupported"
-	if kind == HostRuntimeKindNetwork {
-		if observer, ok := engine.(ContainerNetworkObserver); ok {
-			observedIDs, _ = observer.ListObservedNetworks(ctx)
-			status = "complete"
-		}
-	} else if observer, ok := engine.(ContainerVolumeObserver); ok {
-		observedIDs, _ = observer.ListObservedVolumes(ctx)
-		status = "complete"
-	}
-	if len(observedIDs) == 0 {
-		observedIDs = managedIDs
-	}
-	result := make([]HostRuntimeObject, 0, len(observedIDs))
-	for _, nativeID := range uniqueSortedStrings(observedIDs) {
-		if strings.TrimSpace(nativeID) == "" {
-			continue
-		}
-		digest := sha256.Sum256([]byte("observed\x00" + string(engine.ID()) + "\x00" + kind + "\x00" + nativeID))
-		ownership, source := "observed", "oci-runtime"
-		if managed[nativeID] {
-			ownership, source = "managed", "xallet-runtime"
-		}
-		result = append(result, HostRuntimeObject{Schema: "xallet.runtime.object.v1", ID: kind + ":" + string(engine.ID()) + "/" + hex.EncodeToString(digest[:12]), Kind: kind, RuntimeID: engine.ID(), Source: source, Ownership: ownership, Status: "observed", ObservedAt: observedAt})
-	}
-	return result, status
+type managedContainerRuntime struct {
+	LoadID    string
+	ServiceID string
 }
 
-// knownManagedContainerIDs is a local control-plane truth source for the
-// managed/observed boundary. It complements, but never replaces, the engine's
-// label query: when that query has a transient failure, a persisted Xallet
-// Pocket Load must not be relabelled as an external container merely because
-// the engine could still list it globally.
-func knownManagedContainerIDs(store *Store) map[EngineID]map[string]bool {
-	result := map[EngineID]map[string]bool{}
+// knownManagedContainerRuntimes is a local control-plane truth source for the
+// managed/observed boundary and preserves the public Load and service identity
+// needed to connect a Container to the correct Worker Package. It complements,
+// but never replaces, the engine's label query.
+func knownManagedContainerRuntimes(store *Store) map[EngineID]map[string]managedContainerRuntime {
+	result := map[EngineID]map[string]managedContainerRuntime{}
 	if store == nil {
 		return result
 	}
@@ -313,10 +264,69 @@ func knownManagedContainerIDs(store *Store) map[EngineID]map[string]bool {
 				continue
 			}
 			if result[load.EngineID] == nil {
-				result[load.EngineID] = map[string]bool{}
+				result[load.EngineID] = map[string]managedContainerRuntime{}
 			}
-			result[load.EngineID][load.EngineNativeID] = true
+			result[load.EngineID][load.EngineNativeID] = managedContainerRuntime{LoadID: load.LoadID, ServiceID: load.ServiceID}
 		}
+	}
+	return result
+}
+
+func observedContainerWorkerPackage(store *Store, containerID, managerID string, runtimeID EngineID, ownership string, managed managedContainerRuntime, observedAt time.Time) HostRuntimePackage {
+	packageID := containerWorkerPackageID(containerID)
+	name := "Container Worker"
+	capabilities := []string{"container.work"}
+	sourceKind := "image"
+	if managed.ServiceID != "" {
+		packageID = "package:worker/service/" + runtimeIdentifierSegment(managed.ServiceID)
+		name = managed.ServiceID
+		sourceKind = "service"
+		if store != nil {
+			if manifest, found := store.catalog.GetByServiceID(managed.ServiceID); found {
+				if strings.TrimSpace(manifest.Name) != "" {
+					name = manifest.Name
+				}
+				capabilities = uniqueSortedStrings(append(capabilities, manifest.Capabilities...))
+			}
+		}
+	}
+	return HostRuntimePackage{
+		Schema: "xallet.runtime.package.v1", ID: packageID, Name: name,
+		Roles: []PackageRole{PackageRoleWorker}, SourceKind: sourceKind, InstalledBy: managerID,
+		RuntimeID: runtimeID, Capabilities: capabilities, Ownership: ownership, Status: "available", ObservedAt: observedAt,
+	}
+}
+
+func retainDirectWorkers(workers []HostRuntimeWorker) []HostRuntimeWorker {
+	result := make([]HostRuntimeWorker, 0, len(workers))
+	for _, worker := range workers {
+		if worker.ContainerID == "" {
+			result = append(result, worker)
+		}
+	}
+	return result
+}
+
+func retainNonContainerWorkerPackages(packages []HostRuntimePackage) []HostRuntimePackage {
+	result := make([]HostRuntimePackage, 0, len(packages))
+	for _, pkg := range packages {
+		if strings.HasPrefix(pkg.ID, "package:worker/xallet/") || strings.HasPrefix(pkg.ID, "package:worker/observed/") {
+			continue
+		}
+		result = append(result, pkg)
+	}
+	return result
+}
+
+func retainNonContainerObservationRelations(relations []HostRuntimeRelation) []HostRuntimeRelation {
+	result := make([]HostRuntimeRelation, 0, len(relations))
+	for _, relation := range relations {
+		if strings.HasPrefix(relation.From, "container:") || strings.HasPrefix(relation.To, "container:") ||
+			strings.HasPrefix(relation.From, "worker:xallet/") || strings.HasPrefix(relation.To, "worker:xallet/") ||
+			strings.HasPrefix(relation.From, "worker:observed/") || strings.HasPrefix(relation.To, "worker:observed/") {
+			continue
+		}
+		result = append(result, relation)
 	}
 	return result
 }
@@ -329,7 +339,7 @@ func observeOCIResourceStatus(ctx context.Context, engine ContainerEngine, kind 
 	lister, listerOK := engine.(ContainerResourceLister)
 	if listerOK {
 		var err error
-		if kind == HostRuntimeKindNetwork {
+		if kind == "network" {
 			_, err = lister.ListNetworks(ctx)
 		} else {
 			_, err = lister.ListVolumes(ctx)

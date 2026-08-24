@@ -90,20 +90,6 @@ func displayRuntimeOrganizers(probe HostRuntimeDisplay, observedAt time.Time) []
 	}}
 }
 
-// displayRuntimeManagers is retained as an internal adapter name while
-// callers migrate to the Package role terminology.
-func displayRuntimeManagers(probe HostRuntimeDisplay, observedAt time.Time) []HostRuntimePackage {
-	if !probe.Native {
-		return nil
-	}
-	capabilities := append([]string{}, probe.Capabilities...)
-	capabilities = append(capabilities, "display.surface.native", "display.capture", "display.input")
-	if probe.Recording.Status == DisplayRecordingReady {
-		capabilities = append(capabilities, "display.recording")
-	}
-	return []HostRuntimePackage{{Schema: "xallet.runtime.package.v1", ID: "manager:display-native", Name: "Native Display Manager", Kind: "display", ManagerType: "display", Roles: []PackageRole{PackageRoleOrganizer}, Capabilities: uniqueSortedStrings(capabilities), Ownership: "observed", Status: "available", ObservedAt: observedAt}}
-}
-
 func probeHostNativeDisplay() (bool, string) {
 	switch runtime.GOOS {
 	case "darwin":

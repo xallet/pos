@@ -23,7 +23,7 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish inventory: %v", err)
 	}
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: browserManagerID("google-chrome"), Name: "Google Chrome", ManagerType: "browser", Capabilities: []string{"browser.runtime"}, Ownership: "observed", ObservedAt: time.Now().UTC()})
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: browserManagerPackageID("google-chrome"), Name: "Google Chrome", Roles: []PackageRole{PackageRoleManager}, SourceKind: "browser", Capabilities: []string{"browser.runtime"}, Ownership: "observed", Status: "available", ObservedAt: time.Now().UTC()})
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("record browser manager: %v", err)
 	}
@@ -39,7 +39,7 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	}
 
 	pocketID := "550e8400-e29b-41d4-a716-446655440000"
-	pocket, err := store.UpsertPocket(PocketInput{ID: pocketID, Name: "Browser task", Items: []PocketItemInput{{ID: "browser-use", Kind: PocketItemLayer, Source: "xallet.browser-use", DesiredStatus: "running", Uses: PocketItemUses{Browser: &PocketBrowserUse{Manager: "chrome", Capabilities: []string{"browser.tabs"}}}}}})
+	pocket, err := store.UpsertPocket(PocketInput{ID: pocketID, Name: "Browser task", Items: []PocketItemInput{{ID: "browser-use", Kind: PocketItemWorker, Source: "xallet.browser-use", DesiredStatus: "running", Uses: PocketItemUses{Browser: &PocketBrowserUse{Manager: "chrome", Capabilities: []string{"browser.tabs"}}}}}})
 	if err != nil {
 		t.Fatalf("upsert pocket: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("browser candidates=%+v err=%v", candidates, err)
 	}
-	if _, err := control.SelectBrowserBinding(pocketID, item.ID, BrowserBindingSelectionInput{ComputerNodeID: candidates[0].ComputerNodeID, ManagerID: candidates[0].ManagerID, ContextID: candidates[0].ContextID}); err != nil {
+	if _, err := control.SelectBrowserBinding(pocketID, item.ID, BrowserBindingSelectionInput{ComputerNodeID: candidates[0].ComputerNodeID, ManagerPackageID: candidates[0].ManagerPackageID, ContextID: candidates[0].ContextID}); err != nil {
 		t.Fatalf("select binding: %v", err)
 	}
 	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
@@ -146,7 +146,7 @@ func TestBrowserHeartbeatDoesNotRefreshComputerInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: browserManagerID("google-chrome"), Name: "Google Chrome", ManagerType: "browser", Ownership: "observed", ObservedAt: time.Now().UTC()})
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: browserManagerPackageID("google-chrome"), Name: "Google Chrome", Roles: []PackageRole{PackageRoleManager}, SourceKind: "browser", Ownership: "observed", Status: "available", ObservedAt: time.Now().UTC()})
 	inventory.ObservedAt = time.Now().UTC().Add(-runtimeInventoryFreshness - time.Second)
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestBrowserHeartbeatDoesNotRefreshComputerInventory(t *testing.T) {
 }
 
 func TestBrowserUseRequiresBrowserUseLayer(t *testing.T) {
-	_, err := normalizePocketItems([]PocketItemInput{{ID: "bad", Kind: PocketItemLayer, Source: "other", Uses: PocketItemUses{Browser: &PocketBrowserUse{Capabilities: []string{"browser.tabs"}}}}}, nil)
+	_, err := normalizePocketItems([]PocketItemInput{{ID: "bad", Kind: PocketItemWorker, Source: "other", Uses: PocketItemUses{Browser: &PocketBrowserUse{Capabilities: []string{"browser.tabs"}}}}}, nil)
 	if err == nil {
 		t.Fatal("expected uses.browser restriction")
 	}

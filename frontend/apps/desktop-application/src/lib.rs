@@ -21,11 +21,18 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+#[cfg(desktop)]
+use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, Manager, WindowEvent};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 const GATEWAY_URL: &str = "http://127.0.0.1:8090";
+const XALLET_RUNTIME_PROTOCOL: &str = "xallet.runtime/v1";
+#[cfg(target_os = "macos")]
+const MACOS_LAUNCH_AGENT_LABEL: &str = "com.xallet.runtime";
+#[cfg(target_os = "windows")]
+const WINDOWS_RUNTIME_TASK_NAME: &str = "Xallet Runtime";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -74,11 +81,11 @@ struct DesktopRuntimeWorker {
     #[serde(default)]
     schema: String,
     id: String,
-	package_id: String,
+    package_id: String,
     #[serde(default)]
     container_id: String,
     #[serde(default)]
-    manager_id: String,
+    manager_package_id: String,
     #[serde(default)]
     status: String,
     ownership: String,
@@ -148,7 +155,7 @@ struct DesktopRuntimeInventory {
 #[serde(rename_all = "camelCase")]
 struct DesktopRuntimeContainer {
     id: String,
-    manager_id: String,
+    manager_package_id: String,
     status: String,
     #[serde(default)]
     health: String,
@@ -159,6 +166,25 @@ struct DesktopRuntimeContainer {
 struct RegistryHealth {
     #[serde(default)]
     url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayRuntimeInfo {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    service: String,
+    #[serde(default)]
+    protocol: String,
+    #[serde(default)]
+    version: String,
+}
+
+enum GatewayProbe {
+    Compatible(GatewayRuntimeInfo),
+    Occupied(String),
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -260,12 +286,9 @@ impl DesktopState {
 impl Drop for DesktopState {
     fn drop(&mut self) {
         let _ = self.nearby.stop();
-        if let Ok(child) = self.daemon.get_mut() {
-            if let Some(child) = child.as_mut() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
+        // xalletd is the per-user runtime, not a child process owned by the
+        // desktop window. A desktop-launched fallback remains available for
+        // other Link peers after this UI closes.
     }
 }
 
@@ -450,8 +473,23 @@ fn desktop_data_root() -> PathBuf {
             .join("Xallet");
     }
     #[cfg(target_os = "windows")]
+    if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data).join("Xallet");
+    }
+    #[cfg(target_os = "windows")]
     if let Some(app_data) = env::var_os("APPDATA") {
         return PathBuf::from(app_data).join("Xallet");
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(state_home) = env::var_os("XDG_STATE_HOME") {
+        return PathBuf::from(state_home).join("xallet");
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(home) = env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("xallet");
     }
     env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
@@ -515,15 +553,34 @@ fn load_registry_from_gateway() -> Result<Vec<ServiceConfig>, String> {
     Ok(catalog)
 }
 
+fn probe_gateway() -> GatewayProbe {
+    let client = match gateway_client() {
+        Ok(client) => client,
+        Err(error) => return GatewayProbe::Occupied(error),
+    };
+    let response = match client.get(format!("{GATEWAY_URL}/healthz")).send() {
+        Ok(response) => response,
+        Err(error) if error.is_connect() || error.is_timeout() => return GatewayProbe::Unavailable,
+        Err(error) => return GatewayProbe::Occupied(error.to_string()),
+    };
+    if !response.status().is_success() {
+        return GatewayProbe::Occupied(format!("HTTP {}", response.status()));
+    }
+    let payload = match response.json::<GatewayRuntimeInfo>() {
+        Ok(payload) => payload,
+        Err(error) => return GatewayProbe::Occupied(format!("invalid runtime identity: {error}")),
+    };
+    if !payload.ok || payload.service != "xalletd" || payload.protocol != XALLET_RUNTIME_PROTOCOL {
+        return GatewayProbe::Occupied(format!(
+            "incompatible runtime service={} protocol={} version={}",
+            payload.service, payload.protocol, payload.version
+        ));
+    }
+    GatewayProbe::Compatible(payload)
+}
+
 fn gateway_available() -> bool {
-    gateway_client()
-        .and_then(|client| {
-            client
-                .get(format!("{GATEWAY_URL}/api/identity"))
-                .send()
-                .map_err(|error| error.to_string())
-        })
-        .is_ok_and(|response| response.status().is_success())
+    matches!(probe_gateway(), GatewayProbe::Compatible(_))
 }
 
 fn daemon_log_tail(path: &Path) -> String {
@@ -540,6 +597,490 @@ fn daemon_log_tail(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn runtime_binary(root: &Path) -> Option<PathBuf> {
+    let executable_name = if cfg!(windows) {
+        "xalletd.exe"
+    } else {
+        "xalletd"
+    };
+    if let Ok(binary) = env::var("XALLET_DAEMON") {
+        let path = PathBuf::from(binary);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let development_binary = root.join("dist/desktop/daemon").join(executable_name);
+    if development_binary.is_file() {
+        return Some(development_binary);
+    }
+    if let Some(binary) = bundled_resource_root().map(|resources| resources.join(executable_name)) {
+        if binary.is_file() {
+            return Some(binary);
+        }
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|parent| parent.join(executable_name)))
+        .filter(|path| path.is_file())
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_domain() -> Result<String, String> {
+    let output = Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|error| format!("find macOS user id: {error}"))?;
+    if !output.status.success() {
+        return Err("macOS user id lookup failed".into());
+    }
+    let uid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if uid.is_empty() || !uid.chars().all(|character| character.is_ascii_digit()) {
+        return Err("macOS user id was invalid".into());
+    }
+    Ok(format!("gui/{uid}"))
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path() -> Result<PathBuf, String> {
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set; cannot install Xallet LaunchAgent".to_string())?;
+    Ok(home
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist")))
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_plist(root: &Path, binary: &Path) -> Result<String, String> {
+    let launch_root = root.display().to_string();
+    let binary = binary.display().to_string();
+    let data_root = root.display().to_string();
+    let log_root = PathBuf::from(&data_root).join(".xallet").join("logs");
+    fs::create_dir_all(&log_root)
+        .map_err(|error| format!("create LaunchAgent log directory: {error}"))?;
+    let registry_root = bundled_resource_root()
+        .filter(|path| path.join("infra/registry/services").is_dir())
+        .map(|path| path.display().to_string());
+    let stdout = log_root
+        .join("xalletd-launchagent.log")
+        .display()
+        .to_string();
+    let stderr = log_root
+        .join("xalletd-launchagent.error.log")
+        .display()
+        .to_string();
+
+    let mut environment = vec![
+        ("XALLET_ROOT", launch_root.clone()),
+        ("XALLET_DATA_ROOT", data_root),
+        ("XALLET_BIND", "127.0.0.1:8090".into()),
+        (
+            "XALLET_PASSKEY_RP_ID",
+            env::var("XALLET_PASSKEY_RP_ID").unwrap_or_else(|_| "localhost".into()),
+        ),
+        (
+            "XALLET_PASSKEY_ORIGINS",
+            env::var("XALLET_PASSKEY_ORIGINS")
+                .unwrap_or_else(|_| "http://localhost:8090,tauri://localhost".into()),
+        ),
+        (
+            "PATH",
+            "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into(),
+        ),
+    ];
+    if let Some(registry_root) = registry_root {
+        environment.push(("XALLET_REGISTRY_ROOT", registry_root));
+        environment.push(("XALLET_REGISTRY_SOURCE", "filesystem".into()));
+    }
+    let environment_xml = environment
+        .into_iter()
+        .map(|(key, value)| {
+            format!(
+                "        <key>{}</key>\n        <string>{}</string>",
+                xml_escape(key),
+                xml_escape(&value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{binary}</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>{root}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+{environment}
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>StandardOutPath</key>
+    <string>{stdout}</string>
+    <key>StandardErrorPath</key>
+    <string>{stderr}</string>
+</dict>
+</plist>
+"#,
+        label = xml_escape(MACOS_LAUNCH_AGENT_LABEL),
+        binary = xml_escape(&binary),
+        root = xml_escape(&launch_root),
+        environment = environment_xml,
+        stdout = xml_escape(&stdout),
+        stderr = xml_escape(&stderr),
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn install_runtime_service(root: &Path) -> Result<String, String> {
+    let binary = runtime_binary(root).ok_or_else(|| {
+        "xalletd binary is not available for LaunchAgent installation".to_string()
+    })?;
+    let plist_path = launch_agent_path()?;
+    if let Some(parent) = plist_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create LaunchAgent directory: {error}"))?;
+    }
+    let plist = launch_agent_plist(root, &binary)?;
+    fs::write(&plist_path, plist).map_err(|error| format!("write Xallet LaunchAgent: {error}"))?;
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&plist_path, fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("protect Xallet LaunchAgent: {error}"))?;
+
+    let domain = launch_agent_domain()?;
+    let service = format!("{domain}/{MACOS_LAUNCH_AGENT_LABEL}");
+    let loaded = Command::new("launchctl")
+        .args(["print", service.as_str()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !loaded {
+        let status = Command::new("launchctl")
+            .args([
+                "bootstrap",
+                domain.as_str(),
+                plist_path.to_string_lossy().as_ref(),
+            ])
+            .status()
+            .map_err(|error| format!("bootstrap Xallet LaunchAgent: {error}"))?;
+        if !status.success() {
+            return Err(format!("launchctl bootstrap exited with {status}"));
+        }
+    }
+    Ok(format!("LaunchAgent active: {}", plist_path.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn remove_runtime_service() -> Result<String, String> {
+    let plist_path = launch_agent_path()?;
+    let domain = launch_agent_domain()?;
+    let service = format!("{domain}/{MACOS_LAUNCH_AGENT_LABEL}");
+    let _ = Command::new("launchctl")
+        .args([
+            "bootout",
+            domain.as_str(),
+            plist_path.to_string_lossy().as_ref(),
+        ])
+        .status();
+    if plist_path.exists() {
+        fs::remove_file(&plist_path)
+            .map_err(|error| format!("remove Xallet LaunchAgent: {error}"))?;
+    }
+    Ok(format!("LaunchAgent removed: {service}"))
+}
+
+#[cfg(target_os = "linux")]
+const LINUX_RUNTIME_SERVICE_NAME: &str = "xalletd.service";
+
+#[cfg(target_os = "linux")]
+fn systemd_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+}
+
+#[cfg(target_os = "linux")]
+fn systemd_unit(root: &Path, binary: &Path) -> String {
+    let root = systemd_escape(&root.display().to_string());
+    let binary = systemd_escape(&binary.display().to_string());
+    let registry = bundled_resource_root()
+        .filter(|path| path.join("infra/registry/services").is_dir())
+        .map(|path| systemd_escape(&path.display().to_string()));
+    let mut environment = vec![
+        format!("Environment=\"XALLET_ROOT={root}\""),
+        format!("Environment=\"XALLET_DATA_ROOT={root}\""),
+        "Environment=\"XALLET_BIND=127.0.0.1:8090\"".into(),
+        format!(
+            "Environment=\"XALLET_PASSKEY_RP_ID={}\"",
+            systemd_escape(
+                &env::var("XALLET_PASSKEY_RP_ID").unwrap_or_else(|_| "localhost".into())
+            )
+        ),
+        format!(
+            "Environment=\"XALLET_PASSKEY_ORIGINS={}\"",
+            systemd_escape(
+                &env::var("XALLET_PASSKEY_ORIGINS")
+                    .unwrap_or_else(|_| "http://localhost:8090".into())
+            )
+        ),
+        "Environment=\"PATH=/usr/local/bin:/usr/bin:/bin\"".into(),
+    ];
+    if let Some(registry) = registry {
+        environment.push(format!("Environment=\"XALLET_REGISTRY_ROOT={registry}\""));
+        environment.push("Environment=\"XALLET_REGISTRY_SOURCE=filesystem\"".into());
+    }
+    format!(
+        "[Unit]\nDescription=Xallet Runtime\nAfter=graphical-session.target\n\n[Service]\nExecStart=\"{binary}\"\nWorkingDirectory=\"{root}\"\n{}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
+        environment.join("\n")
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn install_runtime_service(root: &Path) -> Result<String, String> {
+    let binary = runtime_binary(root)
+        .ok_or_else(|| "xalletd binary is not available for systemd installation".to_string())?;
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set; cannot install the Xallet user service".to_string())?;
+    let unit_directory = home.join(".config/systemd/user");
+    fs::create_dir_all(&unit_directory)
+        .map_err(|error| format!("create systemd user unit directory: {error}"))?;
+    let unit_path = unit_directory.join(LINUX_RUNTIME_SERVICE_NAME);
+    fs::write(&unit_path, systemd_unit(root, &binary))
+        .map_err(|error| format!("write Xallet systemd user unit: {error}"))?;
+
+    let reload = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .status()
+        .map_err(|error| format!("reload systemd user units: {error}"))?;
+    if !reload.success() {
+        return Err(format!(
+            "systemctl --user daemon-reload exited with {reload}"
+        ));
+    }
+    let enable = Command::new("systemctl")
+        .args(["--user", "enable", "--now", LINUX_RUNTIME_SERVICE_NAME])
+        .status()
+        .map_err(|error| format!("enable Xallet systemd user unit: {error}"))?;
+    if !enable.success() {
+        return Err(format!(
+            "systemctl --user enable --now exited with {enable}"
+        ));
+    }
+    Ok(format!(
+        "systemd user service active: {}",
+        unit_path.display()
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn remove_runtime_service() -> Result<String, String> {
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set; cannot remove the Xallet user service".to_string())?;
+    let unit_path = home
+        .join(".config/systemd/user")
+        .join(LINUX_RUNTIME_SERVICE_NAME);
+    let _ = Command::new("systemctl")
+        .args(["--user", "disable", "--now", LINUX_RUNTIME_SERVICE_NAME])
+        .status();
+    if unit_path.exists() {
+        fs::remove_file(&unit_path)
+            .map_err(|error| format!("remove Xallet systemd user unit: {error}"))?;
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
+    }
+    Ok(format!(
+        "systemd user service removed: {}",
+        unit_path.display()
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_batch_escape(value: &str) -> String {
+    value.replace('%', "%%")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_runtime_files(root: &Path) -> (PathBuf, PathBuf) {
+    let runtime_directory = root.join(".xallet");
+    (
+        runtime_directory.join("start-xallet-runtime.cmd"),
+        runtime_directory.join("xallet-runtime-task.xml"),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn windows_runtime_script(root: &Path, binary: &Path) -> String {
+    let root = windows_batch_escape(&root.display().to_string());
+    let binary = windows_batch_escape(&binary.display().to_string());
+    let registry = bundled_resource_root()
+        .filter(|path| path.join("infra/registry/services").is_dir())
+        .map(|path| windows_batch_escape(&path.display().to_string()));
+    let mut lines = vec![
+        "@echo off".into(),
+        "setlocal".into(),
+        format!("set \"XALLET_ROOT={root}\""),
+        format!("set \"XALLET_DATA_ROOT={root}\""),
+        "set \"XALLET_BIND=127.0.0.1:8090\"".into(),
+        format!(
+            "set \"XALLET_PASSKEY_RP_ID={}\"",
+            windows_batch_escape(
+                &env::var("XALLET_PASSKEY_RP_ID").unwrap_or_else(|_| "localhost".into())
+            )
+        ),
+        format!(
+            "set \"XALLET_PASSKEY_ORIGINS={}\"",
+            windows_batch_escape(
+                &env::var("XALLET_PASSKEY_ORIGINS")
+                    .unwrap_or_else(|_| "http://localhost:8090".into())
+            )
+        ),
+    ];
+    if let Some(registry) = registry {
+        lines.push(format!("set \"XALLET_REGISTRY_ROOT={registry}\""));
+        lines.push("set \"XALLET_REGISTRY_SOURCE=filesystem\"".into());
+    }
+    lines.push(format!("cd /d \"{root}\""));
+    lines.push(format!("\"{binary}\""));
+    lines.join("\r\n") + "\r\n"
+}
+
+#[cfg(target_os = "windows")]
+fn windows_task_xml(root: &Path, script: &Path) -> String {
+    let root = xml_escape(&root.display().to_string());
+    let script = xml_escape(&script.display().to_string());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Xallet per-user runtime</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>cmd.exe</Command>
+      <Arguments>/d /c call &quot;{script}&quot;</Arguments>
+      <WorkingDirectory>{root}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn install_runtime_service(root: &Path) -> Result<String, String> {
+    let binary = runtime_binary(root).ok_or_else(|| {
+        "xalletd.exe is not available for Task Scheduler installation".to_string()
+    })?;
+    let (script_path, task_path) = windows_runtime_files(root);
+    if let Some(parent) = script_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create Xallet runtime directory: {error}"))?;
+    }
+    fs::write(&script_path, windows_runtime_script(root, &binary))
+        .map_err(|error| format!("write Xallet runtime script: {error}"))?;
+    fs::write(&task_path, windows_task_xml(root, &script_path))
+        .map_err(|error| format!("write Xallet scheduled task: {error}"))?;
+    let create = Command::new("schtasks.exe")
+        .args([
+            "/Create",
+            "/TN",
+            WINDOWS_RUNTIME_TASK_NAME,
+            "/XML",
+            task_path.to_string_lossy().as_ref(),
+            "/F",
+        ])
+        .status()
+        .map_err(|error| format!("create Xallet scheduled task: {error}"))?;
+    if !create.success() {
+        return Err(format!("schtasks /Create exited with {create}"));
+    }
+    let run = Command::new("schtasks.exe")
+        .args(["/Run", "/TN", WINDOWS_RUNTIME_TASK_NAME])
+        .status()
+        .map_err(|error| format!("start Xallet scheduled task: {error}"))?;
+    if !run.success() {
+        return Err(format!("schtasks /Run exited with {run}"));
+    }
+    Ok(format!(
+        "Windows scheduled task active: {WINDOWS_RUNTIME_TASK_NAME}"
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn remove_runtime_service() -> Result<String, String> {
+    let _ = Command::new("schtasks.exe")
+        .args(["/Delete", "/TN", WINDOWS_RUNTIME_TASK_NAME, "/F"])
+        .status();
+    let root = desktop_data_root();
+    let (script_path, task_path) = windows_runtime_files(&root);
+    for path in [script_path, task_path] {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+    }
+    Ok(format!(
+        "Windows scheduled task removed: {WINDOWS_RUNTIME_TASK_NAME}"
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn install_runtime_service(_root: &Path) -> Result<String, String> {
+    Err("per-user background service installation is not implemented for this platform".into())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn remove_runtime_service() -> Result<String, String> {
+    Err("per-user background service removal is not implemented for this platform".into())
+}
+
 fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Child>, String) {
     if !features.host {
         return (
@@ -548,8 +1089,48 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
         );
     }
 
-    if gateway_available() {
-        return (None, format!("gateway already listening on {GATEWAY_URL}"));
+    match probe_gateway() {
+        GatewayProbe::Compatible(info) => {
+            return (
+                None,
+                format!(
+                    "attached to existing xalletd {}/{} on {GATEWAY_URL}",
+                    info.protocol, info.version
+                ),
+            )
+        }
+        GatewayProbe::Occupied(reason) => {
+            return (
+                None,
+                format!("cannot start xalletd: {GATEWAY_URL} is already occupied ({reason})"),
+            )
+        }
+        GatewayProbe::Unavailable => {}
+    }
+
+    if let Ok(message) = install_runtime_service(root) {
+        for _ in 0..50 {
+            match probe_gateway() {
+                GatewayProbe::Compatible(info) => {
+                    return (
+                        None,
+                        format!(
+                            "{}; attached to xalletd {}/{} on {GATEWAY_URL}",
+                            message, info.protocol, info.version
+                        ),
+                    )
+                }
+                GatewayProbe::Occupied(reason) => {
+                    return (None, format!("{message}; gateway occupied ({reason})"))
+                }
+                GatewayProbe::Unavailable => {}
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        return (
+            None,
+            format!("{message}; xalletd did not become ready on {GATEWAY_URL}"),
+        );
     }
 
     if features.macos_virtualization && cfg!(target_os = "macos") {
@@ -562,9 +1143,7 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
     } else {
         "xalletd"
     };
-    let development_binary = root
-        .join("dist/desktop/daemon")
-        .join(executable_name);
+    let development_binary = root.join("dist/desktop/daemon").join(executable_name);
     let bundled_resources = bundled_resource_root();
     let bundled_binary = bundled_resources
         .as_ref()
@@ -630,6 +1209,7 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
 
     let child = command
         .env("XALLET_ROOT", root)
+        .env("XALLET_DATA_ROOT", root)
         .env("XALLET_BIND", "127.0.0.1:8090")
         .env(
             "XALLET_PASSKEY_RP_ID",
@@ -641,7 +1221,9 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
                 "http://localhost:8090,http://localhost:5190,tauri://localhost".into()
             }),
         );
-    if let Some(resources) = bundled_resources.filter(|path| path.join("infra/registry/services").is_dir()) {
+    if let Some(resources) =
+        bundled_resources.filter(|path| path.join("infra/registry/services").is_dir())
+    {
         child
             .env("XALLET_REGISTRY_ROOT", resources)
             .env("XALLET_REGISTRY_SOURCE", "filesystem");
@@ -928,6 +1510,11 @@ fn get_gateway_status(state: State<'_, DesktopState>) -> String {
 }
 
 #[tauri::command]
+fn uninstall_runtime_service() -> Result<String, String> {
+    remove_runtime_service()
+}
+
+#[tauri::command]
 fn get_desktop_profile(state: State<'_, DesktopState>) -> Value {
     let mut capabilities = vec![
         "desktop.runtime".to_string(),
@@ -1008,7 +1595,8 @@ fn get_runtime_inventories() -> Result<Vec<DesktopRuntimeInventory>, String> {
         .get("inventories")
         .cloned()
         .unwrap_or_else(|| json!([]));
-    serde_json::from_value(inventories).map_err(|error| format!("decode runtime inventory: {error}"))
+    serde_json::from_value(inventories)
+        .map_err(|error| format!("decode runtime inventory: {error}"))
 }
 
 #[tauri::command]
@@ -1300,7 +1888,10 @@ fn import_nearby_volume_snapshot(
         return Err("volume and snapshot ids are invalid".into());
     }
     if input.expected_sha256.len() != 64
-        || !input.expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !input
+            .expected_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err("snapshot digest is invalid".into());
     }
@@ -1335,12 +1926,7 @@ fn submit_nearby_volume_snapshot_handoff_attestation(
     if !matches!(input.stage.as_str(), "imported" | "restored") {
         return Err("snapshot handoff stage must be imported or restored".into());
     }
-    if input
-        .source_snapshot
-        .get("id")
-        .and_then(Value::as_str)
-        != Some(input.snapshot_id.as_str())
-    {
+    if input.source_snapshot.get("id").and_then(Value::as_str) != Some(input.snapshot_id.as_str()) {
         return Err("source snapshot does not match the staged snapshot".into());
     }
     gateway_request(
@@ -1536,25 +2122,29 @@ fn browser_load_steps(browser: &str) -> Vec<String> {
             "Save Xallet Browser Link to your Desktop below.".into(),
             "Open chrome://extensions in Chrome.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder."
+                .into(),
         ],
         "edge" => vec![
             "Save Xallet Browser Link to your Desktop below.".into(),
             "Open edge://extensions in Microsoft Edge.".into(),
             "Turn on Developer mode (left sidebar).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder."
+                .into(),
         ],
         "brave" => vec![
             "Save Xallet Browser Link to your Desktop below.".into(),
             "Open brave://extensions in Brave.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder."
+                .into(),
         ],
         "arc" => vec![
             "Save Xallet Browser Link to your Desktop below.".into(),
             "Open chrome://extensions in Arc.".into(),
             "Turn on Developer mode (top-right toggle).".into(),
-            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder.".into(),
+            "Click \u{201c}Load unpacked\u{201d} and select the saved Xallet Browser Link folder."
+                .into(),
         ],
         "firefox" => vec![
             "Save Xallet Browser Link to your Desktop below.".into(),
@@ -1691,7 +2281,12 @@ fn find_windows_browser_app(id: &str) -> (bool, Option<String>) {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn find_linux_browser_app(id: &str) -> (bool, Option<String>) {
     let candidates = match id {
-        "chrome" => vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
+        "chrome" => vec![
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+        ],
         "edge" => vec!["microsoft-edge", "microsoft-edge-stable"],
         "brave" => vec!["brave-browser", "brave"],
         "firefox" => vec!["firefox", "firefox-esr"],
@@ -1835,7 +2430,10 @@ fn open_browser_path(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn launch_browser_extension(state: State<'_, DesktopState>, browser_id: String) -> Result<(), String> {
+fn launch_browser_extension(
+    state: State<'_, DesktopState>,
+    browser_id: String,
+) -> Result<(), String> {
     let browsers = detected_browsers(&state.root);
     let Some(browser) = browsers.iter().find(|item| item.id == browser_id) else {
         return Err(format!("unknown browser: {browser_id}"));
@@ -1868,16 +2466,23 @@ fn launch_browser_extension(state: State<'_, DesktopState>, browser_id: String) 
 fn desktop_export_root() -> PathBuf {
     #[cfg(target_os = "macos")]
     if let Some(home) = env::var_os("HOME") {
-        return PathBuf::from(home).join("Desktop").join("Xallet Extensions");
+        return PathBuf::from(home)
+            .join("Desktop")
+            .join("Xallet Extensions");
     }
-    desktop_data_root().join("Exports").join("Xallet Extensions")
+    desktop_data_root()
+        .join("Exports")
+        .join("Xallet Extensions")
 }
 
 fn filesystem_safe_name(name: &str) -> String {
     let name = name
         .chars()
         .map(|character| {
-            if matches!(character, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            if matches!(
+                character,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            ) {
                 '-'
             } else {
                 character
@@ -1930,11 +2535,14 @@ fn export_browser_extension(
     let extension = built_extension_dirs(&state.root)
         .into_iter()
         .find(|entry| entry.id == extension_id && entry.browser == browser)
-        .ok_or_else(|| format!("No bundled {browser} extension named {extension_id} is available."))?;
+        .ok_or_else(|| {
+            format!("No bundled {browser} extension named {extension_id} is available.")
+        })?;
     let source = PathBuf::from(&extension.path);
     let export_root = desktop_export_root();
     fs::create_dir_all(&export_root).map_err(|error| error.to_string())?;
-    let destination_name = filesystem_safe_name(&format!("{} ({})", extension.name, extension.browser));
+    let destination_name =
+        filesystem_safe_name(&format!("{} ({})", extension.name, extension.browser));
     let destination = available_export_destination(&export_root, &destination_name);
     copy_directory(&source, &destination)?;
     Ok(destination.display().to_string())
@@ -1984,13 +2592,54 @@ fn launch_extension_in_browser(app_path: &str, output_dir: &str, flag: &str) -> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(DesktopState::new())
+        .manage(DesktopState::new());
+
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .setup(|app| {
+                let menu = MenuBuilder::new(app)
+                    .text("open", "Open Xallet")
+                    .text("status", "Runtime status")
+                    .separator()
+                    .quit_with_text("Quit Xallet")
+                    .build()?;
+                let mut tray = TrayIconBuilder::new()
+                    .menu(&menu)
+                    .tooltip("Xallet")
+                    .show_menu_on_left_click(true);
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    tray = tray.icon(icon);
+                }
+                tray.on_menu_event(|app, event| {
+                    if matches!(event.id().as_ref(), "open" | "status") {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+                Ok(())
+            })
+            .on_window_event(|window, event| {
+                if window.label() == "main" {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            });
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
             get_services,
             get_gateway_status,
+            uninstall_runtime_service,
             get_desktop_profile,
             get_node_identity,
             get_nodes,
@@ -2009,7 +2658,7 @@ pub fn run() {
             select_nearby_files,
             offer_nearby_volume_snapshot,
             import_nearby_volume_snapshot,
-			submit_nearby_volume_snapshot_handoff_attestation,
+            submit_nearby_volume_snapshot_handoff_attestation,
             save_entity_recovery_file,
             open_nearby_inbox,
             get_browser_links,
@@ -2024,13 +2673,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{is_uuid_like, local_snapshot_archive};
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     #[test]
     fn resolves_only_regular_uuid_addressed_local_snapshot_archives() {
         let root = std::env::temp_dir().join(format!(
             "xallet-desktop-snapshot-test-{}",
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let snapshot_id = "550e8400-e29b-41d4-a716-446655440000";
         let archive = root
@@ -2045,6 +2700,23 @@ mod tests {
         assert_eq!(local_snapshot_archive(&root, snapshot_id).unwrap(), archive);
         assert!(local_snapshot_archive(&root, "../../private-file").is_err());
         assert!(local_snapshot_archive(&root, "550e8400-e29b-41d4-a716-446655440001").is_err());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn launch_agent_plist_keeps_runtime_under_the_desktop_root() {
+        let root = std::env::temp_dir().join("xallet-launch-agent-test");
+        let binary = root.join("xalletd");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&binary, b"daemon").unwrap();
+
+        let plist = super::launch_agent_plist(&root, &binary).unwrap();
+        assert!(plist.contains("com.xallet.runtime"));
+        assert!(plist.contains(&format!("<string>{}</string>", root.display())));
+        assert!(plist.contains("<key>KeepAlive</key>"));
+        assert!(plist.contains("<true/>"));
 
         fs::remove_dir_all(root).unwrap();
     }

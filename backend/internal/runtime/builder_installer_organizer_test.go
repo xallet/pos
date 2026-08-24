@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestLayerInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T) {
+func TestBuilderInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T) {
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
 	if err != nil {
 		t.Fatalf("create store: %v", err)
@@ -21,14 +21,16 @@ func TestLayerInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T
 	if err != nil {
 		t.Fatalf("publish inventory: %v", err)
 	}
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{Schema: "xallet.runtime.manager.v1", ID: "manager:homebrew", Name: "Homebrew", ManagerType: "installer", Capabilities: []string{"package.install"}, Ownership: "observed", ObservedAt: time.Now().UTC()})
-	inventory.Packages = nil
+	inventory.Packages = []HostRuntimePackage{{Schema: "xallet.runtime.package.v1", ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, SourceKind: "installer", Capabilities: []string{"package.install"}, Ownership: "observed", Status: "available", ObservedAt: time.Now().UTC()}}
+	inventory.Workers = nil
+	inventory.Installations = nil
+	inventory.Relations = nil
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("apply inventory: %v", err)
 	}
 	pocket, err := store.UpsertPocket(PocketInput{ID: "550e8400-e29b-41d4-a716-446655440002", Items: []PocketItemInput{
-		{ID: "computer-layers", Kind: PocketItemOrganizer, Source: layerInstallerOrganizerID, DesiredStatus: "running", Configuration: map[string]any{"install": []any{"runtime.python>=3.12"}}},
-		{ID: "worker", Kind: PocketItemLayer, Source: "worker", Organizer: "computer-layers", DesiredStatus: "running", Uses: PocketItemUses{Layers: []PocketBuilderRequirement{{Capability: "runtime.python", Version: ">=3.12"}}}},
+		{ID: "computer-builders", Kind: PocketItemOrganizer, Source: builderInstallerOrganizerID, DesiredStatus: "running", Configuration: map[string]any{"install": []any{"runtime.python>=3.12"}}},
+		{ID: "worker", Kind: PocketItemWorker, Source: "worker", Organizer: "computer-builders", DesiredStatus: "running", Uses: PocketItemUses{Builders: []PocketBuilderRequirement{{Capability: "runtime.python", Version: ">=3.12"}}}},
 	}})
 	if err != nil {
 		t.Fatalf("upsert pocket: %v", err)
@@ -43,7 +45,7 @@ func TestLayerInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T
 	if !ok {
 		t.Fatal("missing pocket view")
 	}
-	state := organizerItemState(view, "computer-layers")
+	state := organizerItemState(view, "computer-builders")
 	if state.Status != StatusApprovalRequired || state.ApprovalAction != "install" || state.ApprovalStatus != OrganizerApprovalPending || adapter.installed {
 		t.Fatalf("unexpected installer state=%+v installed=%t", state, adapter.installed)
 	}
@@ -53,13 +55,13 @@ func TestLayerInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T
 	}
 }
 
-func TestLayerInstallerRejectsUnknownOrUnavailableRecipes(t *testing.T) {
-	if _, ok := layerInstallDefinitionFor("runtime.elixir"); ok {
+func TestBuilderInstallerRejectsUnknownOrUnavailableRecipes(t *testing.T) {
+	if _, ok := builderInstallDefinitionFor("runtime.elixir"); ok {
 		t.Fatal("unexpected untrusted recipe")
 	}
 }
 
-func TestLayerInstallerPrefersRegistryScriptedLoadServiceForCustomLayer(t *testing.T) {
+func TestBuilderInstallerPrefersRegistryScriptedLoadServiceForCustomBuilderPackage(t *testing.T) {
 	service := Manifest{
 		ID: "service-acme", ServiceID: "xallet.host.acme-cli", Name: "Acme CLI",
 		Capabilities: []string{"runtime.acme-cli"},
@@ -84,28 +86,28 @@ func TestLayerInstallerPrefersRegistryScriptedLoadServiceForCustomLayer(t *testi
 		t.Fatalf("publish inventory: %v", err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
-	plan, err := supervisor.planLayerInstall(control, []PocketBuilderRequirement{{Capability: "runtime.acme-cli"}})
+	plan, err := supervisor.planBuilderInstall(control, []PocketBuilderRequirement{{Capability: "runtime.acme-cli"}})
 	if err != nil {
 		t.Fatalf("plan custom service package: %v", err)
 	}
 	if len(plan) != 1 || plan[0].ServiceID != service.ServiceID || plan[0].Driver == nil || plan[0].Driver.Binary != "acme" {
 		t.Fatalf("expected registry scripted-load service plan, got %+v", plan)
 	}
-	loadPlan, err := scriptedLayerInstallPlan(plan[0].ServiceID, *plan[0].Driver)
+	loadPlan, err := scriptedBuilderInstallPlan(plan[0].ServiceID, *plan[0].Driver)
 	if err != nil || len(loadPlan.Tasks) != 1 || loadPlan.Tasks[0].Action != LoadTaskShellScript || loadPlan.Tasks[0].Approval != "approved" {
 		t.Fatalf("expected approved platform script task, plan=%+v err=%v", loadPlan, err)
 	}
 }
 
-func TestLayerInstallerExecutesApprovedRegistryServiceScript(t *testing.T) {
+func TestBuilderInstallerExecutesApprovedRegistryServiceScript(t *testing.T) {
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
-	step := layerInstallPlan{
+	step := builderInstallPlan{
 		Requirement: PocketBuilderRequirement{Capability: "runtime.acme-cli"}, ServiceID: "xallet.host.acme-cli",
 		Driver: &Driver{Kind: DriverScriptedLoad, Run: map[string]LoadScriptVariant{
 			"default": {Shell: LoadShellSH, Script: "printf installed"},
 		}},
 	}
-	if err := supervisor.executeLayerInstallPlan(context.Background(), step); err != nil {
+	if err := supervisor.executeBuilderInstallPlan(context.Background(), step); err != nil {
 		t.Fatalf("execute approved service script: %v", err)
 	}
 }

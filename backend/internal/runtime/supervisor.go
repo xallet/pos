@@ -250,8 +250,8 @@ func (s *Supervisor) reconcilePocketCoreItems(ctx context.Context, pocket Pocket
 			availability.InventoryStale = !inventory.Computer.Health.InventoryFresh
 			availability.Display = inventory.DisplayProbe
 			availability.OCIAvailable = availability.InventoryAvailable && computerHasReadyOCIRuntime(inventory)
-			for _, manager := range inventory.Managers {
-				if manager.ManagerType == "virtualizer" {
+			for _, pkg := range inventory.Packages {
+				if pkg.SourceKind == "virtualization" && packageHasRole(pkg, PackageRoleManager) {
 					availability.VirtualizerAvailable = true
 					break
 				}
@@ -747,7 +747,7 @@ func (s *Supervisor) driverFor(load Manifest) (*Driver, error) {
 		return nil, fmt.Errorf("%w: %s cannot run on %s", ErrUnsupportedDriver, load.ID, s.host)
 	}
 	if target.Driver.Kind == DriverKind("package") {
-		return nil, fmt.Errorf("%w: package runtimes belong to Pocket setup managers", ErrUnsupportedDriver)
+		return nil, fmt.Errorf("%w: package installation belongs to an Organizer Item", ErrUnsupportedDriver)
 	}
 	return target.Driver, nil
 }

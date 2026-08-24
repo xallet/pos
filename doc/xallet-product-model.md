@@ -68,7 +68,8 @@ automation, or service work.
 A **Container** is an optional isolation boundary managed by a Manager. A
 running Package is observed as a Worker instance with health, capabilities,
 resource state, and events. Reusable execution capabilities belong to Builder
-Packages; Layer is not part of the product vocabulary.
+  Packages; the package model is defined in
+  [Software Package Model](software-package-model.md).
 
 ### What you can do with it
 

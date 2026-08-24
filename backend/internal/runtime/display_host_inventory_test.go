@@ -102,19 +102,19 @@ func TestProbeHostRuntimeDisplayLinuxPaths(t *testing.T) {
 	}
 }
 
-func TestDisplayRuntimeManagersExposeNativeDisplayAsManager(t *testing.T) {
+func TestDisplayRuntimeOrganizersExposeNativeDisplayAsOrganizerPackage(t *testing.T) {
 	observedAt := time.Now().UTC()
-	managers := displayRuntimeManagers(HostRuntimeDisplay{
+	packages := displayRuntimeOrganizers(HostRuntimeDisplay{
 		Native:       true,
 		Capabilities: []string{hostDisplayCapabilityNative},
 		Recording:    DisplayRecordingCapability{Status: DisplayRecordingReady},
 	}, observedAt)
-	if len(managers) != 1 || managers[0].ID != "manager:display-native" || managers[0].ManagerType != "display" {
-		t.Fatalf("native display manager = %#v", managers)
+	if len(packages) != 1 || packages[0].ID != "package:organizer/display-native" || !packageHasRole(packages[0], PackageRoleOrganizer) {
+		t.Fatalf("native display Organizer Package = %#v", packages)
 	}
-	if !containsString(managers[0].Capabilities, "display.surface.native") ||
-		!containsString(managers[0].Capabilities, "display.recording") {
-		t.Fatalf("native display manager capabilities = %#v", managers[0].Capabilities)
+	if !containsString(packages[0].Capabilities, "display.surface.native") ||
+		!containsString(packages[0].Capabilities, "display.recording") {
+		t.Fatalf("native display Organizer Package capabilities = %#v", packages[0].Capabilities)
 	}
 }
 

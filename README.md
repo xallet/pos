@@ -83,7 +83,7 @@ app is optional.
 
 ```sh
 cd backend
-go run ./xalletd
+XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./xalletd
 
 # Inspect the local runtime.
 curl http://127.0.0.1:8090/v1/entity
@@ -101,9 +101,11 @@ Useful references:
 - [Xallet API v1](doc/http-api-v1.md)
 - [Standalone HTTP API](doc/http-api.md)
 - [Pockets and Runtime Interfaces](doc/pockets-runtime-interfaces.md)
+- [Software Package Model](doc/software-package-model.md)
 - [Computer Runtime Model](doc/computer-runtime-model.md)
 - [Entity Routing Kernel](doc/entity-routing-kernel.md)
 - [Node Runtime Architecture](doc/node-runtime-architecture.md)
+- [Runtime Installation](doc/xallet-runtime-installation.md)
 - [Display Surfaces](doc/display-surfaces.md)
 
 ## Development

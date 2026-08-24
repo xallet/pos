@@ -185,7 +185,7 @@ func TestSignedReplicationAppliesPortablePocketIntentInertly(t *testing.T) {
 	pocket, err := storeA.UpsertPocket(PocketInput{
 		ID: "45454545-4545-4545-8545-454545454545",
 		Items: []PocketItemInput{{
-			ID: "worker", Kind: PocketItemLayer, Source: "worker", DesiredStatus: string(StatusRunning),
+			ID: "worker", Kind: PocketItemWorker, Source: "worker", DesiredStatus: string(StatusRunning),
 		}},
 	})
 	if err != nil {

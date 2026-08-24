@@ -27,16 +27,17 @@ extern "C" {
 #define XALLET_RUNTIME_ABI_MINOR 1u
 #define XALLET_REGISTRY_SCHEMA "xallet.registry.bundle.v1"
 #define XALLET_RUNTIME_INVENTORY_SCHEMA "xallet.runtime.inventory.v1"
-#define XALLET_RUNTIME_OBJECT_SCHEMA "xallet.runtime.object.v1"
-#define XALLET_RUNTIME_LAYER_SCHEMA "xallet.runtime.layer.v1"
+#define XALLET_RUNTIME_PACKAGE_SCHEMA "xallet.runtime.package.v1"
+#define XALLET_RUNTIME_WORKER_SCHEMA "xallet.runtime.worker.v1"
+#define XALLET_RUNTIME_CONTAINER_SCHEMA "xallet.runtime.container.v1"
 #define XALLET_RUNTIME_RELATION_SCHEMA "xallet.runtime.relation.v1"
 
-typedef enum xallet_runtime_object_kind {
-    XALLET_RUNTIME_OBJECT_LAYER = 0,
-    XALLET_RUNTIME_OBJECT_VIRTUALIZER = 1,
-    XALLET_RUNTIME_OBJECT_MANAGER = 2,
-    XALLET_RUNTIME_OBJECT_CONTAINER = 3
-} xallet_runtime_object_kind_t;
+typedef enum xallet_runtime_package_role {
+    XALLET_RUNTIME_PACKAGE_ORGANIZER = 0,
+    XALLET_RUNTIME_PACKAGE_MANAGER = 1,
+    XALLET_RUNTIME_PACKAGE_BUILDER = 2,
+    XALLET_RUNTIME_PACKAGE_WORKER = 3
+} xallet_runtime_package_role_t;
 
 typedef enum xallet_runtime_object_ownership {
     XALLET_RUNTIME_OWNERSHIP_OBSERVED = 0,

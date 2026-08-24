@@ -18,7 +18,7 @@ The first implementation should stay small:
 4. Let a trusted node post control-plane events back through the sync API.
 5. Let another node discover the local runtime and pair through a short-lived
    token.
-6. Keep storage simple until the profile/account persistence layer is ready.
+6. Keep storage simple until the profile/account persistence system is ready.
 
 ## Implemented Slices
 
@@ -39,7 +39,7 @@ The first implementation should stay small:
 - Keep workload runtime status and adapter/channel event inbox in memory.
 - Keep `.xallet/` ignored because it contains local runtime identity and sync
   traces.
-- Continue using JSON until the durable profile/account storage layer is ready.
+- Continue using JSON until the durable profile/account storage system is ready.
 
 ### 3. Node/Peer Topology
 
@@ -48,7 +48,7 @@ The first implementation should stay small:
 - A Main peer anchors a Host Node; a Sync peer anchors a Guest Node; a Link
   peer attaches through `parentNodeId`.
 - Use only `placement=device` and `placement=remote`.
-- Model browser, mobile, runtime, and sync behavior as capabilities layered on
+- Model browser, mobile, runtime, and sync behavior as capabilities built on
   top of topology and placement.
 - Reject the retired `role`, `roles`, and `allowedRoles` fields.
 - Reject persisted state that predates the Node/Peer topology; Xallet must be

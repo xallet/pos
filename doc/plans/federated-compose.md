@@ -132,7 +132,7 @@ owned by Xallet and is not delegated to another orchestration parser.
 
 ## Non-goals for the MVP
 
-- A shared cross-engine layer-2 network.
+- A shared cross-engine package-2 network.
 - Compatibility with every third-party orchestration property.
 - Cross-engine Unix sockets, shared PID/IPC namespaces, or `network_mode:
   service:...`.

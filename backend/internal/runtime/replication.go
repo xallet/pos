@@ -278,9 +278,15 @@ func (c *ControlPlane) VerifyReplicationPull(nodeID, after, signatureValue strin
 	return nil
 }
 
-func isMainPeer(peer NodeRecord) bool { return peer.NodeKind == NodeKindHost && peer.PeerRole == PeerRoleMain }
-func isRuntimePeer(peer NodeRecord) bool { return peer.NodeKind == NodeKindHost || peer.NodeKind == NodeKindGuest }
-func isSynchronizingPeer(peer NodeRecord) bool { return peer.PeerRole == PeerRoleMain || peer.PeerRole == PeerRoleSync }
+func isMainPeer(peer NodeRecord) bool {
+	return peer.NodeKind == NodeKindHost && peer.PeerRole == PeerRoleMain
+}
+func isRuntimePeer(peer NodeRecord) bool {
+	return peer.NodeKind == NodeKindHost || peer.NodeKind == NodeKindGuest
+}
+func isSynchronizingPeer(peer NodeRecord) bool {
+	return peer.PeerRole == PeerRoleMain || peer.PeerRole == PeerRoleSync
+}
 func isLinkPeer(peer NodeRecord) bool { return peer.PeerRole == PeerRoleLink }
 
 func (c *ControlPlane) replicationWins(event ReplicationEvent) (bool, error) {

@@ -75,8 +75,8 @@ export type DesktopRuntimeInventory = {
 };
 export type DesktopRuntimeRelation = { from: string; to: string; kind: string; evidence?: string[]; confidence?: string };
 export type DesktopRuntimePackage = { id: string; name: string; roles: Array<'organizer' | 'manager' | 'builder' | 'worker'>; sourceKind?: string; version?: string; capabilities?: string[]; status?: string };
-export type DesktopRuntimeWorker = { id: string; packageId: string; containerId?: string; managerId?: string; status: string; health?: string };
-export type DesktopRuntimeContainer = { id: string; managerId: string; status: string; health?: string };
+export type DesktopRuntimeWorker = { id: string; packageId: string; containerId?: string; managerPackageId?: string; status: string; health?: string };
+export type DesktopRuntimeContainer = { id: string; managerPackageId: string; status: string; health?: string };
 
 export type DesktopService = {
   id: string;

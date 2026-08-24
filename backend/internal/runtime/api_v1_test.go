@@ -86,8 +86,8 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	observedAt := time.Now().UTC()
 	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
 		NodeID: setup.ComputerRegistration.ComputerID, EntityID: setup.Entity.ID, ObservedAt: observedAt,
-		Packages:      []HostRuntimePackage{{ID: packageManagerID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
-		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
+		Packages:      []HostRuntimePackage{{ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerPackageID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
+		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerPackageID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
 		Relations:     []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "package:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
 	}); err != nil {
 		t.Fatal(err)

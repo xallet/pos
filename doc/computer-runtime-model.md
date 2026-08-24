@@ -1,8 +1,8 @@
 # Computer Runtime Model
 
-> Product-facing availability nomenclature is defined in
-> [Computer Availability Catalog](computer-availability-catalog.md). This
-> document retains the lower-level placement and reconciliation model.
+> Software vocabulary is defined in the
+> [Software Package Model](software-package-model.md). This document retains
+> the lower-level placement and reconciliation model.
 
 Status: target architecture. This document defines the vocabulary and ownership
 model that runtime changes must follow while Xallet is in development.
@@ -45,7 +45,7 @@ Manager ──creates/manages──> Container ──contains──> Worker
 ```
 
 This is an operational relationship, not an assertion that an Organizer owns
-the Computer or that a Container is a kind of Layer.
+the Computer or that a Container is software.
 
 ## Terms
 
@@ -61,6 +61,13 @@ Computer process monitoring is aggregate only: a status, count, and observation
 time show whether the host-process scan is usable. Process names, PIDs, parent
 relationships, arguments, and executable paths never enter the Computer
 record, replication stream, or Pocket placement view.
+
+The exception is identity, not privacy: when Xallet starts a direct process for
+a known Pocket Load, it can safely record a Worker linked to that Load's
+registry-backed Worker Package. The observation still excludes PID, command,
+arguments, executable paths, and arbitrary neighboring processes. `xalletd`
+is represented as the local Organizer/Manager/Worker Package coordinating that
+known work.
 
 Every Computer also has a derived health summary: `healthy`, `degraded`, or
 `stale`. It records whether inventory is fresh, available runtime, managed
@@ -84,7 +91,7 @@ discovered runtimes that are not safe for new placement.
 
 `GET /api/computers` is the compact entity-wide operator view. It lists every
 runtime Node in the active entity with its trust, last-seen, Computer health,
-inventory observation time, and safe Manager/Layer/browser-context/guest
+inventory observation time, and safe Manager/Package/browser-context/guest
 counts. Its `loads` summary separately counts current-placement, unplanned
 local, and historical observations, as well as fresh and stale observations.
 Desired-running, running, starting, blocked, failed, and unhealthy totals cover
@@ -113,7 +120,7 @@ Load run there?” without exposing runtime-native or workload-private data.
 
 `PUT /api/inventories/local` is an explicit refresh action. Once the probe is
 persisted, Xallet wakes Pocket reconciliation immediately, so Items blocked on
-an OCI engine, Manager, Layer, or display foundation are reevaluated without
+an OCI engine, Manager, Package, or display foundation are reevaluated without
 waiting for the periodic monitor interval.
 
 The same wake occurs after a trusted peer's `HOST_RUNTIME_INVENTORY_UPDATED`
@@ -141,13 +148,20 @@ extension reports availability every 30 seconds; after 90 seconds without a
 heartbeat its Computer attachment is materialized as `stale`, audited, and any
 bound Browser Use proxy Load becomes `blocked`. A browser heartbeat refreshes
 only that attachment. It never refreshes the Computer inventory timestamp or
-masks stale OCI, Manager, Layer, display, or package observations.
+masks stale OCI, Manager, Package, display, or package observations.
 
 Managed-container telemetry is similarly scoped. It updates the safe health,
 resource, and lifecycle observations of Xallet-owned containers, but it does
 not refresh the full Computer inventory timestamp. Only an actual Computer
-probe may make an engine, Manager, Layer, display, or package observation
+probe may make an engine, Manager, Package, display, or package observation
 fresh again.
+
+Each container scan rebuilds Container and contained-Worker edges from current
+engine evidence so removed Containers do not leave stale graph relationships.
+For a managed Container, the persisted Pocket Load supplies the registry
+service identity used for its Worker Package. External Containers use stable
+local hashes and generic image-backed Worker Packages, preserving observation
+without disclosing or adopting engine-native identities.
 
 Guest Computer lifecycle is scoped in the same way. Starting, stopping,
 updating, or binding a guest changes that guest attachment and its parent
@@ -161,10 +175,10 @@ the Computer inventory becomes stale: dependent Core Items turn `blocked` and
 their consuming Loads do not start until a fresh inventory confirms the
 foundation again.
 
-Portable Layer requirements follow that rule as well. A cached
-`runtime.*`, `build.*`, `oci.*`, or `virtualization.*` Layer may describe the
+Portable Package requirements follow that rule as well. A cached
+`runtime.*`, `build.*`, `oci.*`, or `virtualization.*` Package may describe the
 last known Computer state, but cannot satisfy a Load while the inventory is
-stale. The resolver returns `blocked` until a fresh probe confirms the Layer.
+stale. The resolver returns `blocked` until a fresh probe confirms the Package.
 
 Core diagnostics keep this distinguishable from a real capability failure. A
 `blocked` Item explicitly says when its Computer inventory is stale; only a
@@ -242,12 +256,12 @@ Computer has a fresh healthy observation for the current placement revision.
 An old target is excluded immediately after a replacement placement is made.
 
 A virtualizer can create a guest Computer. That guest is a distinct execution
-environment, with its own Managers, Layers, and potentially Containers.
+environment, with its own Packages, Workers, and potentially Containers.
 
 The parent Computer records only the guest's Xallet-owned identifier,
-Virtualizer Manager, lifecycle state, and (once explicitly bound) its trusted
-guest host-node ID. The guest's own `xalletd` publishes its Managers and
-Layers. This preserves the boundary: the parent never infers a guest address,
+virtualizer Package, lifecycle state, and (once explicitly bound) its trusted
+guest host-node ID. The guest's own `xalletd` publishes its Packages. This
+preserves the boundary: the parent never infers a guest address,
 copies a guest disk path, or treats a VM process as an OCI engine.
 
 ### Package roles
@@ -267,7 +281,7 @@ inventory records each role rather than inventing duplicate software objects.
   function. Examples include web applications, scripts, agents, background
   jobs, and data processors.
 
-These roles replace the former use of Layer as a general product category.
+These roles replace the former use of Package as a general product category.
 
 ### Manager
 
@@ -303,13 +317,13 @@ Examples include:
 - `virtualization.linux`; and
 - `oci.containers`.
 
-A Layer records which Manager supplied or verified it when known. OCI Layers
-instead record the runtime identity that implements them. The same Layer may be
+A Package records which Manager supplied or verified it when known. OCI Packages
+instead record the runtime identity that implements them. The same Package may be
 supplied by different Managers on different Computers: Python can come from
 Homebrew, Apt, Nix, or the operating system.
 
-Xallet software Packages are not OCI image filesystem layers. Documentation and
-APIs must refer to the latter as **image layers**.
+Xallet software Packages are not OCI image filesystem packages. Documentation and
+APIs must refer to the latter as **image packages**.
 
 ### Worker and running state
 
@@ -403,7 +417,7 @@ operator and Pocket reconciler. Xallet keeps that adapter single-flight while
 it is still stuck, so repeated monitor ticks do not accumulate background
 probes; they report that the prior probe is still running.
 
-Only an OCI runtime Layer creates Containers through its engine adapter. A
+Only an OCI runtime Package creates Containers through its engine adapter. A
 virtualizer can provide the guest environment in which that runtime operates,
 but does not by itself create application Containers.
 
@@ -411,7 +425,7 @@ but does not by itself create application Containers.
 Docker Desktop Virtualizer Manager
   └─ supplies virtualization.linux
 Docker OCI runtime identity
-  └─ provides oci.containers Layer ─creates→ Telegram Container
+  └─ provides oci.containers Package ─creates→ Telegram Container
 ```
 
 On native Linux, Podman can supply `oci.containers` directly, without a
@@ -423,7 +437,7 @@ For a guest, the path is deliberately explicit:
 parent Computer
   └─ Virtualizer Manager ─creates-computer, controls-computer→ guest Computer
        └─ trusted guest xalletd Sync peer on a Guest Node
-            └─ guest OCI runtime Layer ─creates→ guest Container
+            └─ guest OCI runtime Package ─creates→ guest Container
 ```
 
 The guest binding is an API action, not a guessed network relationship:
@@ -504,11 +518,11 @@ Pocket Item       = desired use of a Service in one composition
 Computer          = local environment where it can happen
 Organizer         = local Xallet component that reconciles the request
 Manager           = local installed mechanism it invokes
-Layer/Container   = resulting available foundation or application instance
+Package/Container   = resulting available foundation or application instance
 ```
 
 A Service declares reusable capabilities, approved runners, and
-manager/layer requirements. A Pocket Item can use that Service, or it can use
+manager/package requirements. A Pocket Item can use that Service, or it can use
 an explicit Organizer command plan when the Pocket itself owns the
 provisioning logic. Both paths execute through the selected Computer's Xallet
 runtime and Managers.
@@ -518,7 +532,7 @@ Pocket-owned commands are deliberate and visible, not hidden package setup:
 - each command declares its intended shell and platform variant;
 - each Computer-changing command is approval-gated by default;
 - execution, output, selected Manager, and verification are audited; and
-- the Item still declares the Layer or Container outcome it expects Xallet to
+- the Item still declares the Package or Container outcome it expects Xallet to
   verify afterward.
 
 A Pocket must never embed a host path, browser profile, secret value, or an
@@ -568,19 +582,19 @@ Examples:
 ```text
 Pocket asks for Python
   → Organizer uses an Installer Manager
-  → runtime.python@3.12 Layer becomes available
+  → runtime.python@3.12 Package becomes available
 
 Pocket-owned Python setup
   → `xallet.shell` Organizer runs the Pocket's approved platform command
     using its declared shell variant and, when requested, an Installer Manager
-  → runtime.python@3.12 Layer is verified afterward
+  → runtime.python@3.12 Package is verified afterward
 
 Pocket asks for a webhook service
   → planner selects a local OCI engine
-  → Xallet resolves Computer → OCI runtime Layer → engine adapter
-  → the selected Layer creates the service's Container
+  → Xallet resolves Computer → OCI runtime Package → engine adapter
+  → the selected Package creates the service's Container
 
-If that Layer is unavailable, the Pocket Item is `blocked` with
+If that Package is unavailable, the Pocket Item is `blocked` with
 the missing foundation recorded in its derived runtime state. It does not
 silently choose a different engine or retry in a loop.
 
@@ -613,11 +627,11 @@ The built-in `xallet.shell` Organizer uses this portable shape:
             shell: cmd
             script: winget install Python.Python.3.12
     verify:
-      layers:
+      packages:
         - runtime.python>=3.12
 ```
 
-The first command Organizer implementation verifies Layers. Container outcome
+The first command Organizer implementation verifies Packages. Container outcome
 verification remains a later extension of the same explicit Organizer model.
 Use `shell: cmd` for a Windows command that must work without PowerShell;
 `auto` intentionally remains PowerShell-oriented so it never reinterprets a
@@ -625,7 +639,7 @@ PowerShell script as CMD syntax.
 
 ## Ownership and Privacy
 
-- A Computer owns its observed Managers, Layers, and Containers.
+- A Computer owns its observed Managers, Packages, and Containers.
 - Xallet owns organizer decisions, approvals, audit, Pocket intent, and the
   desired/observed state associated with that intent.
 - Managers never grant authority by themselves. Existing node trust, grants,
@@ -639,13 +653,14 @@ PowerShell script as CMD syntax.
 The Computer graph should express these relationships explicitly:
 
 ```text
-Manager ──provides──> Layer
-Virtualizer Manager ──creates──> guest Computer
-OCI runtime Layer ──creates──> Container
-Container ──uses────> oci.containers Layer
-Organizer ──selects──> Manager
+Organizer Package ──coordinates──> Manager Package
+Manager Package ──hosts──> Builder Package
+Builder Package ──runs──> Worker Package
+Manager Package ──creates──> Container
+Container ──contains──> Worker
 ```
 
-This lets Xallet explain why work is unavailable: the Manager is missing, a
-Layer is not available, the OCI layer is unhealthy, approval is required, or a
+This lets Xallet explain why work is unavailable: the Manager Package is
+missing, a Builder Package is unavailable, the OCI Manager Package is
+unhealthy, approval is required, or a
 virtualized guest is unavailable.

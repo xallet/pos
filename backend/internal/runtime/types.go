@@ -153,7 +153,7 @@ type Driver struct {
 	RemoveArgs     []string          `json:"removeArgs,omitempty"`
 	Package        string            `json:"package,omitempty"`
 	// Binary is a privacy-safe executable name used to verify that a scripted
-	// service actually produced the Layer it declares. It is never persisted as
+	// service actually produced the Package it declares. It is never persisted as
 	// an absolute host path.
 	Binary          string                     `json:"binary,omitempty"`
 	Commands        []string                   `json:"commands,omitempty"`
@@ -487,8 +487,9 @@ type ComputerMonitorEntry struct {
 	ObservedAt                   time.Time           `json:"observedAt,omitempty"`
 	Health                       ComputerHealth      `json:"health"`
 	Loads                        ComputerLoadSummary `json:"loads"`
-	ManagerCount                 int                 `json:"managerCount,omitempty"`
-	LayerCount                   int                 `json:"layerCount,omitempty"`
+	PackageCount                 int                 `json:"packageCount,omitempty"`
+	ManagerPackageCount          int                 `json:"managerPackageCount,omitempty"`
+	BuilderPackageCount          int                 `json:"builderPackageCount,omitempty"`
 	BrowserContextCount          int                 `json:"browserContextCount,omitempty"`
 	AvailableBrowserContextCount int                 `json:"availableBrowserContextCount,omitempty"`
 	GuestComputerCount           int                 `json:"guestComputerCount,omitempty"`

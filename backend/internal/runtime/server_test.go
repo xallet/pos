@@ -59,6 +59,25 @@ func TestCORSAllowsTauriDesktopOrigin(t *testing.T) {
 	}
 }
 
+func TestHealthIdentifiesCompatibleXalletRuntime(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
+	if payload["service"] != "xalletd" || payload["protocol"] != RuntimeProtocol || payload["version"] != RuntimeVersion {
+		t.Fatalf("unexpected runtime health identity: %#v", payload)
+	}
+}
+
 func TestServerListsCatalogAndStartsLoad(t *testing.T) {
 	root := writeTestRegistry(t)
 	catalog, err := NewCatalogFromRegistry(root)

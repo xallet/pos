@@ -10,7 +10,7 @@ import (
 
 // PluginRegistry holds separately installed Xallet plugins. It is deliberately
 // independent from the generic command-driver registry. Provider plugins can
-// serve virtualizer, container, layer, manager, network, and storage intents;
+// serve virtualizer, container, package, manager, network, and storage intents;
 // a package itself is an artifact managed by a manager, not a plugin kind.
 type PluginRegistry struct {
 	plugins map[string]Plugin

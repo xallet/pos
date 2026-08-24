@@ -109,11 +109,7 @@ func (c *ControlPlane) builderRequirementsForPocketItem(pocketID, itemID string)
 	}
 	for _, item := range pocket.Items {
 		if item.ID == itemID {
-			requirements := item.Uses.Builders
-			if len(requirements) == 0 {
-				requirements = item.Uses.Packages
-			}
-			return append([]PocketBuilderRequirement(nil), requirements...), nil
+			return append([]PocketBuilderRequirement(nil), item.Uses.Builders...), nil
 		}
 	}
 	return nil, errors.New("Pocket Item not found")
@@ -147,7 +143,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 	if !inventory.Computer.Health.InventoryFresh {
 		return PocketItemUseRuntime{
 			Status:  string(StatusBlocked),
-			Message: "Computer inventory is stale; required Layers cannot be resolved",
+			Message: "Computer inventory is stale; required Builder Packages cannot be resolved",
 		}, nil
 	}
 	for _, requirement := range requirements {
@@ -158,7 +154,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 			}
 			found = true
 			state.Candidates = append(state.Candidates, PocketItemUseTarget{
-				ComputerNodeID: inventory.NodeID, ManagerID: pkg.InstalledBy, PackageID: pkg.ID,
+				ComputerNodeID: inventory.NodeID, ManagerPackageID: pkg.InstalledBy, PackageID: pkg.ID,
 				Capability: requirement.Capability, Version: pkg.Version,
 			})
 		}

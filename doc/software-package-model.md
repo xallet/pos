@@ -1,0 +1,91 @@
+# Software Package Model
+
+Status: canonical product and runtime vocabulary.
+
+Xallet observes a Computer and builds a privacy-safe graph of its software and
+execution environment. Every observed software unit is a **Package**. A
+Package may have one or more roles:
+
+- **Organizer** — coordinates the execution environment: shells, webviews,
+  native displays, filesystems, networks, and virtualizers.
+- **Manager** — installs, supervises, hosts, or controls software: browsers,
+  installers, package managers, and container managers.
+- **Builder** — supplies runtimes, interpreters, compilers, or execution
+  engines: Node.js, Python, V8, Java, Go, compilers, workflow engines, and
+  game engines.
+- **Worker** — describes software that can perform user, business,
+  automation, service, or background work.
+
+```text
+Organizer → Manager → Builder → Worker
+Manager → Container → Worker
+```
+
+A **Worker** is the live observation of active work performed by a Worker
+Package. It records safe runtime state, health, placement, and resource use;
+it does not expose process names, arguments, or host paths.
+
+A **Container** is an optional isolation boundary. It is created and managed
+by a Manager Package, and may contain zero or more Workers. It is never a
+Package role. A Worker may also run directly on a Computer or inside a virtual
+Computer.
+
+## Host discovery
+
+Xallet observes direct host work at two privacy levels. Arbitrary operating
+system processes contribute only aggregate health and count telemetry. A
+process that Xallet itself starts and supervises is represented as a Worker,
+because its Pocket Load and registry Package identity are already known. The
+Worker record still excludes its PID, command, arguments, and executable path.
+
+`xalletd` is itself observed as an Organizer, Manager, and active Worker
+Package. Its Organizer role coordinates discovered Manager Packages; its
+Manager role supervises direct Workers. This makes the local control plane part
+of the same graph instead of treating it as invisible infrastructure.
+
+For OCI execution, the container manager is a Manager Package, the Container
+is its isolation boundary, and active software inside it is a Worker. A
+Xallet-managed Container resolves its Worker Package from the Pocket Load and
+registry service identity. An external Container remains an anonymized,
+image-backed Worker observation and never gains lifecycle authority.
+
+Virtualizer Packages publish provider-specific capabilities in addition to the
+portable guest lifecycle contract. Examples include native display support,
+VNC surfaces, snapshots, Linux guests, mounted storage, or OCI integration.
+Version probes are bounded and omit raw command failures and local paths.
+
+Installed applications may expose more than one Package when the boundary is
+observable without inspecting private process data. For example, a browser is
+a Manager Package and its bundled Chromium/V8, Gecko/SpiderMonkey, or
+WebKit/JavaScriptCore engine is a Builder Package. A `hosts` relationship joins
+the two. Package-manager installation records may also `provide` an observed
+browser Manager or toolchain Builder when both observations independently
+agree.
+
+**Events** record what a Worker or its environment did. **Capabilities**
+record what a Package or Worker can safely access or perform. Neither changes
+the Package, Worker, or Container relationship.
+
+## Pockets
+
+A Pocket is desired execution intent for an Entity, comparable to a
+Kubernetes Deployment in that it continuously manages a desired goal. A Pocket
+may declare Core Items (network, storage, display) and edge Items. An edge
+Item may represent Worker work, a Container, a virtualizer, or an Organizer.
+The reconciler resolves those intents against the Package graph and creates
+durable Loads for active work.
+
+The public inventory shape is:
+
+```text
+Computer
+  ├─ Packages (roles: Organizer, Manager, Builder, Worker)
+  ├─ Workers (live instances of Worker Packages)
+  ├─ Containers (Manager-created isolation boundaries)
+  ├─ installation observations
+  └─ typed relationships
+```
+
+This vocabulary is canonical across the backend, `/v1`, shared client types,
+plugins, desktop client, and documentation. The retired generic runtime term
+is not part of Xallet's software vocabulary.

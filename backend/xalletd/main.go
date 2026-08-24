@@ -19,8 +19,24 @@ func main() {
 	port := envOr("PORT", "8090")
 	bind := envOr("XALLET_BIND", net.JoinHostPort("127.0.0.1", port))
 	root := envOr("XALLET_ROOT", ".")
+	dataRoot := strings.TrimSpace(os.Getenv("XALLET_DATA_ROOT"))
+	if dataRoot == "" {
+		// An explicit source root denotes a development or managed install and
+		// keeps its state beside that root. A plain installed daemon uses the
+		// canonical per-user data directory instead.
+		if _, rootConfigured := os.LookupEnv("XALLET_ROOT"); rootConfigured {
+			dataRoot = root
+		} else {
+			dataRoot = runtime.DefaultDataRoot()
+		}
+	}
 	host := runtime.HostKind(envOr("XALLET_HOST_KIND", string(runtime.HostDesktop)))
-	statePath := envOr("XALLET_STATE_PATH", runtime.DefaultStatePath(root))
+	statePath := envOr("XALLET_STATE_PATH", runtime.DefaultStatePath(dataRoot))
+	runtimeLease, err := runtime.AcquireRuntimeLease(dataRoot, bind, statePath)
+	if err != nil {
+		log.Fatalf("acquire xallet runtime: %v", err)
+	}
+	defer runtimeLease.Close()
 	stateBackend, err := runtime.ParseStateBackend(envOr("XALLET_STATE_BACKEND", string(runtime.StateBackendFS)))
 	if err != nil {
 		log.Fatalf("state backend: %v", err)
@@ -45,6 +61,11 @@ func main() {
 	store, err := runtime.NewStoreWithBackendAndNodeKeyStore(host, catalog, statePath, stateBackend, keyStore)
 	if err != nil {
 		log.Fatalf("load runtime state: %v", err)
+	}
+	if identity, identityErr := store.LocalIdentity(); identityErr == nil {
+		if descriptorErr := runtimeLease.SetNodeID(identity.NodeID); descriptorErr != nil {
+			log.Printf("publish xallet runtime node identity: %v", descriptorErr)
+		}
 	}
 	supervisor := runtime.NewSupervisor(root, host, store, nil)
 	if err := supervisor.ConfigurePlugins(context.Background(), root, catalog.PluginEntries()); err != nil {

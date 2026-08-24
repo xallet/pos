@@ -62,7 +62,7 @@ func TestPlanLoadPlacementRejectsComputerWithoutRequiredOCIContract(t *testing.T
 	}
 	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
 		NodeID: "contract-capable-computer", EntityID: "entity-main", ObservedAt: now,
-		Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}},
+		Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,8 @@ func TestPlanLoadPlacementIncludesObservedExternalContainerPressure(t *testing.T
 		}
 	}
 	for _, inventory := range []HostRuntimeInventory{
-		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", CPUPercent: 91, MemoryBytes: 2 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
-		{NodeID: "external-low-pressure", EntityID: "entity-main", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", CPUPercent: 2, MemoryBytes: 64 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "observed", CPUPercent: 91, MemoryBytes: 2 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: "external-low-pressure", EntityID: "entity-main", ObservedAt: now, Computer: Computer{OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "observed", CPUPercent: 2, MemoryBytes: 64 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
 	} {
 		if err := control.applyHostRuntimeInventory(inventory); err != nil {
 			t.Fatal(err)
@@ -135,8 +135,8 @@ func TestPlanLoadPlacementNormalizesPressureByComputerCapacity(t *testing.T) {
 		}
 	}
 	for _, inventory := range []HostRuntimeInventory{
-		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 2, MemoryCapacityBytes: 4 * 1024 * 1024 * 1024, OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", CPUPercent: 100, MemoryBytes: 1 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
-		{NodeID: "higher-capacity-computer", EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 8, MemoryCapacityBytes: 32 * 1024 * 1024 * 1024, OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Objects: []HostRuntimeObject{{Kind: HostRuntimeKindContainer, Source: "oci-runtime", Ownership: "observed", CPUPercent: 200, MemoryBytes: 2 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 2, MemoryCapacityBytes: 4 * 1024 * 1024 * 1024, OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "observed", CPUPercent: 100, MemoryBytes: 1 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
+		{NodeID: "higher-capacity-computer", EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 8, MemoryCapacityBytes: 32 * 1024 * 1024 * 1024, OCIResourceObservation: ComputerOCIResourceObservation{Complete: true, ContainerComplete: true, NetworkComplete: true, VolumeComplete: true, ObservedAt: now}}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy"}}, Containers: []HostRuntimeContainer{{ID: "container:pressure", ManagerPackageID: packageManagerPackageID("docker"), Ownership: "observed", CPUPercent: 200, MemoryBytes: 2 * 1024 * 1024 * 1024, CPUObserved: true, MemoryObserved: true}}},
 	} {
 		if err := control.applyHostRuntimeInventory(inventory); err != nil {
 			t.Fatal(err)
@@ -173,8 +173,8 @@ func TestPlanLoadPlacementRejectsComputerWithoutRequestedResourceCapacity(t *tes
 		}
 	}
 	for _, inventory := range []HostRuntimeInventory{
-		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 2, MemoryCapacityBytes: 2 * 1024 * 1024 * 1024}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}}},
-		{NodeID: "sized-computer", EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 8, MemoryCapacityBytes: 8 * 1024 * 1024 * 1024}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}}},
+		{NodeID: identity.NodeID, EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 2, MemoryCapacityBytes: 2 * 1024 * 1024 * 1024}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}}},
+		{NodeID: "sized-computer", EntityID: "entity-main", ObservedAt: now, Computer: Computer{CPUCount: 8, MemoryCapacityBytes: 8 * 1024 * 1024 * 1024}, Packages: []HostRuntimePackage{{ID: packageManagerPackageID("docker"), Roles: []PackageRole{PackageRoleManager}, SourceKind: "oci", ObservedAt: now}}, Engines: []EngineInventory{{EngineID: EngineDocker, Available: true, Health: "healthy", Capabilities: []string{"image.oci", "resource.limits"}}}},
 	} {
 		if err := control.applyHostRuntimeInventory(inventory); err != nil {
 			t.Fatal(err)

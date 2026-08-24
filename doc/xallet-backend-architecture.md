@@ -67,7 +67,7 @@ The backend (`xalletd`) has two major responsibilities:
 ### Runtime vocabulary
 
 The runtime uses one Pocket model with Manager-owned package setup plus
-scheduled layers, containers, and virtualizers:
+scheduled packages, containers, and virtualizers:
 
 ```text
 Pocket = user-defined execution intent
@@ -145,7 +145,7 @@ The Store supports three persistence backends via `XALLET_STATE_BACKEND`:
 **File:** `backend/internal/runtime/controlplane.go` (1439 lines)
 **Schema:** auto-migrated SQLite with WAL mode, foreign keys, and indexes
 
-This is the **wallet identity and routing layer**. It answers:
+This is the **wallet identity and routing system**. It answers:
 - Who is the user? (`Entity`)
 - What provider accounts are linked? (`AccountLink`)
 - Which nodes/devices can use them? (`AccountBinding`)
@@ -419,7 +419,7 @@ via ed25519 signatures on replication traffic.
 **Files:** `types.go` (Manifest, State, Driver), `supervisor.go`, `reconciler.go`
 
 Registry entries still use `Manifest`, `Driver`, and `State` internally because
-they are provider definitions. They are adapter-layer vocabulary, not the
+they are provider definitions. They are adapter vocabulary, not the
 user-facing execution model. User intent is a `PocketSpec` containing
 `PocketItem`s; the supervisor materializes those declarations as `Load`s and
 observes them through `LoadObservation`.
@@ -565,7 +565,7 @@ The reconciler also handles:
 
 For OCI and devcontainer Items, the `PocketController` manages the container
 Load lifecycle. The controller is the container-oriented implementation of the
-broader Pocket reconciler; layers and virtualizers use their corresponding
+broader Pocket reconciler; packages and virtualizers use their corresponding
 runtime adapters through the same Item → Load model. Manager package setup is
 reconciled before Items and has inventory state rather than Loads.
 
@@ -582,7 +582,7 @@ type PocketSpec struct {
 
 type PocketItem struct {
     ID               string
-    Kind             PocketItemKind // layer | container | virtualizer
+    Kind             PocketItemKind // package | container | virtualizer
     Source           string
     Runner           string
     DesiredStatus    string
@@ -617,7 +617,7 @@ type PocketItem struct {
 `PocketSpec` is the user-defined execution intent. Each `PocketItem` is a
 declared component. When the controller reconciles the Pocket, each Item can
 produce one or more live `Load` records. Container-specific fields remain on
-`PocketItem` because the container adapter needs them; layers and virtualizers
+`PocketItem` because the container adapter needs them; packages and virtualizers
 use the provider-neutral fields. Manager package setup belongs to the Pocket's
 separate setup state and never creates a Load.
 
@@ -784,7 +784,7 @@ to a single user's digital identity and services rather than a cluster of machin
 | Namespace | Entity scope | All control plane tables scoped by `entity_id` |
 | Label selector | Capability + placement | `TargetCapability`, `TargetPlacement`, `PreferredNodeID` on `Route` |
 | Scheduler | Supervisor placement | `HostTarget` per `HostKind`, `NodePlacement` on routes |
-| kubelet | PocketController | `application_controller.go` — reconciles Items into container/layer/virtualizer Loads |
+| kubelet | PocketController | `application_controller.go` — reconciles Items into container/package/virtualizer Loads |
 | CRI (container runtime) | ContainerEngine | `engine_runtime.go` — Docker / Podman / Apple Container abstraction |
 | API server | REST API | `server.go` — `/api/pockets`, `/api/loads`, `/api/entity`, `/api/account-links`, etc. |
 | etcd | Store + ControlPlane | `Store` (in-memory + snapshot) + `ControlPlane` (SQLite) |

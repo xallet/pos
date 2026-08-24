@@ -4,7 +4,7 @@
 
 Xallet is an entity-centered execution and control plane. It manages the
 environment required to run digital capabilities for an entity, from organizers,
-managers, execution layers, virtualizers, and containers through live Loads, provider
+managers, execution packages, virtualizers, and containers through live Loads, provider
 sessions, permissions, and authorized actions.
 
 An entity may be a person, company, team, household, agent, or organization.
@@ -12,12 +12,12 @@ The entity owns the policy, identities, accounts, grants, routes, Pockets,
 and audit history. Nodes and runtimes are execution resources that serve the
 entity.
 
-## The layered model
+## The composed model
 
 Xallet incorporates the useful philosophies of several infrastructure systems,
 but applies them to an entity's complete digital environment:
 
-| Layer | Reference philosophy | Xallet responsibility |
+| Package | Reference philosophy | Xallet responsibility |
 | --- | --- | --- |
 | Desired state | Terraform | Declare the entity, nodes, accounts, Pockets, routes, grants, and target runtime state |
 | Configuration and actions | Ansible | Perform explicit setup, pairing, installation, repair, and migration tasks |
@@ -26,7 +26,7 @@ but applies them to an entity's complete digital environment:
 | Entity control plane | Xallet-specific | Own identity, provider account links, grants, approvals, routing, audit, sync, and Pocket intent |
 
 The analogy is useful, but Xallet is not simply a Kubernetes replacement. It
-coordinates the layers above and below the Load runtime around an entity.
+coordinates the packages above and below the Load runtime around an entity.
 
 ```text
 Entity intent and policy
@@ -41,38 +41,34 @@ Node placement and capability routing
         ↓
 Live Loads
         ↓
-Manager / layer / virtualizer / container provider
+Manager / package / virtualizer / container provider
         ↓
 Provider account session and authorized action
 ```
 
-## Runtime kinds and managers
+## Packages, Workers, and Containers
 
-Xallet separates runtime objects from the managers and plugins that operate
-them. The runtime inventory kinds are:
+Every observed software unit is a Package with one or more Organizer, Manager,
+Builder, and Worker roles. A virtualizer is an Organizer and Manager Package;
+a browser or installer is a Manager Package; Node.js and Python are Builder
+Packages. A Worker is the live instance of a Worker Package.
 
-- **Layer:** a live execution boundary, such as a host process.
-- **Manager:** an app, installer, or engine that creates, supervises, or
-  provides layers.
-- **Virtualizer:** a VM or cloud execution environment.
-- **Container:** an isolated container runtime.
+A Container is not a Package role: it is an isolation boundary created by a
+Manager Package and may contain Workers. Plugins are replaceable provider
+components that implement operations for Packages, Containers, or virtualizer
+Items; they do not alter the Package graph.
 
-Packages are installed artifacts associated with a Manager; they are not a
-peer runtime kind to virtualizers or containers. Plugins are replaceable
-provider components that implement operations for one or more runtime kinds;
-they are not an additional runtime kind.
-
-An **Organizer** is a Pocket-level control-plane plugin, rather than a live
-runtime object. It plans, applies, observes, and removes a Pocket's declared
-Items through Terraform, Kubernetes, or a direct provider API. Loads remain
-the live layer, container, and virtualizer realizations.
+An **Organizer** Item is a Pocket-level control-plane action. It plans,
+applies, observes, and removes desired state through Terraform, Kubernetes, or
+a direct provider API. Loads remain the live Worker, Container, and
+virtualizer realizations.
 
 Examples include:
 
 - Virtualizers: Apple Virtualization, local VM providers, cloud instances
 - Container engines: Docker, Podman, Apple Containers
 - Managers: Homebrew, Chocolatey, npm, Docker Desktop, Podman, and browser apps
-- Layers: browser adapters, Telegram, WhatsApp, scripts, and local models
+- Packages: browser adapters, Telegram, WhatsApp, scripts, and local models
 
 ### Virtualizer adapters and organizers
 
@@ -161,18 +157,18 @@ The YAML resource does not carry a `$schema` field. The optional schema at
 and CI validation. The canonical examples and field rules are in
 [Pockets and Runtime Interfaces](pockets-runtime-interfaces.md#pocket-yaml-resource).
 
-### Manager, package, and layer state
+### Manager, package, and package state
 
-Managers, packages, and layers are related but distinct. A Manager is the app,
+Managers, packages, and packages are related but distinct. A Manager is the app,
 installer, or engine that operates runtime state. A package or installed
-application is an artifact owned or observed through a Manager. A Layer is the
+application is an artifact owned or observed through a Manager. A Package is the
 live execution of that artifact on a host. Xallet should track all three in
 host inventory:
 
 ```text
 Manager inventory: app, installer, or engine and its capabilities
 Package inventory: installed or available artifacts and provenance
-Layer inventory: running instances, health, resource use, and exits
+Package inventory: running instances, health, resource use, and exits
 ```
 
 The inventory should record at least:
@@ -211,7 +207,7 @@ registry-backed Organizer selects a local manager through its Service runner;
 the `xallet.shell` Organizer executes explicitly declared platform commands.
 Both paths refresh and verify Computer inventory after the change.
 
-Pocket Items accept `layer`, `container`, `virtualizer`, and `organizer`.
+Pocket Items accept `worker`, `container`, `virtualizer`, and `organizer`.
 The first three materialize Loads; an Organizer reconciles desired state and
 records Organizer state instead. Managers remain Computer-owned inventory and
 never become Pocket setup records.
@@ -224,7 +220,7 @@ hard-coded provider hostnames or infrastructure assumptions.
 
 ## Entity model
 
-The managed object is an entity digital estate, not a server inventory:
+The managed subject is an entity digital estate, not a server inventory:
 
 ```text
 Entity
@@ -252,7 +248,7 @@ Every runtime decision should answer:
 
 - Keep entity identity, account links, grants, approvals, routing, and audit in
   Xallet-owned control-plane modules.
-- Keep manager, layer, virtualizer, container, package, application, and cloud
+- Keep manager, package, virtualizer, container, package, application, and cloud
   implementations behind replaceable runtime adapters.
 - Treat local execution as the default for private sessions, browser context,
   files, and local models; use remote execution for durable APIs, webhooks, and

@@ -38,7 +38,7 @@ func discoverAdditionalInstallerManagers() []HostRuntimePackage {
 		if _, err := exec.LookPath(candidate.binary); err != nil {
 			continue
 		}
-		managers = append(managers, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: packageManagerID(candidate.id), Name: candidate.name, Roles: []PackageRole{PackageRoleManager}, SourceKind: "installer", Capabilities: []string{"package.install"}, Ownership: "observed", Status: "available", ObservedAt: now})
+		managers = append(managers, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: packageManagerPackageID(candidate.id), Name: candidate.name, Roles: []PackageRole{PackageRoleManager}, SourceKind: "installer", Capabilities: []string{"package.install"}, Ownership: "observed", Status: "available", ObservedAt: now})
 	}
 	return managers
 }
@@ -52,7 +52,7 @@ func appendPackageManager(ctx context.Context, managers []HostRuntimePackage, in
 		version = strings.TrimSpace(string(output))
 	}
 	now := time.Now().UTC()
-	managerID := packageManagerID(id)
+	managerID := packageManagerPackageID(id)
 	managers = append(managers, HostRuntimePackage{Schema: "xallet.runtime.package.v1", ID: managerID, Name: name, Roles: []PackageRole{PackageRoleManager}, SourceKind: kind, Version: version, Capabilities: capabilities, Ownership: "observed", Status: "available", ObservedAt: now})
 	output, err := exec.CommandContext(ctx, binary, args...).Output()
 	if err != nil {
@@ -71,4 +71,4 @@ func appendPackageManager(ctx context.Context, managers []HostRuntimePackage, in
 	return managers, installations, relations
 }
 
-func packageManagerID(id string) string { return "package:manager/" + id }
+func packageManagerPackageID(id string) string { return "package:manager/" + id }

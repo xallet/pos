@@ -23,22 +23,18 @@ func TestGuestComputerBindsTrustedHostAndResolvesGuestOCI(t *testing.T) {
 		t.Fatalf("publish local Computer: %v", err)
 	}
 	now := time.Now().UTC()
-	local.Managers = append(local.Managers, HostRuntimeManager{
-		Schema: "xallet.runtime.manager.v1", ID: virtualizerManagerID(string(HypervisorQEMU)), Name: "QEMU",
-		ManagerType: "virtualizer", Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
-	})
 	local.Packages = append(local.Packages, HostRuntimePackage{
 		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
-		Kind: "virtualization", ManagerID: virtualizerManagerID(string(HypervisorQEMU)), Capabilities: []string{"virtualization.linux", "virtualization.qemu"}, ObservedAt: now,
+		Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage", "virtualization.linux", "virtualization.qemu"}, Status: "available", ObservedAt: now,
 	})
 	if err := control.applyHostRuntimeInventory(local); err != nil {
 		t.Fatalf("apply virtualizer Computer graph: %v", err)
 	}
 	virtualizer, err := control.ResolveLocalVirtualizerRuntime(HypervisorQEMU)
-	if err != nil || virtualizer.ManagerID != virtualizerManagerID(string(HypervisorQEMU)) {
+	if err != nil || virtualizer.ManagerPackageID != virtualizerPackageID(string(HypervisorQEMU)) {
 		t.Fatalf("resolve virtualizer foundation: %+v, %v", virtualizer, err)
 	}
-	guest, err := control.ObserveLocalGuestComputer("vm-load-1", virtualizer.ManagerID, HypervisorQEMU, StatusRunning)
+	guest, err := control.ObserveLocalGuestComputer("vm-load-1", virtualizer.ManagerPackageID, HypervisorQEMU, StatusRunning)
 	if err != nil || guest.ID != guestComputerID("vm-load-1") || guest.HostNodeID != "" {
 		t.Fatalf("observe guest Computer: %+v, %v", guest, err)
 	}
@@ -52,9 +48,9 @@ func TestGuestComputerBindsTrustedHostAndResolvesGuestOCI(t *testing.T) {
 	guestInventory := HostRuntimeInventory{
 		Schema: "xallet.runtime.inventory.v1", NodeID: "guest-host-1", EntityID: "entity-main", Computer: Computer{Schema: computerSchema},
 		Engines: []EngineInventory{{EngineID: EnginePodman, Available: true, Health: "healthy", Version: "5.4.0", ObservedAt: now}},
-		Layers: []HostRuntimePackage{{
-			Schema: "xallet.runtime.package.v1", ID: ociPackageID(EnginePodman), Name: "Podman OCI Containers", Kind: "oci",
-			RuntimeID: EnginePodman, Capabilities: []string{"oci.containers", "runtime.oci.podman"}, ObservedAt: now,
+		Packages: []HostRuntimePackage{{
+			Schema: "xallet.runtime.package.v1", ID: ociPackageID(EnginePodman), Name: "Podman", Roles: []PackageRole{PackageRoleManager}, SourceKind: "engine",
+			RuntimeID: EnginePodman, Capabilities: []string{"oci.containers", "runtime.oci.podman"}, Status: "available", ObservedAt: now,
 		}},
 		ObservedAt: now,
 	}
@@ -92,11 +88,11 @@ func TestGuestComputerBindsTrustedHostAndResolvesGuestOCI(t *testing.T) {
 	}
 
 	parent, err := control.GetHostRuntimeInventory(local.NodeID)
-	if err != nil || !containsRuntimeRelation(parent.Computer.Relations, virtualizer.ManagerID, guest.ID, "creates-computer") ||
-		!containsRuntimeRelation(parent.Computer.Relations, virtualizer.ManagerID, guest.ID, "controls-computer") {
+	if err != nil || !containsRuntimeRelation(parent.Computer.Relations, virtualizer.ManagerPackageID, guest.ID, "creates-computer") ||
+		!containsRuntimeRelation(parent.Computer.Relations, virtualizer.ManagerPackageID, guest.ID, "controls-computer") {
 		t.Fatalf("expected virtualizer-to-guest relationship: %+v, %v", parent.Computer.Relations, err)
 	}
-	if _, err := control.ObserveLocalGuestComputer("vm-load-1", virtualizer.ManagerID, HypervisorQEMU, StatusStopped); err != nil {
+	if _, err := control.ObserveLocalGuestComputer("vm-load-1", virtualizer.ManagerPackageID, HypervisorQEMU, StatusStopped); err != nil {
 		t.Fatalf("mark guest stopped: %v", err)
 	}
 	if err := control.ValidateGuestLoadPlacement(placement); err == nil {
@@ -109,9 +105,9 @@ func TestGuestComputerRejectsDegradedOCIRuntime(t *testing.T) {
 	inventory := HostRuntimeInventory{
 		Schema: "xallet.runtime.inventory.v1", NodeID: "guest-host-1", EntityID: "entity-main", Computer: Computer{Schema: computerSchema},
 		Engines: []EngineInventory{{EngineID: EnginePodman, Available: true, Health: "degraded", ObservedAt: now}},
-		Layers: []HostRuntimePackage{{
-			Schema: "xallet.runtime.package.v1", ID: ociPackageID(EnginePodman), Kind: "oci", RuntimeID: EnginePodman,
-			Capabilities: []string{"oci.containers"}, ObservedAt: now,
+		Packages: []HostRuntimePackage{{
+			Schema: "xallet.runtime.package.v1", ID: ociPackageID(EnginePodman), Roles: []PackageRole{PackageRoleManager}, SourceKind: "engine", RuntimeID: EnginePodman,
+			Capabilities: []string{"oci.containers"}, Status: "available", ObservedAt: now,
 		}},
 		ObservedAt: now,
 	}
@@ -135,9 +131,8 @@ func TestResolveLocalVirtualizerRuntimeRejectsStaleComputerInventory(t *testing.
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	managerID := virtualizerManagerID(string(HypervisorQEMU))
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{ID: managerID, ManagerType: "virtualizer", Capabilities: []string{"virtualization.manage"}, ObservedAt: now})
-	inventory.Packages = append(inventory.Packages, HostRuntimePackage{ID: virtualizerPackageID(string(HypervisorQEMU)), ManagerID: managerID, Capabilities: []string{"virtualization.qemu"}, ObservedAt: now})
+	managerID := virtualizerPackageID(string(HypervisorQEMU))
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{ID: managerID, Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Status: "available", ObservedAt: now})
 	inventory.ObservedAt = now.Add(-runtimeInventoryFreshness - time.Second)
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatal(err)
@@ -162,8 +157,8 @@ func TestGuestLifecycleDoesNotRefreshParentComputerInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	managerID := virtualizerManagerID(string(HypervisorQEMU))
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{ID: managerID, ManagerType: "virtualizer", Capabilities: []string{"virtualization.manage"}, ObservedAt: now})
+	managerID := virtualizerPackageID(string(HypervisorQEMU))
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{ID: managerID, Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage"}, Status: "available", ObservedAt: now})
 	inventory.ObservedAt = now.Add(-runtimeInventoryFreshness - time.Second)
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatal(err)
@@ -211,13 +206,9 @@ func TestSupervisorObservesVirtualMachineAsGuestComputer(t *testing.T) {
 		t.Fatalf("publish local Computer: %v", err)
 	}
 	now := time.Now().UTC()
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{
-		Schema: "xallet.runtime.manager.v1", ID: virtualizerManagerID(string(HypervisorQEMU)), Name: "QEMU",
-		ManagerType: "virtualizer", Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
-	})
 	inventory.Packages = append(inventory.Packages, HostRuntimePackage{
 		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
-		Kind: "virtualization", ManagerID: virtualizerManagerID(string(HypervisorQEMU)), Capabilities: []string{"virtualization.linux", "virtualization.qemu"}, ObservedAt: now,
+		Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage", "virtualization.linux", "virtualization.qemu"}, Status: "available", ObservedAt: now,
 	})
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("apply virtualizer inventory: %v", err)

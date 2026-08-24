@@ -71,10 +71,7 @@ type V1Capability struct {
 // Packages can be installed evidence, execution environments, or active work
 // definitions. Workers and Containers are separate live observations.
 type V1ComputerSoftware struct {
-	// Transitional views kept while clients adopt role-bearing Packages.
-	Managers      []V1SoftwareManager   `json:"managers,omitempty"`
 	Packages      []V1SoftwarePackage   `json:"packages"`
-	Layers        []V1SoftwareLayer     `json:"layers,omitempty"`
 	Workers       []V1SoftwareWorker    `json:"workers"`
 	Containers    []V1SoftwareContainer `json:"containers"`
 	Installations []V1Installation      `json:"installations"`
@@ -88,27 +85,7 @@ type V1SoftwarePackage struct {
 	Version      string        `json:"version,omitempty"`
 	Capabilities []string      `json:"capabilities,omitempty"`
 	Status       string        `json:"status,omitempty"`
-	ManagerID    string        `json:"managerId,omitempty"`
 	Provides     []string      `json:"provides,omitempty"`
-}
-
-type V1SoftwareManager struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Kind         string   `json:"kind"`
-	Version      string   `json:"version,omitempty"`
-	PackageCount int      `json:"packageCount"`
-	Capabilities []string `json:"capabilities,omitempty"`
-}
-
-type V1SoftwareLayer struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Kind         string   `json:"kind"`
-	SourceKind   string   `json:"sourceKind,omitempty"`
-	Version      string   `json:"version,omitempty"`
-	ManagerID    string   `json:"managerId,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type V1Installation struct {
@@ -129,10 +106,10 @@ type V1SoftwareWorker struct {
 }
 
 type V1SoftwareContainer struct {
-	ID        string `json:"id"`
-	ManagerID string `json:"managerId"`
-	Status    string `json:"status"`
-	Health    string `json:"health,omitempty"`
+	ID               string `json:"id"`
+	ManagerPackageID string `json:"managerPackageId"`
+	Status           string `json:"status"`
+	Health           string `json:"health,omitempty"`
 }
 
 type V1ComputerDetail struct {
@@ -927,9 +904,7 @@ func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts
 
 func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) V1ComputerDetail {
 	software := V1ComputerSoftware{
-		Managers:      make([]V1SoftwareManager, 0, len(inventory.Managers)),
 		Packages:      make([]V1SoftwarePackage, 0, len(inventory.Packages)),
-		Layers:        make([]V1SoftwareLayer, 0, len(inventory.Layers)),
 		Workers:       make([]V1SoftwareWorker, 0, len(inventory.Workers)),
 		Containers:    make([]V1SoftwareContainer, 0, len(inventory.Containers)),
 		Installations: make([]V1Installation, 0, len(inventory.Installations)),
@@ -946,37 +921,22 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 			Provides: append([]string(nil), provides[pkg.ID]...),
 		})
 	}
-	packageCounts := map[string]int{}
-	for _, pkg := range inventory.Packages {
-		packageCounts[pkg.ManagerID]++
-	}
-	for _, manager := range inventory.Managers {
-		software.Managers = append(software.Managers, V1SoftwareManager{ID: manager.ID, Name: manager.Name, Kind: manager.ManagerType, Version: manager.Version, PackageCount: packageCounts[manager.ID], Capabilities: append([]string(nil), manager.Capabilities...)})
-	}
 	for _, pkg := range inventory.Packages {
 		software.Packages = append(software.Packages, V1SoftwarePackage{
 			ID: pkg.ID, Name: pkg.Name, Roles: append([]PackageRole(nil), pkg.Roles...), SourceKind: pkg.SourceKind, Version: pkg.Version,
-			Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, ManagerID: pkg.ManagerID, Provides: append([]string(nil), provides[pkg.ID]...),
+			Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Provides: append([]string(nil), provides[pkg.ID]...),
 		})
-	}
-	for _, layer := range inventory.Layers {
-		if !isProductSoftwarePackage(layer) {
-			continue
-		}
-		software.Layers = append(software.Layers, V1SoftwareLayer{ID: layer.ID, Name: layer.Name, Kind: layer.Kind, SourceKind: layer.SourceKind, Version: layer.Version, ManagerID: layer.ManagerID, Capabilities: append([]string(nil), layer.Capabilities...)})
 	}
 	for _, worker := range inventory.Workers {
 		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, ContainerID: worker.ContainerID, Status: worker.Status, Health: worker.Health})
 	}
 	for _, container := range inventory.Containers {
-		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerID: container.ManagerID, Status: container.Status, Health: container.Health})
+		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, Status: container.Status, Health: container.Health})
 	}
 	sort.Slice(software.Installations, func(i, j int) bool { return software.Installations[i].ID < software.Installations[j].ID })
 	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
 	sort.Slice(software.Workers, func(i, j int) bool { return software.Workers[i].ID < software.Workers[j].ID })
 	sort.Slice(software.Containers, func(i, j int) bool { return software.Containers[i].ID < software.Containers[j].ID })
-	sort.Slice(software.Managers, func(i, j int) bool { return software.Managers[i].ID < software.Managers[j].ID })
-	sort.Slice(software.Layers, func(i, j int) bool { return software.Layers[i].ID < software.Layers[j].ID })
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
 }
 

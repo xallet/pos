@@ -32,7 +32,7 @@ organizers merely because they participate in a display session.
 
 | Display concern | Xallet representation |
 | --- | --- |
-| OCI compositor, target app/browser, interaction provider, VNC/WebRTC gateway, long-running recorder | a service-backed **Container Item** that materializes a **Load**; a host process implementation uses a **Layer Item** instead |
+| OCI compositor, target app/browser, interaction provider, VNC/WebRTC gateway, long-running recorder | a service-backed **Container Item** that materializes a **Load**; a host process implementation uses a **Package Item** instead |
 | Host prerequisites such as X11/Wayland packages, PipeWire/PulseAudio, native OS permissions, or a host display engine | a Computer **Manager** selected by an approval-gated Organizer; its verified outcome is reported in Organizer State, not as a Load |
 | Guest desktop | a **Virtualizer Item** that materializes a Virtualizer Load |
 | Terraform, Kubernetes, or another external desired-state controller for a display environment | an **Organizer Item** with approval and durable organizer state |
@@ -44,9 +44,9 @@ only when Xallet is delegating the desired state of the display environment to
 an external control plane. This keeps local runtime mechanics replaceable while
 Xallet continues to own the Pocket, Loads, grants, audit, and surface policy.
 
-A surface is composed from independent layers:
+A surface is composed from independent packages:
 
-| Layer | Responsibility | Examples |
+| Package | Responsibility | Examples |
 | --- | --- | --- |
 | Placement | Where the display runs and who supervises it | host, OCI, VM |
 | Compositor | The display protocol and framebuffer | native, X11/Xvfb, Wayland/Weston |
@@ -57,7 +57,7 @@ A surface is composed from independent layers:
 | Media | Optional audio input/output associated with the surface | PipeWire, PulseAudio, host audio |
 | Capture | Audited snapshots and recordings | PNG screenshot, video artifact |
 
-These layers are capability-driven. A request must fail clearly when the
+These packages are capability-driven. A request must fail clearly when the
 selected host, OCI engine, or surface implementation cannot satisfy a required
 capability. Optional features may be omitted, but must never be silently
 reported as active.

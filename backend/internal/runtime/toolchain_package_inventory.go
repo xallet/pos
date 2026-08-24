@@ -82,16 +82,7 @@ func linkToolchainPackages(packages []HostRuntimePackage, installations []HostRu
 			continue
 		}
 		if packages[index].InstalledBy == "" {
-			packages[index].InstalledBy = installation.ManagerID
-			if packages[index].InstalledBy == "" {
-				packages[index].InstalledBy = installation.PackageID
-			}
-		}
-		if packages[index].ManagerID == "" {
-			packages[index].ManagerID = installation.ManagerID
-			if packages[index].ManagerID == "" {
-				packages[index].ManagerID = installation.PackageID
-			}
+			packages[index].InstalledBy = installation.PackageID
 		}
 		relations = append(relations, HostRuntimeRelation{
 			Schema: "xallet.runtime.relation.v1", From: installation.ID, To: packages[index].ID,

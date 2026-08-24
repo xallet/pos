@@ -1,9 +1,9 @@
 id: xallet.host.python
-name: Python Host Layer
+name: Python Builder Package
 version: 0.1.0
 publisher: xallet
 category: host-bootstrap
-summary: Installs and verifies Python for Pocket Items that require a Python runtime Layer.
+summary: Installs and verifies Python for Pocket Items that require a Python Builder Package.
 capabilities:
   - runtime.python
 runners:

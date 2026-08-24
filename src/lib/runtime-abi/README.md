@@ -39,46 +39,38 @@ implementation once the command set is selected. Keeping the transport opaque
 until then prevents the C ABI from becoming coupled to today's TypeScript or
 Go structs.
 
-## Runtime inventory object contract
+## Runtime inventory contract
 
 `xallet_runtime_inventory` returns a JSON document with schema
-`xallet.runtime.inventory.v1`. Its `objects` array contains objects with
-schema `xallet.runtime.object.v1`; its `layers` and `relations` arrays use
-`xallet.runtime.layer.v1` and `xallet.runtime.relation.v1` respectively:
+`xallet.runtime.inventory.v1`. Its `packages`, `workers`, `containers`, and
+`relations` arrays use `xallet.runtime.package.v1`,
+`xallet.runtime.worker.v1`, `xallet.runtime.container.v1`, and
+`xallet.runtime.relation.v1` respectively:
 
 ```json
 {
-  "id": "layer:1234",
-  "kind": "layer",
+  "id": "package:worker/xalletd",
   "name": "xalletd",
-  "pid": 1234,
-  "parentId": "process:1",
+  "roles": ["worker"],
   "status": "running",
-  "source": "host",
-  "ownership": "observed",
-  "cpuPercent": 0.0,
-  "memoryBytes": 0,
   "observedAt": "2026-08-15T00:00:00Z"
 }
 ```
 
-`kind` is one of `layer`, `virtualizer`, `manager`, or `container`.
-Layers represent execution boundaries; managers represent apps, installers, or
-engines that create, supervise, or provide those layers; virtualizers represent
-VM or cloud execution environments; and containers represent isolated runtime
-instances. Packages are manager-owned artifacts and are represented through
-manager/package records rather than as a fifth runtime object kind.
+Every observed software unit is a Package with one or more roles: `organizer`,
+`manager`, `builder`, or `worker`. A Worker is an active instance of a Worker
+Package. A Container is a Manager-created isolation boundary and is not a
+Package role. Virtualizers are Organizer and Manager Packages.
 Organizers such as Terraform, Kubernetes, Cloudflare, and Vercel are
-Pocket-level control-plane plugins. They reconcile runtime objects but are not
-inventory objects or live Loads themselves.
+Pocket-level control-plane plugins. They reconcile Packages, Workers, and
+Containers but are not inventory objects or live Loads themselves.
 `ownership` is either `observed` or `managed`; observation never
-grants lifecycle control. `parentId` links a process to its host process, a VM
-to its virtualization provider, or a container to its engine. Fields may be
-omitted when the platform cannot provide them.
+grants lifecycle control. Workers reference their Package and, where
+applicable, their Container; Containers reference the Manager Package that
+created them. Fields may be omitted when the platform cannot provide them.
 
-Layers are first-class execution boundaries. Objects may reference a
-`managerId` and `layerId`; relations connect objects and layers with kinds
-`owns`, `contains`, `parent-of`, `runs-on`, `observed-through`, or
-`references`, or `manages`. Each relation may include evidence and a confidence value
-(`low`, `medium`, or `high`) so inferred attribution remains distinguishable
-from provider-backed ownership.
+Relations connect Packages, Workers, Containers, installation observations,
+and guest Computers with kinds such as `coordinates`, `hosts`, `runs`,
+`creates`, `contains`, and `provides`. Each may include evidence and a
+confidence value (`low`, `medium`, or `high`) so inferred attribution remains
+distinguishable from provider-backed ownership.

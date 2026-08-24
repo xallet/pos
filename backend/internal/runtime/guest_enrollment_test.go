@@ -29,14 +29,10 @@ func TestGuestEnrollmentClaimsBindsAndPublishesInventory(t *testing.T) {
 		t.Fatalf("publish parent Computer: %v", err)
 	}
 	now := time.Now().UTC()
-	virtualizerID := virtualizerManagerID(string(HypervisorQEMU))
-	parentInventory.Managers = append(parentInventory.Managers, HostRuntimeManager{
-		Schema: "xallet.runtime.manager.v1", ID: virtualizerID, Name: "QEMU", ManagerType: "virtualizer",
-		Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
-	})
+	virtualizerID := virtualizerPackageID(string(HypervisorQEMU))
 	parentInventory.Packages = append(parentInventory.Packages, HostRuntimePackage{
 		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
-		Kind: "virtualization", ManagerID: virtualizerID, Capabilities: []string{"virtualization.qemu"}, ObservedAt: now,
+		Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Status: "available", ObservedAt: now,
 	})
 	if err := parentControl.applyHostRuntimeInventory(parentInventory); err != nil {
 		t.Fatalf("publish parent virtualizer: %v", err)
@@ -115,14 +111,9 @@ func TestQEMUVirtualMachineReceivesGuestEnrollmentFirmwareBootstrap(t *testing.T
 		t.Fatalf("publish parent Computer: %v", err)
 	}
 	now := time.Now().UTC()
-	managerID := virtualizerManagerID(string(HypervisorQEMU))
-	inventory.Managers = append(inventory.Managers, HostRuntimeManager{
-		Schema: "xallet.runtime.manager.v1", ID: managerID, Name: "QEMU", ManagerType: "virtualizer",
-		Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Ownership: "observed", ObservedAt: now,
-	})
 	inventory.Packages = append(inventory.Packages, HostRuntimePackage{
 		Schema: "xallet.runtime.package.v1", ID: virtualizerPackageID(string(HypervisorQEMU)), Name: "QEMU Virtualization",
-		Kind: "virtualization", ManagerID: managerID, Capabilities: []string{"virtualization.qemu"}, ObservedAt: now,
+		Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization", Capabilities: []string{"virtualization.manage", "virtualization.qemu"}, Status: "available", ObservedAt: now,
 	})
 	if err := control.applyHostRuntimeInventory(inventory); err != nil {
 		t.Fatalf("publish parent virtualizer: %v", err)

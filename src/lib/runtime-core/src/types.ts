@@ -652,7 +652,6 @@ export type XalletPocketMetadata = {
 };
 
 export type XalletPocketSpec = {
-  setup?: XalletPocketSetup;
   composition?: XalletPocketComposition;
   items?: XalletPocketItemInput[];
 };
@@ -681,45 +680,9 @@ export type XalletPocketLogicalVolume = {
   lifecycle?: string;
 };
 
-export type XalletPocketSetup = {
-  managers?: XalletPocketManager[];
-  managerStates?: Record<string, XalletPocketManagerState>;
-};
-
-export type XalletPocketManagerState = {
-  status: 'unknown' | 'ready' | 'approval-required' | 'failed';
-  message?: string;
-  packageCount?: number;
-  installedCount?: number;
-  pendingCount?: number;
-  failedCount?: number;
-  observedAt?: string;
-};
-
-export type XalletPocketManager = {
-  id: string;
-  packages?: XalletPocketPackage[];
-};
-
-export type XalletPocketPackageInstall = {
-  command: string;
-  args?: string[];
-};
-
-export type XalletPocketPackage = string | {
-  id?: string;
-  name: string;
-  binary?: string;
-  install?: XalletPocketPackageInstall;
-  approval?: 'required' | 'approved';
-  status?: 'unknown' | 'installed' | 'approval-required' | 'failed';
-  message?: string;
-  observedAt?: string;
-};
-
 export type XalletPocketItemInput = {
   id?: string;
-  kind: 'builder' | 'container' | 'virtualizer' | 'organizer';
+  kind: 'network' | 'storage' | 'display' | 'worker' | 'container' | 'virtualizer' | 'organizer';
   name?: string;
   source?: string;
   runner?: string;

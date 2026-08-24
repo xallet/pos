@@ -229,8 +229,8 @@ export function MainPeerHome({ onOpenBrowser }: Props) {
           <h4>{computer?.platform || 'Local computer'}</h4>
           <p>{computer?.health.status === 'healthy' ? 'Main peer healthy' : computer?.health.status || 'Checking health'}</p>
           <dl>
-            <div><dt>Managers</dt><dd>{computer?.managerCount ?? 0}</dd></div>
-            <div><dt>Layers</dt><dd>{computer?.layerCount ?? 0}</dd></div>
+            <div><dt>Packages</dt><dd>{computer?.packageCount ?? 0}</dd></div>
+            <div><dt>Builders</dt><dd>{computer?.builderPackageCount ?? 0}</dd></div>
             <div><dt>Browser contexts</dt><dd>{computer?.availableBrowserContextCount ?? 0}</dd></div>
           </dl>
         </article>
@@ -251,7 +251,7 @@ export function MainPeerHome({ onOpenBrowser }: Props) {
       <section className="home-section">
         <div className="section-heading"><div><p className="card-label">Next steps</p><h4>Connect what matters</h4></div></div>
         <div className="next-steps">
-          <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Layer bring browser context into your Entity.</span></button>
+          <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Manager bring browser context into your Entity.</span></button>
         </div>
       </section>
 

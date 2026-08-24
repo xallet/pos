@@ -270,7 +270,13 @@ func isControlPlanePath(path string) bool {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"ok": true, "service": "xalletd", "host": s.host}, http.StatusOK)
+	writeJSON(w, map[string]any{
+		"ok":       true,
+		"service":  "xalletd",
+		"protocol": RuntimeProtocol,
+		"version":  RuntimeVersion,
+		"host":     s.host,
+	}, http.StatusOK)
 }
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -1323,7 +1329,7 @@ func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 		return view, true
 	}
 	for index := range view.Items {
-		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Packages) == 0 {
+		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Builders) == 0 {
 			continue
 		}
 		runtime, err := control.ItemUseRuntime(pocketID, view.Items[index].ID)

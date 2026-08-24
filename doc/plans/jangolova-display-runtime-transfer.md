@@ -5,8 +5,8 @@
 Xallet owns display targets and their runtime. Jangolova owns interaction and
 presentation engines that connect to those targets.
 
-A target is the running browser, native application, Unity player, Unreal
-player, or other scene process. Xallet places and supervises that process,
+A target is the running browser, native application, Unity ppackage, Unreal
+ppackage, or other scene process. Xallet places and supervises that process,
 attaches it to a native, X11, Wayland, OCI, or VM display, and supplies typed
 endpoints or handles to Jangolova. Jangolova does not create the target or own
 its display lifecycle.

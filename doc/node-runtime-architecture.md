@@ -95,37 +95,35 @@ Identity, topology, declared capabilities, and observed environment are distinct
 Host nodes publish `xallet.computer.v1` as part of their durable,
 replicated runtime inventory. The observation includes operating system,
 architecture, Go runtime, CPU count, containerized state, a redacted network
-shape, and observed Managers. A Manager is an application/control surface on
-the Computer: Chrome, Docker, Podman, Homebrew, and a virtualizer can all be
-Managers. A package manager may own the installation of another Manager, but
-does not replace that app's runtime role. The Computer also carries OCI engine,
-display, package relationship, process, runtime-object, and executable Layer
-observations.
+shape, and observed Packages. Chrome, Docker, Podman, Homebrew, and a
+virtualizer are all Packages with the Manager role; a virtualizer also has the
+Organizer role. The Computer also carries safe relationships, installation
+evidence, Containers, Workers, and executable Builder Package observations.
 
-A **Layer** is a usable executable runtime surface rather than an installer or
-control application. Xallet observes interpreters and toolchains such as PHP,
-Python, Perl, Node.js, Java, Go, GCC, Clang, and Rust as versioned Layers with
-portable `runtime.*` and `build.*` capabilities. It records no executable
-paths. An installer Package may `provide` a Layer only when Xallet also probes
-the corresponding binary successfully.
+A **Builder Package** is a usable execution surface. Xallet observes
+interpreters and toolchains such as PHP, Python, Perl, Node.js, Java, Go, GCC,
+Clang, and Rust with portable `runtime.*` and `build.*` capabilities. It
+records no executable paths. An installer Manager Package may provide
+installation evidence only when Xallet also probes the corresponding Builder
+Package successfully.
 
 Pockets can declare portable executable requirements without naming a local
 binary:
 
 ```yaml
 uses:
-  layers:
+  packages:
     - runtime.python>=3.12
     - build.go>=1.24
 ```
 
 Xallet resolves these against the selected Computer. A desired-running Item is
-`blocked` when a required Layer is missing or incompatible, rather than
+`blocked` when a required Package is missing or incompatible, rather than
 starting an incorrect runtime.
 
-An Item can ask the built-in Layer Installer Organizer to prepare missing
-Layers. The Organizer produces durable Organizer Item State, not a Load. It first
-looks for a trusted registry service that provides the requested Layer and has
+An Item can ask the built-in Package Installer Organizer to prepare missing
+Packages. The Organizer produces durable Organizer Item State, not a Load. It first
+looks for a trusted registry service that provides the requested Package and has
 a `scripted-load` runner for the selected Computer platform. That runner can
 declare distinct bash or PowerShell steps for macOS, Linux, WSL, and Windows.
 The Organizer is approval-gated by default; after approval it runs
@@ -134,31 +132,31 @@ declared binary before it reports `running`.
 
 ```yaml
 items:
-  - id: computer-layers
+  - id: computer-packages
     kind: organizer
-    source: xallet.layer-installer
+    source: xallet.package-installer
     desiredStatus: running
     configuration:
       install:
         - runtime.python>=3.12
 
   - id: importer
-    kind: layer
+    kind: package
     source: xallet.local-importer
-    organizer: computer-layers
+    organizer: computer-packages
     desiredStatus: running
     uses:
-      layers:
+      packages:
         - runtime.python>=3.12
 ```
 
 Registry services use a `binary` name for post-install verification and never
 persist an absolute executable path. A custom service can therefore provide a
-custom Layer without changing Xallet source code:
+custom Package without changing Xallet source code:
 
 ```yaml
 id: xallet.host.acme-cli
-name: Acme CLI Host Layer
+name: Acme CLI Host Package
 version: 1.0.0
 publisher: acme
 summary: Installs Acme CLI on supported Computers.
@@ -175,7 +173,7 @@ runners:
 
 If no suitable service (or fallback installer Manager and trusted recipe)
 exists, the Organizer is `blocked`; it never guesses a command. Stopping
-this Organizer does not uninstall a shared Computer Layer.
+this Organizer does not uninstall a shared Computer Package.
 
 The inventory deliberately does **not** contain host names, network addresses,
 MAC addresses, browser profiles, cookies, tokens, or account sessions. Browser

@@ -249,7 +249,7 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 		}
 	}
 	if !s.resolvePocketContainerFoundations(pocket, plan) {
-		// A missing Computer Manager or OCI Layer is an expected, recoverable
+		// A missing Manager Package or OCI Container capability is an expected, recoverable
 		// placement condition. Item runtime state carries the reason and the
 		// Load reconciler keeps any affected Load blocked rather than restarting.
 		return nil

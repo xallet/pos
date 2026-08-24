@@ -331,7 +331,7 @@ preferences across sites from Xallet, similar in spirit to dedicated
 cookie-consent tools such as Super Agent.
 
 The goal is not just to click banners. The goal is to give the user a durable,
-inspectable preference layer that can be applied consistently across browser
+inspectable preference package that can be applied consistently across browser
 profiles, sites, and connected workflows.
 
 Examples:

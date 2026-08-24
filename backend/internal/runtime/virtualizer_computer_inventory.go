@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -11,26 +12,28 @@ import (
 // computerVirtualizerPackages observes virtualizers as Packages with both
 // Organizer and Manager roles: they expose a virtual Computer environment and
 // create and supervise that environment.
-func computerVirtualizerPackages(observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
+func computerVirtualizerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
 	type candidate struct {
 		id, name, binary string
+		versionCommand   string
+		versionArgs      []string
 	}
 	candidates := []candidate{}
 	switch runtime.GOOS {
 	case "darwin":
 		candidates = append(candidates,
-			candidate{id: string(HypervisorVirtualization), name: "Apple Virtualization", binary: ""},
-			candidate{id: string(HypervisorQEMU), name: "QEMU", binary: "qemu-system-" + runtime.GOARCH},
-			candidate{id: string(HypervisorLima), name: "Lima", binary: "limactl"},
-			candidate{id: string(HypervisorUTM), name: "UTM", binary: "utmctl"},
-			candidate{id: "orbstack", name: "OrbStack", binary: "orb"},
+			candidate{id: string(HypervisorVirtualization), name: "Apple Virtualization", versionCommand: "sw_vers", versionArgs: []string{"-productVersion"}},
+			candidate{id: string(HypervisorQEMU), name: "QEMU", binary: "qemu-system-" + runtime.GOARCH, versionArgs: []string{"--version"}},
+			candidate{id: string(HypervisorLima), name: "Lima", binary: "limactl", versionArgs: []string{"--version"}},
+			candidate{id: string(HypervisorUTM), name: "UTM", binary: "utmctl", versionArgs: []string{"--version"}},
+			candidate{id: "orbstack", name: "OrbStack", binary: "orb", versionArgs: []string{"version"}},
 		)
 	case "windows":
-		candidates = append(candidates, candidate{id: "wsl", name: "WSL", binary: "wsl.exe"})
+		candidates = append(candidates, candidate{id: "wsl", name: "WSL", binary: "wsl.exe", versionArgs: []string{"--version"}})
 	default:
 		candidates = append(candidates,
-			candidate{id: string(HypervisorQEMU), name: "QEMU", binary: "qemu-system-" + runtime.GOARCH},
-			candidate{id: string(HypervisorLima), name: "Lima", binary: "limactl"},
+			candidate{id: string(HypervisorQEMU), name: "QEMU", binary: "qemu-system-" + runtime.GOARCH, versionArgs: []string{"--version"}},
+			candidate{id: string(HypervisorLima), name: "Lima", binary: "limactl", versionArgs: []string{"--version"}},
 		)
 	}
 	packages := []HostRuntimePackage{}
@@ -49,11 +52,16 @@ func computerVirtualizerPackages(observedAt time.Time) ([]HostRuntimePackage, []
 			"computer.guest.lifecycle",
 			"computer.guest.execute",
 		})
+		capabilities = uniqueSortedStrings(append(capabilities, virtualizerProviderCapabilities(candidate.id)...))
+		versionCommand := candidate.versionCommand
+		if versionCommand == "" {
+			versionCommand = candidate.binary
+		}
+		version := probeVirtualizerVersion(ctx, versionCommand, candidate.versionArgs)
 		packages = append(packages, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: packageID, Name: candidate.name,
 			Roles: []PackageRole{PackageRoleOrganizer, PackageRoleManager}, SourceKind: "virtualization",
-			ManagerID: packageID, ManagerType: "virtualizer", Kind: "virtualizer",
-			Capabilities: uniqueSortedStrings(append(capabilities, "virtualization.linux")), Ownership: "observed", Status: "available", ObservedAt: observedAt,
+			Version: version, Capabilities: capabilities, Ownership: "observed", Status: "available", ObservedAt: observedAt,
 		})
 	}
 	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
@@ -61,17 +69,43 @@ func computerVirtualizerPackages(observedAt time.Time) ([]HostRuntimePackage, []
 	return packages, relations
 }
 
-// computerVirtualizerManagers is the transitional adapter for the older
-// inventory assembly path. The normalized source is one role-bearing Package.
-func computerVirtualizerManagers(observedAt time.Time) ([]HostRuntimeManager, []HostRuntimePackage, []HostRuntimeRelation) {
-	packages, relations := computerVirtualizerPackages(observedAt)
-	return append([]HostRuntimeManager(nil), packages...), packages, relations
+func virtualizerProviderCapabilities(id string) []string {
+	switch id {
+	case string(HypervisorVirtualization):
+		return []string{"virtualization.apple", "virtualization.linux", "virtualization.snapshot", "display.native"}
+	case string(HypervisorQEMU):
+		return []string{"virtualization.qemu", "virtualization.linux", "virtualization.snapshot", "display.vnc"}
+	case string(HypervisorLima):
+		return []string{"virtualization.lima", "virtualization.linux", "storage.mount"}
+	case string(HypervisorUTM):
+		return []string{"virtualization.utm", "virtualization.linux", "virtualization.snapshot", "display.vnc"}
+	case "orbstack":
+		return []string{"virtualization.orbstack", "virtualization.linux", "oci.containers"}
+	case "wsl":
+		return []string{"virtualization.wsl", "virtualization.linux"}
+	default:
+		return nil
+	}
+}
+
+func probeVirtualizerVersion(ctx context.Context, command string, args []string) string {
+	if strings.TrimSpace(command) == "" {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(probeCtx, command, args...).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	return normalizeToolchainVersion(string(output))
 }
 
 func virtualizerPackageID(id string) string {
 	return "package:virtualization/" + strings.ToLower(strings.TrimSpace(id))
 }
-
-func virtualizerManagerID(id string) string { return virtualizerPackageID(id) }
 
 func guestComputerID(loadID string) string { return "computer:guest/" + strings.TrimSpace(loadID) }

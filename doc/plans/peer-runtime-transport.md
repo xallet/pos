@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This is the layer that lets an Entity use several Computers as one deliberate
+This is the package that lets an Entity use several Computers as one deliberate
 operating environment without giving one Computer access to another
 Computer's Docker, Podman, Apple Container, files, or browser profile.
 

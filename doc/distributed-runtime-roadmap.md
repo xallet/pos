@@ -151,7 +151,7 @@ revision-bound idempotent command, and sends it to that selected endpoint.
 Transport failures are safe to retry because the target stores and returns the
 original accepted command.
 
-The implemented authorization and observation layer adds:
+The implemented authorization and observation package adds:
 
 - `POST /api/workload-grants` for service/action/target-scoped standing grants;
 - `GET /api/workload-approvals` and

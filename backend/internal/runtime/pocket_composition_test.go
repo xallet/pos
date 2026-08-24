@@ -133,7 +133,7 @@ spec:
 }
 
 func TestPocketCompositionRejectsNonContainerItems(t *testing.T) {
-	pocket := PocketRecord{PocketID: "11111111-1111-4111-8111-111111111111", Composition: &PocketComposition{}, Items: []PocketItem{{ID: "worker", Kind: PocketItemLayer}}}
+	pocket := PocketRecord{PocketID: "11111111-1111-4111-8111-111111111111", Composition: &PocketComposition{}, Items: []PocketItem{{ID: "worker", Kind: PocketItemWorker}}}
 	_, composed, err := pocketCompositionSpec(pocket)
 	if !composed || err == nil {
 		t.Fatalf("expected composition validation error, composed=%t err=%v", composed, err)
