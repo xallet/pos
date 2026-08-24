@@ -33,6 +33,7 @@ backend/tmp/
 # Go build artifacts
 /bin/*
 !/bin/build-daemon.mjs
+!/bin/build-extensions.mjs
 *.exe
 *.dll
 *.so
