@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
@@ -106,6 +107,34 @@ func TestPackageCompositionChangeQuarantinesAndResumesWorkerWithoutReplacingIden
 	}
 	if got := store.WorkerIDForLoad(load.ID); got != load.WorkerID {
 		t.Fatalf("Worker identity changed across Package composition changes: got %q want %q", got, load.WorkerID)
+	}
+}
+
+func TestInvalidPackageCompositionDoesNotStopCurrentPackage(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	current := &recordingLifecyclePackage{IDValue: "xallet.io/current"}
+	supervisor.SetPlugin(current)
+	active := PluginManifest{
+		ID: current.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []PackageRole{PackageRoleOrganizer}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
+		Capabilities: []string{pluginprotocol.CapabilityHealth},
+	}
+	supervisor.activePluginManifests = map[string]PluginManifest{active.ID: active}
+
+	err := supervisor.ApplyPluginComposition(context.Background(), []PluginManifest{{
+		ID: "xallet.io/replacement", Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Transport: "unsupported-transport",
+	}})
+	if err == nil || !strings.Contains(err.Error(), "unsupported transport") {
+		t.Fatalf("expected invalid transport rejection, got %v", err)
+	}
+	if current.stopCall != 0 {
+		t.Fatalf("invalid composition stopped the current Package: stopCalls=%d", current.stopCall)
+	}
+	selected := supervisor.ActivePluginManifests()
+	if len(selected) != 1 || selected[0].ID != active.ID {
+		t.Fatalf("invalid composition changed active Packages: %+v", selected)
 	}
 }
 

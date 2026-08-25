@@ -256,8 +256,8 @@ func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifest
 
 func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, manifests []PluginManifest) error {
 	for _, manifest := range manifests {
-		if manifest.Protocol != pluginprotocol.Version {
-			return fmt.Errorf("plugin %s uses unsupported protocol %q", manifest.ID, manifest.Protocol)
+		if err := validatePluginActivationManifest(root, manifest); err != nil {
+			return err
 		}
 		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 {
 			if strings.TrimSpace(manifest.Provider) != "" {
@@ -355,6 +355,26 @@ func packageIPCEndpoint(root, packageID string) (string, error) {
 		return "", fmt.Errorf("create Package IPC directory: %w", err)
 	}
 	return filepath.Join(directory, safeID+".sock"), nil
+}
+
+func validatePluginActivationManifest(root string, manifest PluginManifest) error {
+	packageID := strings.TrimSpace(manifest.ID)
+	if packageID == "" {
+		return errors.New("active Package id is required")
+	}
+	if manifest.Protocol != pluginprotocol.Version {
+		return fmt.Errorf("plugin %s uses unsupported protocol %q", packageID, manifest.Protocol)
+	}
+	switch transport := strings.ToLower(strings.TrimSpace(manifest.Transport)); transport {
+	case "", "stdio":
+	case "ipc":
+		if _, err := packageIPCEndpoint(root, packageID); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("Package %s uses unsupported transport %q", packageID, manifest.Transport)
+	}
+	return nil
 }
 
 func (s *Supervisor) configureContainerManagerPackagesLocked(manifests []PluginManifest) {
@@ -730,11 +750,8 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 	}
 	next := make(map[string]PluginManifest, len(manifests))
 	for _, manifest := range manifests {
-		if strings.TrimSpace(manifest.ID) == "" {
-			return errors.New("active Package id is required")
-		}
-		if manifest.Protocol != pluginprotocol.Version {
-			return fmt.Errorf("plugin %s uses unsupported protocol %q", manifest.ID, manifest.Protocol)
+		if err := validatePluginActivationManifest(s.root, manifest); err != nil {
+			return err
 		}
 		key := strings.ToLower(strings.TrimSpace(manifest.ID))
 		if _, exists := next[key]; exists {

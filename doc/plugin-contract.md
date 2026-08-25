@@ -343,6 +343,9 @@ graph, records an audited `composition.apply` operation, persists the desired
 composition, and applies Package lifecycle changes. A stale expected revision
 is rejected. Worker records are not deleted when their Package is removed;
 they are stopped and quarantined until that Package is selected again.
+Package activation is preflight-validated before the current composition is
+stopped, so an invalid transport or Package declaration cannot leave the
+runtime partially dismantled.
 
 Observation Packages are also policy-scoped. Local development Packages may
 publish the normalized graph directly. A trusted registry Package may publish
