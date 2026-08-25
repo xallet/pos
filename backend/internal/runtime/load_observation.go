@@ -54,6 +54,7 @@ func (c *ControlPlane) PublishLocalLoadObservation(state State) (LoadObservation
 		EntityID:          entityID,
 		NodeID:            identity.NodeID,
 		PlacementRevision: placementRevision,
+		BuilderPackageID:  state.BuilderPackageID,
 		DesiredStatus:     state.DesiredStatus,
 		Status:            state.Status,
 		Message:           state.Message,
@@ -106,7 +107,9 @@ func (c *ControlPlane) PublishLocalLoadObservation(state State) (LoadObservation
 			details["previousHealth"] = previous.Health.Status
 			details["previousInstanceCount"] = previous.InstanceCount
 			details["previousPlacementRevision"] = previous.PlacementRevision
+			details["previousBuilderPackageId"] = previous.BuilderPackageID
 		}
+		details["builderPackageId"] = value.BuilderPackageID
 		c.audit(value.EntityID, "LOAD_OBSERVATION_CHANGED", value.LoadID, details)
 	}
 	return value, true, nil
@@ -121,6 +124,7 @@ func loadObservationLifecycleChanged(previous *LoadObservation, current LoadObse
 		return true
 	}
 	return previous.PlacementRevision != current.PlacementRevision ||
+		previous.BuilderPackageID != current.BuilderPackageID ||
 		previous.DesiredStatus != current.DesiredStatus ||
 		previous.Status != current.Status ||
 		previous.Health.Status != current.Health.Status ||
@@ -149,6 +153,7 @@ func loadObservationEqual(left, right LoadObservation) bool {
 		left.EntityID == right.EntityID &&
 		left.NodeID == right.NodeID &&
 		left.PlacementRevision == right.PlacementRevision &&
+		left.BuilderPackageID == right.BuilderPackageID &&
 		left.DesiredStatus == right.DesiredStatus &&
 		left.Status == right.Status &&
 		left.Message == right.Message &&
@@ -219,6 +224,7 @@ func (c *ControlPlane) applyLoadObservation(value LoadObservation) error {
 		EntityID:          value.EntityID,
 		NodeID:            value.NodeID,
 		PlacementRevision: value.PlacementRevision,
+		BuilderPackageID:  value.BuilderPackageID,
 		DesiredStatus:     string(value.DesiredStatus),
 		Status:            string(value.Status),
 		Message:           value.Message,
@@ -290,6 +296,7 @@ func (c *ControlPlane) ListComputerLoadViews(nodeID string) ([]ComputerLoadView,
 		value.ItemID = record.ItemID
 		value.Kind = PocketItemKind(record.Kind)
 		value.ServiceID = record.ServiceID
+		value.BuilderPackageID = record.BuilderPackageID
 		value.DesiredStatus = LoadStatus(record.DesiredStatus)
 		value.Status = LoadStatus(record.Status)
 		value.InstanceCount = record.InstanceCount
@@ -321,6 +328,7 @@ func loadObservationFromRecord(record packagekernel.LoadObservationRecord) (Load
 		EntityID:          record.EntityID,
 		NodeID:            record.NodeID,
 		PlacementRevision: record.PlacementRevision,
+		BuilderPackageID:  record.BuilderPackageID,
 		DesiredStatus:     LoadStatus(record.DesiredStatus),
 		Status:            LoadStatus(record.Status),
 		Message:           record.Message,

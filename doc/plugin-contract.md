@@ -146,11 +146,11 @@ Builder Package ID is included in the kernel resolution trail and in the
 Worker IPC/RPC request as `builderPackageId`; the Worker Package remains the
 active Worker and provider-native executable details stay inside the Builder
 or Worker boundary. xalletd persists the selected Builder identity on the live
-Worker state and exposes it on the privacy-safe Computer and V1 software graph;
-the graph records the selected Builder's `hosts` relationship to the Worker
-Package. Distributed Worker placement performs the same Builder preflight on
-each candidate Computer, so a Worker is not assigned to a trusted Node that
-cannot satisfy its declared runtime.
+Worker state, kernel Load observation, and exposes it on the privacy-safe
+Computer and V1 software graph; the graph records the selected Builder's
+`hosts` relationship to the Worker Package. Distributed Worker placement
+performs the same Builder preflight on each candidate Computer, so a Worker is
+not assigned to a trusted Node that cannot satisfy its declared runtime.
 
 ## Shell Organizer Package
 

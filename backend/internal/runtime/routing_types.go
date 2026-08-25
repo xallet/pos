@@ -550,6 +550,7 @@ type LoadObservation struct {
 	EntityID          string               `json:"entityId"`
 	NodeID            string               `json:"nodeId"`
 	PlacementRevision int                  `json:"placementRevision"`
+	BuilderPackageID  string               `json:"builderPackageId,omitempty"`
 	DesiredStatus     LoadStatus           `json:"desiredStatus"`
 	Status            LoadStatus           `json:"status"`
 	Message           string               `json:"message,omitempty"`

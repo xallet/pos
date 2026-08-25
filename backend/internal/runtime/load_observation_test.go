@@ -92,7 +92,7 @@ func TestLocalUnplannedLoadObservationIsVisibleAsOperatingHere(t *testing.T) {
 	if _, err := control.PublishLocalRuntimeInventory(nil); err != nil {
 		t.Fatal(err)
 	}
-	state := State{LoadID: "browser-proxy", ServiceID: "xallet.browser-use", DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, UpdatedAt: now}
+	state := State{LoadID: "browser-proxy", ServiceID: "xallet.browser-use", BuilderPackageID: "package:builder/browser", DesiredStatus: StatusRunning, Status: StatusRunning, Health: HealthState{Status: HealthHealthy}, UpdatedAt: now}
 	observation, changed, err := control.PublishLocalLoadObservation(state)
 	if err != nil || !changed || observation.EntityID != "entity-main" || observation.NodeID != identity.NodeID || observation.PlacementRevision != 0 {
 		t.Fatalf("publish unplanned local Load observation: value=%+v changed=%t err=%v", observation, changed, err)
@@ -108,7 +108,7 @@ func TestLocalUnplannedLoadObservationIsVisibleAsOperatingHere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(views) != 1 || views[0].PlacementState != ComputerLoadPlacementUnplanned || views[0].CurrentPlacement {
+	if len(views) != 1 || views[0].BuilderPackageID != state.BuilderPackageID || views[0].PlacementState != ComputerLoadPlacementUnplanned || views[0].CurrentPlacement {
 		t.Fatalf("unplanned local Load drill-down: %+v", views)
 	}
 }
@@ -134,21 +134,22 @@ func TestLoadObservationReplicationKeepsHostPrivateDetailsLocal(t *testing.T) {
 	}
 	secret := "/private/xallet/diagnostic-token"
 	state := State{
-		LoadID:         "load-private-observation",
-		ServiceID:      "worker",
-		DesiredStatus:  StatusRunning,
-		Status:         StatusRunning,
-		Message:        "failed to open " + secret,
-		Health:         HealthState{Status: HealthUnhealthy, Message: "probe used " + secret},
-		Process:        &ProcessState{PID: 4242, Identity: "private-worker", Command: []string{"/private/bin/worker", "--token", secret}},
-		VirtualMachine: &VirtualMachineState{Hypervisor: HypervisorVirtualization, Image: "/private/images/worker.raw", Disk: "/private/disks/worker.img"},
-		UpdatedAt:      now,
+		LoadID:           "load-private-observation",
+		ServiceID:        "worker",
+		BuilderPackageID: "package:builder/python",
+		DesiredStatus:    StatusRunning,
+		Status:           StatusRunning,
+		Message:          "failed to open " + secret,
+		Health:           HealthState{Status: HealthUnhealthy, Message: "probe used " + secret},
+		Process:          &ProcessState{PID: 4242, Identity: "private-worker", Command: []string{"/private/bin/worker", "--token", secret}},
+		VirtualMachine:   &VirtualMachineState{Hypervisor: HypervisorVirtualization, Image: "/private/images/worker.raw", Disk: "/private/disks/worker.img"},
+		UpdatedAt:        now,
 	}
 	if _, changed, err := control.PublishLocalLoadObservation(state); err != nil || !changed {
 		t.Fatalf("publish private local Load observation: changed=%t err=%v", changed, err)
 	}
 	local, err := control.GetLoadObservation(state.LoadID, identity.NodeID)
-	if err != nil || local.Message != state.Message || local.Process == nil || local.VirtualMachine == nil {
+	if err != nil || local.Message != state.Message || local.BuilderPackageID != state.BuilderPackageID || local.Process == nil || local.VirtualMachine == nil {
 		t.Fatalf("local host drill-down must retain its detail: value=%+v err=%v", local, err)
 	}
 	events, _, err := control.ListReplicationEvents(0, 50)
@@ -175,7 +176,7 @@ func TestLoadObservationReplicationKeepsHostPrivateDetailsLocal(t *testing.T) {
 	if err := validateReplicatedLoadObservation(replicated); err != nil {
 		t.Fatalf("published replicated observation must satisfy privacy boundary: %v", err)
 	}
-	if replicated.Status != StatusRunning || replicated.Health.Status != HealthUnhealthy || replicated.InstanceCount != 1 || !replicated.ObservedAt.Equal(now) {
+	if replicated.Status != StatusRunning || replicated.BuilderPackageID != state.BuilderPackageID || replicated.Health.Status != HealthUnhealthy || replicated.InstanceCount != 1 || !replicated.ObservedAt.Equal(now) {
 		t.Fatalf("replication must retain useful operator state: %+v", replicated)
 	}
 }

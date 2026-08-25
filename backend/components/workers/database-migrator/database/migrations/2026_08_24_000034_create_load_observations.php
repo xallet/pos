@@ -20,6 +20,7 @@ return new class extends Migration {
             $table->text('service_id');
             $table->text('entity_id');
             $table->integer('placement_revision');
+            $table->text('builder_package_id')->default('');
             $table->text('desired_status');
             $table->text('status');
             $table->text('message')->default('');
@@ -34,6 +35,7 @@ return new class extends Migration {
             'pocket_id' => '',
             'item_id' => '',
             'kind' => '',
+            'builder_package_id' => '',
             'instance_count' => 0,
             'process' => '{}',
             'virtual_machine' => '{}',

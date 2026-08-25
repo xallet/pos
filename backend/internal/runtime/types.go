@@ -425,18 +425,19 @@ const (
 // those can include host or workload-private values and are available only
 // through their dedicated Load APIs when authorized.
 type ComputerLoadView struct {
-	LoadID         string                     `json:"loadId"`
-	PocketID       string                     `json:"pocketId,omitempty"`
-	ItemID         string                     `json:"itemId,omitempty"`
-	Kind           PocketItemKind             `json:"kind,omitempty"`
-	ServiceID      string                     `json:"serviceId"`
-	DesiredStatus  LoadStatus                 `json:"desiredStatus"`
-	Status         LoadStatus                 `json:"status"`
-	Health         HealthStatus               `json:"health,omitempty"`
-	InstanceCount  int                        `json:"instanceCount,omitempty"`
-	ObservedAt     time.Time                  `json:"observedAt"`
-	Fresh          bool                       `json:"fresh"`
-	PlacementState ComputerLoadPlacementState `json:"placementState"`
+	LoadID           string                     `json:"loadId"`
+	PocketID         string                     `json:"pocketId,omitempty"`
+	ItemID           string                     `json:"itemId,omitempty"`
+	Kind             PocketItemKind             `json:"kind,omitempty"`
+	ServiceID        string                     `json:"serviceId"`
+	BuilderPackageID string                     `json:"builderPackageId,omitempty"`
+	DesiredStatus    LoadStatus                 `json:"desiredStatus"`
+	Status           LoadStatus                 `json:"status"`
+	Health           HealthStatus               `json:"health,omitempty"`
+	InstanceCount    int                        `json:"instanceCount,omitempty"`
+	ObservedAt       time.Time                  `json:"observedAt"`
+	Fresh            bool                       `json:"fresh"`
+	PlacementState   ComputerLoadPlacementState `json:"placementState"`
 	// CurrentPlacement means this observation is for the current placement
 	// revision on this Computer. False keeps an old observation useful for
 	// diagnosis without presenting it as work currently assigned here.

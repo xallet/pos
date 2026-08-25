@@ -903,20 +903,21 @@ func clonePocketOrganizerState(state PocketOrganizerState) PocketOrganizerState 
 
 func loadObservationFromState(pocketID string, item PocketItem, state State) LoadObservation {
 	return LoadObservation{
-		LoadID:         state.LoadID,
-		PocketID:       pocketID,
-		ItemID:         item.ID,
-		Kind:           item.Kind,
-		ServiceID:      state.ServiceID,
-		NodeID:         string(state.Host),
-		DesiredStatus:  state.DesiredStatus,
-		Status:         state.Status,
-		Message:        state.Message,
-		Health:         state.Health,
-		InstanceCount:  loadInstanceCount(state),
-		Process:        state.Process,
-		VirtualMachine: state.VirtualMachine,
-		ObservedAt:     state.UpdatedAt,
+		LoadID:           state.LoadID,
+		PocketID:         pocketID,
+		ItemID:           item.ID,
+		Kind:             item.Kind,
+		ServiceID:        state.ServiceID,
+		NodeID:           string(state.Host),
+		BuilderPackageID: state.BuilderPackageID,
+		DesiredStatus:    state.DesiredStatus,
+		Status:           state.Status,
+		Message:          state.Message,
+		Health:           state.Health,
+		InstanceCount:    loadInstanceCount(state),
+		Process:          state.Process,
+		VirtualMachine:   state.VirtualMachine,
+		ObservedAt:       state.UpdatedAt,
 	}
 }
 

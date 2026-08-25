@@ -19,6 +19,7 @@ type LoadObservationRecord struct {
 	EntityID          string          `json:"entityId"`
 	NodeID            string          `json:"nodeId"`
 	PlacementRevision int             `json:"placementRevision"`
+	BuilderPackageID  string          `json:"builderPackageId,omitempty"`
 	DesiredStatus     string          `json:"desiredStatus"`
 	Status            string          `json:"status"`
 	Message           string          `json:"message,omitempty"`
@@ -38,6 +39,7 @@ type LoadObservationSummaryRecord struct {
 	Kind              string          `json:"kind,omitempty"`
 	ServiceID         string          `json:"serviceId"`
 	PlacementRevision int             `json:"placementRevision"`
+	BuilderPackageID  string          `json:"builderPackageId,omitempty"`
 	DesiredStatus     string          `json:"desiredStatus"`
 	Status            string          `json:"status"`
 	Health            json.RawMessage `json:"health"`

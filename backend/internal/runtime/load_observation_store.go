@@ -43,7 +43,7 @@ func (s *sqliteLoadObservationStore) ListLoadObservations(loadID string) ([]pack
 
 func (s *sqliteLoadObservationStore) ListComputerLoadObservations(nodeID, entityID string) ([]packagekernel.LoadObservationSummaryRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT load_id,pocket_id,item_id,kind,service_id,placement_revision,desired_status,status,health,instance_count,observed_at FROM load_observations WHERE node_id=? AND entity_id=? ORDER BY observed_at DESC,load_id`,
+		`SELECT load_id,pocket_id,item_id,kind,service_id,placement_revision,builder_package_id,desired_status,status,health,instance_count,observed_at FROM load_observations WHERE node_id=? AND entity_id=? ORDER BY observed_at DESC,load_id`,
 		nodeID, entityID,
 	)
 	if err != nil {
@@ -56,7 +56,7 @@ func (s *sqliteLoadObservationStore) ListComputerLoadObservations(nodeID, entity
 		var health, observed string
 		if err := rows.Scan(
 			&value.LoadID, &value.PocketID, &value.ItemID, &value.Kind, &value.ServiceID,
-			&value.PlacementRevision, &value.DesiredStatus, &value.Status, &health,
+			&value.PlacementRevision, &value.BuilderPackageID, &value.DesiredStatus, &value.Status, &health,
 			&value.InstanceCount, &observed,
 		); err != nil {
 			return nil, err
@@ -70,22 +70,22 @@ func (s *sqliteLoadObservationStore) ListComputerLoadObservations(nodeID, entity
 
 func (s *sqliteLoadObservationStore) PutLoadObservation(value packagekernel.LoadObservationRecord) error {
 	_, err := s.db.Exec(
-		`INSERT INTO load_observations(load_id,node_id,pocket_id,item_id,kind,service_id,entity_id,placement_revision,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id,node_id) DO UPDATE SET pocket_id=excluded.pocket_id,item_id=excluded.item_id,kind=excluded.kind,service_id=excluded.service_id,entity_id=excluded.entity_id,placement_revision=excluded.placement_revision,desired_status=excluded.desired_status,status=excluded.status,message=excluded.message,health=excluded.health,instance_count=excluded.instance_count,process=excluded.process,virtual_machine=excluded.virtual_machine,observed_at=excluded.observed_at`,
+		`INSERT INTO load_observations(load_id,node_id,pocket_id,item_id,kind,service_id,entity_id,placement_revision,builder_package_id,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id,node_id) DO UPDATE SET pocket_id=excluded.pocket_id,item_id=excluded.item_id,kind=excluded.kind,service_id=excluded.service_id,entity_id=excluded.entity_id,placement_revision=excluded.placement_revision,builder_package_id=excluded.builder_package_id,desired_status=excluded.desired_status,status=excluded.status,message=excluded.message,health=excluded.health,instance_count=excluded.instance_count,process=excluded.process,virtual_machine=excluded.virtual_machine,observed_at=excluded.observed_at`,
 		value.LoadID, value.NodeID, value.PocketID, value.ItemID, value.Kind, value.ServiceID, value.EntityID,
-		value.PlacementRevision, value.DesiredStatus, value.Status, value.Message,
+		value.PlacementRevision, value.BuilderPackageID, value.DesiredStatus, value.Status, value.Message,
 		value.Health, value.InstanceCount, value.Process, value.VirtualMachine, timeText(value.ObservedAt),
 	)
 	return err
 }
 
-const loadObservationSelect = `SELECT load_id,pocket_id,item_id,kind,service_id,entity_id,node_id,placement_revision,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at FROM load_observations`
+const loadObservationSelect = `SELECT load_id,pocket_id,item_id,kind,service_id,entity_id,node_id,placement_revision,builder_package_id,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at FROM load_observations`
 
 func scanLoadObservationRecord(row rowScanner) (packagekernel.LoadObservationRecord, error) {
 	var value packagekernel.LoadObservationRecord
 	var health, process, virtualMachine, observed string
 	err := row.Scan(
 		&value.LoadID, &value.PocketID, &value.ItemID, &value.Kind, &value.ServiceID, &value.EntityID, &value.NodeID,
-		&value.PlacementRevision, &value.DesiredStatus, &value.Status,
+		&value.PlacementRevision, &value.BuilderPackageID, &value.DesiredStatus, &value.Status,
 		&value.Message, &health, &value.InstanceCount, &process, &virtualMachine, &observed,
 	)
 	if err != nil {
