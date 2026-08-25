@@ -150,6 +150,9 @@ func (s *Store) initPersistentStore() error {
 	if controlPlane == nil {
 		return nil
 	}
+	if err := s.restoreKernelLoadStates(); err != nil {
+		return err
+	}
 	if err := controlPlane.ImportLegacyGraph(s.nodes, s.control); err != nil {
 		return err
 	}

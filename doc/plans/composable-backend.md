@@ -250,6 +250,11 @@ Directory rules:
   projection and the selected `builderPackageId`; runtime retains Node
   validation, privacy filtering, freshness, placement state, and lifecycle
   policy.
+- [x] Final local Worker desired/observed state uses the kernel
+  `LoadStateStore` boundary. Runtime keeps private process, VM, log, and
+  provider diagnostics in its snapshot, while the kernel record owns desired
+  status, observed status, selected Builder identity, and health status; restore
+  makes the kernel record authoritative.
 - [x] Accepted host-to-host Worker command receipts use the neutral kernel
   `RemoteLoadCommandStore` boundary; runtime retains signature, trust,
   placement, approval, activation, and lifecycle policy.
@@ -830,7 +835,11 @@ capabilities exist, and which Package supplied each observation.
   through `xallet.worker.event.v1`; xalletd persists them as `WORKER_EVENT`
   control events while keeping output and host-private details out of the
   event stream.
-- [ ] Keep approval, audit, and final desired/observed state in the kernel.
+- [x] Keep approval, audit, and final desired/observed state in the kernel.
+  Approval and audit remain kernel stores, while local Worker lifecycle state
+  now persists through `LoadStateStore` and host/replicated observations use
+  `LoadObservationStore`; Package-private diagnostics stay outside both
+  neutral final-state projections.
 - [x] Bind Worker actions to a kernel-owned authorization context before the
   Package boundary. Durable approval records and audit persistence remain
   kernel responsibilities; process and in-process Workers now receive the

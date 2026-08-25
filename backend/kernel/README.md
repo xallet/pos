@@ -99,6 +99,13 @@ identity, timing, and opaque JSON diagnostics; runtime owns host validation,
 privacy projection, freshness, and placement meaning. Its compact summary
 projection supports Computer monitoring without exposing host-private details.
 
+`load_state_store.go` defines the kernel-owned final state boundary for a local
+Worker Load. Desired status, observed status, selected Builder identity,
+and health status are persisted as neutral fields;
+runtime-private process, VM, log, and provider diagnostics remain in the
+runtime snapshot. Runtime reconciliation writes this contract, and restores
+from it before exposing Load state to interfaces.
+
 `remote_load_store.go` defines the neutral idempotent receipt boundary for
 signed host-to-host Worker commands. Runtime performs signature, trust,
 placement, approval, and activation policy; the store records the accepted

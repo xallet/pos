@@ -258,6 +258,9 @@ func (s *Store) loadPersistedState() error {
 }
 
 func (s *Store) persistLocked() error {
+	if err := s.syncKernelLoadStatesLocked(); err != nil {
+		return err
+	}
 	if s.snapshot == nil {
 		return nil
 	}

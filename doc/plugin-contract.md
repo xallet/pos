@@ -267,7 +267,10 @@ Pocket, keeps the approval and audit record in the kernel, and blocks `apply`
 or `remove` until the plan's approval requirement is satisfied. Once approved,
 the kernel sends the original typed intent and authorization context to the
 selected Organizer Package. The Package performs the environment work; the
-kernel retains the decision, final desired/observed state, and audit trail.
+kernel retains the decision, final desired/observed state through its
+`LoadStateStore` and `LoadObservationStore` boundaries, and the audit trail.
+Runtime-private process, VM, log, and provider diagnostics remain outside
+those neutral records.
 
 Worker action requests carry a versioned `xallet.authorization.v1`
 `AuthorizationContext`. It binds the action to the Package, Node, Worker,
