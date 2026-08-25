@@ -224,6 +224,7 @@ type PackageRelationObservation struct {
 type WorkerObservation struct {
 	ID               string    `json:"id"`
 	PackageID        string    `json:"packageId"`
+	BuilderPackageID string    `json:"builderPackageId,omitempty"`
 	ContainerID      string    `json:"containerId,omitempty"`
 	ManagerPackageID string    `json:"managerPackageId,omitempty"`
 	Status           string    `json:"status"`

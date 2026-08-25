@@ -296,6 +296,7 @@ type HostRuntimeWorker struct {
 	Schema              string    `json:"schema"`
 	ID                  string    `json:"id"`
 	PackageID           string    `json:"packageId"`
+	BuilderPackageID    string    `json:"builderPackageId,omitempty"`
 	ContainerID         string    `json:"containerId,omitempty"`
 	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
 	PID                 int       `json:"pid,omitempty"`

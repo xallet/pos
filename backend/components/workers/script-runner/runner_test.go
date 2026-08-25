@@ -28,7 +28,7 @@ func TestHandlerRunsApprovedWorkerAndReturnsNormalizedObservation(t *testing.T) 
 	request := pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "worker-1", Plugin: DefaultPluginID,
 		Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply,
-		PackageID: "package:worker/local-script", WorkerID: "worker:script/one", ApprovalID: "approval-1",
+		PackageID: "package:worker/local-script", WorkerID: "worker:script/one", BuilderPackageID: "package:builder/node", ApprovalID: "approval-1",
 		WorkDir: "/private/project", Command: "node", Args: []string{"index.js"},
 	}
 	response := handler.Handle(request)
@@ -43,6 +43,9 @@ func TestHandlerRunsApprovedWorkerAndReturnsNormalizedObservation(t *testing.T) 
 	}
 	if response.Result.Observation == nil || len(response.Result.Observation.Workers) != 1 || response.Result.Observation.Workers[0].ID != "worker:script/one" {
 		t.Fatalf("missing Worker observation: %+v", response.Result.Observation)
+	}
+	if response.Result.Observation.Workers[0].BuilderPackageID != "package:builder/node" {
+		t.Fatalf("Worker observation lost its selected Builder: %+v", response.Result.Observation.Workers[0])
 	}
 	if len(response.Result.Events) != 1 || response.Result.Events[0].Type != "worker.completed" {
 		t.Fatalf("missing Worker completion event: %+v", response.Result.Events)

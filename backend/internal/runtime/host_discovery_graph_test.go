@@ -43,7 +43,7 @@ func TestWorkerBuilderPackageRelationsFollowPortableCapabilities(t *testing.T) {
 	relations := workerBuilderPackageRelations([]HostRuntimePackage{
 		{ID: "package:toolchain/python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.4", Capabilities: []string{"runtime.python"}},
 		{ID: "package:worker/process/agent", Roles: []PackageRole{PackageRoleWorker}, Capabilities: []string{"runtime.python>=3.12", "agent.monitor"}},
-	}, now)
+	}, []HostRuntimeWorker{{ID: "worker:process/agent", PackageID: "package:worker/process/agent"}}, now)
 	if !hasRuntimeRelation(relations, "package:toolchain/python", "package:worker/process/agent", "hosts") {
 		t.Fatalf("Builder dependency was not projected into the graph: %+v", relations)
 	}
@@ -54,6 +54,21 @@ func TestWorkerBuilderPackageRelationsFollowPortableCapabilities(t *testing.T) {
 		}, Relations: relations,
 	}); err != nil {
 		t.Fatalf("Builder-to-Worker graph is invalid: %v", err)
+	}
+}
+
+func TestWorkerBuilderPackageRelationsPreferPersistedSelection(t *testing.T) {
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	relations := workerBuilderPackageRelations([]HostRuntimePackage{
+		{ID: "package:toolchain/python-a", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.4", Capabilities: []string{"runtime.python"}},
+		{ID: "package:toolchain/python-b", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.5", Capabilities: []string{"runtime.python"}},
+		{ID: "package:worker/process/agent", Roles: []PackageRole{PackageRoleWorker}, Capabilities: []string{"runtime.python>=3.12", "agent.monitor"}},
+	}, []HostRuntimeWorker{{ID: "worker:process/agent", PackageID: "package:worker/process/agent", BuilderPackageID: "package:toolchain/python-b"}}, now)
+	if !hasRuntimeRelation(relations, "package:toolchain/python-b", "package:worker/process/agent", "hosts") {
+		t.Fatalf("persisted Builder selection was not projected: %+v", relations)
+	}
+	if hasRuntimeRelation(relations, "package:toolchain/python-a", "package:worker/process/agent", "hosts") {
+		t.Fatalf("unselected Builder was projected as hosting the Worker: %+v", relations)
 	}
 }
 

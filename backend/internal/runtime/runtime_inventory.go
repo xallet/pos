@@ -230,7 +230,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	value.Relations = append(value.Relations, packageRelations...)
 	value.Packages = mergeRuntimePackages(value.Packages)
 	value.Relations = append(value.Relations, localRuntimePackageRelations(value.Packages, observedAt)...)
-	value.Relations = append(value.Relations, workerBuilderPackageRelations(value.Packages, observedAt)...)
+	value.Relations = append(value.Relations, workerBuilderPackageRelations(value.Packages, value.Workers, observedAt)...)
 	value.Relations = mergeRuntimeRelations(value.Relations)
 	if previousErr == nil {
 		value.Computer.BrowserContexts = append([]ComputerBrowserContext(nil), previous.Computer.BrowserContexts...)

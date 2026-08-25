@@ -72,6 +72,7 @@ func processRequest(operation string) pluginprotocol.Request {
 		Protocol: pluginprotocol.Version, RequestID: "process-request:" + operation,
 		Operation: operation, Surface: pluginprotocol.SurfaceForOperation(operation),
 		Plugin: DefaultPluginID, PackageID: DefaultPluginID, WorkerID: "worker:example",
+		BuilderPackageID: "package:builder/process",
 		LoadID: "load:example", Kind: pluginprotocol.KindWorker,
 		ApprovalID: "approval:example", Command: "example-server", Args: []string{"--serve"},
 		WorkDir: "/tmp/example",
@@ -98,6 +99,9 @@ func TestHandlerOwnsLongRunningProcessLifecycle(t *testing.T) {
 	}
 	if starter.starts != 1 {
 		t.Fatalf("expected one native start, got %d", starter.starts)
+	}
+	if started.Result.Observation == nil || len(started.Result.Observation.Workers) != 1 || started.Result.Observation.Workers[0].BuilderPackageID != "package:builder/process" {
+		t.Fatalf("process Worker observation lost its selected Builder: %+v", started.Result.Observation)
 	}
 
 	observed := handler.Handle(processRequest(pluginprotocol.OperationObserve))

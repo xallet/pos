@@ -381,7 +381,7 @@ func (h *Handler) observation(request pluginprotocol.Request, result processprot
 		health = "unknown"
 	}
 	return &pluginprotocol.Observation{ResourceCount: 1, ReadyCount: boolCount(result.Alive), Workers: []pluginprotocol.WorkerObservation{{
-		ID: workerID, PackageID: packageID, Status: result.Status, Health: health, Ownership: "managed",
+		ID: workerID, PackageID: packageID, BuilderPackageID: strings.TrimSpace(request.BuilderPackageID), Status: result.Status, Health: health, Ownership: "managed",
 		ObservedAt: time.Now().UTC(),
 	}}}
 }

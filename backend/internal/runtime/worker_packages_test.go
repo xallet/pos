@@ -191,6 +191,25 @@ func TestWorkerPackageCarriesSelectedBuilderAcrossAdmission(t *testing.T) {
 	if invocation.Authorization == nil || invocation.Authorization.PackageID != "xallet.io/script-runner" || invocation.Authorization.BuilderPackageID != builderID {
 		t.Fatalf("Worker authorization was not retained: %+v", invocation.Authorization)
 	}
+	state, found = store.Get(load.ID)
+	if !found || state.BuilderPackageID != builderID {
+		t.Fatalf("selected Builder was not persisted on Worker state: %+v", state)
+	}
+	// The local inventory projection is exercised with a process-backed state;
+	// the selected Builder identity is independent of the private process data.
+	store.SetProcessStarted(load.ID, 4242, "private-worker", []string{"python3"})
+	_, workers, _ := observeLocalRuntimeWorkers(store, identity.NodeID, time.Now().UTC())
+	workerID := store.WorkerIDForLoad(load.ID)
+	var projected HostRuntimeWorker
+	for _, value := range workers {
+		if value.ID == workerID {
+			projected = value
+			break
+		}
+	}
+	if projected.PackageID != "xallet.io/script-runner" || projected.BuilderPackageID != builderID {
+		t.Fatalf("selected Builder was not projected on the live Worker: %+v", projected)
+	}
 }
 
 func TestExplicitCompositionDoesNotInvokeRemovedWorkerPackage(t *testing.T) {

@@ -21,6 +21,7 @@ type Package struct {
 type Worker struct {
 	ID               string `json:"id"`
 	PackageID        string `json:"packageId"`
+	BuilderPackageID string `json:"builderPackageId,omitempty"`
 	ContainerID      string `json:"containerId,omitempty"`
 	ManagerPackageID string `json:"managerPackageId,omitempty"`
 	Status           string `json:"status"`
@@ -103,6 +104,12 @@ func (graph Graph) Validate() error {
 			manager, exists := packages[worker.ManagerPackageID]
 			if !exists || !hasRole(manager.Roles, protocol.RoleManager) {
 				return fmt.Errorf("Worker %s must reference a Manager Package when a manager is declared", worker.ID)
+			}
+		}
+		if worker.BuilderPackageID != "" {
+			builder, exists := packages[worker.BuilderPackageID]
+			if !exists || !hasRole(builder.Roles, protocol.RoleBuilder) {
+				return fmt.Errorf("Worker %s must reference a Builder Package when a Builder is declared", worker.ID)
 			}
 		}
 		workers[worker.ID] = worker

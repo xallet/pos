@@ -31,16 +31,32 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 		return packages, workers, relations
 	}
 	for _, state := range store.List() {
-		if state.Process == nil || state.Process.ExitedAt != nil || state.Status != StatusRunning {
+		if state.Status != StatusRunning {
+			continue
+		}
+		workerPackageID := runtimeWorkerPackageID(store, state)
+		if state.Process == nil && workerPackageID == "" {
 			continue
 		}
 		serviceID := strings.TrimSpace(state.ServiceID)
 		if serviceID == "" {
 			serviceID = state.LoadID
 		}
-		packageID := "package:worker/process/" + runtimeIdentifierSegment(serviceID)
+		packageID := workerPackageID
+		sourceKind := "worker"
+		installedBy := ""
+		status := "active"
+		if packageID == "" {
+			packageID = "package:worker/process/" + runtimeIdentifierSegment(serviceID)
+			sourceKind = "process"
+			installedBy = localRuntimePackageID
+			status = "available"
+		}
 		name := serviceID
-		capabilities := []string{"process.direct"}
+		capabilities := []string{"worker.active"}
+		if sourceKind == "process" {
+			capabilities = []string{"process.direct"}
+		}
 		if manifest, found := store.catalog.GetByServiceID(state.ServiceID); found {
 			if strings.TrimSpace(manifest.Name) != "" {
 				name = manifest.Name
@@ -49,8 +65,8 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 		}
 		packages = append(packages, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: packageID, Name: name,
-			Roles: []PackageRole{PackageRoleWorker}, SourceKind: "process", InstalledBy: localRuntimePackageID,
-			Capabilities: capabilities, Ownership: "managed", Status: "available", ObservedAt: observedAt,
+			Roles: []PackageRole{PackageRoleWorker}, SourceKind: sourceKind, InstalledBy: installedBy,
+			Capabilities: capabilities, Ownership: "managed", Status: status, ObservedAt: observedAt,
 		})
 		workerID := store.WorkerIDForLoad(state.LoadID)
 		health := string(state.Health.Status)
@@ -58,7 +74,7 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 			health = string(HealthUnknown)
 		}
 		workers = append(workers, HostRuntimeWorker{
-			Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: packageID, ManagerPackageID: localRuntimePackageID,
+			Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: packageID, BuilderPackageID: state.BuilderPackageID, ManagerPackageID: localRuntimePackageID,
 			Status: string(state.Status), Health: health, Ownership: "managed", ObservedAt: observedAt,
 		})
 		relations = append(relations,
@@ -71,28 +87,53 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 	return packages, workers, relations
 }
 
+// runtimeWorkerPackageID returns the actual Worker Package selected by a
+// running Load. Package-backed Workers have no host process state because the
+// Package owns their execution boundary; direct process Loads intentionally
+// return an empty ID and keep the privacy-safe fallback projection below.
+func runtimeWorkerPackageID(store *Store, state State) string {
+	if store == nil {
+		return ""
+	}
+	manifest, found := store.GetRuntimeManifest(state.LoadID)
+	if !found {
+		return ""
+	}
+	target, found := manifest.Hosts[state.Host]
+	if !found || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverProcess {
+		return ""
+	}
+	return strings.TrimSpace(target.Driver.Package)
+}
+
 // workerBuilderPackageRelations projects declared Builder dependencies into
 // the Computer graph. A Builder hosts a Worker Package; the live Worker
 // remains created by that Worker Package. This keeps execution dependency
 // separate from the Manager-created Container boundary.
-func workerBuilderPackageRelations(packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {
+func workerBuilderPackageRelations(packages []HostRuntimePackage, workersObserved []HostRuntimeWorker, observedAt time.Time) []HostRuntimeRelation {
 	builders := make([]HostRuntimePackage, 0)
-	workers := make([]HostRuntimePackage, 0)
+	workers := make([]HostRuntimeWorker, 0, len(workersObserved))
 	for _, pkg := range packages {
 		switch {
 		case packageHasRole(pkg, PackageRoleBuilder):
 			builders = append(builders, pkg)
-		case packageHasRole(pkg, PackageRoleWorker):
-			workers = append(workers, pkg)
 		}
 	}
+	workers = append(workers, workersObserved...)
 	relations := make([]HostRuntimeRelation, 0)
 	for _, worker := range workers {
-		requirements, err := builderRequirementsForCapabilities(worker.Capabilities)
+		workerPackage, found := findRuntimePackage(packages, worker.PackageID)
+		if !found {
+			continue
+		}
+		requirements, err := builderRequirementsForCapabilities(workerPackage.Capabilities)
 		if err != nil || len(requirements) == 0 {
 			continue
 		}
 		for _, builder := range builders {
+			if worker.BuilderPackageID != "" && builder.ID != worker.BuilderPackageID {
+				continue
+			}
 			matched := false
 			for _, requirement := range requirements {
 				if containsStringValue(builder.Capabilities, requirement.Capability) && packageVersionMatches(builder.Version, requirement.Version) {
@@ -104,13 +145,22 @@ func workerBuilderPackageRelations(packages []HostRuntimePackage, observedAt tim
 				continue
 			}
 			relations = append(relations, HostRuntimeRelation{
-				Schema: "xallet.runtime.relation.v1", From: builder.ID, To: worker.ID,
+				Schema: "xallet.runtime.relation.v1", From: builder.ID, To: workerPackage.ID,
 				Kind: packageRelationHosts, Evidence: []string{"worker.builder-requirement"},
 				Confidence: "high", ObservedAt: observedAt,
 			})
 		}
 	}
 	return relations
+}
+
+func findRuntimePackage(packages []HostRuntimePackage, id string) (HostRuntimePackage, bool) {
+	for _, pkg := range packages {
+		if pkg.ID == id {
+			return pkg, true
+		}
+	}
+	return HostRuntimePackage{}, false
 }
 
 // localRuntimePackageRelations records which Manager Packages the local

@@ -14,7 +14,7 @@ func TestGraphValidatesPackageWorkerContainerComposition(t *testing.T) {
 			{ID: "package:worker/site", Roles: []protocol.Role{protocol.RoleWorker}},
 		},
 		Containers: []Container{{ID: "container:site", ManagerPackageID: "package:manager/container"}},
-		Workers:    []Worker{{ID: "worker:site", PackageID: "package:worker/site", ContainerID: "container:site"}},
+		Workers:    []Worker{{ID: "worker:site", PackageID: "package:worker/site", BuilderPackageID: "package:builder/node", ContainerID: "container:site"}},
 		Relationships: []protocol.GraphRelationship{
 			{From: "package:manager/container", To: "package:builder/node", Kind: protocol.RelationshipHosts},
 			{From: "package:builder/node", To: "package:worker/site", Kind: protocol.RelationshipHosts},

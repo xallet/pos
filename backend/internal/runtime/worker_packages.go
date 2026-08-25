@@ -316,6 +316,10 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	if (operation == pluginprotocol.OperationApply || operation == pluginprotocol.OperationUpdate) && !admission.Allowed {
 		return pluginprotocol.Result{}, ErrWorkerAuthorizationRequired
 	}
+	// Keep the selected Builder attached to the durable Worker projection. A
+	// subsequent Computer inventory can then explain the active composition
+	// from state, even after the Package request has completed.
+	s.store.SetBuilderPackageID(load.ID, authorization.BuilderPackageID)
 	result, invokeErr := invoker.Invoke(ctx, PluginInvocation{
 		Operation: operation, Kind: pluginprotocol.KindWorker, Load: load, Driver: driver,
 		PocketID: pocketID, ItemID: load.ItemID, PackageID: driver.Package, NodeID: authorization.NodeID,

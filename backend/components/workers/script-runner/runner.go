@@ -172,7 +172,7 @@ func (h Handler) workerObservation(request pluginprotocol.Request, status, healt
 	return &pluginprotocol.Observation{
 		ResourceCount: 1, ReadyCount: 1,
 		Workers: []pluginprotocol.WorkerObservation{{
-			ID: workerID, PackageID: packageID, ContainerID: strings.TrimSpace(request.ContainerID),
+			ID: workerID, PackageID: packageID, BuilderPackageID: strings.TrimSpace(request.BuilderPackageID), ContainerID: strings.TrimSpace(request.ContainerID),
 			Status: status, Health: health, Ownership: "managed",
 		}},
 	}

@@ -36,6 +36,7 @@ func kernelGraphFromInventory(inventory HostRuntimeInventory) packagekernel.Grap
 		graph.Workers = append(graph.Workers, packagekernel.Worker{
 			ID:               observed.ID,
 			PackageID:        observed.PackageID,
+			BuilderPackageID: observed.BuilderPackageID,
 			ContainerID:      observed.ContainerID,
 			ManagerPackageID: observed.ManagerPackageID,
 			Status:           observed.Status,

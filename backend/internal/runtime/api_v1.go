@@ -143,6 +143,7 @@ type V1Installation struct {
 type V1SoftwareWorker struct {
 	ID                  string    `json:"id"`
 	PackageID           string    `json:"packageId"`
+	BuilderPackageID    string    `json:"builderPackageId,omitempty"`
 	ContainerID         string    `json:"containerId,omitempty"`
 	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
 	Status              string    `json:"status"`
@@ -1115,7 +1116,7 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		})
 	}
 	for _, worker := range inventory.Workers {
-		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
+		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
 	}
 	for _, container := range inventory.Containers {
 		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt})
@@ -1402,6 +1403,7 @@ func resolutionPackageChain(inventory HostRuntimeInventory, pkg HostRuntimePacka
 		}
 		workerID = worker.ID
 		containerID = worker.ContainerID
+		builderID = firstNonEmpty(builderID, worker.BuilderPackageID)
 		managerID = firstNonEmpty(managerID, worker.ManagerPackageID)
 		break
 	}

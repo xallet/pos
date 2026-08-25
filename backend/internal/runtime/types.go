@@ -296,20 +296,24 @@ type Manifest struct {
 }
 
 type State struct {
-	LoadID         string               `json:"loadId"`
-	ServiceID      string               `json:"serviceId"`
-	Host           HostKind             `json:"host"`
-	NativeID       string               `json:"nativeId,omitempty"`
-	Endpoint       string               `json:"endpoint,omitempty"`
-	DesiredStatus  LoadStatus           `json:"desiredStatus"`
-	Status         LoadStatus           `json:"status"`
-	Message        string               `json:"message,omitempty"`
-	Logs           []string             `json:"logs"`
-	Process        *ProcessState        `json:"process,omitempty"`
-	VirtualMachine *VirtualMachineState `json:"virtualMachine,omitempty"`
-	Health         HealthState          `json:"health"`
-	Reconcile      ReconcileState       `json:"reconcile"`
-	UpdatedAt      time.Time            `json:"updatedAt"`
+	LoadID    string   `json:"loadId"`
+	ServiceID string   `json:"serviceId"`
+	Host      HostKind `json:"host"`
+	// BuilderPackageID is the exact Builder Package selected for this active
+	// Worker Load. It is a safe graph identity; executable details remain
+	// inside the Builder and Worker Packages.
+	BuilderPackageID string               `json:"builderPackageId,omitempty"`
+	NativeID         string               `json:"nativeId,omitempty"`
+	Endpoint         string               `json:"endpoint,omitempty"`
+	DesiredStatus    LoadStatus           `json:"desiredStatus"`
+	Status           LoadStatus           `json:"status"`
+	Message          string               `json:"message,omitempty"`
+	Logs             []string             `json:"logs"`
+	Process          *ProcessState        `json:"process,omitempty"`
+	VirtualMachine   *VirtualMachineState `json:"virtualMachine,omitempty"`
+	Health           HealthState          `json:"health"`
+	Reconcile        ReconcileState       `json:"reconcile"`
+	UpdatedAt        time.Time            `json:"updatedAt"`
 }
 
 type HealthState struct {

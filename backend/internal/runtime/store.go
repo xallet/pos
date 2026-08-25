@@ -890,6 +890,21 @@ func (s *Store) SetStatus(loadID string, status LoadStatus, message string) Stat
 	return cloneState(state)
 }
 
+// SetBuilderPackageID records the Builder selected for a Worker Load. The
+// identity is part of runtime state so Computer inventory can explain which
+// Builder currently hosts the Worker without exposing executable details.
+func (s *Store) SetBuilderPackageID(loadID, builderPackageID string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state := s.ensure(loadID)
+	state.BuilderPackageID = strings.TrimSpace(builderPackageID)
+	state.UpdatedAt = time.Now().UTC()
+	s.states[loadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
 // SetRemoteLoadObservation records a Load realized outside xalletd. Remote
 // Loads are updated by their organizer rather than by a local process, OCI, or
 // virtualizer adapter.
