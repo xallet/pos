@@ -674,7 +674,8 @@ interfaces, and reports the missing capability clearly.
   Package clears that Package-unavailable quarantine for normal reconciliation.
   Legacy provider-specific virtualizer components are also resolved only from
   active Organizer manifests, so a stopped registry instance cannot become a
-  hidden execution path.
+  hidden execution path. Direct Worker execution, Worker handoff admission,
+  and external storage readiness use the same active-manifest authority.
 
 Example:
 

@@ -312,10 +312,12 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 			s.WakeReconciler()
 		}
 	}
+	s.packageSelectionMu.Lock()
 	s.activePluginManifests = make(map[string]PluginManifest, len(manifests))
 	for _, manifest := range manifests {
 		s.activePluginManifests[strings.ToLower(strings.TrimSpace(manifest.ID))] = clonePluginManifest(manifest)
 	}
+	s.packageSelectionMu.Unlock()
 	s.configureContainerManagerPackagesLocked(manifests)
 	s.configurePackageManagerPackagesLocked(manifests)
 	s.configureVirtualizerOrganizerPackagesLocked(manifests)
@@ -607,6 +609,49 @@ func (s *Supervisor) resolveConfiguredPackage(manifests []PluginManifest, capabi
 	return manifest, invoker, true
 }
 
+// resolveExecutionPlugin binds a provider implementation for an execution
+// path. During an explicit composition, the registry is only an implementation
+// store: the active manifest set is the authority for whether a Package may be
+// invoked. Unconfigured development runtimes retain direct ID/provider lookup
+// for injected adapters and local development.
+func (s *Supervisor) resolveExecutionPlugin(id, provider, version string, role PackageRole) (Plugin, bool) {
+	if s == nil || s.plugins == nil {
+		return nil, false
+	}
+	s.packageSelectionMu.RLock()
+	defer s.packageSelectionMu.RUnlock()
+	return s.resolveExecutionPluginSnapshot(id, provider, version, role)
+}
+
+func (s *Supervisor) resolveExecutionPluginSnapshot(id, provider, version string, role PackageRole) (Plugin, bool) {
+	if s == nil || s.plugins == nil {
+		return nil, false
+	}
+	id = strings.TrimSpace(id)
+	provider = strings.TrimSpace(provider)
+
+	if !s.compositionConfigured {
+		lookup := id
+		if lookup == "" {
+			lookup = provider
+		}
+		return s.plugins.GetVersion(lookup, version)
+	}
+	for _, manifest := range s.activePluginManifests {
+		if role != "" && !packageRolePresent(manifest.EffectiveRoles(), role) {
+			continue
+		}
+		matchesID := id != "" && strings.EqualFold(strings.TrimSpace(manifest.ID), id)
+		matchesProvider := id == "" && provider != "" && strings.EqualFold(strings.TrimSpace(manifest.Provider), provider)
+		if !matchesID && !matchesProvider {
+			continue
+		}
+		selectedVersion := firstNonEmpty(version, manifest.Version)
+		return s.plugins.GetVersion(manifest.ID, selectedVersion)
+	}
+	return nil, false
+}
+
 func packageRoleFromProtocol(role packageprotocol.Role) PackageRole {
 	switch role {
 	case packageprotocol.RoleOrganizer:
@@ -630,10 +675,10 @@ func (s *Supervisor) resolveObservedPackage(capability string, role packageproto
 	if s == nil || s.plugins == nil {
 		return PluginManifest{}, nil, false
 	}
-	s.reconcileMu.Lock()
+	s.packageSelectionMu.RLock()
 	manifests := pluginManifestMapValues(s.activePluginManifests)
 	configured := s.compositionConfigured
-	s.reconcileMu.Unlock()
+	s.packageSelectionMu.RUnlock()
 	if configured || len(manifests) > 0 {
 		return s.resolveConfiguredPackage(manifests, capability, role)
 	}
@@ -667,8 +712,8 @@ func (s *Supervisor) ActivePluginManifests() []PluginManifest {
 	if s == nil {
 		return nil
 	}
-	s.reconcileMu.Lock()
-	defer s.reconcileMu.Unlock()
+	s.packageSelectionMu.RLock()
+	defer s.packageSelectionMu.RUnlock()
 	return pluginManifestMapValues(s.activePluginManifests)
 }
 
@@ -710,7 +755,12 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
-	previous := s.activePluginManifests
+	s.packageSelectionMu.RLock()
+	previous := make(map[string]PluginManifest, len(s.activePluginManifests))
+	for id, manifest := range s.activePluginManifests {
+		previous[id] = clonePluginManifest(manifest)
+	}
+	s.packageSelectionMu.RUnlock()
 	for id, previousManifest := range previous {
 		nextManifest, stillSelected := next[id]
 		changed := stillSelected && comparePluginVersions(previousManifest.Version, nextManifest.Version) != 0
@@ -740,8 +790,10 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 	}
 	// configurePluginsLocked records the full set; retain an explicit copy here
 	// so a composition with no executable artifact still has durable intent.
+	s.packageSelectionMu.Lock()
 	s.activePluginManifests = next
 	s.compositionConfigured = true
+	s.packageSelectionMu.Unlock()
 	for id, manifest := range next {
 		if _, previousSelected := previous[id]; !previousSelected {
 			s.store.ResumePackageWorkers(manifest.ID)

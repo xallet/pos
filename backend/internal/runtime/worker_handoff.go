@@ -687,7 +687,7 @@ func (s *Server) acceptWorkerHandoffCommand(
 	if s.supervisor.plugins == nil {
 		return packageprotocol.WorkerHandoffRecord{}, false, errors.New("target Worker Package registry is unavailable")
 	}
-	worker, found := s.supervisor.plugins.GetVersion(driver.Package, driver.PluginVersion)
+	worker, found := s.supervisor.resolveExecutionPlugin(driver.Package, "", driver.PluginVersion, PackageRoleWorker)
 	if !found || worker == nil || !containsPluginKind(worker.Descriptor().Kinds, pluginprotocol.KindWorker) {
 		return packageprotocol.WorkerHandoffRecord{}, false, errors.New("target Worker Package is not installed")
 	}

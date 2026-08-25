@@ -160,7 +160,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	if s.plugins == nil {
 		return pluginprotocol.Result{}, fmt.Errorf("Worker Package %q is not installed", driver.Package)
 	}
-	worker, found := s.plugins.GetVersion(driver.Package, driver.PluginVersion)
+	worker, found := s.resolveExecutionPlugin(driver.Package, "", driver.PluginVersion, PackageRoleWorker)
 	if !found || worker == nil {
 		return pluginprotocol.Result{}, fmt.Errorf("Worker Package %q is not installed", driver.Package)
 	}

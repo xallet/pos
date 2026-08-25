@@ -77,6 +77,7 @@ type Supervisor struct {
 	processMu                      sync.Mutex
 	intentionalStops               map[string]bool
 	reconcileMu                    sync.Mutex
+	packageSelectionMu             sync.RWMutex
 	reconcileWake                  chan struct{}
 	vmMu                           sync.Mutex
 	driveMountMu                   sync.Mutex
@@ -110,7 +111,9 @@ func (s *Supervisor) SetCompositionConfigured(configured bool) {
 		return
 	}
 	s.reconcileMu.Lock()
+	s.packageSelectionMu.Lock()
 	s.compositionConfigured = configured
+	s.packageSelectionMu.Unlock()
 	s.reconcileMu.Unlock()
 }
 
@@ -406,9 +409,9 @@ func (s *Supervisor) storageProviderPlugin(item PocketItem) (Plugin, string) {
 	var plugin Plugin
 	var found bool
 	if item.Plugin != nil && strings.TrimSpace(item.Plugin.Source) != "" {
-		plugin, found = s.plugins.GetVersion(item.Plugin.Source, item.Plugin.Version)
+		plugin, found = s.resolveExecutionPlugin(item.Plugin.Source, item.Provider, item.Plugin.Version, "")
 	} else {
-		plugin, found = s.plugins.Get(item.Provider)
+		plugin, found = s.resolveExecutionPlugin("", item.Provider, "", "")
 	}
 	if !found || plugin == nil {
 		return nil, "external XSI storage provider " + item.Provider + " is declared but no provider binding adapter is installed"

@@ -119,13 +119,13 @@ func (s *Supervisor) virtualizerComponent(driver *Driver) (VirtualizerComponent,
 	// stopped instances so their lifecycle state and diagnostics remain
 	// observable; do not let that retained instance become an execution path
 	// after its manifest has been removed from the active composition.
-	s.reconcileMu.Lock()
+	s.packageSelectionMu.RLock()
 	configured := s.compositionConfigured
 	active := make(map[string]PluginManifest, len(s.activePluginManifests))
 	for id, manifest := range s.activePluginManifests {
 		active[id] = manifest
 	}
-	s.reconcileMu.Unlock()
+	s.packageSelectionMu.RUnlock()
 	if configured {
 		selected := PluginManifest{}
 		found := false

@@ -92,6 +92,32 @@ func TestWorkerItemSelectsPackageAndRunsThroughWorkerProtocol(t *testing.T) {
 	}
 }
 
+func TestExplicitCompositionDoesNotInvokeRemovedWorkerPackage(t *testing.T) {
+	load := Manifest{
+		ID: "removed-worker-load", ServiceID: "worker-service", WorkerID: "worker:removed",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverProcess, Package: "xallet.io/script-runner", PluginVersion: "0.1.0",
+		}}},
+	}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
+	if _, err := store.RegisterRuntimeManifest(load); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	worker := &recordingWorkerPackage{}
+	supervisor.SetPlugin(worker)
+	supervisor.activePluginManifests = map[string]PluginManifest{}
+	supervisor.SetCompositionConfigured(true)
+
+	state, err := supervisor.Start(context.Background(), load)
+	if err == nil || state.Status != StatusFailed {
+		t.Fatalf("removed Worker Package was invoked: state=%+v err=%v", state, err)
+	}
+	if len(worker.invocations) != 0 {
+		t.Fatalf("removed Worker Package received %d invocation(s)", len(worker.invocations))
+	}
+}
+
 func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
 	binary := executableWorkerPackageForTest(t, "xallet-package-script-runner")
 	root := packageIPCWorkspaceForTest(t)
