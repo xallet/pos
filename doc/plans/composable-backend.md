@@ -173,6 +173,10 @@ Directory rules:
 - [x] Provider Organizer command mappings for Cloudflare, Kubernetes,
   Terraform, and Vercel live under scoped component Packages; their `cmd`
   projects contain only transport startup.
+- [x] Registry and Pocket runner classification is provider-neutral. Deployment
+  shape is declared as `deploy-command`, while provider and component identity
+  are explicit Package metadata; `xalletd` does not infer deployment behavior
+  from names such as Cloudflare or Vercel.
 - [x] `GET /api/registry/composition` exposes the active composition and
   Package set.
 - [x] The public capability view reports active Packages rather than every

@@ -109,6 +109,11 @@ Provider credentials remain in the host environment or declared secret
 bindings. The organizer only normalizes provider operations; Xallet retains
 Pocket intent, approvals, Load identity, and audit responsibility.
 
+The runner contract is provider-neutral: a service declares `driver:
+deploy-command` and names its selected Organizer Package through explicit
+`provider` and `component` metadata. The kernel never infers deployment
+behavior from provider names such as Cloudflare or Vercel.
+
 ### Separate provider plugins
 
 Cloud providers run as separately installed plugins instead of being linked

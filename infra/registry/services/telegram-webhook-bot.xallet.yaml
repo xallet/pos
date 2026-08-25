@@ -24,7 +24,10 @@ runners:
       first.
   cloudflare:
     name: Cloudflare Worker
-    driver: cloudflare-worker
+    driver: deploy-command
+    action: deploy
+    provider: cloudflare
+    component: xallet.io/cloudflare
     project: xallet-telegram-webhook-bot
     cwd: workloads/telegram-webhook-bot
     binary: npm
@@ -36,7 +39,10 @@ runners:
     message: Deploys the Worker using the Cloudflare Wrangler CLI.
   vercel:
     name: Vercel
-    driver: vercel
+    driver: deploy-command
+    action: deploy
+    provider: vercel
+    component: xallet.io/vercel
     project: xallet-telegram-webhook-bot
     cwd: workloads/telegram-webhook-bot
     binary: npm

@@ -59,6 +59,11 @@ Pocket Organizer Items follow the same rule. In an explicit composition,
 before a provider invoker is bound. A provider or component label only narrows
 the candidate set; it is not itself execution authority.
 
+Service runners use the same provider-neutral vocabulary: deployment behavior
+is declared with `driver: deploy-command`, while `provider` and `component`
+identify the selected Organizer Package. xalletd does not infer a deployment
+driver from provider-specific names.
+
 The same rule applies to observation. Builder, Manager, and Organizer
 observers are selected from their advertised capability and role before an
 observation request is created. A Package that is removed from an explicit

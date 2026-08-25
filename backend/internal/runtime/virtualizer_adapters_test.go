@@ -38,13 +38,23 @@ func TestGenericVirtualizerAdapterUsesPocketCommand(t *testing.T) {
 }
 
 func TestRegistryCloudVirtualizerRunnerSelectsProviderAdapter(t *testing.T) {
-	cloudflare := driverForRunner(RegistryRunner{Driver: "cloudflare-worker"})
+	cloudflare := driverForRunner(RegistryRunner{Driver: "deploy-command", Action: "deploy", Provider: "cloudflare", Component: "xallet.io/cloudflare"})
 	if cloudflare.Kind != DriverDeployCommand || cloudflare.Provider != "cloudflare" {
 		t.Fatalf("unexpected Cloudflare driver: %+v", cloudflare)
 	}
-	vercel := driverForRunner(RegistryRunner{Driver: "vercel"})
+	vercel := driverForRunner(RegistryRunner{Driver: "deploy-command", Action: "deploy", Provider: "vercel", Component: "xallet.io/vercel"})
 	if vercel.Kind != DriverDeployCommand || vercel.Provider != "vercel" {
 		t.Fatalf("unexpected Vercel driver: %+v", vercel)
+	}
+}
+
+func TestRegistryRunnerDoesNotInferDeploymentFromProviderName(t *testing.T) {
+	runner := RegistryRunner{Driver: "cloudflare-worker"}
+	if host, ok := hostForRunner("cloudflare", runner); ok {
+		t.Fatalf("provider-specific driver unexpectedly created host %q", host)
+	}
+	if driver := driverForRunner(runner); driver.Kind == DriverDeployCommand {
+		t.Fatalf("provider-specific driver unexpectedly became deployment driver: %+v", driver)
 	}
 }
 
@@ -54,6 +64,7 @@ func TestPocketVirtualizerItemSelectsProviderFromPocketDefinition(t *testing.T) 
 		Runner:    "cloudflare",
 		Component: "cloudflare",
 		Configuration: map[string]any{
+			"driver":  "deploy-command",
 			"project": "pocket-worker",
 		},
 	})

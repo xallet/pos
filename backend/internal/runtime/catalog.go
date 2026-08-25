@@ -461,10 +461,7 @@ func runnerEnabled(runner RegistryRunner) bool {
 }
 
 func isDeployRunner(runner RegistryRunner) bool {
-	return runner.Driver == string(DriverDeployCommand) ||
-		strings.HasSuffix(runner.Driver, "-worker") ||
-		runner.Driver == "vercel" ||
-		runner.Action == "deploy"
+	return runner.Driver == string(DriverDeployCommand) || runner.Action == "deploy"
 }
 
 func driverForRunner(runner RegistryRunner) *Driver {
@@ -474,9 +471,6 @@ func driverForRunner(runner RegistryRunner) *Driver {
 func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver {
 	if provider == "" {
 		provider = runner.Provider
-	}
-	if provider == "" {
-		provider = providerForRunner(runner)
 	}
 	switch DriverKind(runner.Driver) {
 	case DriverOCI:
@@ -599,17 +593,6 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 			}
 		}
 		return &Driver{Kind: DriverKind(runner.Driver)}
-	}
-}
-
-func providerForRunner(runner RegistryRunner) string {
-	switch strings.ToLower(strings.TrimSpace(runner.Driver)) {
-	case "cloudflare", "cloudflare-worker":
-		return "cloudflare"
-	case "vercel":
-		return "vercel"
-	default:
-		return ""
 	}
 }
 

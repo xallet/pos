@@ -1573,7 +1573,11 @@ func driverForPocketItem(item PocketItem) *Driver {
 			provider = strings.TrimSpace(item.Runner)
 		}
 		provider = strings.ToLower(provider)
-		if item.Plugin != nil || provider == "cloudflare" || provider == "vercel" || provider == "generic" || stringValue("driver") == string(DriverDeployCommand) {
+		configuredDriver := strings.TrimSpace(item.Driver)
+		if configuredDriver == "" {
+			configuredDriver = stringValue("driver")
+		}
+		if item.Plugin != nil || configuredDriver == string(DriverDeployCommand) {
 			base.Kind = DriverDeployCommand
 			base.Provider = provider
 			base.Component = item.Component
