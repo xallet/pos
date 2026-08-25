@@ -74,7 +74,7 @@ func workerPlacementPackageCapabilities(pkg HostRuntimePackage) []string {
 	return uniqueSortedStrings(capabilities)
 }
 
-func workerPlacementResolutionCandidate(node NodeRecord, pkg HostRuntimePackage, priority int) packagekernel.ResolutionCandidate {
+func workerPlacementResolutionCandidate(node NodeRecord, pkg HostRuntimePackage, builderPackageID string, priority int) packagekernel.ResolutionCandidate {
 	roles := make([]packageprotocol.Role, 0, len(pkg.Roles))
 	for _, role := range pkg.Roles {
 		roles = append(roles, packageprotocol.Role(role))
@@ -85,7 +85,7 @@ func workerPlacementResolutionCandidate(node NodeRecord, pkg HostRuntimePackage,
 	}
 	return packagekernel.ResolutionCandidate{
 		PackageID: pkg.ID, PackageRoles: roles, NodeID: node.NodeID, Priority: priority,
-		Capabilities: workerPlacementPackageCapabilities(pkg), Status: status,
+		BuilderPackageID: strings.TrimSpace(builderPackageID), Capabilities: workerPlacementPackageCapabilities(pkg), Status: status,
 		Health: "healthy", Trust: string(node.TrustLevel),
 	}
 }
@@ -125,16 +125,17 @@ func findWorkerPlacementPackage(inventory HostRuntimeInventory, driver *Driver) 
 }
 
 type workerPlacementCandidate struct {
-	view       LoadPlacementCandidate
-	packageRef HostRuntimePackage
-	node       NodeRecord
-	trust      NodeTrustLevel
-	lastSeen   time.Time
-	cpuPercent float64
-	memory     uint64
-	metrics    bool
-	cpuLimit   float64
-	memoryCap  uint64
+	view             LoadPlacementCandidate
+	packageRef       HostRuntimePackage
+	builderPackageID string
+	node             NodeRecord
+	trust            NodeTrustLevel
+	lastSeen         time.Time
+	cpuPercent       float64
+	memory           uint64
+	metrics          bool
+	cpuLimit         float64
+	memoryCap        uint64
 }
 
 func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, input LoadPlacementInput) (LoadPlacementAssessment, error) {
@@ -198,6 +199,19 @@ func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, 
 			assessment.Candidates = append(assessment.Candidates, view)
 			continue
 		}
+		requirements, requirementErr := builderRequirementsForCapabilities(load.Capabilities)
+		if requirementErr != nil {
+			view.Reason = "invalid Worker Builder requirement: " + requirementErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		builderPackageID, builderReason := resolveBuilderPackagesForInventory(inventory, requirements)
+		if builderReason != "" {
+			view.Reason = builderReason
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		view.BuilderPackageID = builderPackageID
 		if constraintErr := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, node.NodeID, EngineID(""), "", input); constraintErr != nil {
 			view.Reason = constraintErr.Error()
 			assessment.Candidates = append(assessment.Candidates, view)
@@ -207,7 +221,7 @@ func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, 
 		view.Reason = reason
 		assessment.Candidates = append(assessment.Candidates, view)
 		eligible = append(eligible, workerPlacementCandidate{
-			view: view, packageRef: pkg, node: node, trust: node.TrustLevel, lastSeen: node.LastSeen,
+			view: view, packageRef: pkg, builderPackageID: builderPackageID, node: node, trust: node.TrustLevel, lastSeen: node.LastSeen,
 			cpuPercent: inventory.Computer.Health.ManagedCPUPercent + inventory.Computer.Health.ExternalCPUPercent,
 			memory:     inventory.Computer.Health.ManagedMemoryBytes + inventory.Computer.Health.ExternalMemoryBytes,
 			metrics:    inventory.Computer.Health.ResourcePressureKnown, cpuLimit: computerCPUCapacity(inventory.Computer),
@@ -255,7 +269,7 @@ func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, 
 	resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0, len(eligible))
 	byKey := make(map[string]LoadPlacementCandidate, len(eligible))
 	for index, value := range eligible {
-		candidate := workerPlacementResolutionCandidate(value.node, value.packageRef, len(eligible)-index)
+		candidate := workerPlacementResolutionCandidate(value.node, value.packageRef, value.builderPackageID, len(eligible)-index)
 		resolutionCandidates = append(resolutionCandidates, candidate)
 		byKey[loadPlacementResolutionKey(candidate.PackageID, candidate.NodeID)] = value.view
 	}

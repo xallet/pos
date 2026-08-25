@@ -34,13 +34,16 @@ func TestPlanWorkerLoadPlacementResolvesObservedPackageOnComputer(t *testing.T) 
 	workerPackageID := "xallet.io/script-runner"
 	for _, inventory := range []HostRuntimeInventory{
 		{NodeID: identity.NodeID, EntityID: "entity-worker", ObservedAt: now, Packages: []HostRuntimePackage{{ID: workerPackageID, Version: "0.1.0", Roles: []PackageRole{PackageRoleWorker}, SourceKind: "composition", Capabilities: []string{"apply"}, Status: "active", ObservedAt: now}}},
-		{NodeID: "worker-computer", EntityID: "entity-worker", ObservedAt: now, Packages: []HostRuntimePackage{{ID: workerPackageID, Version: "0.1.0", Roles: []PackageRole{PackageRoleWorker}, SourceKind: "composition", Capabilities: []string{"worker.apply"}, Status: "active", ObservedAt: now}}},
+		{NodeID: "worker-computer", EntityID: "entity-worker", ObservedAt: now, Packages: []HostRuntimePackage{
+			{ID: workerPackageID, Version: "0.1.0", Roles: []PackageRole{PackageRoleWorker}, SourceKind: "composition", Capabilities: []string{"worker.apply"}, Status: "active", ObservedAt: now},
+			{ID: "package:toolchain/python", Version: "Python 3.12.4", Roles: []PackageRole{PackageRoleBuilder}, SourceKind: "toolchain", Capabilities: []string{"runtime.python"}, Status: "available", ObservedAt: now},
+		}},
 	} {
 		if err := control.applyHostRuntimeInventory(inventory); err != nil {
 			t.Fatal(err)
 		}
 	}
-	load := Manifest{ID: "67676767-6767-4676-8676-676767676767", ServiceID: "scripted-worker", Hosts: map[HostKind]HostTarget{
+	load := Manifest{ID: "67676767-6767-4676-8676-676767676767", ServiceID: "scripted-worker", Capabilities: []string{"runtime.python"}, Hosts: map[HostKind]HostTarget{
 		HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverProcess, Package: workerPackageID, PluginVersion: "0.1.0"}},
 	}}
 	driver := load.Hosts[HostDesktop].Driver
@@ -48,11 +51,14 @@ func TestPlanWorkerLoadPlacementResolvesObservedPackageOnComputer(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if assessment.Selected == nil || assessment.Selected.ComputerNodeID != "worker-computer" || assessment.Selected.PackageID != workerPackageID || assessment.Selected.EngineID != "" {
+	if assessment.Selected == nil || assessment.Selected.ComputerNodeID != "worker-computer" || assessment.Selected.PackageID != workerPackageID || assessment.Selected.BuilderPackageID != "package:toolchain/python" || assessment.Selected.EngineID != "" {
 		t.Fatalf("expected direct Worker Package placement: %+v", assessment)
 	}
 	if assessment.Resolution.Status != packagekernel.ResolutionResolved || assessment.Resolution.Request.Capability != workerPlacementCapability || assessment.Resolution.SelectedPackageID != workerPackageID || assessment.Resolution.SelectedNodeID != "worker-computer" {
 		t.Fatalf("Worker placement must resolve worker.apply through the kernel: %+v", assessment.Resolution)
+	}
+	if !resolutionTrailHasStep(assessment.Resolution, packagekernel.ResolutionStepBuilder, "package:toolchain/python") {
+		t.Fatalf("Worker placement must retain its selected Builder in the kernel trail: %+v", assessment.Resolution)
 	}
 	placement, err := control.PlanLoadPlacement(load, driver, LoadPlacementInput{PreferredNodeID: "worker-computer"})
 	if err != nil {
@@ -67,6 +73,38 @@ func TestPlanWorkerLoadPlacementResolvesObservedPackageOnComputer(t *testing.T) 
 	}
 	if persisted.PackageID != workerPackageID || persisted.EngineID != "" {
 		t.Fatalf("durable placement lost Worker Package identity: %+v", persisted)
+	}
+}
+
+func TestAssessWorkerLoadPlacementExplainsMissingBuilder(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	if _, err := control.PutEntity(EntityInput{ID: "entity-worker-builder", DisplayName: "Worker Builder"}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	control.now = func() time.Time { return now }
+	if _, err := store.UpsertNode(NodeRecordInput{NodeID: identity.NodeID, EntityID: "entity-worker-builder", NodeKind: NodeKindHost, PeerRole: PeerRoleMain, Placement: NodePlacementDevice, Platform: "desktop", PublicKey: identity.PublicKey, TrustLevel: NodeTrustTrusted, LastSeen: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
+		NodeID: identity.NodeID, EntityID: "entity-worker-builder", ObservedAt: now,
+		Packages: []HostRuntimePackage{{ID: "xallet.io/script-runner", Version: "0.1.0", Roles: []PackageRole{PackageRoleWorker}, SourceKind: "composition", Capabilities: []string{"worker.apply"}, Status: "active", ObservedAt: now}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	load := Manifest{ID: "98989898-9898-4989-8989-989898989898", ServiceID: "python-worker", Capabilities: []string{"runtime.python"}, Hosts: map[HostKind]HostTarget{
+		HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverProcess, Package: "xallet.io/script-runner", PluginVersion: "0.1.0"}},
+	}}
+	assessment, err := control.AssessWorkerLoadPlacement(load, load.Hosts[HostDesktop].Driver, LoadPlacementInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assessment.Selected != nil || len(assessment.Candidates) != 1 || assessment.Candidates[0].Reason != "required Builder Package runtime.python is unavailable" {
+		t.Fatalf("missing Builder should block Worker placement with a useful reason: %+v", assessment)
 	}
 }
 
@@ -210,4 +248,13 @@ func TestSignedRemoteWorkerPlacementDispatchStartsTargetWorker(t *testing.T) {
 	if len(worker.invocations) != 1 || worker.invocations[0].Operation != pluginprotocol.OperationApply || worker.invocations[0].Authorization == nil || worker.invocations[0].Authorization.Decision != packageprotocol.AuthorizationApproved || worker.invocations[0].Authorization.PackageID != packageID {
 		t.Fatalf("target Worker did not receive signed approval context: %+v", worker.invocations)
 	}
+}
+
+func resolutionTrailHasStep(trail packagekernel.ResolutionTrail, kind packagekernel.ResolutionStepKind, id string) bool {
+	for _, step := range trail.Steps {
+		if step.Kind == kind && step.ID == id {
+			return true
+		}
+	}
+	return false
 }

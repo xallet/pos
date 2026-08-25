@@ -458,14 +458,15 @@ type LoadPlacementMoveResult struct {
 }
 
 // LoadPlacementCandidate is a privacy-safe explanation of one Computer's
-// suitability for an OCI Load. It never exposes engine sockets, native object
-// IDs, paths, or raw probe output.
+// suitability for an OCI or direct Worker Load. It never exposes engine
+// sockets, native object IDs, paths, or raw probe output.
 type LoadPlacementCandidate struct {
-	ComputerNodeID string   `json:"computerNodeId"`
-	PackageID      string   `json:"packageId,omitempty"`
-	EngineID       EngineID `json:"engineId,omitempty"`
-	Eligible       bool     `json:"eligible"`
-	Reason         string   `json:"reason"`
+	ComputerNodeID   string   `json:"computerNodeId"`
+	PackageID        string   `json:"packageId,omitempty"`
+	BuilderPackageID string   `json:"builderPackageId,omitempty"`
+	EngineID         EngineID `json:"engineId,omitempty"`
+	Eligible         bool     `json:"eligible"`
+	Reason           string   `json:"reason"`
 }
 
 // LoadPlacementAssessment lets an operator inspect placement before changing

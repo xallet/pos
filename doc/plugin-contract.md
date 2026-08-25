@@ -143,7 +143,9 @@ portable `runtime.*` or `build.*` capability. xalletd resolves each declared
 Builder requirement before invoking the Worker Package and leaves the Load
 blocked when the required Builder Package is unavailable. The Computer graph
 also records a Builder `hosts` relationship to the Worker Package; the live
-Worker remains created by its Worker Package.
+Worker remains created by its Worker Package. Distributed Worker placement
+performs the same Builder preflight on each candidate Computer, so a Worker is
+not assigned to a trusted Node that cannot satisfy its declared runtime.
 
 ## Shell Organizer Package
 

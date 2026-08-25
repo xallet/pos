@@ -755,9 +755,11 @@ capabilities exist, and which Package supplied each observation.
   Computer Nodes through the same resolver; guest OCI placement now uses the
   same single-candidate resolution after the guest binding is validated. Direct
   Worker Load placement now resolves the requested Worker Package's
-  `worker.apply` capability across eligible Computer Nodes and persists the
-  selected Package/Node pair; cross-Computer activation uses the signed remote
-  command path; the restart handoff acceptance now exercises the
+  `worker.apply` capability across eligible Computer Nodes, preflights each
+  declared Builder requirement on the candidate Computer, and retains the
+  selected Builder in the resolution trail; it persists the selected
+  Package/Node pair; cross-Computer activation uses the signed remote command
+  path; the restart handoff acceptance now exercises the
   prepare/activate flow through a real local TLS HTTP boundary.
   Local Package activation now also resolves capability plus declared role
   through the same kernel selection boundary before binding an adapter.

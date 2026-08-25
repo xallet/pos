@@ -222,6 +222,44 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 	return state, nil
 }
 
+// resolveBuilderPackagesForInventory resolves all Builder requirements for a
+// specific observed Computer and returns the first selected Builder Package
+// for the caller's explanation trail. Every requirement must resolve before
+// the Computer is considered eligible.
+func resolveBuilderPackagesForInventory(inventory HostRuntimeInventory, requirements []PocketBuilderRequirement) (string, string) {
+	if len(requirements) == 0 {
+		return "", ""
+	}
+	if !inventory.Computer.Health.InventoryFresh {
+		return "", "Computer inventory is stale; required Builder Packages cannot be resolved"
+	}
+	selectedPackageID := ""
+	for _, requirement := range requirements {
+		candidates := make([]packagekernel.ResolutionCandidate, 0)
+		for _, pkg := range inventory.Computer.Packages {
+			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) || !packageVersionMatches(pkg.Version, requirement.Version) {
+				continue
+			}
+			candidates = append(candidates, packagekernel.ResolutionCandidate{
+				PackageID: pkg.ID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleBuilder},
+				NodeID: inventory.NodeID, BuilderPackageID: pkg.ID,
+				Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Health: "healthy", Trust: pkg.Ownership,
+			})
+		}
+		trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+			ID:         "builder-placement:" + inventory.NodeID + ":" + requirement.Capability + requirement.Version,
+			Capability: requirement.Capability, NodeID: inventory.NodeID,
+		}, candidates)
+		if err != nil || trail.Status != packagekernel.ResolutionResolved {
+			return "", "required Builder Package " + requirement.Capability + requirement.Version + " is unavailable"
+		}
+		if selectedPackageID == "" {
+			selectedPackageID = trail.SelectedPackageID
+		}
+	}
+	return selectedPackageID, ""
+}
+
 func (c *ControlPlane) RequiredBuildersAvailable(pocketID, itemID string) (bool, string) {
 	requirements, err := c.builderRequirementsForPocketItem(pocketID, itemID)
 	if err != nil || len(requirements) == 0 {
