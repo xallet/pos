@@ -469,8 +469,11 @@ type LoadSpec struct {
 // Load is the live runtime realization of a Pocket Item. It exposes a
 // provider-neutral spec and observation rather than a Manifest/State wrapper.
 type Load struct {
-	LoadID         string          `json:"loadId"`
-	ID             string          `json:"id,omitempty"`
+	LoadID string `json:"loadId"`
+	ID     string `json:"id,omitempty"`
+	// ContainerID is the Xallet-owned isolation identity for a Manager-created
+	// Container. EngineNativeID remains provider-owned and is not the graph ID.
+	ContainerID    string          `json:"containerId,omitempty"`
 	PocketID       string          `json:"pocketId"`
 	ItemID         string          `json:"itemId"`
 	Kind           PocketItemKind  `json:"kind"`

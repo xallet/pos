@@ -118,7 +118,12 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 			if nativeID == "" {
 				continue
 			}
-			state, inspectErr := engine.Inspect(ctx, EngineInstance{ID: nativeID, EngineID: engine.ID()})
+			managedRuntime, knownRuntime := knownManaged[engine.ID()][nativeID]
+			containerID := ""
+			if knownRuntime {
+				containerID = containerIDForLoad(managedRuntime.LoadID)
+			}
+			state, inspectErr := engine.Inspect(ctx, EngineInstance{ID: nativeID, EngineID: engine.ID(), ContainerID: containerID})
 			if ctx.Err() != nil {
 				containerObservationComplete = false
 				engineObservation.ContainerStatus = "timed-out"
@@ -131,13 +136,12 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 				}
 				continue
 			}
-			cpuPercent, memoryBytes, cpuObserved, memoryObserved := containerResourceUsage(ctx, engine, nativeID, state.Running)
+			cpuPercent, memoryBytes, cpuObserved, memoryObserved := containerResourceUsage(ctx, engine, nativeID, containerID, state.Running)
 			if ctx.Err() != nil {
 				containerObservationComplete = false
 				engineObservation.ContainerStatus = "timed-out"
 				break
 			}
-			managedRuntime, knownRuntime := knownManaged[engine.ID()][nativeID]
 			managed := managedIDs[nativeID] || knownRuntime
 			objectID, source, ownership := observedContainerObservationID(engine.ID(), nativeID), "oci-runtime", "observed"
 			if managed {
@@ -375,7 +379,7 @@ func observeOCIResourceStatus(ctx context.Context, engine ContainerEngine, kind 
 // engine stats for any observed running container. Statistics are best-effort:
 // an unavailable CPU or memory sample remains unknown rather than becoming
 // zero resource pressure.
-func containerResourceUsage(ctx context.Context, engine ContainerEngine, nativeID string, running bool) (cpuPercent float64, memoryBytes uint64, cpuObserved bool, memoryObserved bool) {
+func containerResourceUsage(ctx context.Context, engine ContainerEngine, nativeID, containerID string, running bool) (cpuPercent float64, memoryBytes uint64, cpuObserved bool, memoryObserved bool) {
 	if !running {
 		return 0, 0, false, false
 	}
@@ -383,7 +387,7 @@ func containerResourceUsage(ctx context.Context, engine ContainerEngine, nativeI
 	if !ok {
 		return 0, 0, false, false
 	}
-	stats, err := reader.Stats(ctx, EngineInstance{ID: nativeID, EngineID: engine.ID()})
+	stats, err := reader.Stats(ctx, EngineInstance{ID: nativeID, EngineID: engine.ID(), ContainerID: containerID})
 	if err != nil {
 		return 0, 0, false, false
 	}

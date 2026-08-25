@@ -74,7 +74,7 @@ func TestPackageContainerEngineKeepsSecretValuesOutsideIntent(t *testing.T) {
 		t.Fatal("expected Package-backed Container engine")
 	}
 	instance, err := engine.Create(context.Background(), InstanceSpec{
-		Name: "web", Image: "example/web:latest",
+		Name: "web", Image: "example/web:latest", ContainerID: "container:xallet/load/test",
 		Environment:          map[string]string{"MODE": "test"},
 		SensitiveEnvironment: map[string]string{"API_TOKEN": "do-not-log"},
 	})
@@ -96,6 +96,42 @@ func TestPackageContainerEngineKeepsSecretValuesOutsideIntent(t *testing.T) {
 	}
 	if request.Instance == nil || len(request.Instance.SecretEnvironmentKeys) != 1 || request.Instance.SecretEnvironmentKeys[0] != "API_TOKEN" {
 		t.Fatalf("secret name was not represented in the neutral contract: %+v", request.Instance)
+	}
+	if request.ContainerID != "container:xallet/load/test" || plugin.invocations[0].ContainerID != request.ContainerID {
+		t.Fatalf("Xallet Container identity was not carried across the Manager boundary: request=%q invocation=%q", request.ContainerID, plugin.invocations[0].ContainerID)
+	}
+}
+
+func TestPackageContainerEngineCarriesContainerIdentityAcrossLifecycle(t *testing.T) {
+	plugin := &recordingOCIPlugin{}
+	engine := newPackageContainerEngine(plugin, plugin.ID(), EngineDocker)
+	containerID := "container:xallet/load/lifecycle"
+	instance, err := engine.Create(context.Background(), InstanceSpec{
+		Name: "lifecycle", Image: "example/worker:1", ContainerID: containerID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instance.ContainerID != containerID {
+		t.Fatalf("Create did not retain Xallet Container identity: %+v", instance)
+	}
+	if err := engine.Start(context.Background(), instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Inspect(context.Background(), instance); err != nil {
+		t.Fatal(err)
+	}
+	if len(plugin.invocations) != 3 {
+		t.Fatalf("unexpected invocation count: %d", len(plugin.invocations))
+	}
+	for _, invocation := range plugin.invocations {
+		var request ociProtocol.Request
+		if err := json.Unmarshal(invocation.Intent, &request); err != nil {
+			t.Fatal(err)
+		}
+		if request.ContainerID != containerID || invocation.ContainerID != containerID {
+			t.Fatalf("Container identity was lost at %s: request=%q invocation=%q", request.Operation, request.ContainerID, invocation.ContainerID)
+		}
 	}
 }
 
@@ -146,6 +182,9 @@ func TestManagedWorkerRunsInsideContainerThroughSelectedManagerPackage(t *testin
 	if record.Loads[0].EngineID != EngineDocker || record.Loads[0].EngineNativeID != "container-native-id" || record.Loads[0].Status != LoadRunning {
 		t.Fatalf("Container Worker lost its Manager-created Container identity: %+v", record.Loads)
 	}
+	if record.Loads[0].ContainerID != containerIDForLoad(record.Loads[0].LoadID) {
+		t.Fatalf("Container Worker lost its stable Xallet Container identity: %+v", record.Loads[0])
+	}
 	observed, err := supervisor.pocketController.Observe(context.Background(), load.ID)
 	if err != nil || len(observed.Loads) != 1 || observed.Loads[0].Status != LoadRunning {
 		t.Fatalf("Container Worker observation did not remain healthy: record=%+v err=%v", observed, err)
@@ -162,6 +201,13 @@ func TestManagedWorkerRunsInsideContainerThroughSelectedManagerPackage(t *testin
 	}
 	if createInvocation == nil || createInvocation.PackageID != manager.ID() {
 		t.Fatalf("Container creation did not cross the selected Manager Package: %+v", manager.invocations)
+	}
+	var createRequest ociProtocol.Request
+	if err := json.Unmarshal(createInvocation.Intent, &createRequest); err != nil {
+		t.Fatal(err)
+	}
+	if createRequest.ContainerID != record.Loads[0].ContainerID || createInvocation.ContainerID != record.Loads[0].ContainerID {
+		t.Fatalf("Container identity did not cross the composed Manager boundary: request=%q invocation=%q load=%q", createRequest.ContainerID, createInvocation.ContainerID, record.Loads[0].ContainerID)
 	}
 }
 

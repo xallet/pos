@@ -259,8 +259,11 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 		}
 		for replica := 1; replica <= effectiveReplicas(service); replica++ {
 			now := time.Now().UTC()
+			loadID := pocketLoadID(record.ID, serviceID, replica)
+			containerID := containerIDForLoad(loadID)
 			instanceSpec := InstanceSpec{
 				Name:                 engineInstanceName(record.ID, serviceID, replica),
+				ContainerID:          containerID,
 				ApplicationID:        record.ID,
 				ServiceID:            serviceID,
 				Image:                service.Image,
@@ -294,6 +297,9 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 			if err != nil {
 				return c.failStart(id, loads, fmt.Errorf("create service %s replica %d: %w", serviceID, replica, err))
 			}
+			// Container identity is kernel-owned; provider adapters must not
+			// replace it with a native engine identity.
+			engineInstance.ContainerID = containerID
 			if len(instanceSpec.PreStartCommands) > 0 {
 				if operator, ok := engine.(ContainerOperator); ok {
 					for _, command := range instanceSpec.PreStartCommands {
@@ -309,7 +315,8 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 			}
 			instance := Load{
 				ID:             fmt.Sprintf("%s.%s.%d", record.ID, serviceID, replica),
-				LoadID:         pocketLoadID(record.ID, serviceID, replica),
+				LoadID:         loadID,
+				ContainerID:    containerID,
 				ServiceID:      serviceID,
 				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
@@ -454,8 +461,11 @@ func (c *PocketController) Update(
 		}
 		for replica := 1; replica <= effectiveReplicas(service); replica++ {
 			now := time.Now().UTC()
+			loadID := pocketLoadID(record.ID, serviceID, replica)
+			containerID := containerIDForLoad(loadID)
 			instanceSpec := InstanceSpec{
 				Name:                 engineRevisionInstanceName(record.ID, serviceID, record.Revision, replica),
+				ContainerID:          containerID,
 				ApplicationID:        record.ID,
 				ServiceID:            serviceID,
 				Image:                service.Image,
@@ -489,6 +499,7 @@ func (c *PocketController) Update(
 			if err != nil {
 				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("create update service %s replica %d: %w", serviceID, replica, err))
 			}
+			engineInstance.ContainerID = containerID
 			if len(instanceSpec.PreStartCommands) > 0 {
 				if operator, ok := engine.(ContainerOperator); ok {
 					for _, command := range instanceSpec.PreStartCommands {
@@ -504,6 +515,8 @@ func (c *PocketController) Update(
 			}
 			instance := Load{
 				ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
+				LoadID:         loadID,
+				ContainerID:    containerID,
 				ServiceID:      serviceID,
 				PocketID:       servicePlan.PocketID,
 				Replica:        replica,
@@ -807,7 +820,7 @@ func (c *PocketController) Logs(ctx context.Context, id, serviceID string, tail 
 		if !ok {
 			return "", fmt.Errorf("engine adapter %s is unavailable", instance.EngineID)
 		}
-		return engine.Logs(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID}, tail)
+		return engine.Logs(ctx, engineInstanceForLoad(instance), tail)
 	}
 	return "", fmt.Errorf("service instance %s not found", serviceID)
 }
@@ -826,7 +839,7 @@ func (c *PocketController) Exec(
 	if !ok {
 		return "", fmt.Errorf("engine %s does not support exec", instance.EngineID)
 	}
-	return operator.Exec(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID}, command)
+	return operator.Exec(ctx, engineInstanceForLoad(instance), command)
 }
 
 func (c *PocketController) Stats(
@@ -842,7 +855,7 @@ func (c *PocketController) Stats(
 	if !ok {
 		return nil, fmt.Errorf("engine %s does not support stats", instance.EngineID)
 	}
-	return operator.Stats(ctx, EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID})
+	return operator.Stats(ctx, engineInstanceForLoad(instance))
 }
 
 func (c *PocketController) GatewayRoutes(id string) ([]PocketGatewayRouteView, error) {
@@ -928,7 +941,7 @@ func (c *PocketController) cleanupLoads(
 			failures = append(failures, fmt.Sprintf("%s: engine adapter %s is unavailable", instance.ServiceID, instance.EngineID))
 			continue
 		}
-		engineInstance := EngineInstance{ID: instance.EngineNativeID, EngineID: instance.EngineID}
+		engineInstance := engineInstanceForLoad(instance)
 		exists := true
 		if err := requireXRIOperation(engine, XRIOperationObserve); err != nil {
 			instance.Status = LoadFailed
@@ -1159,7 +1172,7 @@ func (c *PocketController) probeLoads(
 				errs[index] = err
 				return
 			}
-			state, err := engine.Inspect(ctx, EngineInstance{ID: replicas[index].EngineNativeID, EngineID: replicas[index].EngineID})
+			state, err := engine.Inspect(ctx, engineInstanceForLoad(replicas[index]))
 			if err != nil {
 				errs[index] = err
 				return
@@ -1271,6 +1284,25 @@ func engineRevisionInstanceName(applicationID, serviceID string, revision, repli
 	name := strings.ToLower(fmt.Sprintf("xallet-%s-%s-r%d-%d", applicationID, serviceID, revision, replica))
 	name = engineNamePattern.ReplaceAllString(name, "-")
 	return strings.Trim(name, "-.")
+}
+
+// containerIDForLoad derives the stable Xallet Container identity from the
+// canonical Load identity. The Manager may return a different native ID, but
+// that provider identity never replaces this graph identity.
+func containerIDForLoad(loadID string) string {
+	loadID = strings.TrimSpace(loadID)
+	if loadID == "" {
+		return ""
+	}
+	return "container:xallet/load/" + runtimeIdentifierSegment(loadID)
+}
+
+func engineInstanceForLoad(load Load) EngineInstance {
+	containerID := strings.TrimSpace(load.ContainerID)
+	if containerID == "" {
+		containerID = containerIDForLoad(load.LoadID)
+	}
+	return EngineInstance{ID: load.EngineNativeID, EngineID: load.EngineID, ContainerID: containerID}
 }
 
 func (c *PocketController) resolveBuild(build ImageBuildSpec) ImageBuildSpec {

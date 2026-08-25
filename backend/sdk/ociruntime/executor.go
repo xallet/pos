@@ -242,6 +242,9 @@ func (e Executor) create(ctx context.Context, binary string, input ociProtocol.R
 		args = append(args, "--label", "co.xallet.application="+spec.ApplicationID)
 	}
 	args = append(args, "--label", "co.xallet.managed=true")
+	if input.ContainerID != "" {
+		args = append(args, "--label", "co.xallet.container="+input.ContainerID)
+	}
 	if spec.ServiceID != "" {
 		args = append(args, "--label", "co.xallet.service="+spec.ServiceID)
 	}

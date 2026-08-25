@@ -61,6 +61,7 @@ func (e *packageContainerEngine) Build(ctx context.Context, image string, build 
 func (e *packageContainerEngine) Create(ctx context.Context, spec InstanceSpec) (EngineInstance, error) {
 	secretEnvironment := cloneStringMap(spec.SensitiveEnvironment)
 	request := ociProtocol.NewRequest("create:"+spec.Name, string(e.id), ociProtocol.OperationCreate)
+	request.ContainerID = spec.ContainerID
 	request.Instance = toOCIInstanceSpec(spec)
 	response, err := e.invoke(ctx, pluginprotocol.OperationApply, request, secretEnvironment)
 	if err != nil {
@@ -73,19 +74,19 @@ func (e *packageContainerEngine) Create(ctx context.Context, spec InstanceSpec) 
 	if engineID == "" {
 		engineID = e.id
 	}
-	return EngineInstance{ID: response.Instance.ID, EngineID: engineID}, nil
+	return EngineInstance{ID: response.Instance.ID, EngineID: engineID, ContainerID: spec.ContainerID}, nil
 }
 
 func (e *packageContainerEngine) Start(ctx context.Context, instance EngineInstance) error {
 	request := ociProtocol.NewRequest("start:"+instance.ID, string(e.id), ociProtocol.OperationStart)
-	request.InstanceID = instance.ID
+	request.InstanceID, request.ContainerID = instance.ID, instance.ContainerID
 	_, err := e.invoke(ctx, pluginprotocol.OperationApply, request, nil)
 	return err
 }
 
 func (e *packageContainerEngine) Stop(ctx context.Context, instance EngineInstance, timeoutSeconds int) error {
 	request := ociProtocol.NewRequest("stop:"+instance.ID, string(e.id), ociProtocol.OperationStop)
-	request.InstanceID = instance.ID
+	request.InstanceID, request.ContainerID = instance.ID, instance.ContainerID
 	request.Tail = timeoutSeconds
 	_, err := e.invoke(ctx, pluginprotocol.OperationApply, request, nil)
 	return err
@@ -93,14 +94,14 @@ func (e *packageContainerEngine) Stop(ctx context.Context, instance EngineInstan
 
 func (e *packageContainerEngine) Remove(ctx context.Context, instance EngineInstance) error {
 	request := ociProtocol.NewRequest("remove:"+instance.ID, string(e.id), ociProtocol.OperationRemove)
-	request.InstanceID = instance.ID
+	request.InstanceID, request.ContainerID = instance.ID, instance.ContainerID
 	_, err := e.invoke(ctx, pluginprotocol.OperationRemove, request, nil)
 	return err
 }
 
 func (e *packageContainerEngine) Logs(ctx context.Context, instance EngineInstance, tail int) (string, error) {
 	request := ociProtocol.NewRequest("logs:"+instance.ID, string(e.id), ociProtocol.OperationLogs)
-	request.InstanceID, request.Tail = instance.ID, tail
+	request.InstanceID, request.ContainerID, request.Tail = instance.ID, instance.ContainerID, tail
 	response, err := e.invoke(ctx, pluginprotocol.OperationObserve, request, nil)
 	if err != nil {
 		return "", err
@@ -110,7 +111,7 @@ func (e *packageContainerEngine) Logs(ctx context.Context, instance EngineInstan
 
 func (e *packageContainerEngine) Inspect(ctx context.Context, instance EngineInstance) (EngineInstanceState, error) {
 	request := ociProtocol.NewRequest("inspect:"+instance.ID, string(e.id), ociProtocol.OperationInspect)
-	request.InstanceID = instance.ID
+	request.InstanceID, request.ContainerID = instance.ID, instance.ContainerID
 	response, err := e.invoke(ctx, pluginprotocol.OperationObserve, request, nil)
 	if err != nil {
 		return EngineInstanceState{}, err
@@ -134,7 +135,7 @@ func (e *packageContainerEngine) EnsureNetwork(ctx context.Context, name string,
 
 func (e *packageContainerEngine) ConnectNetwork(ctx context.Context, instance EngineInstance, network string, aliases []string) error {
 	request := ociProtocol.NewRequest("connect-network:"+instance.ID+":"+network, string(e.id), ociProtocol.OperationConnectNetwork)
-	request.InstanceID, request.Network, request.Aliases = instance.ID, network, append([]string(nil), aliases...)
+	request.InstanceID, request.ContainerID, request.Network, request.Aliases = instance.ID, instance.ContainerID, network, append([]string(nil), aliases...)
 	_, err := e.invoke(ctx, pluginprotocol.OperationApply, request, nil)
 	return err
 }
@@ -162,14 +163,14 @@ func (e *packageContainerEngine) RemoveVolume(ctx context.Context, name string) 
 
 func (e *packageContainerEngine) Exec(ctx context.Context, instance EngineInstance, command []string) (string, error) {
 	request := ociProtocol.NewRequest("exec:"+instance.ID, string(e.id), ociProtocol.OperationExec)
-	request.InstanceID, request.Args = instance.ID, append([]string(nil), command...)
+	request.InstanceID, request.ContainerID, request.Args = instance.ID, instance.ContainerID, append([]string(nil), command...)
 	response, err := e.invoke(ctx, pluginprotocol.OperationApply, request, nil)
 	return response.Output, err
 }
 
 func (e *packageContainerEngine) Stats(ctx context.Context, instance EngineInstance) (map[string]string, error) {
 	request := ociProtocol.NewRequest("stats:"+instance.ID, string(e.id), ociProtocol.OperationStats)
-	request.InstanceID = instance.ID
+	request.InstanceID, request.ContainerID = instance.ID, instance.ContainerID
 	response, err := e.invoke(ctx, pluginprotocol.OperationObserve, request, nil)
 	return response.Stats, err
 }
@@ -251,6 +252,7 @@ func (e *packageContainerEngine) invoke(ctx context.Context, operation string, r
 		PackageID:         e.packageID,
 		Load:              Manifest{ID: "oci-manager:" + request.RequestID},
 		Driver:            &Driver{Provider: string(e.id), Component: "oci-manager"},
+		ContainerID:       request.ContainerID,
 		SecretEnvironment: cloneStringMap(secretEnvironment),
 		Intent:            payload,
 	}

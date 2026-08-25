@@ -11,7 +11,10 @@ import (
 )
 
 type InstanceSpec struct {
-	Name                 string
+	Name string
+	// ContainerID is assigned by xalletd and is distinct from the provider's
+	// native Container ID returned by Create.
+	ContainerID          string
 	ApplicationID        string
 	ServiceID            string
 	Image                string
@@ -40,8 +43,9 @@ type InstanceSpec struct {
 }
 
 type EngineInstance struct {
-	ID       string
-	EngineID EngineID
+	ID          string
+	EngineID    EngineID
+	ContainerID string
 }
 
 type EngineInstanceState struct {
@@ -225,7 +229,7 @@ func (e *CLIContainerEngine) Create(ctx context.Context, spec InstanceSpec) (Eng
 	if engineID == "" {
 		engineID = e.id
 	}
-	return EngineInstance{ID: response.Instance.ID, EngineID: engineID}, nil
+	return EngineInstance{ID: response.Instance.ID, EngineID: engineID, ContainerID: spec.ContainerID}, nil
 }
 
 func (e *CLIContainerEngine) Start(ctx context.Context, instance EngineInstance) error {

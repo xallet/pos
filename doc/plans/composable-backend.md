@@ -634,9 +634,11 @@ only through the versioned IPC/RPC contract.
 - [x] Keep Containers as Manager-created isolation boundaries containing
   Workers, not as a Package role. The OCI Manager action contract now owns
   Container lifecycle, network and volume attachment, operator calls, and
-  engine inventory while the kernel keeps Container and Worker identity. An
-  explicit composition exposes no built-in native Container adapter when the
-  OCI Manager Package is absent.
+  engine inventory while the kernel keeps Container and Worker identity. The
+  stable Xallet Container ID now crosses the typed Manager boundary separately
+  from the provider-native instance ID and is preserved on lifecycle and
+  observation calls. An explicit composition exposes no built-in native
+  Container adapter when the OCI Manager Package is absent.
 - [x] Replace direct kernel imports of provider implementations with capability
   requests resolved through the Package graph. `internal/runtime` now imports
   only public protocols and SDKs; the unconfigured Webview fallback is

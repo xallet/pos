@@ -322,8 +322,9 @@ references.
 mechanics. The kernel adapter owns only the XRI projection and sends lifecycle
 intent through the Package boundary.
 
-The OCI request carries Container identity, image, resource, network, volume,
-health, and command intent. The same contract covers network attachment,
+The OCI request carries the stable Xallet-owned Container identity separately
+from the provider-native instance ID, along with image, resource, network,
+volume, health, and command intent. The same contract covers network attachment,
 named-volume lifecycle, exec, stats, managed-resource pruning, registry login,
 engine events, and managed or observed resource listing. Secret environment
 values are deliberately absent; only secret environment names cross in the

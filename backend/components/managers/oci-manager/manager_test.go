@@ -96,6 +96,21 @@ func TestHandlerDescriptorAndTypedCreateResponse(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsContainerIdentityMismatch(t *testing.T) {
+	handler := NewHandler(Config{Runner: &recordingRunner{}, BinaryFor: func(string) string { return "docker" }})
+	input := ociProtocol.NewRequest("inspect-1", "docker", ociProtocol.OperationInspect)
+	input.ContainerID = "container:xallet/load/one"
+	payload, _ := json.Marshal(input)
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "inspect-1", Operation: pluginprotocol.OperationObserve,
+		Plugin: DefaultPluginID, Kind: pluginprotocol.KindManager,
+		ContainerID: "container:xallet/load/two", Intent: payload,
+	})
+	if response.OK {
+		t.Fatal("expected mismatched Container identity to be rejected")
+	}
+}
+
 func TestHandlerTypedEngineProbeResponse(t *testing.T) {
 	handler := NewHandler(Config{Runner: probeRunner{}, BinaryFor: func(string) string { return "docker" }})
 	response := invokeOCIRequest(handler, pluginprotocol.OperationObserve, ociProtocol.NewRequest("probe-1", "docker", ociProtocol.OperationProbe))

@@ -99,6 +99,9 @@ func (h Handler) HandleContext(parent context.Context, request pluginprotocol.Re
 	if err := input.Validate(); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
+	if input.ContainerID != request.ContainerID {
+		return pluginprotocol.ErrorResponse(request, errors.New("OCI Manager Container identity does not match Package request"))
+	}
 	if input.RequestID == "" {
 		input.RequestID = requestID(request)
 	}

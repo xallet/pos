@@ -39,6 +39,7 @@ func TestExecutorCreatesContainerWithSecretBoundary(t *testing.T) {
 	runner := &recordingRunner{}
 	executor := New(Config{Runner: runner})
 	request := ociProtocol.NewRequest("create-1", "docker", ociProtocol.OperationCreate)
+	request.ContainerID = "container:xallet/load/demo"
 	request.Instance = &ociProtocol.InstanceSpec{
 		Name: "xallet-api-1", ApplicationID: "demo", ServiceID: "api", Image: "example/api:1",
 		Environment:           map[string]string{"B": "two", "A": "one"},
@@ -60,7 +61,7 @@ func TestExecutorCreatesContainerWithSecretBoundary(t *testing.T) {
 	if !strings.Contains(call, "--env API_TOKEN") || strings.Contains(call, "private-value") {
 		t.Fatalf("secret boundary was not preserved: %s", call)
 	}
-	if !strings.Contains(call, "--label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.service=api") {
+	if !strings.Contains(call, "--label co.xallet.application=demo --label co.xallet.managed=true --label co.xallet.container=container:xallet/load/demo --label co.xallet.service=api") {
 		t.Fatalf("unexpected managed labels: %s", call)
 	}
 }

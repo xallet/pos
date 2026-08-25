@@ -43,10 +43,14 @@ const (
 )
 
 type Request struct {
-	Protocol    string            `json:"protocol"`
-	RequestID   string            `json:"requestId"`
-	EngineID    string            `json:"engineId"`
-	Operation   Operation         `json:"operation"`
+	Protocol  string    `json:"protocol"`
+	RequestID string    `json:"requestId"`
+	EngineID  string    `json:"engineId"`
+	Operation Operation `json:"operation"`
+	// ContainerID is the stable Xallet-owned Container identity. InstanceID
+	// remains the Manager/provider-native identity and must not become the
+	// public graph identity.
+	ContainerID string            `json:"containerId,omitempty"`
 	Image       string            `json:"image,omitempty"`
 	Platform    string            `json:"platform,omitempty"`
 	Build       *BuildSpec        `json:"build,omitempty"`
