@@ -194,7 +194,10 @@ func (s *Supervisor) organizerPlugin(organizer *PocketOrganizer, operation strin
 	} else {
 		requested = strings.TrimSpace(organizer.Provider)
 	}
-	if s.compositionConfigured {
+	s.packageSelectionMu.RLock()
+	configured := s.compositionConfigured
+	s.packageSelectionMu.RUnlock()
+	if configured {
 		return s.resolveConfiguredOrganizerPlugin(requested, operation)
 	}
 	if organizer.Plugin != nil && strings.TrimSpace(organizer.Plugin.Source) != "" {
@@ -218,7 +221,13 @@ func (s *Supervisor) resolveConfiguredOrganizerPlugin(requested, operation strin
 	capability := "organizer." + strings.TrimSpace(operation)
 	candidates := make([]packagekernel.ResolutionCandidate, 0)
 	invokers := make(map[string]Plugin)
+	s.packageSelectionMu.RLock()
+	active := make([]PluginManifest, 0, len(s.activePluginManifests))
 	for _, manifest := range s.activePluginManifests {
+		active = append(active, clonePluginManifest(manifest))
+	}
+	s.packageSelectionMu.RUnlock()
+	for _, manifest := range active {
 		packageID := strings.TrimSpace(manifest.ID)
 		if packageID == "" || !packageRolePresent(manifest.EffectiveRoles(), PackageRoleOrganizer) {
 			continue
