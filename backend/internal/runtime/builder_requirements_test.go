@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+func TestBuilderRequirementsForCapabilitiesKeepsOnlyPortableIntent(t *testing.T) {
+	requirements, err := builderRequirementsForCapabilities([]string{
+		"local-inference", "runtime.python>=3.12", "runtime.python>=3.12", "build.rust",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requirements) != 2 || requirements[0].Capability != "runtime.python" || requirements[0].Version != ">=3.12" || requirements[1].Capability != "build.rust" {
+		t.Fatalf("unexpected Builder requirements: %+v", requirements)
+	}
+}
+
 func TestBuilderRequirementsRuntimeResolvesBuilderPackageThroughKernel(t *testing.T) {
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
 	if err != nil {

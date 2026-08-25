@@ -14,6 +14,8 @@ import (
 
 var ErrWorkerAuthorizationRequired = errors.New("Worker execution is not authorized")
 
+var ErrWorkerBuilderUnavailable = errors.New("required Builder Package is unavailable")
+
 func (s *Supervisor) workerPlacementIsRemote(load Manifest) bool {
 	if s == nil || s.store == nil {
 		return false
@@ -99,6 +101,9 @@ func (s *Supervisor) startWorkerPackageWithAuthorization(
 	driver *Driver,
 	authorizationOverride *packageprotocol.AuthorizationContext,
 ) (State, error) {
+	if err := s.ensureWorkerBuilderRequirements(load); err != nil {
+		return s.store.SetStatus(load.ID, StatusBlocked, err.Error()), err
+	}
 	s.store.SetStatus(load.ID, StatusStarting, "starting Worker Package")
 	result, err := s.invokeWorkerPackageWithAuthorization(ctx, load, driver, pluginprotocol.OperationApply, authorizationOverride)
 	if err != nil {
@@ -121,6 +126,32 @@ func (s *Supervisor) startWorkerPackageWithAuthorization(
 	s.store.SetDesiredStatus(load.ID, StatusStopped)
 	s.store.ResetRestart(load.ID)
 	return s.store.SetStatus(load.ID, StatusStopped, message), nil
+}
+
+func (s *Supervisor) ensureWorkerBuilderRequirements(load Manifest) error {
+	requirements, err := builderRequirementsForCapabilities(load.Capabilities)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
+	}
+	if len(requirements) == 0 || s == nil || s.store == nil {
+		return nil
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		return nil
+	}
+	state, err := control.BuilderRequirementsRuntime(requirements)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
+	}
+	if state.Status != "ready" {
+		message := strings.TrimSpace(state.Message)
+		if message == "" {
+			message = "required Builder Package is unavailable"
+		}
+		return fmt.Errorf("%w: %s", ErrWorkerBuilderUnavailable, message)
+	}
+	return nil
 }
 
 func (s *Supervisor) stopWorkerPackage(ctx context.Context, load Manifest, driver *Driver) (State, error) {

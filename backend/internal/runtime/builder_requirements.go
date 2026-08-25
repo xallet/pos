@@ -50,6 +50,37 @@ func isPortableBuilderCapability(capability string) bool {
 	return false
 }
 
+// builderRequirementsForCapabilities extracts portable Builder intent from a
+// service or Worker capability list. Other service capabilities remain
+// workload context; only the Builder namespaces participate in admission.
+func builderRequirementsForCapabilities(capabilities []string) ([]PocketBuilderRequirement, error) {
+	if len(capabilities) == 0 {
+		return nil, nil
+	}
+	requirements := make([]PocketBuilderRequirement, 0)
+	seen := make(map[string]bool)
+	for _, value := range capabilities {
+		capability, version := splitBuilderRequirement(value)
+		capability = strings.ToLower(strings.TrimSpace(capability))
+		if !strings.HasPrefix(capability, "runtime.") && !strings.HasPrefix(capability, "build.") {
+			continue
+		}
+		requirement, err := normalizePocketBuilderRequirement(PocketBuilderRequirement{
+			Capability: capability,
+			Version:    version,
+		})
+		if err != nil {
+			return nil, err
+		}
+		key := requirement.Capability + requirement.Version
+		if !seen[key] {
+			requirements = append(requirements, requirement)
+			seen[key] = true
+		}
+	}
+	return requirements, nil
+}
+
 // packageVersionMatches compares numeric release components. Version command
 // output is normalized by extracting its first version-like token, so vendor
 // text never becomes portable placement data.

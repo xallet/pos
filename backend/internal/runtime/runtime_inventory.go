@@ -230,6 +230,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	value.Relations = append(value.Relations, packageRelations...)
 	value.Packages = mergeRuntimePackages(value.Packages)
 	value.Relations = append(value.Relations, localRuntimePackageRelations(value.Packages, observedAt)...)
+	value.Relations = append(value.Relations, workerBuilderPackageRelations(value.Packages, observedAt)...)
 	value.Relations = mergeRuntimeRelations(value.Relations)
 	if previousErr == nil {
 		value.Computer.BrowserContexts = append([]ComputerBrowserContext(nil), previous.Computer.BrowserContexts...)
@@ -585,12 +586,13 @@ func validateRuntimeSoftwareGraph(inventory HostRuntimeInventory) error {
 }
 
 func runtimeAndBuildCapabilities(capabilities []string) []string {
-	provided := make([]string, 0, len(capabilities))
-	for _, capability := range capabilities {
-		capability = strings.TrimSpace(capability)
-		if strings.HasPrefix(capability, "runtime.") || strings.HasPrefix(capability, "build.") {
-			provided = append(provided, capability)
-		}
+	requirements, err := builderRequirementsForCapabilities(capabilities)
+	if err != nil {
+		return nil
+	}
+	provided := make([]string, 0, len(requirements))
+	for _, requirement := range requirements {
+		provided = append(provided, requirement.Capability)
 	}
 	return uniqueSortedStrings(provided)
 }

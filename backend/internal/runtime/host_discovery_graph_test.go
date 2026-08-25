@@ -38,6 +38,25 @@ func TestObserveLocalRuntimeWorkersProjectsOnlyManagedDirectProcesses(t *testing
 	}
 }
 
+func TestWorkerBuilderPackageRelationsFollowPortableCapabilities(t *testing.T) {
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	relations := workerBuilderPackageRelations([]HostRuntimePackage{
+		{ID: "package:toolchain/python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.4", Capabilities: []string{"runtime.python"}},
+		{ID: "package:worker/process/agent", Roles: []PackageRole{PackageRoleWorker}, Capabilities: []string{"runtime.python>=3.12", "agent.monitor"}},
+	}, now)
+	if !hasRuntimeRelation(relations, "package:toolchain/python", "package:worker/process/agent", "hosts") {
+		t.Fatalf("Builder dependency was not projected into the graph: %+v", relations)
+	}
+	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{
+		Packages: []HostRuntimePackage{
+			{ID: "package:toolchain/python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.4"},
+			{ID: "package:worker/process/agent", Roles: []PackageRole{PackageRoleWorker}, Capabilities: []string{"runtime.python>=3.12"}},
+		}, Relations: relations,
+	}); err != nil {
+		t.Fatalf("Builder-to-Worker graph is invalid: %v", err)
+	}
+}
+
 func TestManagedContainerUsesRegistryBackedWorkerPackage(t *testing.T) {
 	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
 	manifest := Manifest{ID: "load-api", ServiceID: "notes-api", Name: "Notes API", Capabilities: []string{"notes.read"}}

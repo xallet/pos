@@ -71,6 +71,48 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 	return packages, workers, relations
 }
 
+// workerBuilderPackageRelations projects declared Builder dependencies into
+// the Computer graph. A Builder hosts a Worker Package; the live Worker
+// remains created by that Worker Package. This keeps execution dependency
+// separate from the Manager-created Container boundary.
+func workerBuilderPackageRelations(packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {
+	builders := make([]HostRuntimePackage, 0)
+	workers := make([]HostRuntimePackage, 0)
+	for _, pkg := range packages {
+		switch {
+		case packageHasRole(pkg, PackageRoleBuilder):
+			builders = append(builders, pkg)
+		case packageHasRole(pkg, PackageRoleWorker):
+			workers = append(workers, pkg)
+		}
+	}
+	relations := make([]HostRuntimeRelation, 0)
+	for _, worker := range workers {
+		requirements, err := builderRequirementsForCapabilities(worker.Capabilities)
+		if err != nil || len(requirements) == 0 {
+			continue
+		}
+		for _, builder := range builders {
+			matched := false
+			for _, requirement := range requirements {
+				if containsStringValue(builder.Capabilities, requirement.Capability) && packageVersionMatches(builder.Version, requirement.Version) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			relations = append(relations, HostRuntimeRelation{
+				Schema: "xallet.runtime.relation.v1", From: builder.ID, To: worker.ID,
+				Kind: packageRelationHosts, Evidence: []string{"worker.builder-requirement"},
+				Confidence: "high", ObservedAt: observedAt,
+			})
+		}
+	}
+	return relations
+}
+
 // localRuntimePackageRelations records which Manager Packages the local
 // Organizer uses. Both endpoints must have been independently observed.
 func localRuntimePackageRelations(packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {

@@ -138,6 +138,13 @@ Package and Computer Node through the kernel. The use state retains the safe
 resolution trail; executable paths and provider-native probing remain inside
 the Builder Package.
 
+Process Worker Loads use the same admission rule when their service declares a
+portable `runtime.*` or `build.*` capability. xalletd resolves each declared
+Builder requirement before invoking the Worker Package and leaves the Load
+blocked when the required Builder Package is unavailable. The Computer graph
+also records a Builder `hosts` relationship to the Worker Package; the live
+Worker remains created by its Worker Package.
+
 ## Shell Organizer Package
 
 `xallet.io/shell-organizer` owns command-based health probes for declared

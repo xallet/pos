@@ -92,6 +92,41 @@ func TestWorkerItemSelectsPackageAndRunsThroughWorkerProtocol(t *testing.T) {
 	}
 }
 
+func TestWorkerPackageBlocksWhenDeclaredBuilderIsUnavailable(t *testing.T) {
+	load := Manifest{
+		ID: "missing-builder-load", ServiceID: "missing-builder-service", Name: "Missing Builder",
+		Capabilities: []string{"runtime.missing-builder"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverProcess, Package: "xallet.io/script-runner", PluginVersion: "0.1.0",
+		}}},
+	}
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{load}), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-missing-builder", DisplayName: "Missing Builder"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RegisterRuntimeManifest(load); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ControlPlane().PublishLocalRuntimeInventory(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	worker := &recordingWorkerPackage{}
+	supervisor.SetPlugin(worker)
+	state, err := supervisor.Start(context.Background(), load)
+	if !errors.Is(err, ErrWorkerBuilderUnavailable) {
+		t.Fatalf("expected Builder admission failure, got state=%+v err=%v", state, err)
+	}
+	if state.Status != StatusBlocked || len(worker.invocations) != 0 {
+		t.Fatalf("Worker crossed the boundary without its Builder Package: state=%+v invocations=%d", state, len(worker.invocations))
+	}
+}
+
 func TestExplicitCompositionDoesNotInvokeRemovedWorkerPackage(t *testing.T) {
 	load := Manifest{
 		ID: "removed-worker-load", ServiceID: "worker-service", WorkerID: "worker:removed",
