@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
@@ -14,6 +15,10 @@ type scriptTaskPackageAdapter struct {
 	plugin              PluginInvoker
 	packageID           string
 	publishWorkerEvents func(Manifest, pluginprotocol.Result)
+}
+
+type scriptCommandPackageAdapter interface {
+	ExecuteCommand(context.Context, Manifest, string, string) (string, error)
 }
 
 func newScriptTaskPackageAdapter(plugin PluginInvoker, packageID string, publishers ...func(Manifest, pluginprotocol.Result)) LoadTaskAdapter {
@@ -66,6 +71,46 @@ func (a scriptTaskPackageAdapter) Execute(ctx context.Context, task LoadTask) (L
 	}
 	return LoadTaskResult{Status: LoadTaskReady, Message: firstNonEmpty(result.Message, "script Worker completed")}, nil
 }
+
+// ExecuteCommand sends a declared host command through the selected Script
+// Worker Package. It is used for lifecycle commands that are part of a
+// container declaration; xalletd owns admission and lifecycle ordering while
+// the Worker owns shell execution and native output.
+func (a scriptTaskPackageAdapter) ExecuteCommand(ctx context.Context, load Manifest, stage, command string) (string, error) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", fmt.Errorf("%s command is empty", stage)
+	}
+	shell, args, err := loadShellCommand(LoadShellAuto, command)
+	if err != nil {
+		return "", err
+	}
+	requestID := "devcontainer:" + firstNonEmpty(load.ID, "load") + ":" + firstNonEmpty(stage, "command")
+	invocation := PluginInvocation{
+		Operation:         pluginprotocol.OperationApply,
+		Kind:              pluginprotocol.KindWorker,
+		PackageID:         a.packageID,
+		WorkerID:          load.WorkerID,
+		ApprovalID:        requestID,
+		Load:              Manifest{ID: requestID, ServiceID: load.ServiceID, ItemID: a.packageID},
+		Driver:            &Driver{Command: shell, Args: args, Component: "devcontainer"},
+		CapabilityContext: []string{"worker.local-script", "worker.devcontainer.lifecycle"},
+	}
+	invocation, err = admitPackageInvocation(invocation, a.plugin, packageprotocol.RoleWorker)
+	if err != nil {
+		return "", fmt.Errorf("script Worker Package admission failed: %w", err)
+	}
+	result, err := a.plugin.Invoke(ctx, invocation)
+	if a.publishWorkerEvents != nil {
+		a.publishWorkerEvents(invocation.Load, result)
+	}
+	if err != nil {
+		return "", fmt.Errorf("script Worker Package failed: %w", err)
+	}
+	return result.Output, nil
+}
+
+var _ scriptCommandPackageAdapter = scriptTaskPackageAdapter{}
 
 type unavailableScriptTaskAdapter struct{}
 

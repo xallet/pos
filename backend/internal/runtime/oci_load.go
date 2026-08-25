@@ -205,8 +205,8 @@ func (s *Supervisor) runInitializeCommands(ctx context.Context, load Manifest, d
 	if dc == nil {
 		return nil
 	}
-	for _, command := range dc.InitializeCommand {
-		if err := s.runHostDevContainerCommand(ctx, load, "initialize", command); err != nil {
+	for index, command := range dc.InitializeCommand {
+		if err := s.runHostDevContainerCommand(ctx, load, fmt.Sprintf("initialize-%d", index), command); err != nil {
 			return err
 		}
 	}
@@ -230,6 +230,24 @@ func (s *Supervisor) runShutdownCommands(ctx context.Context, load Manifest, dri
 
 func (s *Supervisor) runHostDevContainerCommand(ctx context.Context, load Manifest, stage, command string) error {
 	s.store.AppendLog(load.ID, "devcontainer %s command: %s", stage, command)
+	s.reconcileMu.Lock()
+	scriptPackage := s.scriptPackage
+	allowScriptFallback := s.allowScriptFallback
+	s.reconcileMu.Unlock()
+	if scriptPackage != nil {
+		adapter, ok := newScriptTaskPackageAdapter(scriptPackage, scriptPackage.ID(), s.publishWorkerEvents).(scriptCommandPackageAdapter)
+		if !ok {
+			return fmt.Errorf("script Worker Package does not provide command execution")
+		}
+		output, err := adapter.ExecuteCommand(ctx, load, stage, command)
+		if len(output) > 0 {
+			s.store.AppendLog(load.ID, "%s", strings.TrimSpace(output))
+		}
+		return err
+	}
+	if !allowScriptFallback {
+		return errors.New("script Worker Package is not provided by the active composition")
+	}
 	output, err := s.runner.Run(ctx, s.root, nil, "sh", "-c", command)
 	if len(output) > 0 {
 		s.store.AppendLog(load.ID, "%s", strings.TrimSpace(string(output)))

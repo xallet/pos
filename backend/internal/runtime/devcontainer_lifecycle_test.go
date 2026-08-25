@@ -69,6 +69,48 @@ func TestDevContainerInitializeCommandFailureAbortsStartup(t *testing.T) {
 	}
 }
 
+func TestDevContainerInitializeCommandsUseSelectedScriptWorker(t *testing.T) {
+	runner := &recordingRunner{}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	plugin := &recordingScriptPlugin{}
+	su.reconcileMu.Lock()
+	su.scriptPackage = plugin
+	su.allowScriptFallback = false
+	su.reconcileMu.Unlock()
+
+	load, driver := devContainerLifecycleLoad()
+	if err := su.runInitializeCommands(context.Background(), load, driver); err != nil {
+		t.Fatalf("run initialize commands through Script Worker: %v", err)
+	}
+	if len(runner.callsCopy()) != 0 {
+		t.Fatalf("host runner executed despite selected Script Worker: %v", runner.callsCopy())
+	}
+	wantCommand, _, err := loadShellCommand(LoadShellAuto, "echo init-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin.invocation.Driver == nil || plugin.invocation.Driver.Command != wantCommand {
+		t.Fatalf("Script Worker did not receive lifecycle command: %+v", plugin.invocation)
+	}
+}
+
+func TestDevContainerInitializeCommandsRequireScriptWorkerInComposedRuntime(t *testing.T) {
+	runner := &recordingRunner{}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	su.SetScriptPackageFallback(false)
+
+	load, driver := devContainerLifecycleLoad()
+	err := su.runInitializeCommands(context.Background(), load, driver)
+	if err == nil || !strings.Contains(err.Error(), "script Worker Package") {
+		t.Fatalf("expected missing Script Worker error, got %v", err)
+	}
+	if len(runner.callsCopy()) != 0 {
+		t.Fatalf("host runner executed without a selected Script Worker: %v", runner.callsCopy())
+	}
+}
+
 func TestDevContainerShutdownCommandsRunOnHost(t *testing.T) {
 	runner := &recordingRunner{}
 	store := NewStore(HostDesktop, NewCatalog(nil))

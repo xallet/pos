@@ -18,4 +18,7 @@ built independently of `xalletd`.
 
 Successful execution and removal emit typed `xallet.worker.event.v1` facts in
 the plugin result. Output remains bounded to the approved action response and
-is not copied into the durable control-event stream.
+is not copied into the durable control-event stream. Declared devcontainer
+initialize and shutdown commands use this same Worker boundary when the
+Package is selected; xalletd retains only the lifecycle ordering and safe
+result.

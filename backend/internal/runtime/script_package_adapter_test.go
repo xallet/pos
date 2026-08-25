@@ -50,3 +50,25 @@ func TestScriptTaskPackageAdapterInvokesWorkerPackage(t *testing.T) {
 		t.Fatalf("expected enclosing approval to cross as approval identity, got %q", plugin.invocation.ApprovalID)
 	}
 }
+
+func TestScriptTaskPackageAdapterExecutesLifecycleCommandThroughWorker(t *testing.T) {
+	plugin := &recordingScriptPlugin{}
+	adapter := newScriptTaskPackageAdapter(plugin, plugin.ID()).(scriptCommandPackageAdapter)
+	output, err := adapter.ExecuteCommand(context.Background(), Manifest{ID: "dc-load", ServiceID: "devcontainer"}, "initialize-0", "echo ready")
+	if err != nil || output != "" {
+		t.Fatalf("unexpected lifecycle command result: output=%q err=%v", output, err)
+	}
+	if plugin.invocation.Operation != pluginprotocol.OperationApply || plugin.invocation.Kind != pluginprotocol.KindWorker {
+		t.Fatalf("unexpected lifecycle Worker invocation: %+v", plugin.invocation)
+	}
+	wantCommand, wantArgs, err := loadShellCommand(LoadShellAuto, "echo ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin.invocation.Driver == nil || plugin.invocation.Driver.Command != wantCommand || len(plugin.invocation.Driver.Args) != len(wantArgs) || plugin.invocation.Driver.Args[len(wantArgs)-1] != wantArgs[len(wantArgs)-1] {
+		t.Fatalf("unexpected lifecycle command: %+v", plugin.invocation.Driver)
+	}
+	if plugin.invocation.ApprovalID == "" || plugin.invocation.CapabilityContext[1] != "worker.devcontainer.lifecycle" {
+		t.Fatalf("expected lifecycle admission metadata: %+v", plugin.invocation)
+	}
+}

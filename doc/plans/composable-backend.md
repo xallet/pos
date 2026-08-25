@@ -821,7 +821,8 @@ capabilities exist, and which Package supplied each observation.
   desired/observed state, and audit remain kernel-owned.
 - [x] Route approved load-plan shell tasks through the selected Script Worker
   Package; the in-process adapter is only a development fallback when no
-  explicit composition is configured.
+  explicit composition is configured. Devcontainer initialize and shutdown
+  commands use the same Worker boundary when the Script Worker is selected.
 - [x] Route long-running native process Loads through the selected persistent
   Process Worker Package; the direct host process supervisor remains only a
   development fallback when no explicit composition is configured.
