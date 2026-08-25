@@ -46,7 +46,7 @@ func (p *recordingVirtualizerActionPackage) Invoke(_ context.Context, invocation
 	case virtualizerprotocol.OperationMachineStart:
 		response.MachineID, response.PID, response.Alive = request.LoadID, 6123, true
 	case virtualizerprotocol.OperationMachineStatus:
-		response.MachineID, response.PID, response.Alive = request.LoadID, 6123, true
+		response.MachineID, response.PID, response.Alive = firstNonEmpty(request.MachineID, request.LoadID), 6123, true
 	case virtualizerprotocol.OperationMachineStop:
 		response.MachineID, response.PID, response.Exited, response.Completed = request.MachineID, 6123, true, true
 	case virtualizerprotocol.OperationDiskCreate:
@@ -139,6 +139,10 @@ func TestPackageVirtualizerMachineManagerUsesTypedIntent(t *testing.T) {
 	if err != nil || machine.PID() != 6123 || !machine.Alive() {
 		t.Fatalf("expected Package-backed machine, machine=%v err=%v", machine, err)
 	}
+	metadata, ok := machine.(VirtualMachinePackageMetadata)
+	if !ok || metadata.PackageID() != plugin.ID() || metadata.MachineID() != "guest-load" {
+		t.Fatalf("expected Package machine metadata, metadata=%v ok=%t", metadata, ok)
+	}
 	var request virtualizerprotocol.Request
 	if err := json.Unmarshal(plugin.invocations[0].Intent, &request); err != nil {
 		t.Fatal(err)
@@ -151,6 +155,34 @@ func TestPackageVirtualizerMachineManagerUsesTypedIntent(t *testing.T) {
 	}
 	if machine.Alive() {
 		t.Fatal("Package-backed machine remained alive after stop")
+	}
+}
+
+func TestPackageVirtualizerMachineManagerRecoversByMachineIdentity(t *testing.T) {
+	plugin := &recordingVirtualizerActionPackage{}
+	adapter := newPackageVirtualizerAdapter(plugin, plugin.ID())
+	provider, ok := adapter.(VirtualizerMachineProvider)
+	if !ok {
+		t.Fatal("expected selected virtualizer Package to expose machine mechanics")
+	}
+	manager, ok := provider.MachineManager(HypervisorQEMU)
+	if !ok {
+		t.Fatal("expected QEMU machine manager")
+	}
+	recovery, ok := manager.(VirtualMachineRecovery)
+	if !ok {
+		t.Fatal("expected Package machine manager to expose recovery")
+	}
+	machine, err := recovery.Recover(context.Background(), "guest-load", "package-machine-7")
+	if err != nil || machine.PID() != 6123 || !machine.Alive() {
+		t.Fatalf("expected recovered Package machine, machine=%v err=%v", machine, err)
+	}
+	var request virtualizerprotocol.Request
+	if err := json.Unmarshal(plugin.invocations[0].Intent, &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Operation != virtualizerprotocol.OperationMachineStatus || request.LoadID != "guest-load" || request.MachineID != "package-machine-7" {
+		t.Fatalf("recovery did not use Package machine identity: %+v", request)
 	}
 }
 

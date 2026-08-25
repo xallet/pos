@@ -128,15 +128,23 @@ func (a *packageVirtualizerAdapter) MachineManager(hypervisor VMHypervisor) (Vir
 	if hypervisor == HypervisorVirtualization && runtime.GOOS != "darwin" {
 		return nil, false
 	}
-	return &packageVirtualMachineManager{adapter: a, hypervisor: hypervisor}, true
+	return &packageVirtualMachineManager{adapter: a, hypervisor: hypervisor, packageID: a.packageID}, true
 }
 
 type packageVirtualMachineManager struct {
 	adapter    *packageVirtualizerAdapter
 	hypervisor VMHypervisor
+	packageID  string
 }
 
 func (m *packageVirtualMachineManager) Hypervisor() VMHypervisor { return m.hypervisor }
+
+func (m *packageVirtualMachineManager) PackageID() string {
+	if m == nil {
+		return ""
+	}
+	return m.packageID
+}
 
 func (m *packageVirtualMachineManager) Available() bool {
 	return m != nil && m.adapter != nil && m.adapter.plugin != nil
@@ -170,6 +178,28 @@ func (m *packageVirtualMachineManager) Start(ctx context.Context, spec VMSpec, s
 	}, nil
 }
 
+// Recover re-enters the Organizer Package by its durable machine identity.
+// xalletd deliberately does not use the persisted PID or inspect the host
+// process table for Package-owned guests.
+func (m *packageVirtualMachineManager) Recover(ctx context.Context, loadID, machineID string) (VirtualMachine, error) {
+	if m == nil || m.adapter == nil {
+		return nil, fmt.Errorf("virtualizer Organizer machine manager is not configured")
+	}
+	loadID = strings.TrimSpace(loadID)
+	machineID = strings.TrimSpace(machineID)
+	if loadID == "" || machineID == "" {
+		return nil, fmt.Errorf("virtualizer machine recovery requires load and machine identities")
+	}
+	response, err := m.status(ctx, loadID, machineID)
+	if err != nil {
+		return nil, err
+	}
+	return &packageVirtualMachine{
+		manager: m, loadID: loadID, machineID: firstNonEmpty(response.MachineID, machineID),
+		pid: response.PID, alive: response.Alive && !response.Exited, exitCode: response.ExitCode,
+	}, nil
+}
+
 type packageVirtualMachine struct {
 	manager   *packageVirtualMachineManager
 	loadID    string
@@ -181,6 +211,20 @@ type packageVirtualMachine struct {
 }
 
 func (m *packageVirtualMachine) PID() int { return m.pid }
+
+func (m *packageVirtualMachine) PackageID() string {
+	if m == nil || m.manager == nil {
+		return ""
+	}
+	return m.manager.packageID
+}
+
+func (m *packageVirtualMachine) MachineID() string {
+	if m == nil {
+		return ""
+	}
+	return m.machineID
+}
 
 func (m *packageVirtualMachine) Identity() string {
 	if m == nil || strings.TrimSpace(m.machineID) == "" {
@@ -203,7 +247,7 @@ func (m *packageVirtualMachine) Wait() error {
 		return nil
 	}
 	for m.Alive() {
-		response, err := m.manager.status(context.Background(), m.loadID)
+		response, err := m.manager.status(context.Background(), m.loadID, m.machineID)
 		if err != nil {
 			return err
 		}
@@ -249,10 +293,10 @@ func (m *packageVirtualMachine) Stop(ctx context.Context, timeout time.Duration)
 	return nil
 }
 
-func (m *packageVirtualMachineManager) status(ctx context.Context, loadID string) (virtualizerprotocol.Response, error) {
+func (m *packageVirtualMachineManager) status(ctx context.Context, loadID, machineID string) (virtualizerprotocol.Response, error) {
 	return m.adapter.invokeMachine(ctx, virtualizerprotocol.Request{
 		Protocol: virtualizerprotocol.Version, RequestID: "virtualizer:machine:status:" + loadID,
-		Operation: virtualizerprotocol.OperationMachineStatus, LoadID: loadID,
+		Operation: virtualizerprotocol.OperationMachineStatus, LoadID: loadID, MachineID: machineID,
 	}, pluginprotocol.OperationObserve)
 }
 

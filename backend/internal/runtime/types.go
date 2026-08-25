@@ -338,6 +338,8 @@ type ProcessState struct {
 }
 
 type VirtualMachineState struct {
+	PackageID  string        `json:"packageId,omitempty"`
+	MachineID  string        `json:"machineId,omitempty"`
 	Process    *ProcessState `json:"process,omitempty"`
 	Hypervisor VMHypervisor  `json:"hypervisor"`
 	Image      string        `json:"image,omitempty"`

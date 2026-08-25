@@ -57,6 +57,28 @@ type VirtualMachineCommandMetadata interface {
 	CommandLine() []string
 }
 
+// VirtualMachinePackageMetadata identifies a machine owned by a selected
+// Organizer Package. The Package identity and provider machine identity are
+// safe lifecycle metadata; native process handles remain inside the Package.
+type VirtualMachinePackageMetadata interface {
+	PackageID() string
+	MachineID() string
+}
+
+// VirtualMachineRecovery is an optional recovery seam for Package-backed
+// machines. Recovery is addressed by the Package-owned machine identity, not
+// by asking xalletd to inspect or reattach a native host process.
+type VirtualMachineRecovery interface {
+	Recover(context.Context, string, string) (VirtualMachine, error)
+}
+
+// VirtualMachineManagerPackageMetadata identifies the Package that owns a
+// manager. It prevents a recovered machine from being routed to a different
+// Package that happens to provide the same hypervisor capability.
+type VirtualMachineManagerPackageMetadata interface {
+	PackageID() string
+}
+
 // VirtualMachineManager is a hypervisor adapter. It starts, detects, and stops
 // VMs for a specific hypervisor. There is one adapter per hypervisor so that a
 // missing capability fails with an explicit message instead of silently

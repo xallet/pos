@@ -17,7 +17,9 @@ Local QEMU and Apple Virtualization.framework guests use the persistent
 `machine.start`, `machine.stop`, and `machine.status` operations. The Package
 owns the native process or framework handle and translates provider state into
 the typed machine response; the kernel never constructs the native start or
-stop command for a selected Package.
+stop command for a selected Package. The kernel persists the Package and
+machine identities and re-enters `machine.status` through this boundary after
+restart; it does not recover Package-owned guests from a host PID.
 
 Command output and environment values remain inside the Package process. The
 Package returns only an accepted/not-accepted lifecycle result.

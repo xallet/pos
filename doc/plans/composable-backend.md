@@ -370,6 +370,9 @@ Directory rules:
   no longer the default path. The same Organizer Package now owns typed VM
   disk creation, inspection, resize/delete, snapshot actions, and local
   machine start/stop/status, including qemu-img and hypervisor mechanics.
+  Package-owned VM state records the Organizer and machine identities so
+  restart reconciliation re-enters `machine.status` through the Package
+  instead of inspecting a native host PID.
 - [x] `xallet.io/process-observer` owns native host process observation through
   `xallet.process.v1`; only the normalized process count, status, and timestamp
   enter the Computer graph.

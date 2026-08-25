@@ -995,12 +995,31 @@ func (s *Supervisor) ReconcileProcesses() {
 
 func (s *Supervisor) ReconcileVirtualMachines() {
 	for _, state := range s.store.List() {
-		if state.VirtualMachine == nil || state.VirtualMachine.Process == nil {
+		if state.VirtualMachine == nil {
 			continue
 		}
 		switch state.Status {
 		case StatusStarting, StatusRunning, StatusStopping:
 		default:
+			continue
+		}
+		if strings.TrimSpace(state.VirtualMachine.PackageID) != "" {
+			machine, err := s.recoverPackageVirtualMachine(state.LoadID, *state.VirtualMachine)
+			if err != nil || machine == nil || !machine.Alive() {
+				message := "virtualizer Organizer Package could not recover the machine"
+				if err != nil {
+					message += ": " + err.Error()
+				}
+				s.store.SetVirtualMachineExited(state.LoadID, StatusFailed, message, nil)
+				continue
+			}
+			s.vmMu.Lock()
+			s.virtualMachines[state.LoadID] = machine
+			s.vmMu.Unlock()
+			s.store.SetStatus(state.LoadID, StatusRunning, "virtual machine recovered by Organizer Package after xalletd restart")
+			continue
+		}
+		if state.VirtualMachine.Process == nil {
 			continue
 		}
 		process, err := s.processManager.Find(state.VirtualMachine.Process.PID, state.VirtualMachine.Process.Identity)
@@ -1290,6 +1309,29 @@ func (s *Supervisor) vmManagerFor(hypervisor VMHypervisor) (VirtualMachineManage
 	return manager, ok
 }
 
+func (s *Supervisor) vmPackageManagerFor(hypervisor VMHypervisor) (VirtualMachineManager, bool) {
+	s.reconcileMu.Lock()
+	manager, ok := s.vmPackageManagers[hypervisor]
+	s.reconcileMu.Unlock()
+	return manager, ok
+}
+
+func (s *Supervisor) recoverPackageVirtualMachine(loadID string, state VirtualMachineState) (VirtualMachine, error) {
+	manager, ok := s.vmPackageManagerFor(state.Hypervisor)
+	if !ok {
+		return nil, fmt.Errorf("virtualizer Organizer Package %q is not selected", state.PackageID)
+	}
+	owner, ok := manager.(VirtualMachineManagerPackageMetadata)
+	if !ok || !strings.EqualFold(strings.TrimSpace(owner.PackageID()), strings.TrimSpace(state.PackageID)) {
+		return nil, fmt.Errorf("virtualizer Organizer Package %q is not the persisted machine owner", state.PackageID)
+	}
+	recovery, ok := manager.(VirtualMachineRecovery)
+	if !ok {
+		return nil, fmt.Errorf("virtualizer Organizer Package %q does not support machine recovery", state.PackageID)
+	}
+	return recovery.Recover(context.Background(), loadID, state.MachineID)
+}
+
 func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, driver *Driver) (State, error) {
 	loadID := load.ID
 	manager, ok := s.vmManagerFor(driver.Hypervisor)
@@ -1367,15 +1409,30 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 	if metadata, ok := machine.(VirtualMachineCommandMetadata); ok {
 		argv = metadata.CommandLine()
 	}
-	state := s.store.SetVirtualMachineStarted(
-		loadID,
-		machine.PID(),
-		machine.Identity(),
-		argv,
-		driver.Hypervisor,
-		driver.Image,
-		diskPath,
-	)
+	var state State
+	if metadata, ok := machine.(VirtualMachinePackageMetadata); ok && strings.TrimSpace(metadata.PackageID()) != "" {
+		state = s.store.SetVirtualMachineStartedForPackage(
+			loadID,
+			machine.PID(),
+			machine.Identity(),
+			argv,
+			driver.Hypervisor,
+			driver.Image,
+			diskPath,
+			metadata.PackageID(),
+			metadata.MachineID(),
+		)
+	} else {
+		state = s.store.SetVirtualMachineStarted(
+			loadID,
+			machine.PID(),
+			machine.Identity(),
+			argv,
+			driver.Hypervisor,
+			driver.Image,
+			diskPath,
+		)
+	}
 	if hasHealthProbe(load) {
 		s.store.RecordHealth(loadID, HealthStarting, "waiting for health probe")
 		state = s.store.SetStatus(loadID, StatusStarting, "virtual machine started; waiting for health probe")
@@ -1422,7 +1479,20 @@ func (s *Supervisor) lookupVirtualMachine(loadID string) VirtualMachine {
 		return machine
 	}
 	state, ok := s.store.Get(loadID)
-	if !ok || state.VirtualMachine == nil || state.VirtualMachine.Process == nil || state.VirtualMachine.Process.PID <= 0 {
+	if !ok || state.VirtualMachine == nil {
+		return nil
+	}
+	if strings.TrimSpace(state.VirtualMachine.PackageID) != "" {
+		machine, err := s.recoverPackageVirtualMachine(loadID, *state.VirtualMachine)
+		if err != nil || machine == nil {
+			return nil
+		}
+		s.vmMu.Lock()
+		s.virtualMachines[loadID] = machine
+		s.vmMu.Unlock()
+		return machine
+	}
+	if state.VirtualMachine.Process == nil || state.VirtualMachine.Process.PID <= 0 {
 		return nil
 	}
 	process, err := s.processManager.Find(state.VirtualMachine.Process.PID, state.VirtualMachine.Process.Identity)

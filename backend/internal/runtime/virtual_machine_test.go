@@ -96,6 +96,25 @@ func (m *fakeVirtualMachineManager) Start(_ context.Context, spec VMSpec, stdout
 	return machine, nil
 }
 
+type fakeRecoverableVirtualMachineManager struct {
+	*fakeVirtualMachineManager
+	packageID    string
+	recoverCalls []struct {
+		loadID    string
+		machineID string
+	}
+}
+
+func (m *fakeRecoverableVirtualMachineManager) PackageID() string { return m.packageID }
+
+func (m *fakeRecoverableVirtualMachineManager) Recover(_ context.Context, loadID, machineID string) (VirtualMachine, error) {
+	m.recoverCalls = append(m.recoverCalls, struct {
+		loadID    string
+		machineID string
+	}{loadID: loadID, machineID: machineID})
+	return &fakeVM{pid: 7101, alive: true, identity: machineID, waited: make(chan error, 1)}, nil
+}
+
 func virtualMachineTestLoad(hypervisor VMHypervisor) Manifest {
 	return Manifest{
 		ID:        "22222222-2222-4222-8222-222222222222",
@@ -233,6 +252,53 @@ func TestSupervisorReconciledPersistedVirtualMachine(t *testing.T) {
 	state, _ := restored.Get(load.ID)
 	if state.Status != StatusRunning || state.VirtualMachine == nil || state.VirtualMachine.Process.PID != 5101 {
 		t.Fatalf("expected reconciled running VM, got %+v", state)
+	}
+}
+
+func TestSupervisorReconcilesPackageVirtualMachineThroughOrganizer(t *testing.T) {
+	load := virtualMachineTestLoad(HypervisorQEMU)
+	catalog := NewCatalog([]Manifest{load})
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("create persistent store: %v", err)
+	}
+	store.SetVirtualMachineStartedForPackage(
+		load.ID, 5101, "package-machine", []string{}, HypervisorQEMU,
+		"xallet-vm/ubuntu:24.04", "40G", "xallet.io/virtualizer-organizer", "package-machine-7",
+	)
+	if err := store.ControlPlane().Close(); err != nil {
+		t.Fatalf("close first control plane: %v", err)
+	}
+
+	restored, err := NewPersistentStore(HostDesktop, catalog, statePath)
+	if err != nil {
+		t.Fatalf("restore persistent store: %v", err)
+	}
+	defer restored.ControlPlane().Close()
+	processManager := newFakeProcessManager()
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, restored, &fakeRunner{})
+	supervisor.SetProcessManager(processManager)
+	manager := &fakeRecoverableVirtualMachineManager{
+		fakeVirtualMachineManager: newFakeVirtualMachineManager(HypervisorQEMU),
+		packageID:                 "xallet.io/virtualizer-organizer",
+	}
+	supervisor.reconcileMu.Lock()
+	supervisor.vmPackageManagers[HypervisorQEMU] = manager
+	supervisor.reconcileMu.Unlock()
+	supervisor.SetVirtualizerPackageFallback(false)
+
+	supervisor.ReconcileVirtualMachines()
+
+	state, _ := restored.Get(load.ID)
+	if state.Status != StatusRunning || state.VirtualMachine == nil || state.VirtualMachine.PackageID != "xallet.io/virtualizer-organizer" || state.VirtualMachine.MachineID != "package-machine-7" {
+		t.Fatalf("expected Package-owned VM reconciliation, got %+v", state)
+	}
+	if len(manager.recoverCalls) != 1 || manager.recoverCalls[0].loadID != load.ID || manager.recoverCalls[0].machineID != "package-machine-7" {
+		t.Fatalf("unexpected Package recovery calls: %+v", manager.recoverCalls)
+	}
+	if len(processManager.processes) != 0 {
+		t.Fatalf("Package-owned VM reconciliation inspected the host process manager: %+v", processManager.processes)
 	}
 }
 

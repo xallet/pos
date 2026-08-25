@@ -1079,6 +1079,32 @@ func (s *Store) SetVirtualMachineStarted(
 	hypervisor VMHypervisor,
 	image, disk string,
 ) State {
+	return s.setVirtualMachineStarted(loadID, pid, identity, command, hypervisor, image, disk, "", "")
+}
+
+// SetVirtualMachineStartedForPackage persists the Package and machine
+// identities required to recover a selected Organizer-owned guest. The
+// ProcessState remains a diagnostic projection for older/fallback adapters;
+// Package recovery never uses it as an authority.
+func (s *Store) SetVirtualMachineStartedForPackage(
+	loadID string,
+	pid int,
+	identity string,
+	command []string,
+	hypervisor VMHypervisor,
+	image, disk, packageID, machineID string,
+) State {
+	return s.setVirtualMachineStarted(loadID, pid, identity, command, hypervisor, image, disk, packageID, machineID)
+}
+
+func (s *Store) setVirtualMachineStarted(
+	loadID string,
+	pid int,
+	identity string,
+	command []string,
+	hypervisor VMHypervisor,
+	image, disk, packageID, machineID string,
+) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1087,6 +1113,8 @@ func (s *Store) SetVirtualMachineStarted(
 	state.Status = StatusRunning
 	state.Message = "virtual machine running"
 	state.VirtualMachine = &VirtualMachineState{
+		PackageID: packageID,
+		MachineID: machineID,
 		Process: &ProcessState{
 			PID:       pid,
 			Identity:  identity,
