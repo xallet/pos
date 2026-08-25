@@ -88,7 +88,7 @@ func DefaultCandidates() []Candidate {
 			{ID: "pacman", Name: "Pacman", Binary: "pacman", Capabilities: installerCapabilities([]string{"-Q"}), ListArgs: []string{"-Q"}, ListFormat: "whitespace"},
 			{ID: "snap", Name: "Snap", Binary: "snap", Capabilities: installerCapabilities([]string{"list"}), ListArgs: []string{"list"}, ListFormat: "table"},
 			{ID: "flatpak", Name: "Flatpak", Binary: "flatpak", Capabilities: installerCapabilities([]string{"list", "--app", "--columns=application,version"}), ListArgs: []string{"list", "--app", "--columns=application,version"}, ListFormat: "whitespace"},
-			{ID: "nix", Name: "Nix", Binary: "nix", Capabilities: installerCapabilities(nil)},
+			{ID: "nix", Name: "Nix", Binary: "nix", Capabilities: installerCapabilities([]string{"profile", "list", "--json"}), ListArgs: []string{"profile", "list", "--json"}, ListFormat: "nix-json"},
 			{ID: "apk", Name: "Alpine APK", Binary: "apk", Capabilities: installerCapabilities([]string{"info", "-v"}), ListArgs: []string{"info", "-v"}, ListFormat: "apk"},
 		}
 	}
@@ -121,6 +121,19 @@ func (p Probe) Observe(ctx context.Context) pluginprotocol.Observation {
 		}
 		output, err := p.run(ctx, candidate.Binary, candidate.ListArgs...)
 		if err != nil {
+			continue
+		}
+		if candidate.ListFormat == "nix-json" {
+			for _, entry := range parseNixProfileEntries(output) {
+				installations = append(installations, pluginprotocol.InstallationObservation{
+					ID:        "package:" + strings.ToLower(strings.TrimSpace(candidate.ID)) + "/" + safeID(entry.Name),
+					PackageID: managerID, Name: entry.Name, Version: entry.Version, Status: "installed", ObservedAt: time.Now().UTC(),
+				})
+				relations = append(relations, pluginprotocol.PackageRelationObservation{
+					From: managerID, To: "package:" + strings.ToLower(strings.TrimSpace(candidate.ID)) + "/" + safeID(entry.Name), Kind: "provides",
+					Evidence: []string{"manager.list"}, Confidence: "high", ObservedAt: time.Now().UTC(),
+				})
+			}
 			continue
 		}
 		for _, installation := range parseInstallations(candidate, output, managerID) {

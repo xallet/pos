@@ -117,6 +117,32 @@ func TestActionsParseAdditionalManagerListings(t *testing.T) {
 	if len(apk) != 1 || apk[0].Name != "jq" || apk[0].Version != "1.7.1-r0" {
 		t.Fatalf("unexpected APK listing: %+v", apk)
 	}
+	nix := parseListedInstallations([]byte(`{"elements":[{"active":true,"attrPath":"legacyPackages.x86_64-linux.jq","originalUrl":"flake:nixpkgs#jq","storePaths":["/nix/store/private-jq"]}]}`), "nix-json")
+	if len(nix) != 1 || nix[0].Name != "jq" || nix[0].Version != "flake:nixpkgs#jq" {
+		t.Fatalf("unexpected Nix listing: %+v", nix)
+	}
+}
+
+func TestActionsListNixProfile(t *testing.T) {
+	runner := commandRunnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
+		if binary != "nix" || strings.Join(args, " ") != "profile list --json" {
+			t.Fatalf("unexpected Nix list command: %s %s", binary, strings.Join(args, " "))
+		}
+		return []byte(`{"elements":[{"active":true,"name":"jq","originalUrl":"flake:nixpkgs#jq"}]}`), nil
+	})
+	actions := NewActions(ActionConfig{
+		Runner: runner,
+		LookPath: func(binary string) (string, error) {
+			if binary == "nix" {
+				return "/private/bin/nix", nil
+			}
+			return "", errors.New("not found")
+		},
+	})
+	installations, err := actions.List(context.Background(), "nix")
+	if err != nil || len(installations) != 1 || installations[0].Name != "jq" {
+		t.Fatalf("unexpected Nix actions listing: %+v err=%v", installations, err)
+	}
 }
 
 type commandRunnerFunc func(context.Context, string, ...string) ([]byte, error)

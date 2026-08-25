@@ -51,7 +51,7 @@ type databaseMigrationResponse struct {
 // installed Static PHP binary. XALLET_DATABASE_MIGRATOR_BIN takes precedence
 // so packaged installations can point at their bundled Worker explicitly.
 func NewProcessDatabaseMigrator(root string) (*ProcessDatabaseMigrator, error) {
-	packageRoot := filepath.Join(root, "backend", "packages", "workers", "database-migrator")
+	packageRoot := databaseMigratorRoot(root)
 	migrationsPath := filepath.Join(packageRoot, "database", "migrations")
 
 	if configured := strings.TrimSpace(os.Getenv("XALLET_DATABASE_MIGRATOR_BIN")); configured != "" {
@@ -82,6 +82,23 @@ func NewProcessDatabaseMigrator(root string) (*ProcessDatabaseMigrator, error) {
 	}
 
 	return nil, fmt.Errorf("database migration Worker not found under %s; build the Static PHP Worker or set XALLET_DATABASE_MIGRATOR_BIN", packageRoot)
+}
+
+// databaseMigratorRoot resolves the Worker from the repository's scoped
+// component tree. The packages path is retained only for packaged layouts
+// produced before Workers were moved under components; source development
+// always prefers the current component path.
+func databaseMigratorRoot(root string) string {
+	candidates := []string{
+		filepath.Join(root, "backend", "components", "workers", "database-migrator"),
+		filepath.Join(root, "backend", "packages", "workers", "database-migrator"),
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	return candidates[0]
 }
 
 // DatabasePath returns the durable control-plane path used by OpenControlPlane.

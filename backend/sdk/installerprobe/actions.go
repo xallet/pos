@@ -330,12 +330,22 @@ func listCommand(manager string) (string, []string, string, error) {
 		return "flatpak", []string{"list", "--app", "--columns=application,version"}, "whitespace", nil
 	case "apk":
 		return "apk", []string{"info", "-v"}, "apk", nil
+	case "nix":
+		return "nix", []string{"profile", "list", "--json"}, "nix-json", nil
 	default:
 		return "", nil, "", fmt.Errorf("installer Manager %q does not support listing", manager)
 	}
 }
 
 func parseListedInstallations(output []byte, format string) []installerprotocol.Installation {
+	if format == "nix-json" {
+		entries := parseNixProfileEntries(output)
+		items := make([]installerprotocol.Installation, 0, len(entries))
+		for _, entry := range entries {
+			items = append(items, installerprotocol.Installation{Name: entry.Name, Version: entry.Version})
+		}
+		return items
+	}
 	items := []installerprotocol.Installation{}
 	for _, line := range strings.Split(string(output), "\n") {
 		line = strings.TrimSpace(line)

@@ -43,3 +43,50 @@ func TestProcessDatabaseMigratorUsesJSONLinesIPC(t *testing.T) {
 		t.Fatalf("Migrate() error = %v", err)
 	}
 }
+
+func TestNewProcessDatabaseMigratorUsesScopedComponentWorker(t *testing.T) {
+	root := t.TempDir()
+	workerRoot := filepath.Join(root, "backend", "components", "workers", "database-migrator")
+	workerScript := filepath.Join(workerRoot, "bin", "xallet-migrate.php")
+	if err := os.MkdirAll(filepath.Dir(workerScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workerScript, []byte("<?php\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	migrator, err := NewProcessDatabaseMigrator(root)
+	if err != nil {
+		t.Fatalf("NewProcessDatabaseMigrator() error = %v", err)
+	}
+	if migrator.Executable != "php" {
+		t.Fatalf("Executable = %q, want php", migrator.Executable)
+	}
+	if len(migrator.Arguments) != 1 || migrator.Arguments[0] != workerScript {
+		t.Fatalf("Arguments = %v, want [%s]", migrator.Arguments, workerScript)
+	}
+	wantMigrations := filepath.Join(workerRoot, "database", "migrations")
+	if migrator.MigrationsPath != wantMigrations {
+		t.Fatalf("MigrationsPath = %q, want %q", migrator.MigrationsPath, wantMigrations)
+	}
+}
+
+func TestNewProcessDatabaseMigratorKeepsPackagedWorkerFallback(t *testing.T) {
+	root := t.TempDir()
+	workerRoot := filepath.Join(root, "backend", "packages", "workers", "database-migrator")
+	workerScript := filepath.Join(workerRoot, "bin", "xallet-migrate.php")
+	if err := os.MkdirAll(filepath.Dir(workerScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workerScript, []byte("<?php\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	migrator, err := NewProcessDatabaseMigrator(root)
+	if err != nil {
+		t.Fatalf("NewProcessDatabaseMigrator() error = %v", err)
+	}
+	if len(migrator.Arguments) != 1 || migrator.Arguments[0] != workerScript {
+		t.Fatalf("Arguments = %v, want [%s]", migrator.Arguments, workerScript)
+	}
+}
