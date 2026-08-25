@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
 type GuestComputerBindingInput struct {
@@ -22,7 +25,7 @@ func hasCapabilityPrefix(values []string, prefix string) bool {
 }
 
 // ResolveLocalVirtualizerRuntime verifies that a requested hypervisor is
-// backed by an observed virtualizer Package with Organizer and Manager roles.
+// backed by an observed virtualizer Organizer Package.
 func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (PocketVirtualizerRuntime, error) {
 	id := strings.ToLower(strings.TrimSpace(string(hypervisor)))
 	if id == "" {
@@ -41,12 +44,14 @@ func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (
 	}
 	packageID := virtualizerPackageID(id)
 	observedAt := inventory.ObservedAt
+	var observedPackage HostRuntimePackage
 	packageFound := false
 	for _, pkg := range inventory.Computer.Packages {
-		if pkg.ID != packageID || pkg.SourceKind != "virtualization" || !packageHasRole(pkg, PackageRoleOrganizer) || !packageHasRole(pkg, PackageRoleManager) || !containsStringValue(pkg.Capabilities, "virtualization."+id) {
+		if pkg.ID != packageID || pkg.SourceKind != "virtualization" || !packageHasRole(pkg, PackageRoleOrganizer) || !containsStringValue(pkg.Capabilities, "virtualization."+id) {
 			continue
 		}
 		packageFound = true
+		observedPackage = pkg
 		if pkg.ObservedAt.After(observedAt) {
 			observedAt = pkg.ObservedAt
 		}
@@ -55,23 +60,37 @@ func (c *ControlPlane) ResolveLocalVirtualizerRuntime(hypervisor VMHypervisor) (
 	if !packageFound {
 		return PocketVirtualizerRuntime{}, fmt.Errorf("virtualizer Package %s is unavailable on this Computer", packageID)
 	}
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "virtualizer-runtime:" + id, Capability: "computer.guest.lifecycle", PackageID: packageID, NodeID: inventory.NodeID,
+	}, []packagekernel.ResolutionCandidate{{
+		PackageID: packageID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleOrganizer},
+		NodeID:       inventory.NodeID,
+		Capabilities: observedPackage.Capabilities, Status: observedPackage.Status, Trust: observedPackage.Ownership,
+	}})
+	if err != nil {
+		return PocketVirtualizerRuntime{}, fmt.Errorf("resolve virtualizer Package %s: %w", packageID, err)
+	}
+	if trail.Status != packagekernel.ResolutionResolved {
+		return PocketVirtualizerRuntime{}, fmt.Errorf("virtualizer Package %s cannot satisfy guest execution", packageID)
+	}
 	return PocketVirtualizerRuntime{
-		Status:           "ready",
-		Message:          "virtualizer execution foundation is available",
-		ComputerNodeID:   inventory.NodeID,
-		ManagerPackageID: packageID,
-		Hypervisor:       id,
-		ObservedAt:       observedAt,
+		Status:             "ready",
+		Message:            "virtualizer execution foundation is available",
+		ComputerNodeID:     inventory.NodeID,
+		OrganizerPackageID: packageID,
+		Hypervisor:         id,
+		ObservedAt:         observedAt,
+		Resolution:         trail,
 	}, nil
 }
 
 // ObserveLocalGuestComputer records the parent Computer's observation of a
 // virtualizer-created guest. It cannot turn a guest into a trusted node or
 // expose a network address; that requires a separate explicit guest binding.
-func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hypervisor VMHypervisor, status LoadStatus) (ComputerGuest, error) {
-	loadID, managerID = strings.TrimSpace(loadID), strings.TrimSpace(managerID)
-	if loadID == "" || managerID == "" {
-		return ComputerGuest{}, errors.New("virtualizer load and manager are required")
+func (c *ControlPlane) ObserveLocalGuestComputer(loadID, organizerID string, hypervisor VMHypervisor, status LoadStatus) (ComputerGuest, error) {
+	loadID, organizerID = strings.TrimSpace(loadID), strings.TrimSpace(organizerID)
+	if loadID == "" || organizerID == "" {
+		return ComputerGuest{}, errors.New("virtualizer load and Organizer Package are required")
 	}
 	identity, err := c.store.LocalIdentity()
 	if err != nil {
@@ -83,19 +102,19 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 	}
 	packageFound := false
 	for _, pkg := range inventory.Computer.Packages {
-		if pkg.ID == managerID && pkg.SourceKind == "virtualization" && packageHasRole(pkg, PackageRoleManager) {
+		if pkg.ID == organizerID && pkg.SourceKind == "virtualization" && packageHasRole(pkg, PackageRoleOrganizer) {
 			packageFound = true
 			break
 		}
 	}
 	if !packageFound {
-		return ComputerGuest{}, fmt.Errorf("virtualizer Package %s is not observed on this Computer", managerID)
+		return ComputerGuest{}, fmt.Errorf("virtualizer Organizer Package %s is not observed on this Computer", organizerID)
 	}
 	now := time.Now().UTC()
 	guest := ComputerGuest{
 		ID:                   guestComputerID(loadID),
 		VirtualizerLoadID:    loadID,
-		VirtualizerPackageID: managerID,
+		VirtualizerPackageID: organizerID,
 		Hypervisor:           strings.ToLower(strings.TrimSpace(string(hypervisor))),
 		Status:               string(status),
 		ObservedAt:           now,
@@ -116,11 +135,11 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 	}
 	inventory.Computer.GuestComputers = append(guests, guest)
 	inventory.Relations = append(inventory.Relations, HostRuntimeRelation{
-		Schema: "xallet.runtime.relation.v1", From: managerID, To: guest.ID,
-		Kind: "creates-computer", Evidence: []string{"virtualizer.load"}, Confidence: "high", ObservedAt: now,
+		Schema: "xallet.runtime.relation.v1", From: organizerID, To: guest.ID,
+		Kind: packageRelationCreates, Evidence: []string{"virtualizer.load"}, Confidence: "high", ObservedAt: now,
 	}, HostRuntimeRelation{
-		Schema: "xallet.runtime.relation.v1", From: managerID, To: guest.ID,
-		Kind: "controls-computer", Evidence: []string{"virtualizer.load", "guest.execution"}, Confidence: "high", ObservedAt: now,
+		Schema: "xallet.runtime.relation.v1", From: organizerID, To: guest.ID,
+		Kind: packageRelationUses, Evidence: []string{"virtualizer.load", "guest.execution"}, Confidence: "high", ObservedAt: now,
 	})
 	sort.Slice(inventory.Computer.GuestComputers, func(i, j int) bool {
 		return inventory.Computer.GuestComputers[i].ID < inventory.Computer.GuestComputers[j].ID
@@ -136,7 +155,7 @@ func (c *ControlPlane) ObserveLocalGuestComputer(loadID, managerID string, hyper
 	if err := c.applyHostRuntimeInventory(inventory); err != nil {
 		return ComputerGuest{}, err
 	}
-	c.audit(inventory.EntityID, "COMPUTER_GUEST_OBSERVED", identity.NodeID, map[string]any{"guestComputerId": guest.ID, "virtualizerLoadId": loadID, "managerPackageId": managerID, "status": status})
+	c.audit(inventory.EntityID, "COMPUTER_GUEST_OBSERVED", identity.NodeID, map[string]any{"guestComputerId": guest.ID, "virtualizerLoadId": loadID, "organizerPackageId": organizerID, "status": status})
 	return guest, nil
 }
 
@@ -274,7 +293,7 @@ func (s *Supervisor) observeVirtualMachineGuest(load Manifest, driver *Driver, s
 	if err != nil {
 		return
 	}
-	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.ManagerPackageID, driver.Hypervisor, status)
+	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.OrganizerPackageID, driver.Hypervisor, status)
 	if err != nil {
 		return
 	}

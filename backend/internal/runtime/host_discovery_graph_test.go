@@ -28,7 +28,7 @@ func TestObserveLocalRuntimeWorkersProjectsOnlyManagedDirectProcesses(t *testing
 	if worker.PID != 0 {
 		t.Fatalf("host-private PID entered the Computer graph: %+v", worker)
 	}
-	if !hasRuntimeRelation(relations, localRuntimePackageID, workerPackageID, "supervises") || !hasRuntimeRelation(relations, workerPackageID, workerID, "instantiates") {
+	if !hasRuntimeRelation(relations, localRuntimePackageID, workerPackageID, "observes") || !hasRuntimeRelation(relations, workerPackageID, workerID, "creates") {
 		t.Fatalf("direct Worker relationships are incomplete: %+v", relations)
 	}
 	for _, pkg := range packages {
@@ -81,11 +81,11 @@ func TestContainerObservationRefreshDropsTransientGraphState(t *testing.T) {
 		t.Fatalf("transient Container Packages survived a fresh observation: %+v", retainedPackages)
 	}
 	relations := []HostRuntimeRelation{
-		{From: localRuntimePackageID, To: "package:worker/process/direct", Kind: "supervises"},
+		{From: localRuntimePackageID, To: "package:worker/process/direct", Kind: "observes"},
 		{From: "container:xallet/docker/stale", To: "worker:xallet/docker/stale", Kind: "contains"},
 	}
 	retainedRelations := retainNonContainerObservationRelations(relations)
-	if len(retainedRelations) != 1 || retainedRelations[0].Kind != "supervises" {
+	if len(retainedRelations) != 1 || retainedRelations[0].Kind != "observes" {
 		t.Fatalf("transient Container relations survived a fresh observation: %+v", retainedRelations)
 	}
 }

@@ -2,17 +2,14 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 )
 
 var (
@@ -85,24 +82,6 @@ func diskPath(root, diskID string) string {
 	return filepath.Join(diskBaseDir(root, diskID), "disk.img")
 }
 
-// provisionDiskImage creates the backing image when it does not already exist.
-func provisionDiskImage(ctx context.Context, path, size, format string, runner Runner) (bool, error) {
-	if strings.TrimSpace(size) == "" {
-		return false, fmt.Errorf("%w: disk size is required", ErrDiskUnsupported)
-	}
-	if _, err := os.Stat(path); err == nil {
-		return false, nil
-	}
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return false, err
-	}
-	if _, err := runner.Run(ctx, directory, nil, "qemu-img", "create", "-f", format, path, size); err != nil {
-		return false, fmt.Errorf("create disk image: %w", err)
-	}
-	return true, nil
-}
-
 func cloneDisk(record DiskRecord) DiskRecord {
 	record.Attachments = append([]DiskAttachment(nil), record.Attachments...)
 	return record
@@ -161,7 +140,8 @@ func (s *Store) diskAttached(id string) bool {
 }
 
 // CreateDisk provisions a managed disk. The vm placement is backed by a qcow2
-// image created with qemu-img and supports snapshots.
+// image created by the selected virtualizer Organizer Package and supports
+// snapshots.
 func (s *Supervisor) CreateDisk(ctx context.Context, name, size string, placement DiskPlacement) (DiskRecord, error) {
 	record := DiskRecord{
 		ID:        uuid.NewString(),
@@ -193,17 +173,20 @@ func (s *Supervisor) CreateDisk(ctx context.Context, name, size string, placemen
 	switch record.Placement {
 	case DiskVM:
 		record.HostPath = diskPath(s.root, record.ID)
-		if _, err := provisionDiskImage(ctx, record.HostPath, record.Size, "qcow2", s.runner); err != nil {
-			return DiskRecord{}, err
+		if s.virtualizerDiskPackage == nil {
+			return DiskRecord{}, fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+		}
+		if _, err := s.virtualizerDiskPackage.CreateDisk(ctx, record.HostPath, record.Size, "qcow2"); err != nil {
+			return DiskRecord{}, fmt.Errorf("create disk image: %w", err)
 		}
 	case DiskHost, DiskOCI:
 		record.HostPath = diskBaseDir(s.root, record.ID)
-		if err := os.MkdirAll(record.HostPath, 0o700); err != nil {
+		if err := (LocalXSI{}).EnsureVolume(ctx, record.HostPath, nil); err != nil {
 			return DiskRecord{}, fmt.Errorf("create disk directory: %w", err)
 		}
 	}
 	record.Status = DiskReady
-	record.UsageBytes, record.UsageAvailable = diskUsageBytes(ctx, s.root, record, s.runner)
+	record.UsageBytes, record.UsageAvailable = s.diskUsageBytes(ctx, record)
 	if err := s.store.SetDisk(record); err != nil {
 		return DiskRecord{}, err
 	}
@@ -219,39 +202,25 @@ func diskFormatForPlacement(placement DiskPlacement) string {
 	}
 }
 
-// diskUsageBytes reports used bytes when the adapter can observe them:
-// qemu-img info for a vm disk, filesystem statfs for a host/oci directory.
-func diskUsageBytes(ctx context.Context, _ string, disk DiskRecord, runner Runner) (int64, bool) {
+// diskUsageBytes reports used bytes when the selected Package can observe
+// them for a vm disk, or through the kernel's directory observation for a
+// host/oci directory.
+func (s *Supervisor) diskUsageBytes(ctx context.Context, disk DiskRecord) (int64, bool) {
 	switch disk.Placement {
 	case DiskVM:
-		if disk.HostPath == "" {
+		if disk.HostPath == "" || s.virtualizerDiskPackage == nil {
 			return 0, false
 		}
-		out, err := runner.Run(ctx, filepath.Dir(disk.HostPath), nil, "qemu-img", "info", "--output=json", disk.HostPath)
+		usage, available, err := s.virtualizerDiskPackage.InspectDisk(ctx, disk.HostPath)
 		if err != nil {
 			return 0, false
 		}
-		var info struct {
-			ActualSize int64 `json:"actual-size"`
-		}
-		if err := json.Unmarshal(out, &info); err != nil {
-			return 0, false
-		}
-		return info.ActualSize, true
+		return usage, available
 	case DiskHost, DiskOCI:
-		return directoryUsageBytes(disk.HostPath)
+		return s.observeFilesystemUsage(ctx, disk.HostPath)
 	default:
 		return 0, false
 	}
-}
-
-func directoryUsageBytes(dir string) (int64, bool) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(dir, &stat); err != nil {
-		return 0, false
-	}
-	used := int64(stat.Blocks-stat.Bavail) * int64(stat.Bsize)
-	return used, true
 }
 
 func (s *Supervisor) GetDisk(id string) (DiskRecord, error) {
@@ -275,8 +244,24 @@ func (s *Supervisor) DeleteDisk(ctx context.Context, id string) error {
 	if mount, mountErr := s.store.GetDriveMount(id); mountErr == nil && mount.Status == DriveMountMounted {
 		return ErrDriveMountActive
 	}
-	// Best-effort removal of the backing image.
-	_ = os.RemoveAll(filepath.Dir(record.HostPath))
+	if record.Placement == DiskVM {
+		if strings.TrimSpace(record.HostPath) == "" {
+			return fmt.Errorf("%w: vm disk has no host path", ErrDiskUnsupported)
+		}
+		if s.virtualizerDiskPackage == nil {
+			return fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+		}
+		if err := s.virtualizerDiskPackage.DeleteDisk(ctx, record.HostPath); err != nil {
+			return fmt.Errorf("delete disk image: %w", err)
+		}
+	} else {
+		// Host and OCI directory storage uses the local XSI provider for the
+		// exact managed directory; virtualizer disk mechanics are Package-owned
+		// above.
+		if err := (LocalXSI{}).RemoveVolume(ctx, record.HostPath); err != nil {
+			return fmt.Errorf("delete disk directory: %w", err)
+		}
+	}
 	if _, getErr := s.store.GetDriveMount(id); getErr == nil {
 		_ = s.store.RemoveDriveMount(id)
 	}
@@ -404,8 +389,8 @@ func (s *Supervisor) DetachDisk(ctx context.Context, id, loadID string) error {
 	return s.store.SetDisk(disk)
 }
 
-// ResizeDisk grows a vm disk when it is not attached. Shrinking is refused by
-// qemu-img semantics.
+// ResizeDisk grows a vm disk when it is not attached. The selected virtualizer
+// Organizer Package owns the native resize semantics.
 func (s *Supervisor) ResizeDisk(ctx context.Context, id, newSize string) error {
 	if strings.TrimSpace(newSize) == "" {
 		return fmt.Errorf("resize size is required")
@@ -420,7 +405,10 @@ func (s *Supervisor) ResizeDisk(ctx context.Context, id, newSize string) error {
 	if disk.Placement != DiskVM {
 		return fmt.Errorf("%w: only vm disks can be resized", ErrDiskUnsupported)
 	}
-	if _, err := s.runner.Run(ctx, filepath.Dir(disk.HostPath), nil, "qemu-img", "resize", disk.HostPath, newSize); err != nil {
+	if s.virtualizerDiskPackage == nil {
+		return fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+	}
+	if err := s.virtualizerDiskPackage.ResizeDisk(ctx, disk.HostPath, newSize); err != nil {
 		return fmt.Errorf("resize disk: %w", err)
 	}
 	disk.Size = newSize
@@ -440,7 +428,10 @@ func (s *Supervisor) CreateDiskSnapshot(ctx context.Context, id, name string, re
 	if retention == 0 && record.SnapshotRetention > 0 {
 		retention = record.SnapshotRetention
 	}
-	return createVMSnapshot(ctx, record.HostPath, name, retention, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+	}
+	return s.virtualizerDiskPackage.CreateSnapshot(ctx, record.HostPath, name, retention)
 }
 
 func (s *Supervisor) ListDiskSnapshots(ctx context.Context, id string) ([]string, error) {
@@ -451,7 +442,10 @@ func (s *Supervisor) ListDiskSnapshots(ctx context.Context, id string) ([]string
 	if record.Placement != DiskVM || record.Format != "qcow2" {
 		return nil, fmt.Errorf("%w: snapshots require a vm (qcow2) disk", ErrDiskUnsupported)
 	}
-	return listVMSnapshots(ctx, record.HostPath, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return nil, fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+	}
+	return s.virtualizerDiskPackage.ListSnapshots(ctx, record.HostPath)
 }
 
 // RestoreDiskSnapshot applies a snapshot, refusing while attached.
@@ -466,5 +460,8 @@ func (s *Supervisor) RestoreDiskSnapshot(ctx context.Context, id, name string) e
 	if record.Placement != DiskVM || record.Format != "qcow2" {
 		return fmt.Errorf("%w: snapshots require a vm (qcow2) disk", ErrDiskUnsupported)
 	}
-	return restoreVMSnapshot(ctx, record.HostPath, name, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrDiskUnsupported)
+	}
+	return s.virtualizerDiskPackage.RestoreSnapshot(ctx, record.HostPath, name)
 }

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
 var builderRequirementPattern = regexp.MustCompile(`^([a-z][a-z0-9.-]*)(?:(>=|<=|==|=)([0-9][0-9A-Za-z.+-]*))?$`)
@@ -147,20 +150,42 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 		}, nil
 	}
 	for _, requirement := range requirements {
-		found := false
+		resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0)
+		targetsByPackage := make(map[string]PocketItemUseTarget)
 		for _, pkg := range inventory.Computer.Packages {
 			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) || !packageVersionMatches(pkg.Version, requirement.Version) {
 				continue
 			}
-			found = true
-			state.Candidates = append(state.Candidates, PocketItemUseTarget{
+			target := PocketItemUseTarget{
 				ComputerNodeID: inventory.NodeID, ManagerPackageID: pkg.InstalledBy, PackageID: pkg.ID,
 				Capability: requirement.Capability, Version: pkg.Version,
+			}
+			state.Candidates = append(state.Candidates, target)
+			resolutionCandidates = append(resolutionCandidates, packagekernel.ResolutionCandidate{
+				PackageID: pkg.ID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleBuilder},
+				NodeID: inventory.NodeID, BuilderPackageID: pkg.ID,
+				Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Health: "healthy", Trust: pkg.Ownership,
 			})
+			targetsByPackage[pkg.ID] = target
 		}
-		if !found {
+		if len(resolutionCandidates) == 0 {
 			state.Status = string(StatusBlocked)
 			state.Message = "required Builder Package " + requirement.Capability + requirement.Version + " is unavailable"
+			continue
+		}
+		trail, resolveErr := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+			ID:         "builder-use:" + inventory.NodeID + ":" + requirement.Capability + requirement.Version,
+			Capability: requirement.Capability, NodeID: inventory.NodeID,
+		}, resolutionCandidates)
+		if resolveErr != nil || trail.Status != packagekernel.ResolutionResolved {
+			state.Status = string(StatusBlocked)
+			state.Message = "required Builder Package " + requirement.Capability + requirement.Version + " is unavailable"
+			continue
+		}
+		state.Resolutions = append(state.Resolutions, PocketItemUseResolution{Capability: requirement.Capability, Version: requirement.Version, Resolution: trail})
+		if target, found := targetsByPackage[trail.SelectedPackageID]; found && state.Selected == nil {
+			selected := target
+			state.Selected = &selected
 		}
 	}
 	return state, nil

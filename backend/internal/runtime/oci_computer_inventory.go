@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	"github.com/akive/xallet/backend/protocol"
 )
 
 // computerOCIPackages describes each available OCI implementation as a
@@ -114,12 +117,14 @@ func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID)
 		return PocketContainerRuntime{}, fmt.Errorf("OCI engine %s is not ready on this Computer: %s", engine, enginePlacementHealth(runtime))
 	}
 	packageID := ociPackageID(engine)
+	var observedPackage HostRuntimePackage
 	packageFound := false
 	for _, pkg := range inventory.Computer.Packages {
 		if pkg.ID != packageID || !packageHasRole(pkg, PackageRoleManager) || pkg.RuntimeID != engine || !containsStringValue(pkg.Capabilities, "oci.containers") {
 			continue
 		}
 		packageFound = true
+		observedPackage = pkg
 		if pkg.ObservedAt.After(observedAt) {
 			observedAt = pkg.ObservedAt
 		}
@@ -128,6 +133,19 @@ func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID)
 	if !packageFound {
 		return PocketContainerRuntime{}, fmt.Errorf("OCI Container Manager %s is unavailable on this Computer", packageID)
 	}
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "container-runtime:" + string(engine), Capability: "oci.containers", PackageID: packageID, NodeID: inventory.NodeID,
+	}, []packagekernel.ResolutionCandidate{{
+		PackageID: packageID, PackageRoles: []protocol.Role{protocol.RoleManager, protocol.RoleBuilder},
+		NodeID: inventory.NodeID, ManagerPackageID: packageID, BuilderPackageID: packageID,
+		Capabilities: observedPackage.Capabilities, Status: observedPackage.Status, Trust: observedPackage.Ownership,
+	}})
+	if err != nil {
+		return PocketContainerRuntime{}, fmt.Errorf("resolve OCI Container Manager %s: %w", packageID, err)
+	}
+	if trail.Status != packagekernel.ResolutionResolved {
+		return PocketContainerRuntime{}, fmt.Errorf("OCI Container Manager %s cannot satisfy container execution", packageID)
+	}
 	return PocketContainerRuntime{
 		Status:         "ready",
 		Message:        "OCI Container Manager is available",
@@ -135,5 +153,6 @@ func resolveOCIContainerRuntime(inventory HostRuntimeInventory, engine EngineID)
 		PackageID:      packageID,
 		EngineID:       engine,
 		ObservedAt:     observedAt,
+		Resolution:     trail,
 	}, nil
 }

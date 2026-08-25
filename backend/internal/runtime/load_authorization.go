@@ -2,17 +2,17 @@ package runtime
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 )
 
 var allowedLoadGrantActions = map[string]bool{
-	"start": true,
-	"stop":  true,
-	"logs":  true,
-	"exec":  true,
+	"start":   true,
+	"stop":    true,
+	"logs":    true,
+	"exec":    true,
+	"handoff": true,
 }
 
 func (c *ControlPlane) UpsertPocketGrant(input PocketGrantInput) (PocketGrant, error) {
@@ -82,10 +82,10 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 		input.ID = routingID("wgrant")
 	}
 	now := c.now()
-	var created string
-	if err := c.db.QueryRow(`SELECT created_at FROM load_grants WHERE id=?`, input.ID).Scan(&created); errors.Is(err, sql.ErrNoRows) {
-		created = timeText(now)
-	} else if err != nil {
+	created := now
+	if existing, err := c.loadAuthorizationRepository().GetLoadGrant(input.ID); err == nil {
+		created = existing.CreatedAt
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return LoadGrant{}, err
 	}
 	value := LoadGrant{
@@ -99,7 +99,7 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 		Actions:      actions,
 		Approval:     input.Approval,
 		Enabled:      defaultEnabled(input.Enabled),
-		CreatedAt:    parseTime(created),
+		CreatedAt:    created,
 		UpdatedAt:    now,
 	}
 	err = c.applyLoadGrant(value)
@@ -117,67 +117,15 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 }
 
 func (c *ControlPlane) applyLoadGrant(value LoadGrant) error {
-	_, err := c.db.Exec(
-		`INSERT INTO load_grants(id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,service_id=excluded.service_id,load_id=excluded.load_id,pocket_id=excluded.pocket_id,target_node_id=excluded.target_node_id,actions=excluded.actions,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.Name, value.ServiceID, value.LoadID, value.PocketID, value.TargetNodeID,
-		jsonText(value.Actions), value.Approval, boolInt(value.Enabled),
-		timeText(value.CreatedAt), timeText(value.UpdatedAt),
-	)
-	return err
+	return c.loadAuthorizationRepository().PutLoadGrant(value)
 }
 
 func (c *ControlPlane) GetLoadGrant(id string) (LoadGrant, error) {
-	var value LoadGrant
-	var actions, created, updated string
-	var enabled int
-	err := c.db.QueryRow(
-		`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at FROM load_grants WHERE id=?`,
-		id,
-	).Scan(
-		&value.ID, &value.EntityID, &value.Name, &value.ServiceID,
-		&value.LoadID, &value.PocketID, &value.TargetNodeID, &actions, &value.Approval, &enabled, &created, &updated,
-	)
-	if err != nil {
-		return value, err
-	}
-	_ = decodeJSONStringArray(actions, &value.Actions)
-	value.Enabled = enabled != 0
-	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-	return value, nil
+	return c.loadAuthorizationRepository().GetLoadGrant(id)
 }
 
 func (c *ControlPlane) ListLoadGrants() ([]LoadGrant, error) {
-	rows, err := c.db.Query(`SELECT id FROM load_grants ORDER BY created_at,id`)
-	if err != nil {
-		return nil, err
-	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	values := []LoadGrant{}
-	for _, id := range ids {
-		value, err := c.GetLoadGrant(id)
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, nil
-}
-
-func decodeJSONStringArray(value string, output *[]string) error {
-	return json.Unmarshal([]byte(value), output)
+	return c.loadAuthorizationRepository().ListLoadGrants()
 }
 
 func (c *ControlPlane) AuthorizeLoadAction(
@@ -294,64 +242,15 @@ func (c *ControlPlane) findLoadApproval(
 	revision int,
 	action string,
 ) (LoadApproval, error) {
-	var id string
-	err := c.db.QueryRow(
-		`SELECT id FROM load_approvals WHERE grant_id=? AND load_id=? AND placement_revision=? AND action=? ORDER BY created_at DESC LIMIT 1`,
-		grantID, loadID, revision, action,
-	).Scan(&id)
-	if err != nil {
-		return LoadApproval{}, err
-	}
-	return c.GetLoadApproval(id)
+	return c.loadAuthorizationRepository().FindLoadApproval(grantID, loadID, revision, action)
 }
 
 func (c *ControlPlane) GetLoadApproval(id string) (LoadApproval, error) {
-	var value LoadApproval
-	var created, updated string
-	err := c.db.QueryRow(
-		`SELECT id,entity_id,grant_id,load_id,pocket_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at FROM load_approvals WHERE id=?`,
-		id,
-	).Scan(
-		&value.ID, &value.EntityID, &value.GrantID, &value.LoadID,
-		&value.PocketID, &value.ServiceID, &value.TargetNodeID, &value.PlacementRevision,
-		&value.Action, &value.Status, &value.RequestedByNodeID,
-		&value.ApprovedByNodeID, &created, &updated,
-	)
-	if err != nil {
-		return value, err
-	}
-	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-	return value, nil
+	return c.loadAuthorizationRepository().GetLoadApproval(id)
 }
 
 func (c *ControlPlane) ListLoadApprovals() ([]LoadApproval, error) {
-	rows, err := c.db.Query(`SELECT id FROM load_approvals ORDER BY created_at,id`)
-	if err != nil {
-		return nil, err
-	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	values := []LoadApproval{}
-	for _, id := range ids {
-		value, err := c.GetLoadApproval(id)
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, nil
+	return c.loadAuthorizationRepository().ListLoadApprovals()
 }
 
 func (c *ControlPlane) DecideLoadApproval(id string, approve bool) (LoadApproval, error) {
@@ -394,14 +293,7 @@ func (c *ControlPlane) DecideLoadApproval(id string, approve bool) (LoadApproval
 }
 
 func (c *ControlPlane) applyLoadApproval(value LoadApproval) error {
-	_, err := c.db.Exec(
-		`INSERT INTO load_approvals(id,entity_id,grant_id,load_id,pocket_id,service_id,target_node_id,placement_revision,action,status,requested_by_node_id,approved_by_node_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,approved_by_node_id=excluded.approved_by_node_id,updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.GrantID, value.LoadID, value.PocketID, value.ServiceID,
-		value.TargetNodeID, value.PlacementRevision, value.Action, value.Status,
-		value.RequestedByNodeID, value.ApprovedByNodeID,
-		timeText(value.CreatedAt), timeText(value.UpdatedAt),
-	)
-	return err
+	return c.loadAuthorizationRepository().PutLoadApproval(value)
 }
 
 func (s *Server) handleLoadGrants(w http.ResponseWriter, r *http.Request) {

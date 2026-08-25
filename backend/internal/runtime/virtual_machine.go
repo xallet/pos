@@ -50,6 +50,13 @@ type VirtualMachine interface {
 	Stop(context.Context, time.Duration) error
 }
 
+// VirtualMachineCommandMetadata is optional diagnostic metadata for an
+// in-process development adapter. Package-backed machines intentionally do
+// not implement it, so native command arguments never return to the kernel.
+type VirtualMachineCommandMetadata interface {
+	CommandLine() []string
+}
+
 // VirtualMachineManager is a hypervisor adapter. It starts, detects, and stops
 // VMs for a specific hypervisor. There is one adapter per hypervisor so that a
 // missing capability fails with an explicit message instead of silently
@@ -71,7 +78,10 @@ type VirtualMachineManager interface {
 type qemuVirtualMachine struct {
 	inner     ManagedProcess
 	qmpSocket string
+	command   []string
 }
+
+func (m *qemuVirtualMachine) CommandLine() []string { return append([]string(nil), m.command...) }
 
 func (m *qemuVirtualMachine) PID() int { return m.inner.PID() }
 func (m *qemuVirtualMachine) Identity() string {
@@ -173,6 +183,7 @@ func (m *QEMUManager) Start(ctx context.Context, spec VMSpec, stdout, stderr io.
 	return &qemuVirtualMachine{
 		inner:     process,
 		qmpSocket: qemuQMPSocket(spec.Directory),
+		command:   append([]string{qemuSystemBinary(runtime.GOARCH)}, args...),
 	}, nil
 }
 

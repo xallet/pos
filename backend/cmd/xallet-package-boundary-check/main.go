@@ -1,0 +1,313 @@
+// Command xallet-package-boundary-check enforces the dependency rules for
+// independently built Package projects. It is intentionally a small static
+// check so it can run in development and CI without a database or daemon.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const modulePrefix = "github.com/akive/xallet/backend/"
+
+var forbiddenDatabaseImports = []string{
+	"database/sql",
+	"modernc.org/sqlite",
+	"github.com/mattn/go-sqlite3",
+	"github.com/jmoiron/sqlx",
+	"gorm.io/",
+	"entgo.io/",
+}
+
+func main() {
+	root := flag.String("root", ".", "repository root")
+	flag.Parse()
+	violations, err := checkPackageBoundaries(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if len(violations) > 0 {
+		for _, violation := range violations {
+			fmt.Fprintln(os.Stderr, violation)
+		}
+		os.Exit(1)
+	}
+	fmt.Println("Package boundary check passed")
+}
+
+func checkPackageBoundaries(repositoryRoot string) ([]string, error) {
+	backendRoot := filepath.Join(repositoryRoot, "backend")
+	if _, err := os.Stat(filepath.Join(backendRoot, "go.mod")); err != nil {
+		return nil, fmt.Errorf("backend module not found under %s: %w", backendRoot, err)
+	}
+
+	roots, err := packageRoots(backendRoot)
+	if err != nil {
+		return nil, err
+	}
+	violations := []string{}
+	for _, root := range roots {
+		rootViolations, err := checkPackageRoot(root, backendRoot)
+		if err != nil {
+			return nil, err
+		}
+		violations = append(violations, rootViolations...)
+	}
+	commandViolations, err := checkCommandBoundaries(backendRoot)
+	if err != nil {
+		return nil, err
+	}
+	violations = append(violations, commandViolations...)
+	sdkViolations, err := checkSDKBoundaries(backendRoot)
+	if err != nil {
+		return nil, err
+	}
+	violations = append(violations, sdkViolations...)
+	sort.Strings(violations)
+	return violations, nil
+}
+
+func checkSDKBoundaries(backendRoot string) ([]string, error) {
+	sdkRoot := filepath.Join(backendRoot, "sdk")
+	if _, err := os.Stat(sdkRoot); os.IsNotExist(err) {
+		return nil, nil
+	}
+	violations := []string{}
+	err := filepath.WalkDir(sdkRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "vendor" || entry.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isGoSource(path) {
+			return nil
+		}
+		imports, err := goImports(path)
+		if err != nil {
+			return err
+		}
+		for _, importPath := range imports {
+			switch {
+			case strings.HasPrefix(importPath, modulePrefix+"internal/"):
+				violations = append(violations, fmt.Sprintf("%s: public SDK imports private backend path %q", displayPath(path, backendRoot), importPath))
+			case importPath == modulePrefix+"kernel" || strings.HasPrefix(importPath, modulePrefix+"kernel/"):
+				violations = append(violations, fmt.Sprintf("%s: public SDK imports kernel implementation %q", displayPath(path, backendRoot), importPath))
+			case strings.HasPrefix(importPath, modulePrefix+"components/"):
+				violations = append(violations, fmt.Sprintf("%s: public SDK imports Package implementation %q", displayPath(path, backendRoot), importPath))
+			case isForbiddenDatabaseImport(importPath):
+				violations = append(violations, fmt.Sprintf("%s: public SDK imports direct database dependency %q", displayPath(path, backendRoot), importPath))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("check public SDK boundaries: %w", err)
+	}
+	return violations, nil
+}
+
+func checkCommandBoundaries(backendRoot string) ([]string, error) {
+	commandsRoot := filepath.Join(backendRoot, "cmd")
+	if _, err := os.Stat(commandsRoot); os.IsNotExist(err) {
+		return nil, nil
+	}
+	violations := []string{}
+	err := filepath.WalkDir(commandsRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "vendor" || entry.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isGoSource(path) {
+			return nil
+		}
+		imports, err := goImports(path)
+		if err != nil {
+			return err
+		}
+		for _, importPath := range imports {
+			if isPrivateComponentImplementationImport(importPath) {
+				violations = append(violations, fmt.Sprintf(
+					"%s: command imports a component implementation path %q; use the component's public Package facade",
+					displayPath(path, backendRoot), importPath,
+				))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("check command boundaries: %w", err)
+	}
+	return violations, nil
+}
+
+func packageRoots(backendRoot string) ([]string, error) {
+	roots := []string{}
+	pluginRoots, err := filepath.Glob(filepath.Join(backendRoot, "cmd", "xallet-plugin-*"))
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, pluginRoots...)
+	componentsRoot := filepath.Join(backendRoot, "components")
+	entries, err := os.ReadDir(componentsRoot)
+	if err != nil {
+		return nil, fmt.Errorf("read components directory: %w", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "workers" {
+			continue
+		}
+		roots = append(roots, filepath.Join(componentsRoot, entry.Name()))
+	}
+	workersRoot := filepath.Join(componentsRoot, "workers")
+	workerEntries, err := os.ReadDir(workersRoot)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read workers directory: %w", err)
+	}
+	for _, entry := range workerEntries {
+		if entry.IsDir() && entry.Name() != "database-migrator" {
+			roots = append(roots, filepath.Join(workersRoot, entry.Name()))
+		}
+	}
+	sort.Strings(roots)
+	return roots, nil
+}
+
+func checkPackageRoot(root, backendRoot string) ([]string, error) {
+	violations := []string{}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "vendor" || entry.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isGoSource(path) {
+			imports, err := goImports(path)
+			if err != nil {
+				return err
+			}
+			for _, importPath := range imports {
+				if strings.HasPrefix(importPath, modulePrefix+"internal/") {
+					violations = append(violations, fmt.Sprintf("%s: Package imports private backend path %q", displayPath(path, backendRoot), importPath))
+				}
+				if importPath == modulePrefix+"kernel" || strings.HasPrefix(importPath, modulePrefix+"kernel/") {
+					violations = append(violations, fmt.Sprintf("%s: Package imports kernel implementation %q", displayPath(path, backendRoot), importPath))
+				}
+				if isForbiddenDatabaseImport(importPath) {
+					violations = append(violations, fmt.Sprintf("%s: Package imports direct database dependency %q; use the state/observation protocol", displayPath(path, backendRoot), importPath))
+				}
+				if isPrivateComponentImport(importPath) {
+					violations = append(violations, fmt.Sprintf("%s: Package imports another component's private path %q", displayPath(path, backendRoot), importPath))
+				}
+			}
+		}
+		if isNonGoSource(path) {
+			payload, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if bytesContainForbiddenDatabaseImport(string(payload)) {
+				violations = append(violations, fmt.Sprintf("%s: Package contains a direct database dependency; use the state/observation protocol", displayPath(path, backendRoot)))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("check Package boundary %s: %w", root, err)
+	}
+	return violations, nil
+}
+
+func goImports(path string) ([]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if err != nil {
+		return nil, fmt.Errorf("parse imports in %s: %w", path, err)
+	}
+	imports := make([]string, 0, len(file.Imports))
+	for _, spec := range file.Imports {
+		value, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return nil, fmt.Errorf("read import in %s: %w", path, err)
+		}
+		imports = append(imports, value)
+	}
+	return imports, nil
+}
+
+func isGoSource(path string) bool {
+	return strings.HasSuffix(path, ".go")
+}
+
+func isNonGoSource(path string) bool {
+	switch filepath.Ext(path) {
+	case ".php", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
+		return true
+	default:
+		return false
+	}
+}
+
+func isForbiddenDatabaseImport(importPath string) bool {
+	for _, forbidden := range forbiddenDatabaseImports {
+		if importPath == forbidden || strings.HasPrefix(importPath, forbidden) {
+			return true
+		}
+	}
+	return false
+}
+
+func bytesContainForbiddenDatabaseImport(payload string) bool {
+	for _, forbidden := range []string{"illuminate/database", "database/sql", "modernc.org/sqlite", "better-sqlite3", "sqlite3"} {
+		if strings.Contains(payload, forbidden) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPrivateComponentImport(importPath string) bool {
+	if !strings.HasPrefix(importPath, modulePrefix+"components/") {
+		return false
+	}
+	remainder := strings.TrimPrefix(importPath, modulePrefix+"components/")
+	return strings.Contains(remainder, "/internal/")
+}
+
+func isPrivateComponentImplementationImport(importPath string) bool {
+	if !strings.HasPrefix(importPath, modulePrefix+"components/") {
+		return false
+	}
+	remainder := strings.TrimPrefix(importPath, modulePrefix+"components/")
+	parts := strings.Split(remainder, "/")
+	// Commands may import a component's package root. Any deeper component
+	// path is implementation detail, even when Go would make it importable.
+	return len(parts) >= 3
+}
+
+func displayPath(path, backendRoot string) string {
+	relative, err := filepath.Rel(backendRoot, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(filepath.Join("backend", relative))
+}

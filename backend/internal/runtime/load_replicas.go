@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/google/uuid"
 )
 
@@ -106,77 +107,42 @@ func singleHostReplicaManifest(value Manifest, host HostKind) Manifest {
 }
 
 func (c *ControlPlane) applyLoadReplicaSet(value LoadReplicaSet) error {
-	tx, err := c.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(
-		`DELETE FROM load_replica_members WHERE parent_load_id=?`,
-		value.ParentLoadID,
-	); err != nil {
-		return err
-	}
+	members := make([]packagekernel.LoadReplicaMemberRecord, 0, len(value.Members))
 	for _, member := range value.Members {
-		if _, err := tx.Exec(
-			`INSERT INTO load_replica_members(parent_load_id,ordinal,load_id,service_id,updated_at) VALUES(?,?,?,?,?)`,
-			value.ParentLoadID, member.Ordinal, member.LoadID,
-			value.ServiceID, timeText(value.UpdatedAt),
-		); err != nil {
-			return err
-		}
+		members = append(members, packagekernel.LoadReplicaMemberRecord{
+			ParentLoadID: value.ParentLoadID,
+			Ordinal:      member.Ordinal,
+			LoadID:       member.LoadID,
+			ServiceID:    value.ServiceID,
+			UpdatedAt:    value.UpdatedAt,
+		})
 	}
-	return tx.Commit()
+	return c.loadReplicaRepository().ReplaceLoadReplicaMembers(value.ParentLoadID, value.ServiceID, members, value.UpdatedAt)
 }
 
 func (c *ControlPlane) GetLoadReplicaSet(parentLoadID string) (LoadReplicaSet, error) {
-	rows, err := c.db.Query(
-		`SELECT ordinal,load_id,service_id,updated_at FROM load_replica_members WHERE parent_load_id=? ORDER BY ordinal`,
-		parentLoadID,
-	)
+	records, err := c.loadReplicaRepository().ListLoadReplicaMembers(parentLoadID)
 	if err != nil {
 		return LoadReplicaSet{}, err
 	}
-	type memberRow struct {
-		ordinal   int
-		loadID    string
-		serviceID string
-		updated   string
-	}
-	memberRows := []memberRow{}
-	var updated string
-	for rows.Next() {
-		var row memberRow
-		if err := rows.Scan(&row.ordinal, &row.loadID, &row.serviceID, &row.updated); err != nil {
-			rows.Close()
-			return LoadReplicaSet{}, err
-		}
-		memberRows = append(memberRows, row)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return LoadReplicaSet{}, err
-	}
-	rows.Close()
 	value := LoadReplicaSet{ParentLoadID: parentLoadID, Members: []LoadReplicaMember{}}
-	for _, row := range memberRows {
-		placement, err := c.GetLoadPlacement(row.loadID)
+	for _, record := range records {
+		placement, err := c.GetLoadPlacement(record.LoadID)
 		if err != nil {
 			return LoadReplicaSet{}, err
 		}
 		member := LoadReplicaMember{
-			Ordinal: row.ordinal, LoadID: row.loadID, Placement: placement,
+			Ordinal: record.Ordinal, LoadID: record.LoadID, Placement: placement,
 		}
 		member.Placement = placement
-		value.ServiceID = row.serviceID
+		value.ServiceID = record.ServiceID
 		value.Members = append(value.Members, member)
-		updated = row.updated
+		value.UpdatedAt = record.UpdatedAt
 	}
 	if len(value.Members) == 0 {
 		return LoadReplicaSet{}, sql.ErrNoRows
 	}
 	value.DesiredReplicas = len(value.Members)
-	value.UpdatedAt = parseTime(updated)
 	sort.Slice(value.Members, func(i, j int) bool {
 		return value.Members[i].Ordinal < value.Members[j].Ordinal
 	})

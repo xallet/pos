@@ -368,6 +368,8 @@ export type XalletNodeRecord = {
   nodeId: string;
   entityId: string;
   nodeKind?: XalletNodeKind;
+  peerRole?: XalletPeerRole;
+  parentNodeId?: string;
   placement: XalletNodePlacement;
   platform: string;
   trustLevel: XalletNodeTrustLevel;
@@ -733,14 +735,138 @@ export type XalletPluginArtifact = {
   executable?: string;
 };
 
+export type XalletPackageRole = 'organizer' | 'manager' | 'builder' | 'worker';
+
+export type XalletAuthorizationDecision = 'approved' | 'not_required' | 'pending' | 'denied';
+
+export type XalletAuthorizationContext = {
+  protocol: 'xallet.authorization.v1';
+  decision: XalletAuthorizationDecision;
+  action: string;
+  capability: string;
+  packageId: string;
+  nodeId?: string;
+  targetNodeId?: string;
+  workerId?: string;
+  containerId?: string;
+  pocketId?: string;
+  itemId?: string;
+  grantId?: string;
+  approvalId?: string;
+  capabilityContext?: string[];
+  reason?: string;
+  expiresAt?: string;
+};
+
+export type XalletWorkerHandoffMode = 'restart' | 'checkpoint';
+
+export type XalletWorkerHandoffStage =
+  | 'requested'
+  | 'prepared'
+  | 'source-stopped'
+  | 'target-started'
+  | 'committed'
+  | 'cancelled'
+  | 'failed';
+
+export type XalletWorkerCheckpoint = {
+  protocol: 'xallet.worker.checkpoint.v1';
+  version: string;
+  workerId: string;
+  packageId: string;
+  contentType: 'application/json';
+  digest: string;
+  data: unknown;
+};
+
+export type XalletWorkerHandoffRequest = {
+  protocol: 'xallet.worker.handoff.v1';
+  requestId: string;
+  idempotencyKey: string;
+  sourceLoadId?: string;
+  workerId: string;
+  packageId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  containerId?: string;
+  pocketId?: string;
+  itemId?: string;
+  mode: XalletWorkerHandoffMode;
+  desiredStatus: 'running';
+  stateful?: boolean;
+  capabilityContext?: string[];
+  authorization?: XalletAuthorizationContext;
+  checkpoint?: XalletWorkerCheckpoint;
+  deadline?: string;
+};
+
+export type XalletWorkerHandoffPlan = {
+  requestId: string;
+  workerId: string;
+  packageId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  mode: XalletWorkerHandoffMode;
+  decision: 'allowed' | 'blocked';
+  requiresApproval?: boolean;
+  reason: string;
+};
+
+export type XalletWorkerHandoffRecord = {
+  id: string;
+  protocol: 'xallet.worker.handoff.v1';
+  requestId: string;
+  idempotencyKey: string;
+  workerId: string;
+  packageId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  pocketId?: string;
+  itemId?: string;
+  approvalId?: string;
+  mode: XalletWorkerHandoffMode;
+  stage: XalletWorkerHandoffStage;
+  targetLoadId?: string;
+  checkpoint?: XalletWorkerCheckpoint;
+  reason?: string;
+  retryable?: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type XalletPackageRequirement = {
+  packageId?: string;
+  version?: string;
+  capability?: string;
+  role?: XalletPackageRole;
+};
+
+export type XalletPackageRelationshipKind =
+  | 'provides'
+  | 'requires'
+  | 'hosts'
+  | 'creates'
+  | 'contains'
+  | 'observes'
+  | 'uses';
+
+export type XalletPackageRelationship = {
+  kind: XalletPackageRelationshipKind;
+  target: string;
+};
+
 export type XalletPluginManifest = {
   id: string;
   name?: string;
   version: string;
   protocol: 'xallet.plugin.v1';
   provider?: string;
+  roles: XalletPackageRole[];
   kinds: string[];
   capabilities: string[];
+  provides?: string[];
+  requires?: XalletPackageRequirement[];
+  relationships?: XalletPackageRelationship[];
   executable?: string;
   artifacts?: XalletPluginArtifact[];
   permissions?: string[];

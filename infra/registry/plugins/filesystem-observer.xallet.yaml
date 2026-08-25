@@ -1,0 +1,19 @@
+id: xallet.io/filesystem-observer
+name: Xallet Filesystem Observer Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - observation
+capabilities:
+  - observe
+  - health
+provides:
+  - filesystem.usage
+transport: ipc
+executable: backend/bin/xallet-package-filesystem-observer
+permissions:
+  - filesystem:observe

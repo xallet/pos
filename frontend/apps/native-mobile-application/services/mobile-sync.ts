@@ -2,6 +2,7 @@ import type {
   XalletControlEvent,
   XalletNodeRecordInput,
 } from '@xallet/runtime-core';
+import { XalletMobileLinkCapabilities } from '@xallet/runtime-core';
 import { Platform } from 'react-native';
 import { XalletHostTransport } from '@/services/host-transport';
 import { getNativeCapabilityInbox } from '@/services/link-engine';
@@ -18,14 +19,7 @@ export type MobileSyncState = {
 
 type MobileSyncListener = (state: MobileSyncState) => void;
 
-export const MOBILE_LINK_CAPABILITIES = [
-  'link.lifecycle',
-  'link.identity',
-  'link.pairing',
-  'link.sync',
-  'mobile.shareSheet',
-  'approval.prompt',
-];
+export const MOBILE_LINK_CAPABILITIES = [...XalletMobileLinkCapabilities];
 
 const IDLE_STATE: MobileSyncState = {
   status: 'idle',

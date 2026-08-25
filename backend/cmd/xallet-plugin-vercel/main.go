@@ -1,28 +1,35 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
-	"github.com/akive/xallet/backend/internal/adaptercomponent"
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	vercel "github.com/akive/xallet/backend/components/organizers/vercel"
+	"github.com/akive/xallet/backend/protocol/plugin"
+	transportipc "github.com/akive/xallet/backend/transport/ipc"
 )
 
 func main() {
-	handler := adaptercomponent.NewHandler(adaptercomponent.Config{
-		PluginID: "xallet.io/vercel",
-		Version:  "0.1.0",
-		Provider: "vercel",
-		Kinds:                 []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
-		Capabilities:          []string{string(pluginprotocol.CapabilityApply), string(pluginprotocol.CapabilityObserve), string(pluginprotocol.CapabilityRemove)},
-		DeployBinary:          "npx",
-		DeployArgs:            []string{"vercel", "deploy", "--yes"},
-		RemoveBinary:          func(string) string { return "npx" },
-		RemoveRequiresProject: true,
-		RemoveArgs: func(project string) []string {
-			return []string{"vercel", "remove", project, "--yes"}
-		},
-	})
+	handler := vercel.NewHandler()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if endpoint := os.Getenv("XALLET_PACKAGE_IPC_ENDPOINT"); endpoint != "" {
+		server, err := transportipc.NewPluginServer(endpoint, handler.HandleContext)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-vercel:", err)
+			os.Exit(1)
+		}
+		if err := server.Serve(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-vercel:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := pluginprotocol.Serve(os.Stdin, os.Stdout, handler.Handle); err != nil {
+		fmt.Fprintln(os.Stderr, "xallet-plugin-vercel:", err)
 		os.Exit(1)
 	}
 }

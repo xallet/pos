@@ -6,6 +6,8 @@ import (
 	"errors"
 	"reflect"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 // loadObservationHeartbeat refreshes unchanged Load state often enough for
@@ -208,71 +210,42 @@ func (c *ControlPlane) applyLoadObservation(value LoadObservation) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.db.Exec(
-		`INSERT INTO load_observations(load_id,node_id,pocket_id,item_id,kind,service_id,entity_id,placement_revision,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id,node_id) DO UPDATE SET pocket_id=excluded.pocket_id,item_id=excluded.item_id,kind=excluded.kind,service_id=excluded.service_id,entity_id=excluded.entity_id,placement_revision=excluded.placement_revision,desired_status=excluded.desired_status,status=excluded.status,message=excluded.message,health=excluded.health,instance_count=excluded.instance_count,process=excluded.process,virtual_machine=excluded.virtual_machine,observed_at=excluded.observed_at`,
-		value.LoadID, value.NodeID, value.PocketID, value.ItemID, value.Kind, value.ServiceID, value.EntityID,
-		value.PlacementRevision, value.DesiredStatus, value.Status, value.Message,
-		string(health), value.InstanceCount, string(process), string(virtualMachine), timeText(value.ObservedAt),
-	)
-	return err
+	return c.loadObservationRepository().PutLoadObservation(packagekernel.LoadObservationRecord{
+		LoadID:            value.LoadID,
+		PocketID:          value.PocketID,
+		ItemID:            value.ItemID,
+		Kind:              string(value.Kind),
+		ServiceID:         value.ServiceID,
+		EntityID:          value.EntityID,
+		NodeID:            value.NodeID,
+		PlacementRevision: value.PlacementRevision,
+		DesiredStatus:     string(value.DesiredStatus),
+		Status:            string(value.Status),
+		Message:           value.Message,
+		Health:            health,
+		InstanceCount:     value.InstanceCount,
+		Process:           process,
+		VirtualMachine:    virtualMachine,
+		ObservedAt:        value.ObservedAt,
+	})
 }
 
 func (c *ControlPlane) GetLoadObservation(loadID, nodeID string) (LoadObservation, error) {
-	var value LoadObservation
-	var health, process, virtualMachine, observed string
-	err := c.db.QueryRow(
-		`SELECT load_id,pocket_id,item_id,kind,service_id,entity_id,node_id,placement_revision,desired_status,status,message,health,instance_count,process,virtual_machine,observed_at FROM load_observations WHERE load_id=? AND node_id=?`,
-		loadID, nodeID,
-	).Scan(
-		&value.LoadID, &value.PocketID, &value.ItemID, &value.Kind, &value.ServiceID, &value.EntityID, &value.NodeID,
-		&value.PlacementRevision, &value.DesiredStatus, &value.Status,
-		&value.Message, &health, &value.InstanceCount, &process, &virtualMachine, &observed,
-	)
+	record, err := c.loadObservationRepository().GetLoadObservation(loadID, nodeID)
 	if err != nil {
-		return value, err
-	}
-	if err := json.Unmarshal([]byte(health), &value.Health); err != nil {
 		return LoadObservation{}, err
 	}
-	if process != "" && process != "null" {
-		if err := json.Unmarshal([]byte(process), &value.Process); err != nil {
-			return LoadObservation{}, err
-		}
-	}
-	if virtualMachine != "" && virtualMachine != "null" {
-		if err := json.Unmarshal([]byte(virtualMachine), &value.VirtualMachine); err != nil {
-			return LoadObservation{}, err
-		}
-	}
-	value.ObservedAt = parseTime(observed)
-	return value, nil
+	return loadObservationFromRecord(record)
 }
 
 func (c *ControlPlane) ListLoadObservations(loadID string) ([]LoadObservation, error) {
-	rows, err := c.db.Query(
-		`SELECT node_id FROM load_observations WHERE load_id=? ORDER BY node_id`,
-		loadID,
-	)
+	records, err := c.loadObservationRepository().ListLoadObservations(loadID)
 	if err != nil {
 		return nil, err
 	}
-	nodeIDs := []string{}
-	for rows.Next() {
-		var nodeID string
-		if err := rows.Scan(&nodeID); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		nodeIDs = append(nodeIDs, nodeID)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	values := []LoadObservation{}
-	for _, nodeID := range nodeIDs {
-		value, err := c.GetLoadObservation(loadID, nodeID)
+	values := make([]LoadObservation, 0, len(records))
+	for _, record := range records {
+		value, err := loadObservationFromRecord(record)
 		if err != nil {
 			return nil, err
 		}
@@ -300,44 +273,31 @@ func (c *ControlPlane) ListComputerLoadViews(nodeID string) ([]ComputerLoadView,
 			placementsByLoadID[placement.LoadID] = placement
 		}
 	}
-	rows, err := c.db.Query(
-		`SELECT load_id,pocket_id,item_id,kind,service_id,placement_revision,desired_status,status,health,instance_count,observed_at FROM load_observations WHERE node_id=? AND entity_id=? ORDER BY observed_at DESC,load_id`,
-		nodeID, entity.ID,
-	)
+	records, err := c.loadObservationRepository().ListComputerLoadObservations(nodeID, entity.ID)
 	if err != nil {
 		return nil, err
 	}
-	// Materialize the query before assessing failover. AssessLoadFailover
-	// performs further database reads; doing that while this SQLite iterator is
-	// open can leave the connection waiting on its own active result set.
-	values := []ComputerLoadView{}
+	values := make([]ComputerLoadView, 0, len(records))
 	now := c.now()
-	for rows.Next() {
+	for _, record := range records {
 		var value ComputerLoadView
-		var healthPayload, observed string
-		var revision int
-		if err := rows.Scan(
-			&value.LoadID, &value.PocketID, &value.ItemID, &value.Kind, &value.ServiceID,
-			&revision, &value.DesiredStatus, &value.Status, &healthPayload, &value.InstanceCount, &observed,
-		); err != nil {
-			return nil, err
-		}
 		var health HealthState
-		if err := json.Unmarshal([]byte(healthPayload), &health); err != nil {
+		if err := json.Unmarshal(record.Health, &health); err != nil {
 			return nil, err
 		}
+		value.LoadID = record.LoadID
+		value.PocketID = record.PocketID
+		value.ItemID = record.ItemID
+		value.Kind = PocketItemKind(record.Kind)
+		value.ServiceID = record.ServiceID
+		value.DesiredStatus = LoadStatus(record.DesiredStatus)
+		value.Status = LoadStatus(record.Status)
+		value.InstanceCount = record.InstanceCount
 		value.Health = health.Status
-		value.ObservedAt = parseTime(observed)
+		value.ObservedAt = record.ObservedAt
 		value.Fresh = loadObservationFresh(LoadObservation{ObservedAt: value.ObservedAt}, now, loadObservationFailover)
-		value.PlacementState = computerLoadPlacementState(value.LoadID, nodeID, revision, placementsByLoadID)
+		value.PlacementState = computerLoadPlacementState(value.LoadID, nodeID, record.PlacementRevision, placementsByLoadID)
 		values = append(values, value)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	for index := range values {
 		if values[index].PlacementState != ComputerLoadPlacementCurrent {
@@ -349,6 +309,38 @@ func (c *ControlPlane) ListComputerLoadViews(nodeID string) ([]ComputerLoadView,
 		}
 	}
 	return values, nil
+}
+
+func loadObservationFromRecord(record packagekernel.LoadObservationRecord) (LoadObservation, error) {
+	value := LoadObservation{
+		LoadID:            record.LoadID,
+		PocketID:          record.PocketID,
+		ItemID:            record.ItemID,
+		Kind:              PocketItemKind(record.Kind),
+		ServiceID:         record.ServiceID,
+		EntityID:          record.EntityID,
+		NodeID:            record.NodeID,
+		PlacementRevision: record.PlacementRevision,
+		DesiredStatus:     LoadStatus(record.DesiredStatus),
+		Status:            LoadStatus(record.Status),
+		Message:           record.Message,
+		InstanceCount:     record.InstanceCount,
+		ObservedAt:        record.ObservedAt,
+	}
+	if err := json.Unmarshal(record.Health, &value.Health); err != nil {
+		return LoadObservation{}, err
+	}
+	if len(record.Process) > 0 && string(record.Process) != "null" {
+		if err := json.Unmarshal(record.Process, &value.Process); err != nil {
+			return LoadObservation{}, err
+		}
+	}
+	if len(record.VirtualMachine) > 0 && string(record.VirtualMachine) != "null" {
+		if err := json.Unmarshal(record.VirtualMachine, &value.VirtualMachine); err != nil {
+			return LoadObservation{}, err
+		}
+	}
+	return value, nil
 }
 
 func latestLoadObservation(values []LoadObservation) (LoadObservation, bool) {

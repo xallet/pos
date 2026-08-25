@@ -170,7 +170,7 @@ local OCI and virtualizer resolution reject a stale Computer inventory before
 they can authorize new execution.
 
 The same freshness boundary applies to Pocket foundations. A remembered OCI
-engine, OCI display surface, or virtualizer Manager does not remain usable once
+engine, OCI display surface, or virtualizer Organizer does not remain usable once
 the Computer inventory becomes stale: dependent Core Items turn `blocked` and
 their consuming Loads do not start until a fresh inventory confirms the
 foundation again.
@@ -422,7 +422,7 @@ virtualizer can provide the guest environment in which that runtime operates,
 but does not by itself create application Containers.
 
 ```text
-Docker Desktop Virtualizer Manager
+Docker Desktop Virtualizer Organizer
   └─ supplies virtualization.linux
 Docker OCI runtime identity
   └─ provides oci.containers Package ─creates→ Telegram Container
@@ -435,7 +435,7 @@ For a guest, the path is deliberately explicit:
 
 ```text
 parent Computer
-  └─ Virtualizer Manager ─creates-computer, controls-computer→ guest Computer
+  └─ Virtualizer Organizer ─creates-computer, controls-computer→ guest Computer
        └─ trusted guest xalletd Sync peer on a Guest Node
             └─ guest OCI runtime Package ─creates→ guest Container
 ```

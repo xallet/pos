@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
@@ -178,9 +179,7 @@ func (c *ControlPlane) passkeyUser(identityID string) (passkeyUser, error) {
 	if err != nil {
 		return passkeyUser{}, err
 	}
-	var identity ProfileIdentity
-	var createdAt, updatedAt string
-	err = c.db.QueryRow(`SELECT id,entity_id,kind,label,status,created_at,updated_at FROM profile_identities WHERE id=? AND entity_id=? AND status='active'`, identityID, entity.ID).Scan(&identity.ID, &identity.EntityID, &identity.Kind, &identity.Label, &identity.Status, &createdAt, &updatedAt)
+	identity, err := c.profileRepository().GetActiveProfileIdentity(entity.ID, identityID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return passkeyUser{}, ErrRoutingResourceNotFound
 	}
@@ -195,30 +194,23 @@ func (c *ControlPlane) passkeyUser(identityID string) (passkeyUser, error) {
 }
 
 func (c *ControlPlane) identityPasskeyCredentials(identityID string) ([]webauthn.Credential, error) {
-	rows, err := c.db.Query(`SELECT credential FROM identity_passkeys WHERE identity_id=? AND disabled_at IS NULL ORDER BY created_at`, identityID)
+	records, err := c.passkeyRepository().ListPasskeyCredentials(identityID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	values := []webauthn.Credential{}
-	for rows.Next() {
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
+	values := make([]webauthn.Credential, 0, len(records))
+	for _, record := range records {
 		var credential webauthn.Credential
-		if err := json.Unmarshal(body, &credential); err != nil {
+		if err := json.Unmarshal(record.Credential, &credential); err != nil {
 			return nil, fmt.Errorf("decode stored passkey: %w", err)
 		}
 		values = append(values, credential)
 	}
-	return values, rows.Err()
+	return values, nil
 }
 
 func (c *ControlPlane) IdentityPasskeyCount(identityID string) (int, error) {
-	var count int
-	err := c.db.QueryRow(`SELECT COUNT(*) FROM identity_passkeys WHERE identity_id=? AND disabled_at IS NULL`, identityID).Scan(&count)
-	return count, err
+	return c.passkeyRepository().CountPasskeyCredentials(identityID)
 }
 
 type passkeyCeremony struct {
@@ -239,40 +231,22 @@ func (c *ControlPlane) savePasskeyCeremony(id, identityID, purpose string, sessi
 	if expiresAt.IsZero() {
 		expiresAt = now.Add(passkeyCeremonyLifetime)
 	}
-	_, err = c.db.Exec(`INSERT INTO identity_passkey_ceremonies(id,identity_id,purpose,session,expires_at,created_at) VALUES(?,?,?,?,?,?)`, id, identityID, purpose, body, timeText(expiresAt), timeText(now))
-	return err
+	return c.passkeyRepository().SavePasskeyCeremony(packagekernel.PasskeyCeremonyRecord{ID: id, IdentityID: identityID, Purpose: purpose, Session: body, ExpiresAt: expiresAt, CreatedAt: now})
 }
 
 func (c *ControlPlane) consumePasskeyCeremony(id, purpose string) (passkeyCeremony, error) {
-	tx, err := c.db.Begin()
-	if err != nil {
-		return passkeyCeremony{}, err
-	}
-	defer tx.Rollback()
-	var value passkeyCeremony
-	var body []byte
-	var expiresAt string
-	err = tx.QueryRow(`SELECT id,identity_id,purpose,session,expires_at FROM identity_passkey_ceremonies WHERE id=? AND purpose=?`, id, purpose).Scan(&value.ID, &value.IdentityID, &value.Purpose, &body, &expiresAt)
+	record, err := c.passkeyRepository().ConsumePasskeyCeremony(id, purpose, c.now())
 	if errors.Is(err, sql.ErrNoRows) {
 		return passkeyCeremony{}, ErrRoutingResourceNotFound
 	}
 	if err != nil {
 		return passkeyCeremony{}, err
 	}
-	if err := json.Unmarshal(body, &value.Session); err != nil {
+	var value passkeyCeremony
+	if err := json.Unmarshal(record.Session, &value.Session); err != nil {
 		return passkeyCeremony{}, err
 	}
-	value.ExpiresAt = parseTime(expiresAt)
-	if !c.now().Before(value.ExpiresAt) {
-		_, _ = tx.Exec(`DELETE FROM identity_passkey_ceremonies WHERE id=?`, id)
-		return passkeyCeremony{}, errors.New("passkey ceremony expired")
-	}
-	if _, err := tx.Exec(`DELETE FROM identity_passkey_ceremonies WHERE id=?`, id); err != nil {
-		return passkeyCeremony{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return passkeyCeremony{}, err
-	}
+	value.ID, value.IdentityID, value.Purpose, value.ExpiresAt = record.ID, record.IdentityID, record.Purpose, record.ExpiresAt
 	return value, nil
 }
 
@@ -286,7 +260,7 @@ func (c *ControlPlane) saveIdentityPasskey(identityID, label string, credential 
 		return IdentityPasskey{}, err
 	}
 	value := IdentityPasskey{ID: base64.RawURLEncoding.EncodeToString(credential.ID), IdentityID: identityID, Label: label, CreatedAt: c.now()}
-	if _, err := c.db.Exec(`INSERT INTO identity_passkeys(id,identity_id,label,credential,created_at) VALUES(?,?,?,?,?)`, value.ID, value.IdentityID, value.Label, body, timeText(value.CreatedAt)); err != nil {
+	if err := c.passkeyRepository().PutPasskeyCredential(packagekernel.PasskeyCredentialRecord{ID: value.ID, IdentityID: value.IdentityID, Label: value.Label, Credential: body, CreatedAt: value.CreatedAt}); err != nil {
 		return IdentityPasskey{}, err
 	}
 	entity, err := c.GetEntity()
@@ -303,15 +277,11 @@ func (c *ControlPlane) updateIdentityPasskey(identityID string, credential webau
 	}
 	id := base64.RawURLEncoding.EncodeToString(credential.ID)
 	now := c.now()
-	result, err := c.db.Exec(`UPDATE identity_passkeys SET credential=?,last_used_at=? WHERE id=? AND identity_id=? AND disabled_at IS NULL`, body, timeText(now), id, identityID)
+	updated, err := c.passkeyRepository().TouchPasskeyCredential(id, identityID, body, now)
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
+	if !updated {
 		return ErrRoutingResourceNotFound
 	}
 	entity, err := c.GetEntity()
@@ -330,7 +300,7 @@ func (c *ControlPlane) issueIdentitySession(identityID string) (IdentitySession,
 	now := c.now()
 	value := IdentitySession{Token: base64.RawURLEncoding.EncodeToString(rawToken), IdentityID: identityID, ExpiresAt: now.Add(identitySessionLifetime)}
 	hash := sha256.Sum256([]byte(value.Token))
-	if _, err := c.db.Exec(`INSERT INTO identity_sessions(id,identity_id,token_hash,expires_at,created_at,last_used_at) VALUES(?,?,?,?,?,?)`, routingID("identity-session"), identityID, hash[:], timeText(value.ExpiresAt), timeText(now), timeText(now)); err != nil {
+	if err := c.passkeyRepository().CreateIdentitySession(packagekernel.IdentitySessionRecord{ID: routingID("identity-session"), IdentityID: identityID, TokenHash: hash[:], ExpiresAt: value.ExpiresAt, CreatedAt: now, LastUsedAt: now}); err != nil {
 		return IdentitySession{}, err
 	}
 	return value, nil
@@ -343,12 +313,11 @@ func (c *ControlPlane) AuthorizeIdentitySession(token string) bool {
 	}
 	hash := sha256.Sum256([]byte(token))
 	now := c.now()
-	result, err := c.db.Exec(`UPDATE identity_sessions SET last_used_at=? WHERE token_hash=? AND expires_at>?`, timeText(now), hash[:], timeText(now))
+	authorized, err := c.passkeyRepository().AuthorizeIdentitySession(hash[:], now)
 	if err != nil {
 		return false
 	}
-	count, err := result.RowsAffected()
-	return err == nil && count == 1
+	return authorized
 }
 
 func passkeyResponseRequest(response json.RawMessage) (*http.Request, error) {

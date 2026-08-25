@@ -201,7 +201,7 @@ without turning Computer inventory into a source of private machine data.
 Display is also an observed Core rather than an unconditional declaration.
 `host-native` requires an interactive native display, `host-x11` requires a
 local X11 display, `oci-x11`/`oci-wayland` require a healthy OCI runtime, and
-`virtualizer` requires an observed virtualizer Manager. A blocked Display Core
+`virtualizer` requires an observed virtualizer Organizer. A blocked Display Core
 blocks only the Items that declare `uses.display`; unrelated Items in the same
 Pocket continue to reconcile.
 

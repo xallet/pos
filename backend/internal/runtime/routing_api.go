@@ -130,7 +130,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, value any) bool {
 
 func routingError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrRoutingResourceNotFound), errors.Is(err, ErrNodeNotFound), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, ErrRoutingResourceNotFound), errors.Is(err, ErrNodeNotFound), errors.Is(err, ErrWorkerHandoffNotFound), errors.Is(err, sql.ErrNoRows):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, ErrNodeNotTrusted):
 		http.Error(w, err.Error(), http.StatusForbidden)

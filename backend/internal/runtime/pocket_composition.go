@@ -236,13 +236,9 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 	}
 	current, currentErr := s.store.GetPocketRuntime(spec.Name)
 	currentExists := currentErr == nil
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
-	}
 	plan := current.Plan
 	if !currentExists || !reflect.DeepEqual(current.Spec, spec) {
-		plan, err = s.planner.Plan(spec, inventories)
+		plan, err = s.planPocket(ctx, spec)
 		if err != nil {
 			s.blockPocketContainerFoundations(pocket, "container execution is blocked: "+err.Error())
 			return nil
@@ -263,6 +259,28 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 	return s.store.BindCompositionPocket(pocket.PocketID, spec.Name)
 }
 
+// planPocket composes a Pocket from the locally observed Manager Packages.
+// Runtime eligibility is still evaluated from EngineInventory, but the final
+// Package/Node choice is made by the kernel-backed PocketPlanner contract.
+func (s *Supervisor) planPocket(ctx context.Context, spec PocketSpec) (PocketPlan, error) {
+	inventories := s.engineInventory(ctx)
+	nodeID := ""
+	var packages []HostRuntimePackage
+	if s != nil && s.store != nil {
+		if identity, err := s.store.LocalIdentity(); err == nil {
+			nodeID = identity.NodeID
+			if control := s.store.ControlPlane(); control != nil {
+				if inventory, inventoryErr := control.GetHostRuntimeInventory(nodeID); inventoryErr == nil {
+					packages = append(packages, inventory.Packages...)
+					packages = append(packages, inventory.Computer.Packages...)
+				}
+			}
+		}
+	}
+	candidates := pocketEngineCandidatesFromRuntime(inventories, nodeID, packages)
+	return s.planner.PlanWithCandidates(spec, candidates)
+}
+
 // resolveDistributedPocketContainerFoundations resolves each portable
 // container Item against this Computer only. It never chooses a peer or
 // changes a placement; the existing signed Load placement flow retains that
@@ -273,31 +291,27 @@ func (s *Supervisor) resolveDistributedPocketContainerFoundations(ctx context.Co
 	if control == nil {
 		return nil
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
-	}
-	available := make(map[EngineID]EngineInventory, len(inventories))
-	for _, inventory := range inventories {
-		if inventory.Available {
-			available[inventory.EngineID] = cloneEngineInventory(inventory)
-		}
-	}
 	for _, item := range pocket.Items {
 		if item.Kind != PocketItemContainer {
 			continue
 		}
-		driver := driverForPocketItem(item)
-		selected, _, selectErr := selectEngine(ociPlacementItem(driver), available)
 		state := PocketContainerRuntime{}
-		if selectErr != nil {
-			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + selectErr.Error()}
-		} else if resolved, resolveErr := control.ResolveLocalOCIContainerRuntime(selected.EngineID); resolveErr != nil {
-			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + resolveErr.Error(), EngineID: selected.EngineID}
+		itemSpec := PocketSpec{Name: pocket.PocketID, Volumes: map[string]PocketVolumeSpec{}, Items: map[string]PocketItem{item.ID: cloneCompositionItem(item)}}
+		if pocket.Composition != nil {
+			itemSpec.Volumes = clonePocketVolumeSpecs(pocket.Composition.Volumes)
+		}
+		plan, planErr := s.planPocket(ctx, itemSpec)
+		if planErr != nil {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + planErr.Error()}
+		} else if len(plan.Items) != 1 {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: kernel returned no single Item placement"}
 		} else if capacityErr := control.ValidateLocalOCIResourceCapacity(item.Resources); capacityErr != nil {
-			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + capacityErr.Error(), EngineID: selected.EngineID}
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + capacityErr.Error(), EngineID: plan.Items[0].EngineID, Resolution: plan.Items[0].Resolution}
+		} else if resolved, resolveErr := control.ResolveLocalOCIContainerRuntime(plan.Items[0].EngineID); resolveErr != nil {
+			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + resolveErr.Error(), EngineID: plan.Items[0].EngineID, Resolution: plan.Items[0].Resolution}
 		} else {
 			state = resolved
+			state.Resolution = plan.Items[0].Resolution
 		}
 		if _, err := s.store.SetPocketItemContainerRuntime(pocket.PocketID, item.ID, state); err != nil {
 			return err

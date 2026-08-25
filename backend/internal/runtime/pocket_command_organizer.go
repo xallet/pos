@@ -157,7 +157,8 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 			return nil
 		}
 	}
-	executed, err := ReconcileLoadPlan(ctx, plan, ScriptLoadTaskAdapter{Platform: currentHostPlatform()})
+	adapter := s.scriptTaskAdapterLocked()
+	executed, err := ReconcileLoadPlan(ctx, plan, adapter)
 	if err != nil || executed.Status != LoadTaskReady {
 		message := "run Pocket Organizer commands"
 		if err != nil {
@@ -167,7 +168,7 @@ func (s *Supervisor) reconcilePocketCommandOrganizer(ctx context.Context, pocket
 		}
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, message)
 	}
-	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engineInventory(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after command execution: "+err.Error())
 	}
 	resolved, err = control.BuilderRequirementsRuntime(configuration.Verify.Builders)

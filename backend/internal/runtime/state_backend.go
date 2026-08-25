@@ -63,6 +63,13 @@ func NewStoreWithBackend(host HostKind, catalog Catalog, statePath string, backe
 // loaded. Passing nil keeps the explicit file-development provider used by
 // standalone tools and deterministic tests.
 func NewStoreWithBackendAndNodeKeyStore(host HostKind, catalog Catalog, statePath string, backend StateBackend, keyStore NodeKeyStore) (*Store, error) {
+	return NewStoreWithBackendAndNodeKeyStoreAndMigrator(host, catalog, statePath, backend, keyStore, nil)
+}
+
+// NewStoreWithBackendAndNodeKeyStoreAndMigrator lets the daemon supply the
+// database Worker that owns durable schema evolution without coupling the
+// Store to PHP, Static PHP, or any other migration implementation.
+func NewStoreWithBackendAndNodeKeyStoreAndMigrator(host HostKind, catalog Catalog, statePath string, backend StateBackend, keyStore NodeKeyStore, migrator DatabaseMigrator) (*Store, error) {
 	if keyStore == nil && backend != StateBackendMemory {
 		keyStore = newFileNodeKeyStore(statePath)
 	}
@@ -70,15 +77,15 @@ func NewStoreWithBackendAndNodeKeyStore(host HostKind, catalog Catalog, statePat
 	case StateBackendMemory:
 		return NewStore(host, catalog), nil
 	case StateBackendSQLite:
-		return newSQLiteBackendStore(host, catalog, statePath, keyStore)
+		return newSQLiteBackendStore(host, catalog, statePath, keyStore, migrator)
 	default:
-		return newFSBackendStore(host, catalog, statePath, keyStore)
+		return newFSBackendStore(host, catalog, statePath, keyStore, migrator)
 	}
 }
 
 // newFSBackendStore builds a store backed by a JSON snapshot (state.json) plus
 // a SQLite control plane (control.db). This is the historical default.
-func newFSBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore) (*Store, error) {
+func newFSBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore, migrator DatabaseMigrator) (*Store, error) {
 	store := NewStore(host, catalog)
 	store.statePath = statePath
 	if keyStore != nil {
@@ -91,7 +98,7 @@ func newFSBackendStore(host HostKind, catalog Catalog, statePath string, keyStor
 	if err := store.loadPersistedState(); err != nil {
 		return nil, err
 	}
-	controlPlane, err := OpenControlPlane(statePath, store)
+	controlPlane, err := OpenControlPlane(statePath, store, migrator)
 	if err != nil {
 		return nil, err
 	}
@@ -105,14 +112,14 @@ func newFSBackendStore(host HostKind, catalog Catalog, statePath string, keyStor
 
 // newSQLiteBackendStore builds a store whose runtime snapshot and control
 // plane both live in one SQLite database (control.db).
-func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore) (*Store, error) {
+func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string, keyStore NodeKeyStore, migrator DatabaseMigrator) (*Store, error) {
 	store := NewStore(host, catalog)
 	store.statePath = statePath
 	if keyStore != nil {
 		store.nodeKeyStore = keyStore
 	}
 
-	controlPlane, err := OpenControlPlane(statePath, store)
+	controlPlane, err := OpenControlPlane(statePath, store, migrator)
 	if err != nil {
 		return nil, err
 	}

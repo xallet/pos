@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
 type recordingStorageProviderPlugin struct {

@@ -6,8 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
+
+// isExternalVMHypervisor identifies virtualizer actions that are completed by
+// an external command instead of a supervised in-process VM handle.
+func isExternalVMHypervisor(hypervisor VMHypervisor) bool {
+	switch hypervisor {
+	case HypervisorDeployCommand, HypervisorUTM:
+		return true
+	default:
+		return false
+	}
+}
 
 // VirtualizerCommand is the normalized command an external virtualizer
 // provider receives. The adapter chooses provider mechanics; xalletd still
@@ -31,11 +42,6 @@ type VirtualizerAdapterRegistry struct {
 }
 
 func NewVirtualizerAdapterRegistry(adapters ...VirtualizerAdapter) *VirtualizerAdapterRegistry {
-	if len(adapters) == 0 {
-		adapters = []VirtualizerAdapter{
-			GenericVirtualizerAdapter{},
-		}
-	}
 	registry := &VirtualizerAdapterRegistry{
 		adapters: make(map[string]VirtualizerAdapter, len(adapters)),
 	}
@@ -140,6 +146,14 @@ func (s *Supervisor) startVirtualizerLoad(ctx context.Context, load Manifest, dr
 		result, err := component.Apply(ctx, load, driver)
 		return s.finishVirtualizerComponent(load, result, err, "deploy")
 	}
+	if s.virtualizerPackage != nil {
+		result, err := s.virtualizerPackage.Deploy(ctx, load, driver)
+		return s.finishVirtualizerPackage(load, result, err, "deploy")
+	}
+	if !s.allowVirtualizerFallback.Load() {
+		err := fmt.Errorf("virtualizer Organizer Package is not selected")
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
 	provider := strings.ToLower(strings.TrimSpace(driver.Provider))
 	if strings.TrimSpace(driver.Component) != "" && strings.TrimSpace(driver.Command) == "" {
 		err := fmt.Errorf("virtualizer plugin %q requires an installed plugin or an explicit command", driver.Component)
@@ -171,6 +185,23 @@ func (s *Supervisor) stopVirtualizerLoad(ctx context.Context, load Manifest, dri
 		}
 		return s.finishVirtualizerComponent(load, result, err, "remove")
 	}
+	if s.virtualizerPackage != nil {
+		result, err := s.virtualizerPackage.Remove(ctx, load, driver)
+		if err != nil && strings.TrimSpace(driver.RemoveCommand) == "" {
+			s.store.SetDesiredStatus(load.ID, StatusStopped)
+			return s.store.SetStatus(load.ID, StatusStopped, err.Error()), nil
+		}
+		state, removeErr := s.finishVirtualizerPackage(load, result, err, "remove")
+		if removeErr != nil {
+			return state, removeErr
+		}
+		return s.store.SetStatus(load.ID, StatusStopped, "virtualizer deployment removed"), nil
+	}
+	if !s.allowVirtualizerFallback.Load() {
+		s.store.SetDesiredStatus(load.ID, StatusStopped)
+		err := fmt.Errorf("virtualizer Organizer Package is not selected")
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
 	adapter, err := s.virtualizerAdapter(driver)
 	if err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
@@ -188,6 +219,18 @@ func (s *Supervisor) stopVirtualizerLoad(ctx context.Context, load Manifest, dri
 		return state, runErr
 	}
 	return s.store.SetStatus(load.ID, StatusStopped, "virtualizer deployment removed"), nil
+}
+
+func (s *Supervisor) finishVirtualizerPackage(load Manifest, result pluginprotocol.Result, err error, action string) (State, error) {
+	if err != nil {
+		return s.finishVirtualizerComponent(load, result, err, action)
+	}
+	if action == "deploy" && strings.EqualFold(strings.TrimSpace(result.Status), "completed") {
+		s.store.SetDesiredStatus(load.ID, StatusStopped)
+		message := firstNonEmpty(result.Message, "one-shot virtualizer action completed")
+		return s.store.SetStatus(load.ID, StatusStopped, message), nil
+	}
+	return s.finishVirtualizerComponent(load, result, nil, action)
 }
 
 func (s *Supervisor) finishVirtualizerComponent(load Manifest, result pluginprotocol.Result, err error, action string) (State, error) {

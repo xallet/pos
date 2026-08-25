@@ -14,15 +14,10 @@ import (
 	"strings"
 	"syscall"
 
-	bridge "github.com/akive/xallet/backend/cmd/xallet-plugin-acp/internal/bridge"
-	router "github.com/akive/xallet/backend/cmd/xallet-plugin-acp/internal/router"
-	"github.com/akive/xallet/backend/cmd/xallet-plugin-acp/internal/sink"
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
-)
-
-const (
-	pluginID      = "xallet.io/acp"
-	pluginVersion = "0.1.0"
+	acpinterface "github.com/akive/xallet/backend/interfaces/acp"
+	bridge "github.com/akive/xallet/backend/interfaces/acp/bridge"
+	router "github.com/akive/xallet/backend/interfaces/acp/router"
+	"github.com/akive/xallet/backend/interfaces/acp/sink"
 )
 
 func main() {
@@ -35,7 +30,7 @@ func main() {
 	var err error
 	switch mode {
 	case "plugin":
-		err = pluginprotocol.Serve(os.Stdin, os.Stdout, handlePluginRequest)
+		err = acpinterface.ServePlugin(os.Stdin, os.Stdout)
 	case "bridge":
 		err = runBridge()
 	case "router":
@@ -48,48 +43,6 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-func descriptor() pluginprotocol.Descriptor {
-	return pluginprotocol.Descriptor{
-		ID:       pluginID,
-		Version:  pluginVersion,
-		Protocol: pluginprotocol.Version,
-		Kinds:    []pluginprotocol.Kind{pluginprotocol.KindManager},
-		Capabilities: []string{
-			string(pluginprotocol.CapabilityValidate),
-			string(pluginprotocol.CapabilityPlan),
-			string(pluginprotocol.CapabilityApply),
-			string(pluginprotocol.CapabilityObserve),
-			string(pluginprotocol.CapabilityRemove),
-			string(pluginprotocol.CapabilityHealth),
-		},
-	}
-}
-
-func handlePluginRequest(request pluginprotocol.Request) pluginprotocol.Response {
-	if err := pluginprotocol.Validate(request); err != nil {
-		return pluginprotocol.ErrorResponse(request, err)
-	}
-	if request.Operation == pluginprotocol.OperationHandshake {
-		return pluginprotocol.NewHandshakeResponse(request, descriptor())
-	}
-	if request.Plugin != pluginID {
-		return pluginprotocol.ErrorResponse(request, fmt.Errorf("unsupported plugin %q", request.Plugin))
-	}
-	if request.Kind != "" && request.Kind != pluginprotocol.KindManager {
-		return pluginprotocol.ErrorResponse(request, fmt.Errorf("ACP plugin supports manager integrations, not %s", request.Kind))
-	}
-	switch request.Operation {
-	case pluginprotocol.OperationValidate, pluginprotocol.OperationPlan, pluginprotocol.OperationApply, pluginprotocol.OperationObserve, pluginprotocol.OperationRemove, pluginprotocol.OperationHealth:
-		return pluginprotocol.NewResponse(request, pluginprotocol.Result{
-			Status:  "accepted",
-			Message: "ACP interop plugin provides bridge and router transport helpers; Xallet core owns session, grants, approvals, and audit",
-		})
-	default:
-		return pluginprotocol.ErrorResponse(request, fmt.Errorf("unsupported ACP plugin operation %q", request.Operation))
-	}
-}
-
 func runBridge() error {
 	logger := log.New(os.Stderr, "xallet-plugin-acp bridge: ", log.LstdFlags|log.Lmsgprefix)
 	client := sink.NewClient(sink.Config{

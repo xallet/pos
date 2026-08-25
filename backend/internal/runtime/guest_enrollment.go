@@ -39,7 +39,7 @@ func (s *Supervisor) prepareVirtualMachineGuestEnrollment(load Manifest, driver 
 	if err != nil {
 		return "", err
 	}
-	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.ManagerPackageID, driver.Hypervisor, StatusStarting)
+	guest, err := control.ObserveLocalGuestComputer(load.ID, resolved.OrganizerPackageID, driver.Hypervisor, StatusStarting)
 	if err != nil {
 		return "", err
 	}

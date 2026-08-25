@@ -1,11 +1,13 @@
 package runtime
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
 const browserContextFreshFor = 90 * time.Second
@@ -176,6 +178,10 @@ func (c *ControlPlane) SelectBrowserBinding(pocketID, itemID string, input Brows
 		return BrowserBinding{}, errors.New("browser context is not eligible for this Item")
 	}
 	use, _ := c.browserUseForPocketItem(pocketID, itemID)
+	resolution, err := c.resolveBrowserBindingCandidate(pocketID, itemID, *selected, use)
+	if err != nil {
+		return BrowserBinding{}, err
+	}
 	now := c.now()
 	binding := BrowserBinding{PocketID: pocketID, ItemID: itemID, ComputerNodeID: selected.ComputerNodeID, ManagerPackageID: selected.ManagerPackageID, ContextID: selected.ContextID, LinkNodeID: selected.LinkNodeID, Capabilities: append([]string(nil), use.Capabilities...), Status: BrowserBindingPending, CreatedAt: now, UpdatedAt: now}
 	if previous, found, err := c.GetBrowserBinding(pocketID, itemID); err != nil {
@@ -187,7 +193,37 @@ func (c *ControlPlane) SelectBrowserBinding(pocketID, itemID string, input Brows
 		return BrowserBinding{}, err
 	}
 	c.auditBrowserBinding("BROWSER_BINDING_SELECTED", binding)
+	entity, entityErr := c.GetEntity()
+	if entityErr == nil {
+		c.audit(entity.ID, "BROWSER_BINDING_RESOLVED", pocketID+":"+itemID, map[string]any{
+			"computerNodeId": selected.ComputerNodeID, "managerPackageId": selected.ManagerPackageID,
+			"contextId": selected.ContextID, "resolution": resolution,
+		})
+	}
 	return binding, nil
+}
+
+func (c *ControlPlane) resolveBrowserBindingCandidate(pocketID, itemID string, candidate BrowserContextCandidate, use PocketBrowserUse) (packagekernel.ResolutionTrail, error) {
+	if strings.TrimSpace(candidate.ManagerPackageID) == "" || strings.TrimSpace(candidate.ComputerNodeID) == "" {
+		return packagekernel.ResolutionTrail{}, errors.New("browser context is missing its Manager Package or Computer Node")
+	}
+	capabilities := append([]string{"browser.context"}, use.Capabilities...)
+	capabilities = append(capabilities, candidate.Capabilities...)
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "browser-binding:" + pocketID + ":" + itemID, Capability: "browser.context",
+		PackageID: candidate.ManagerPackageID, NodeID: candidate.ComputerNodeID,
+	}, []packagekernel.ResolutionCandidate{{
+		PackageID: candidate.ManagerPackageID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleManager},
+		NodeID: candidate.ComputerNodeID, ManagerPackageID: candidate.ManagerPackageID,
+		Capabilities: uniqueSortedStrings(capabilities), Status: "available", Health: "healthy", Trust: "local",
+	}})
+	if err != nil {
+		return packagekernel.ResolutionTrail{}, err
+	}
+	if trail.Status != packagekernel.ResolutionResolved {
+		return packagekernel.ResolutionTrail{}, errors.New("kernel could not resolve browser.context for the selected Manager Package")
+	}
+	return trail, nil
 }
 
 func (c *ControlPlane) DecideBrowserBinding(pocketID, itemID string, approve bool) (BrowserBinding, error) {
@@ -251,32 +287,11 @@ func (c *ControlPlane) ReleaseBrowserBinding(pocketID, itemID string) error {
 }
 
 func (c *ControlPlane) GetBrowserBinding(pocketID, itemID string) (BrowserBinding, bool, error) {
-	var binding BrowserBinding
-	var capabilities, created, updated string
-	var approved, rejected, released sql.NullString
-	err := c.db.QueryRow(`SELECT computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at FROM browser_bindings WHERE pocket_id=? AND item_id=?`, pocketID, itemID).Scan(&binding.ComputerNodeID, &binding.ManagerPackageID, &binding.ContextID, &binding.LinkNodeID, &capabilities, &binding.Status, &created, &updated, &approved, &rejected, &released)
-	if errors.Is(err, sql.ErrNoRows) {
-		return BrowserBinding{}, false, nil
-	}
+	value, found, err := c.browserBindingRepository().GetBrowserBinding(pocketID, itemID)
 	if err != nil {
 		return BrowserBinding{}, false, err
 	}
-	binding.PocketID, binding.ItemID = pocketID, itemID
-	_ = jsonUnmarshalStringSlice(capabilities, &binding.Capabilities)
-	binding.CreatedAt, binding.UpdatedAt = parseTime(created), parseTime(updated)
-	if approved.Valid {
-		value := parseTime(approved.String)
-		binding.ApprovedAt = &value
-	}
-	if rejected.Valid {
-		value := parseTime(rejected.String)
-		binding.RejectedAt = &value
-	}
-	if released.Valid {
-		value := parseTime(released.String)
-		binding.ReleasedAt = &value
-	}
-	return binding, true, nil
+	return BrowserBinding{PocketID: value.PocketID, ItemID: value.ItemID, ComputerNodeID: value.ComputerNodeID, ManagerPackageID: value.ManagerPackageID, ContextID: value.ContextID, LinkNodeID: value.LinkNodeID, Capabilities: append([]string(nil), value.Capabilities...), Status: BrowserBindingStatus(value.Status), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, ApprovedAt: value.ApprovedAt, RejectedAt: value.RejectedAt, ReleasedAt: value.ReleasedAt}, found, nil
 }
 
 func (c *ControlPlane) BrowserBindingHealthy(binding BrowserBinding) bool {
@@ -328,14 +343,7 @@ func browserContextEligible(computer Computer, context ComputerBrowserContext, u
 }
 
 func (c *ControlPlane) putBrowserBinding(binding BrowserBinding) error {
-	capabilities := "[]"
-	if encoded, err := jsonMarshalStringSlice(binding.Capabilities); err != nil {
-		return err
-	} else {
-		capabilities = encoded
-	}
-	_, err := c.db.Exec(`INSERT INTO browser_bindings(pocket_id,item_id,computer_node_id,manager_id,context_id,link_node_id,capabilities,status,created_at,updated_at,approved_at,rejected_at,released_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pocket_id,item_id) DO UPDATE SET computer_node_id=excluded.computer_node_id,manager_id=excluded.manager_id,context_id=excluded.context_id,link_node_id=excluded.link_node_id,capabilities=excluded.capabilities,status=excluded.status,updated_at=excluded.updated_at,approved_at=excluded.approved_at,rejected_at=excluded.rejected_at,released_at=excluded.released_at`, binding.PocketID, binding.ItemID, binding.ComputerNodeID, binding.ManagerPackageID, binding.ContextID, binding.LinkNodeID, capabilities, binding.Status, timeText(binding.CreatedAt), timeText(binding.UpdatedAt), nullableTimeText(binding.ApprovedAt), nullableTimeText(binding.RejectedAt), nullableTimeText(binding.ReleasedAt))
-	return err
+	return c.browserBindingRepository().PutBrowserBinding(packagekernel.BrowserBindingRecord{PocketID: binding.PocketID, ItemID: binding.ItemID, ComputerNodeID: binding.ComputerNodeID, ManagerPackageID: binding.ManagerPackageID, ContextID: binding.ContextID, LinkNodeID: binding.LinkNodeID, Capabilities: append([]string(nil), binding.Capabilities...), Status: string(binding.Status), CreatedAt: binding.CreatedAt, UpdatedAt: binding.UpdatedAt, ApprovedAt: binding.ApprovedAt, RejectedAt: binding.RejectedAt, ReleasedAt: binding.ReleasedAt})
 }
 
 func (c *ControlPlane) auditBrowserBinding(kind string, binding BrowserBinding) {

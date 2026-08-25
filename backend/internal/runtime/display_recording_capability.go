@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
+	displayprotocol "github.com/akive/xallet/backend/protocol/display"
+	"github.com/akive/xallet/backend/sdk/displayprobe"
 )
 
 type DisplayRecordingStatus string
@@ -50,47 +50,31 @@ func probeDisplayRecordingCapability(ctx context.Context, now time.Time) Display
 		capability.Message = "ffmpeg is not ready"
 		return capability
 	}
-	capability.CaptureAvailable, capability.Permission, capability.Message = displayCaptureReadiness()
-	if !capability.CaptureAvailable {
-		capability.Status = DisplayRecordingUnsupported
-		if capability.Message == "" {
-			capability.Message = "host display capture is unavailable"
-		}
-		return capability
-	}
-	if capability.Permission != "not-required" {
-		capability.Status = DisplayRecordingPermissionRequired
-		return capability
-	}
-	capability.Status = DisplayRecordingReady
-	capability.Message = "display recording is ready"
-	return capability
+	probe := displayprobe.New(displayprobe.Config{
+		LookPath:   hostLoadLookPath,
+		ObservedAt: func() time.Time { return now },
+	}).Observe()
+	return displayRecordingCapability(displayprotocol.RecordingCapability{
+		Status: probe.Recording.Status, EncoderAvailable: probe.Recording.EncoderAvailable,
+		CaptureAvailable: probe.Recording.CaptureAvailable, Permission: probe.Recording.Permission,
+		Formats: probe.Recording.Formats, Message: probe.Recording.Message,
+		CheckedAt: probe.Recording.CheckedAt,
+	})
 }
 
-func displayCaptureReadiness() (bool, string, string) {
-	switch runtime.GOOS {
-	case "darwin":
-		available, reason := probeHostDarwinDisplay()
-		if !available {
-			return false, "not-available", reason
+func (s *Server) displayRecordingCapability(ctx context.Context) DisplayRecordingCapability {
+	if s != nil && s.supervisor != nil {
+		if probe, err := s.supervisor.ObserveHostDisplay(ctx, time.Now().UTC()); err == nil {
+			return probe.Recording
 		}
-		return true, "macos.screen-recording", "grant Screen Recording permission to xalletd"
-	case "windows":
-		available, reason := probeHostWindowsDisplay()
-		return available, "not-required", reason
-	case "linux":
-		x11 := probeHostX11Display()
-		if x11.Available {
-			return true, "not-required", ""
-		}
-		wayland := probeHostWaylandDisplay()
-		if wayland.Available {
-			return true, "linux.pipewire-portal", "approve screen capture through the desktop portal"
-		}
-		return false, "not-available", strings.TrimSpace(x11.Reason + "; " + wayland.Reason)
-	default:
-		return false, "not-available", fmt.Sprintf("display capture is unsupported on %s", runtime.GOOS)
 	}
+	if s != nil && s.RuntimeComposition().Configured {
+		return DisplayRecordingCapability{
+			Status: DisplayRecordingUnsupported, Permission: "not-available", CheckedAt: time.Now().UTC(),
+			Message: "display observer Organizer Package is not selected",
+		}
+	}
+	return probeDisplayRecordingCapability(ctx, time.Now().UTC())
 }
 
 func (s *Server) handleDisplayCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +82,7 @@ func (s *Server) handleDisplayCapabilities(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeJSON(w, probeDisplayRecordingCapability(r.Context(), time.Now().UTC()), http.StatusOK)
+	writeJSON(w, s.displayRecordingCapability(r.Context()), http.StatusOK)
 }
 
 type displayRecordingCapabilityError struct{ Capability DisplayRecordingCapability }

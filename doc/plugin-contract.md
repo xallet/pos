@@ -1,0 +1,502 @@
+# Package Plugin Contract
+
+Status: development contract for `xallet.plugin.v1`.
+
+An installed Package may expose one or more explicit surfaces. A request names
+the surface being used, so the kernel can authorize the smallest boundary
+needed for that operation:
+
+| Surface | Responsibility |
+| --- | --- |
+| `observation` | report normalized Package, Worker, Container, health, or event facts |
+| `action` | perform an approved change or lifecycle action |
+| `reconciliation` | validate, plan, or update desired state |
+| `interface` | expose an external client or agent protocol |
+| `event-source` | produce normalized events for Xallet |
+| `event-consumer` | receive authorized normalized events |
+| `storage` | provide namespaced Package state through the kernel contract |
+| `transport` | provide or bridge a communication channel |
+
+The operation-to-surface mapping is:
+
+```text
+validate, plan, update → reconciliation
+apply, remove          → action
+observe, health        → observation
+```
+
+Every message requires a request ID. Every non-handshake request can carry the
+Package, Node, Worker, Container, approval, capability context, and deadline
+that authorize the call. Secrets,
+provider-native payloads, host paths, and database handles do not cross this
+contract.
+
+The descriptor, manifest schema, and handshake must agree on the declared
+surfaces. A Package may declare several surfaces, but the process host checks
+that each requested operation is advertised before invoking it.
+
+Package manifests may select `transport: stdio` for one-request processes or
+`transport: ipc` for a stateful local Package. IPC Packages receive the
+`XALLET_PACKAGE_IPC_ENDPOINT` startup variable and serve newline-delimited
+`xallet.plugin.v1` requests through the local Unix-socket or Windows named-pipe
+transport. The host supervises their process and stops them during composition
+changes.
+
+An explicit composition also controls host execution fallbacks. Long-running
+process Loads require a selected Worker Package, and local QEMU/VZ or
+deploy-command virtualizer actions require the selected Virtualizer Organizer.
+The in-process process supervisor and direct virtualizer adapters are retained
+only for an unconfigured development runtime.
+
+Package activation is capability- and role-based. xalletd asks the kernel
+resolver for the requested capability and role, then binds only the selected
+Package invoker; composition order is not provider authority. If no eligible
+Package is resolved, the corresponding capability remains unavailable (or uses
+the explicitly documented unconfigured development fallback).
+
+Pocket Organizer Items follow the same rule. In an explicit composition,
+`organizer.apply` or `organizer.remove` is resolved with the Organizer role
+before a provider invoker is bound. A provider or component label only narrows
+the candidate set; it is not itself execution authority.
+
+The same rule applies to observation. Builder, Manager, and Organizer
+observers are selected from their advertised capability and role before an
+observation request is created. A Package that is removed from an explicit
+composition cannot be rediscovered through its old fixed identifier.
+
+An explicit composition is also represented in the local Computer software
+graph. Each selected Package is projected with its manifest roles, version,
+provided capabilities, active status, and its own Package ID as provenance.
+This lets placement and graph clients reason about selected Workers and
+Managers using the same Package vocabulary as host observations.
+
+For a selected Worker, the local action boundary uses that Computer-graph
+Package as the kernel admission candidate when inventory is available. The
+operation is resolved as `worker.<operation>` against the Package and local
+Node before the Worker invocation crosses IPC/RPC. A development runtime may
+temporarily use the handshake descriptor while its first inventory is being
+published.
+
+Provider Organizer Packages such as Cloudflare, Kubernetes, Terraform, and
+Vercel keep command mappings and provider-specific normalization in their
+scoped component project. Their executable entrypoint is only transport
+wiring; the kernel sees the same versioned Package contract as any other
+Organizer.
+
+## Interface Packages
+
+An Interface Package uses `interface` as its protocol invocation kind and
+declares the `interface` surface. This kind is a boundary classification, not
+a fifth Package role. The manifest still assigns the Package one or more of
+the four product roles. For example, `xallet.io/acp` is a Worker Package that
+exposes an ACP interface; its bridge, router, descriptor, and plugin handler
+are scoped under `backend/interfaces/acp`, while its command project contains
+only startup wiring.
+
+## Package state
+
+State uses the normal Package IPC/RPC envelope with `state.get`, `state.put`,
+and `state.delete` operations. The state payload is addressed by the calling
+Package ID, a logical namespace, and a key. The kernel broker binds the
+transport client to that Package ID and rejects cross-Package access. Values
+are JSON, bounded to 1 MiB, and mutations may provide an expected version for
+optimistic conflict detection.
+
+Observations use the same wire boundary. A Package returns normalized status,
+health, readiness, stable native identifiers, and safe resource counts through
+an `observe` response; raw provider command output is rejected from observation
+and health responses. Package projects do not open the kernel database. The
+boundary check enforces this for provider Package directories; the database-
+migrator Worker is limited to schema evolution and is not a runtime state
+store.
+
+When xalletd projects an observation into the Computer graph, each Package,
+Worker, Container, installation, and relationship carries its
+`observedByPackageId` and `observedAt`. The inventory envelope carries the
+authoritative `nodeId`; the host supplies these provenance values rather than
+trusting a Package to claim another Node. Development fallbacks are attributed
+to the local xalletd Package and remain aggregate where host-private detail is
+not authorized.
+
+Package observations use `Observation.Packages`. Each entry carries only the
+stable Package ID, display name, software kind, version, health/readiness, and
+capabilities. The `xallet.io/toolchain-observer` Builder Package uses this
+shape for local interpreter, runtime, and compiler discovery.
+The optional `xallet.builder.v1` intent can also carry declared service
+candidates. The Builder Package owns lookup and version probing for those
+candidates, so xalletd does not execute service binaries during inventory or
+post-install verification.
+
+Pocket Builder uses apply the same boundary. xalletd filters observed Builder
+Packages by declared capability and version, then resolves the selected Builder
+Package and Computer Node through the kernel. The use state retains the safe
+resolution trail; executable paths and provider-native probing remain inside
+the Builder Package.
+
+## Shell Organizer Package
+
+`xallet.io/shell-organizer` owns command-based health probes for declared
+Workers through the typed `xallet.shell.v1` contract carried in the normal
+Package observation request. The request contains a working directory, command,
+and arguments. Environment values are supplied to the one-shot Package
+process through the host-only invocation environment and are not serialized in
+the request.
+
+The Shell Organizer executes the command and returns only `healthy`, a stable
+request ID, and a generic status message. Native stdout, stderr, command
+errors, and executable paths remain inside the Organizer. When an explicit
+runtime composition is active without this Package, command health probing is
+reported unavailable; the in-process command runner is retained only for an
+unconfigured development runtime.
+
+Manager observations use the same `Observation.Packages` shape. The
+`xallet.io/browser-observer` Manager Package reports browser identity,
+availability, readiness, and `browser.runtime` without returning application
+paths.
+
+Worker Packages use `Observation.Workers` for active work. A Worker observation
+contains only Worker identity, Package identity, placement, status, health, and
+ownership. Command lines, host paths, process IDs, stderr, and provider-native
+payloads remain inside the Worker Package.
+
+Worker event Packages declare the `event-source` surface and return safe,
+typed `xallet.worker.event.v1` values in `Result.Events`. Lifecycle events such
+as `worker.started`, `worker.stopped`, and `worker.exited`, plus task events
+such as `worker.completed`, carry Worker and Package identity, status, time,
+and an intentionally bounded normalized payload. xalletd attaches the local
+Node and Entity, deduplicates by event identity, persists the event as a
+`WORKER_EVENT` control event, and exposes it through the existing control-event
+sync/API path. A Worker cannot assign itself to another Node or Entity, and
+raw command output remains an action result rather than an event payload.
+
+Interfaces and Link peers can consume those normalized facts with the same
+cursor contract used for synchronization. `GET /api/sync/events?after=...`
+returns immediately; adding a bounded `waitMs` (at most 30 seconds) waits for
+the next durable control event and then returns the cursor-ordered batch.
+
+Approved load-plan shell tasks are Worker actions, not kernel shell mechanics.
+When `xallet.io/script-runner` is selected, xalletd translates the declared
+platform script into a Worker action request and sends the command intent
+through the selected Worker's persistent local IPC boundary. An explicit composition without that Worker
+Package blocks the task; the in-process script adapter exists only for an
+unconfigured development runtime.
+
+Long-running native process Loads use the separate
+`xallet.io/process-runner` Worker Package. Its persistent local IPC process
+owns the native process handle and implements `apply`, `observe`, and `remove`
+through the `xallet.process.v1` lifecycle payload. xalletd keeps desired state,
+authorization, restart policy, quarantine, and Worker identity; PIDs,
+process handles, command output, and stop mechanics remain inside the Worker
+Package. An explicit composition without this Worker Package reports the
+Load as unsupported rather than starting a direct host process.
+
+`xallet.io/webview-organizer` is the Organizer Package boundary for browser
+webviews. It carries typed `xallet.webview.v1` attach, observe, action, event,
+and close intents over persistent IPC. CDP websocket connections, page-scene
+bridges, DOM execution, screenshots, and page events stay in the Organizer
+Package; xalletd retains only session identity, authorization, routing, and
+normalized state. Its unconfigured development attach path is exposed through
+the Package's public facade, so the runtime does not import private CDP or
+page-scene subpackages. Browser tabs and profiles that belong to a paired browser
+extension remain Link-peer capabilities under `xallet.browser.link.v1`.
+
+`xallet.io/filesystem-observer` owns host and OCI directory usage probes
+through `xallet.filesystem.v1`. Private host paths cross only to the selected
+Organizer Package; the response contains aggregate bytes and availability,
+not directory names or file listings. Explicit compositions without this
+Package report usage as unavailable instead of probing the filesystem in
+xalletd.
+
+`xallet.io/computer-observer` owns placement-safe host environment observation
+through `xallet.computer.v1`. CPU capacity, allocatable memory, network shape,
+platform, and containerization are normalized inside the Organizer Package;
+native files, interface details, and command output do not cross the boundary.
+An explicit composition without this Package leaves those environment facts
+unavailable instead of probing them directly in xalletd.
+
+`xallet.io/display-organizer` owns native display actions through
+`xallet.display.v1`, including surface lifecycle, capture, input, recording,
+and permission onboarding. `permission.open` carries only a normalized
+permission identifier such as `windows.screen-capture`; OS settings commands
+and platform-specific navigation remain inside the Organizer. An explicit
+composition without this Package cannot open native permission settings; an
+unconfigured development runtime may use its direct local fallback.
+
+`xallet.io/interaction-engine-organizer` owns interaction-engine provider
+transport through `xallet.interaction.v1`. It performs provider discovery,
+connection, observation, calls, event polling, disconnect, and WebRTC
+signaling. Provider URLs and typed intent may cross the Package boundary, but
+bearer values and provider-native HTTP details stay inside the Package.
+
+`xallet.io/network-observer` owns declared HTTP health probes through
+`xallet.network.v1`. The request contains only the target URL; the response
+contains the HTTP status, latency, and healthy/unhealthy result, never the
+response body. Explicit compositions without this Package report URL health
+as unavailable instead of probing the network in xalletd.
+
+## Organizer plans and approval
+
+Organizer Packages may return a typed `Result.Plan` from `validate` or `plan`.
+The plan has a stable ID, a status, a `requiresApproval` flag, and bounded
+`changes` containing only change ID, action, resource label, and safe summary.
+It is a request for an environment change, not an instruction to mutate kernel
+state or a provider-native command. Plan validation rejects missing identities
+and oversized change summaries before the result is accepted.
+
+xalletd projects the plan into the durable Organizer state for the relevant
+Pocket, keeps the approval and audit record in the kernel, and blocks `apply`
+or `remove` until the plan's approval requirement is satisfied. Once approved,
+the kernel sends the original typed intent and authorization context to the
+selected Organizer Package. The Package performs the environment work; the
+kernel retains the decision, final desired/observed state, and audit trail.
+
+Worker action requests carry a versioned `xallet.authorization.v1`
+`AuthorizationContext`. It binds the action to the Package, Node, Worker,
+Container, capability context, and approval reference. The host blocks pending
+or denied Worker actions before invocation, and Worker Packages validate the
+same context when they run over IPC or RPC. The context is an attestation of a
+kernel decision; Packages never access grant tables or approval storage.
+
+The same admission gate applies to selected Manager and Organizer adapters.
+Before an installer, OCI Manager, virtualizer, display, webview, interaction,
+filesystem, Computer, process, shell, or observation Package is invoked,
+xalletd resolves the concrete `manager.*`, `organizer.*`, `builder.*`, or
+`worker.*` operation to the selected Package and Node, binds the authorization
+context, and only then crosses the Package transport. Adapter code translates
+typed protocol payloads; it does not choose a different Package or bypass the
+kernel decision.
+
+OCI Load placement follows the same model. xalletd first evaluates the
+provider-neutral Computer constraints (fresh inventory, trust, capacity,
+engine contract, and local Core anchors), then presents eligible OCI Manager
+Packages and Computer Nodes to the kernel as `container.create` candidates.
+The kernel selects the candidate and emits a safe resolution trail; placement
+assessment exposes that trail without exposing engine sockets, paths, or raw
+provider output. A guest Computer is first bound to its trusted host and then
+passes through the same `container.create` resolution with that one eligible
+Package/Node candidate; it cannot silently fall back to another Computer.
+
+Direct Worker placement uses the same durable contract without fabricating an
+OCI runtime. A `DriverProcess` with a selected Worker `Package` is evaluated
+against fresh trusted Computer inventories; the candidate must observe that
+Package with the Worker role and `worker.apply` capability. The kernel resolves
+`worker.apply` across the eligible Package/Computer candidates, and the
+placement stores `PackageID` while leaving `EngineID` empty. A signed remote
+load command carries that placement to the target, which verifies the same
+Package observation before activating the normal Worker lifecycle. A Container
+remains an isolation boundary managed by a Manager; a direct running Package
+is a Worker on a Computer.
+
+Local Pocket planning uses the same boundary per Item. Engine health,
+resource, platform, volume, and device requirements remain runtime eligibility
+checks, while the kernel selects among the resulting Manager Package/Node
+candidates. The derived `PlannedItem.resolution` records the safe decision;
+the portable Pocket specification still contains only its declared intent.
+
+The public HTTP Interface exposes these normalized records at
+`GET /v1/computers/{computerId}` under `software`, including `packages`,
+`workers`, `containers`, `installations`, and `relations`. The active runtime
+composition is exposed at `GET /v1/composition` through a safe Package
+projection that omits executable paths, artifact URLs, permissions, and secret
+references.
+
+## OCI Manager Package
+
+`xallet.io/oci-manager` is a Manager Package that implements the
+`xallet.oci.v1` contract through the normal plugin request `Intent` and typed
+`Result.Payload`. It owns Docker, Podman, and Apple Container command
+mechanics. The kernel adapter owns only the XRI projection and sends lifecycle
+intent through the Package boundary.
+
+The OCI request carries Container identity, image, resource, network, volume,
+health, and command intent. The same contract covers network attachment,
+named-volume lifecycle, exec, stats, managed-resource pruning, registry login,
+engine events, and managed or observed resource listing. Secret environment
+values are deliberately absent; only secret environment names cross in the
+intent, while values are injected into the Manager Package process environment
+by the host. Registry passwords use the same rule and are supplied to the
+Package command through stdin. Container and Worker identity, placement,
+desired state, approval, and audit remain kernel-owned.
+
+The `probe` operation returns stable engine identifiers and typed health,
+version, platform, capability, limitation, and availability summaries only.
+Docker, Podman, and Apple Container command discovery and parsing remain inside
+the selected Manager Package. These observations do not grant lifecycle
+authority over externally observed resources, and operator output such as logs,
+exec, and event streams stays action-scoped inside the Manager boundary rather
+than becoming Computer graph state.
+
+When an explicit composition does not select an OCI Manager Package, the
+runtime exposes no built-in Docker, Podman, or Apple Container execution
+adapter. Native engine adapters are development-only fallbacks for an
+unconfigured runtime.
+
+The operator control plane accepts a revisioned composition mutation at
+`PUT /api/registry/composition` with `{ "composition": { ... },
+"expectedRevision": 3 }`. Xallet resolves and verifies the requested Package
+graph, records an audited `composition.apply` operation, persists the desired
+composition, and applies Package lifecycle changes. A stale expected revision
+is rejected. Worker records are not deleted when their Package is removed;
+they are stopped and quarantined until that Package is selected again.
+
+Observation Packages are also policy-scoped. Local development Packages may
+publish the normalized graph directly. A trusted registry Package may publish
+only Package summaries until the Entity grants detailed observation for that
+Package and Node through `PUT /api/registry/observation-grants`. Untrusted or
+non-selected observation sources are retained in the separate
+`external_runtime_observations` store and cannot affect placement or
+capability resolution. An observer failure is isolated to that Package; the
+Computer monitor continues with the remaining sources.
+
+Clients can request the resolution trail for one capability through
+`GET /v1/capabilities/explain?id=...`. The response identifies whether the
+capability came from the active composition or a Computer observation and
+includes safe Package, Computer Node, Manager, Builder, Container, and Worker
+identities when those links are observed. It never exposes Package-local
+command paths or provider payloads.
+
+## Installer Manager Package
+
+`xallet.io/installer-manager` owns native package-manager actions through the
+`xallet.installer.v1` contract. The request carries only the selected Manager
+ID, package name, optional binary, and an approved local recipe; the Package
+translates that intent to Homebrew, apt, DNF, Pacman, WinGet, Chocolatey, or a
+declared shell recipe. It also answers typed `catalog` requests for Builder
+installation recipes, leaving provider mappings with the selected Manager
+Package. Verification, installation, removal, upgrade, listing, and catalog
+use typed responses and never return native command output or host executable
+paths.
+
+The kernel's Builder prerequisite flow selects this Package when the active
+composition provides `package.install.action`. If it is not selected, the
+kernel reports package actions as unavailable; native command construction and
+execution occur only when this Package is selected (or when an explicit local
+test adapter is injected). Host-load verification, task-level binary
+detection, display encoder readiness, and Builder recipe discovery use the
+same Manager boundary; an unconfigured development runtime may use its public
+Installer Probe SDK fallback.
+
+## Browser Link boundary
+
+Browser tab and DOM actions are not host-daemon Manager mechanics. A paired
+browser extension is a Link peer and executes the browser API locally under
+its granted capabilities. `backend/protocol/browser` defines the
+`xallet.browser.link.v1` inbox vocabulary, capability mapping, and signed poll
+and result payloads. `xalletd` keeps the approved Browser Binding, command
+expiry, durable inbox, signature verification, and audit records; the Link
+peer owns tab, DOM, scripting, and screenshot execution.
+
+This preserves the Package graph without treating a browser tab or user
+profile as a host Package. The HTTP Interface is only the transport surface
+for the Link protocol; it does not contain browser implementation code.
+
+Selecting a browser-use context follows the same admission rule. xalletd
+filters fresh contexts against the declared use, then resolves the selected
+browser Manager Package and Computer Node through `browser.context` before
+persisting the pending binding. Approval and audit remain kernel-owned; the
+Link peer still performs the tab operation.
+
+Link clients advertise a bounded capability set owned by their installed Link
+Package. The browser extension derives its available commands from that set
+and rejects commands whose required capability is not declared; the native
+mobile Link uses the shared mobile capability descriptor for pairing and node
+advertisement. The client surface therefore follows the selected Link Package
+contract instead of presenting a universal list of operations.
+
+Distributed Pocket container Items use the local planner only to resolve the
+receiving Computer's Manager Package foundation. The signed placement command
+still owns cross-Computer selection; a receiving Computer may prepare or block
+its local Package foundation, but it cannot redirect the Item to another Node.
+
+Composition manifests may declare `trust: local|trusted|untrusted` and
+Package `conflicts`. Explicit compositions reject untrusted Packages and
+return diagnostics when selected Packages conflict; an omitted trust value is
+treated as a local development Package.
+
+Installer observations may additionally include normalized installation records
+and Package relationships. `xallet.io/installer-observer` uses these fields to
+report which Manager provided an installed software Package; raw installer
+listing output remains private to the Package.
+
+Container Manager observations can declare multiple Package roles and a
+`runtimeId`; `xallet.io/oci-observer` uses this to identify OCI Managers that
+also provide container-building capabilities without conflating them with
+Container instances.
+
+Virtualizer observations are Organizer Packages;
+`xallet.io/virtualizer-observer` uses this to describe guest-Computer
+capabilities. `xallet.io/virtualizer-organizer` owns declared virtualizer
+lifecycle commands through `xallet.virtualizer.v1`, including one-shot UTM and
+deploy-command actions; command output remains inside the Package process and
+the kernel receives only typed lifecycle status. It also owns VM disk
+creation, inspection, resize/delete, and snapshot actions through the same
+contract; qemu-img output is parsed and kept inside the Package.
+For local guests, the same Organizer owns typed `machine.start`,
+`machine.stop`, and `machine.status` actions over persistent Package IPC.
+QEMU and Apple Virtualization.framework handles remain inside that Package;
+the kernel supervises only the returned machine identity, PID when available,
+and lifecycle state.
+
+Secret access follows the same rule: descriptors and requests may carry
+structured `secretRefs` such as `VERCEL_TOKEN` scoped to `action`, but they
+never carry a secret value. The host resolves only declared references into
+the Package process environment after capability and approval checks.
+
+## Host lifecycle
+
+The Package host reports `configured`, `starting`, `ready`, `stopped`, and
+`failed` states, plus health, restart/failure counts, and lifecycle timestamps.
+The registry exposes these projections at `/api/registry/plugins`; approved
+control operations are available under each plugin's `start`, `stop`,
+`restart`, `health`, and `status` endpoints. Current stdio plugins are
+one-request processes; IPC Packages remain alive for stateful operations and
+are stopped by the host during composition changes.
+
+Worker recovery is host-owned. A failed Worker action preserves the desired
+state and schedules a bounded exponential-backoff retry according to the
+manifest's recovery policy. When the retry limit is reached, the host marks the
+Worker as quarantined with a safe reason and stops automatic reconciliation;
+an explicit `start` or `stop` clears the quarantine. Worker Packages perform
+the work but do not own retry counters or quarantine state.
+
+## Worker handoff
+
+Worker handoff uses the neutral `xallet.worker.handoff.v1` contract over the
+same IPC/RPC boundary. A handoff carries Worker, Package, source Node, target
+Node, Pocket, Item, desired-state, and authorization identities; it never
+transfers a process, host path, credential, or provider-native payload. The
+kernel admits stateless `restart` handoff only when the runtime opts into it.
+Stateful Workers must use `checkpoint`, and the target policy plus the Worker
+Package must explicitly allow it. A checkpoint is a bounded JSON value in the
+neutral `xallet.worker.checkpoint.v1` contract, bound to the Worker and Package
+identity and protected by a SHA-256 digest. The source Package exports it and
+the target Package imports it before the target lifecycle `apply` operation.
+The current distributed runtime still treats this as stop-at-source and
+recreate-at-target coordination; live process migration, host-volume copying,
+and implicit state movement are not part of the contract. Checkpoints larger
+than 4 MiB belong in a separately addressed, approved storage Package.
+
+The runtime implements this as a signed two-phase RPC: the source persists a
+requested record and sends a signed prepare command, the target validates the
+source Node, authorization, Pocket intent, Package availability, and kernel
+handoff plan, then persists a prepared record. The source stops its Worker
+before signing activation; the target starts the recreated Worker with a
+kernel-issued authorization context and advances its record to committed.
+Both Nodes retain the same handoff ID and idempotency key, so retries resolve
+to the durable operation instead of creating a second Worker operation.
+The product interface exposes these records at `/v1/worker-handoffs`. It can
+cancel a requested handoff locally or cancel a prepared target through the
+same signed boundary. If source stop completed but activation delivery failed,
+the source record remains `source-stopped` and the interface can safely resume
+activation; ambiguous post-start cancellation remains refused.
+
+## Registry trust
+
+Package manifests may carry an `xallet.registry.signature.v1` Ed25519
+signature. The signature covers the canonical manifest with the `signature`
+field removed and binds the manifest to a configured `keyId`. Local development
+manifests remain usable without signatures. A host can require signatures for
+manifests labelled `trust: trusted` with `XALLET_REGISTRY_REQUIRE_SIGNATURES=true`
+and provide a JSON key map through `XALLET_REGISTRY_TRUST_KEYS`, either inline
+or as a file path: `{ "team-key": "base64-ed25519-public-key" }`. Unknown or
+invalid keys fail composition loading before a Package is installed.

@@ -152,6 +152,15 @@ func selectLoadScript(task LoadTask, platform string) (LoadScriptVariant, bool) 
 type shellCommandRunner func(context.Context, LoadTaskShell, string) ([]byte, error)
 
 func runLoadScript(ctx context.Context, shell LoadTaskShell, script string) ([]byte, error) {
+	commandName, args, err := loadShellCommand(shell, script)
+	if err != nil {
+		return nil, err
+	}
+	command := exec.CommandContext(ctx, commandName, args...)
+	return command.CombinedOutput()
+}
+
+func loadShellCommand(shell LoadTaskShell, script string) (string, []string, error) {
 	if shell == LoadShellAuto || shell == "" {
 		if currentHostPlatform() == "windows" {
 			shell = LoadShellPowerShell
@@ -159,26 +168,24 @@ func runLoadScript(ctx context.Context, shell LoadTaskShell, script string) ([]b
 			shell = LoadShellBash
 		}
 	}
-	var command *exec.Cmd
 	switch shell {
 	case LoadShellSH:
-		command = exec.CommandContext(ctx, "sh", "-eu", "-c", script)
+		return "sh", []string{"-eu", "-c", script}, nil
 	case LoadShellBash:
-		command = exec.CommandContext(ctx, "bash", "-euo", "pipefail", "-c", script)
+		return "bash", []string{"-euo", "pipefail", "-c", script}, nil
 	case LoadShellZsh:
-		command = exec.CommandContext(ctx, "zsh", "-eu", "-c", script)
+		return "zsh", []string{"-eu", "-c", script}, nil
 	case LoadShellPowerShell:
 		binary := "pwsh"
-		if _, err := exec.LookPath(binary); err != nil {
+		if currentHostPlatform() == "windows" {
 			binary = "powershell"
 		}
-		command = exec.CommandContext(ctx, binary, "-NoProfile", "-NonInteractive", "-Command", script)
+		return binary, []string{"-NoProfile", "-NonInteractive", "-Command", script}, nil
 	case LoadShellCMD:
-		command = exec.CommandContext(ctx, "cmd.exe", "/d", "/s", "/c", script)
+		return "cmd.exe", []string{"/d", "/s", "/c", script}, nil
 	default:
-		return nil, fmt.Errorf("unsupported load shell %q", shell)
+		return "", nil, fmt.Errorf("unsupported load shell %q", shell)
 	}
-	return command.CombinedOutput()
 }
 
 // ScriptLoadTaskAdapter executes only declarative shell tasks. Privileged or

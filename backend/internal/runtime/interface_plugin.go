@@ -1,69 +1,21 @@
 package runtime
 
-import "net/http"
+import (
+	"net/http"
 
-// InterfacePlugin is a built-in or separately distributed presentation module.
-// It is intentionally separate from provider Plugins: it may expose a stable
-// client contract, but it never receives raw engines, databases, or secrets.
-type InterfacePlugin interface {
-	Descriptor() InterfacePluginDescriptor
-	Routes(InterfaceFacade) []InterfaceRoute
-}
+	httpinterface "github.com/akive/xallet/backend/interfaces/http"
+)
 
-// InterfaceRoute is a public route contributed by an interface plugin. Core
-// registers the route itself, so every interface stays behind the same HTTP,
-// TLS, authentication, approval, audit, and CORS boundary.
-type InterfaceRoute struct {
-	Pattern string
-	Handler http.Handler
-}
+// InterfacePlugin and its route/facade contracts are public Interface Package
+// types. Runtime aliases retain the host-facing API while keeping HTTP plugin
+// mechanics outside the kernel runtime package.
+type InterfacePlugin = httpinterface.Plugin
+type InterfaceRoute = httpinterface.Route
+type InterfacePluginDescriptor = httpinterface.Descriptor
+type InterfaceFacade = httpinterface.Facade
 
-type InterfacePluginDescriptor struct {
-	ID      string `json:"id"`
-	Version string `json:"version"`
-	Prefix  string `json:"prefix"`
-}
-
-// InterfaceFacade is the only server capability made available to interface
-// plugins. The concrete facade owns authentication-aware product projections
-// and action dispatch; it does not expose runtime internals.
-type InterfaceFacade interface {
-	V1Handler() http.Handler
-	LegacyRoutes() []InterfaceRoute
-}
-
-type v1InterfacePlugin struct{}
-
-func NewV1InterfacePlugin() InterfacePlugin { return v1InterfacePlugin{} }
-
-func (v1InterfacePlugin) Descriptor() InterfacePluginDescriptor {
-	return InterfacePluginDescriptor{ID: "xallet-api-v1", Version: "1.0.0", Prefix: "/v1"}
-}
-
-func (v1InterfacePlugin) Routes(facade InterfaceFacade) []InterfaceRoute {
-	if facade == nil {
-		return nil
-	}
-	return []InterfaceRoute{{Pattern: "/v1/", Handler: facade.V1Handler()}}
-}
-
-// legacyAPIInterfacePlugin owns the compatibility surface previously mounted
-// directly by xalletd. It remains enabled by default so existing clients keep
-// working, but a host can omit it and expose only a newer interface plugin.
-type legacyAPIInterfacePlugin struct{}
-
-func NewLegacyAPIPlugin() InterfacePlugin { return legacyAPIInterfacePlugin{} }
-
-func (legacyAPIInterfacePlugin) Descriptor() InterfacePluginDescriptor {
-	return InterfacePluginDescriptor{ID: "xallet-api-legacy", Version: "1.0.0", Prefix: "/api"}
-}
-
-func (legacyAPIInterfacePlugin) Routes(facade InterfaceFacade) []InterfaceRoute {
-	if facade == nil {
-		return nil
-	}
-	return facade.LegacyRoutes()
-}
+func NewV1InterfacePlugin() InterfacePlugin { return httpinterface.NewV1Plugin() }
+func NewLegacyAPIPlugin() InterfacePlugin   { return httpinterface.NewLegacyPlugin() }
 
 type serverInterfaceFacade struct{ server *Server }
 
@@ -80,6 +32,9 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/catalog", Handler: http.HandlerFunc(s.handleCatalog)},
 		{Pattern: "/api/registry/services", Handler: http.HandlerFunc(s.handleRegistryServices)},
 		{Pattern: "/api/registry/plugins", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
+		{Pattern: "/api/registry/plugins/", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
+		{Pattern: "/api/registry/composition", Handler: http.HandlerFunc(s.handleRegistryComposition)},
+		{Pattern: "/api/registry/observation-grants", Handler: http.HandlerFunc(s.handleRegistryObservationGrants)},
 		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
 		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
 		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
@@ -115,6 +70,8 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
 		{Pattern: "/api/loads/", Handler: http.HandlerFunc(s.handleLoad)},
+		{Pattern: "/api/worker-handoffs", Handler: http.HandlerFunc(s.handleRemoteWorkerHandoffCommand)},
+		{Pattern: "/api/worker-handoffs/", Handler: http.HandlerFunc(s.handleWorkerHandoffActivation)},
 		{Pattern: "/api/applications", Handler: http.HandlerFunc(s.handleRetiredApplicationAPI)},
 		{Pattern: "/api/applications/", Handler: http.HandlerFunc(s.handleRetiredApplicationAPI)},
 		{Pattern: "/api/host-loads", Handler: http.HandlerFunc(s.handleHostLoads)},

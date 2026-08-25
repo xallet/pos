@@ -80,6 +80,10 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if _, err := control.SelectBrowserBinding(pocketID, item.ID, BrowserBindingSelectionInput{ComputerNodeID: candidates[0].ComputerNodeID, ManagerPackageID: candidates[0].ManagerPackageID, ContextID: candidates[0].ContextID}); err != nil {
 		t.Fatalf("select binding: %v", err)
 	}
+	audit, auditErr := control.ListAudit()
+	if auditErr != nil || !containsBrowserResolutionAudit(audit, pocketID+":"+item.ID, candidates[0].ComputerNodeID, candidates[0].ManagerPackageID) {
+		t.Fatalf("browser binding must retain kernel Manager/Node resolution: %+v, %v", audit, auditErr)
+	}
 	supervisor.ReconcileOnce(t.Context(), NewCatalog(nil))
 	if state, _ := store.Get(load.ID); state.Status != StatusApprovalRequired {
 		t.Fatalf("pending binding status = %s", state.Status)
@@ -130,6 +134,19 @@ func TestBrowserBindingDrivesProxyLoadLifecycle(t *testing.T) {
 	if state, _ := store.Get(load.ID); state.Status != StatusBlocked {
 		t.Fatalf("stale browser context status = %s", state.Status)
 	}
+}
+
+func containsBrowserResolutionAudit(entries []AuditEntry, resourceID, nodeID, packageID string) bool {
+	for _, entry := range entries {
+		if entry.Kind != "BROWSER_BINDING_RESOLVED" || entry.ResourceID != resourceID {
+			continue
+		}
+		resolution, ok := entry.Details["resolution"].(map[string]any)
+		if ok && resolution["status"] == "resolved" && resolution["selectedNodeId"] == nodeID && resolution["selectedPackageId"] == packageID {
+			return true
+		}
+	}
+	return false
 }
 
 func TestBrowserHeartbeatDoesNotRefreshComputerInventory(t *testing.T) {

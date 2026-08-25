@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/akive/xallet/backend/internal/display/vncgateway"
+	"github.com/akive/xallet/backend/interfaces/vncgateway"
 )
 
 func main() {

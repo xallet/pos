@@ -177,7 +177,15 @@ func NewCatalogFromSource(ctx context.Context, source RegistrySource) (Catalog, 
 		if pluginErr != nil {
 			return Catalog{}, fmt.Errorf("load plugins from %s: %w", source.Description(), pluginErr)
 		}
+		trustPolicy, trustErr := RegistryTrustPolicyFromEnv()
+		if trustErr != nil {
+			return Catalog{}, fmt.Errorf("load registry trust policy: %w", trustErr)
+		}
+		if trustErr := trustPolicy.VerifyPluginManifests(plugins); trustErr != nil {
+			return Catalog{}, fmt.Errorf("verify plugin registry trust: %w", trustErr)
+		}
 		catalog.pluginEntries = plugins
+		catalog.pluginTrust = trustPolicy
 	}
 	return catalog, nil
 }

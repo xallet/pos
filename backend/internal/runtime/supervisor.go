@@ -8,13 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
 var ErrUnsupportedDriver = errors.New("unsupported load driver")
@@ -33,36 +34,84 @@ func (ExecRunner) Run(ctx context.Context, dir string, environment map[string]st
 }
 
 type Supervisor struct {
-	root                  string
-	host                  HostKind
-	store                 *Store
-	runner                Runner
-	processManager        ProcessManager
-	healthProber          HealthProber
-	engines               *EngineRegistry
-	containerEngines      *ContainerEngineRegistry
-	packageAdapter        PackageAdapter
-	virtualizers          *VirtualizerAdapterRegistry
-	plugins               *PluginRegistry
-	pocketController      *PocketController
-	peerRouteGateway      *PeerRouteGateway
-	endpointAdvertiseHost string
-	guestEnrollmentURL    string
-	guestEnrollmentMu     sync.RWMutex
-	planner               PocketPlanner
-	processMu             sync.Mutex
-	intentionalStops      map[string]bool
-	reconcileMu           sync.Mutex
-	reconcileWake         chan struct{}
-	vmMu                  sync.Mutex
-	driveMountMu          sync.Mutex
-	processes             map[string]ManagedProcess
-	virtualMachines       map[string]VirtualMachine
-	driveMounts           map[string]ManagedProcess
-	vmManagers            map[VMHypervisor]VirtualMachineManager
-	now                   func() time.Time
-	lastOrphanSweep       time.Time
-	lastComputerRefresh   time.Time
+	root                           string
+	host                           HostKind
+	store                          *Store
+	runner                         Runner
+	processManager                 ProcessManager
+	healthProber                   HealthProber
+	engines                        *EngineRegistry
+	containerEngines               *ContainerEngineRegistry
+	ociManagerPackage              PluginInvoker
+	ociManagerPackageID            string
+	packageAdapter                 PackageAdapter
+	packageAdapterExplicit         bool
+	virtualizerPackage             VirtualizerActionAdapter
+	virtualizerDiskPackage         VirtualizerDiskAdapter
+	computerPackage                PluginInvoker
+	computerPackageID              string
+	interactionEnginePackage       PluginInvoker
+	interactionEnginePackageID     string
+	displayPackage                 NativeDisplayAdapter
+	webviewPackage                 PluginInvoker
+	filesystemPackage              PluginInvoker
+	filesystemPackageID            string
+	filesystemVolumePackage        XSI
+	filesystemVolumePackageID      string
+	driveMountPackage              *packageDriveMountAdapter
+	networkPackage                 NetworkProbeAdapter
+	shellPackage                   ShellProbeAdapter
+	scriptPackage                  PluginInvoker
+	allowScriptFallback            bool
+	virtualizers                   *VirtualizerAdapterRegistry
+	plugins                        *PluginRegistry
+	activePluginManifests          map[string]PluginManifest
+	compositionConfigured          bool
+	workerHandoffPolicy            packagekernel.WorkerHandoffPolicy
+	pocketController               *PocketController
+	peerRouteGateway               *PeerRouteGateway
+	endpointAdvertiseHost          string
+	guestEnrollmentURL             string
+	guestEnrollmentMu              sync.RWMutex
+	planner                        PocketPlanner
+	processMu                      sync.Mutex
+	intentionalStops               map[string]bool
+	reconcileMu                    sync.Mutex
+	reconcileWake                  chan struct{}
+	vmMu                           sync.Mutex
+	driveMountMu                   sync.Mutex
+	processes                      map[string]ManagedProcess
+	virtualMachines                map[string]VirtualMachine
+	driveMounts                    map[string]ManagedProcess
+	vmManagers                     map[VMHypervisor]VirtualMachineManager
+	vmPackageManagers              map[VMHypervisor]VirtualMachineManager
+	allowVirtualizerFallback       atomic.Bool
+	allowProcessFallback           atomic.Bool
+	allowWebviewFallback           atomic.Bool
+	allowFilesystemFallback        atomic.Bool
+	allowFilesystemVolumeFallback  atomic.Bool
+	allowDriveMountFallback        atomic.Bool
+	allowInstallerFallback         atomic.Bool
+	allowOCIFallback               atomic.Bool
+	allowDisplayFallback           atomic.Bool
+	allowComputerFallback          atomic.Bool
+	allowInteractionEngineFallback atomic.Bool
+	now                            func() time.Time
+	lastOrphanSweep                time.Time
+	lastComputerRefresh            time.Time
+}
+
+// SetCompositionConfigured records whether provider selection is controlled by
+// an explicit runtime composition. It keeps development-only direct provider
+// lookup available for tests and the unconfigured development runtime while
+// preventing removed Packages from being rediscovered after composition apply.
+func (s *Supervisor) SetCompositionConfigured(configured bool) {
+	if s == nil {
+		return
+	}
+	s.reconcileMu.Lock()
+	s.compositionConfigured = configured
+	s.reconcileMu.Unlock()
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
@@ -80,6 +129,7 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 		processes:             map[string]ManagedProcess{},
 		intentionalStops:      map[string]bool{},
 		virtualMachines:       map[string]VirtualMachine{},
+		activePluginManifests: map[string]PluginManifest{},
 		driveMounts:           map[string]ManagedProcess{},
 		now:                   func() time.Time { return time.Now().UTC() },
 		endpointAdvertiseHost: "127.0.0.1",
@@ -89,12 +139,26 @@ func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Sup
 	supervisor.vmManagers = map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: NewQEMUManager(nil),
 	}
+	supervisor.vmPackageManagers = map[VMHypervisor]VirtualMachineManager{}
 	supervisor.pocketController = NewPocketController(store, supervisor.containerEngines)
 	supervisor.peerRouteGateway = NewPeerRouteGateway()
 	supervisor.pocketController.SetRoot(root)
-	supervisor.packageAdapter = HostPackageAdapter{}
+	supervisor.packageAdapter = UnavailablePackageAdapter{}
 	supervisor.virtualizers = NewVirtualizerAdapterRegistry()
+	supervisor.allowDisplayFallback.Store(true)
+	supervisor.allowComputerFallback.Store(true)
+	supervisor.allowInteractionEngineFallback.Store(true)
 	supervisor.plugins = NewPluginRegistry()
+	supervisor.workerHandoffPolicy = packagekernel.WorkerHandoffPolicy{AllowRestart: true}
+	supervisor.allowScriptFallback = true
+	supervisor.allowVirtualizerFallback.Store(true)
+	supervisor.allowProcessFallback.Store(true)
+	supervisor.allowWebviewFallback.Store(true)
+	supervisor.allowFilesystemFallback.Store(true)
+	supervisor.allowFilesystemVolumeFallback.Store(true)
+	supervisor.allowDriveMountFallback.Store(true)
+	supervisor.allowInstallerFallback.Store(true)
+	supervisor.allowOCIFallback.Store(true)
 	return supervisor
 }
 
@@ -455,7 +519,7 @@ func pocketCoreItemState(item PocketItem, computerNodeID string, availability po
 			} else if availability.InventoryStale {
 				state.Status, state.Message = string(StatusBlocked), "Computer inventory is stale; virtualizer display core cannot be resolved"
 			} else {
-				state.Status, state.Message = string(StatusBlocked), "Computer has no observed virtualizer Manager for the display core"
+				state.Status, state.Message = string(StatusBlocked), "Computer has no observed virtualizer Organizer for the display core"
 			}
 		default:
 			state.Status, state.Message = string(StatusBlocked), "display core placement is unsupported"
@@ -524,7 +588,183 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 	}
 	s.reconcileMu.Lock()
 	s.healthProber = prober
+	if defaultProber, ok := prober.(*DefaultHealthProber); ok {
+		defaultProber.SetNetworkProbeAdapter(s.networkPackage)
+		defaultProber.SetShellProbeAdapter(s.shellPackage)
+	}
 	s.reconcileMu.Unlock()
+}
+
+func (s *Supervisor) SetShellPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	if prober, ok := s.healthProber.(*DefaultHealthProber); ok {
+		prober.SetShellFallback(enabled)
+	}
+}
+
+// SetNetworkPackageFallback controls the development-only direct HTTP health
+// probe. Explicit compositions require the Network Observer Organizer Package
+// for declared URL health checks.
+func (s *Supervisor) SetNetworkPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	if prober, ok := s.healthProber.(*DefaultHealthProber); ok {
+		prober.SetNetworkFallback(enabled)
+	}
+}
+
+func (s *Supervisor) SetScriptPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.reconcileMu.Lock()
+	s.allowScriptFallback = enabled
+	s.reconcileMu.Unlock()
+}
+
+// SetVirtualizerPackageFallback controls the development-only in-process and
+// direct-command virtualizer paths. An explicit composition disables them so
+// removing the Virtualizer Organizer Package removes its capability.
+func (s *Supervisor) SetVirtualizerPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowVirtualizerFallback.Store(enabled)
+}
+
+// SetProcessPackageFallback controls the development-only direct process
+// supervisor. Explicit compositions require a Worker Package for long-running
+// process Loads.
+func (s *Supervisor) SetProcessPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowProcessFallback.Store(enabled)
+}
+
+// SetWebviewPackageFallback controls the development-only direct CDP and
+// page-scene paths. Explicit compositions require the Webview Organizer
+// Package for browser-backed webview sessions.
+func (s *Supervisor) SetWebviewPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowWebviewFallback.Store(enabled)
+}
+
+// SetFilesystemPackageFallback controls the development-only direct host
+// filesystem usage probe. Explicit compositions require the filesystem
+// Observer Organizer Package for host and OCI directory usage.
+func (s *Supervisor) SetFilesystemPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowFilesystemFallback.Store(enabled)
+}
+
+// SetFilesystemVolumePackageFallback controls the development-only direct
+// host-local volume provider. Explicit compositions require the Filesystem
+// Organizer Package for volume creation and removal.
+func (s *Supervisor) SetFilesystemVolumePackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowFilesystemVolumeFallback.Store(enabled)
+	s.reconcileMu.Lock()
+	s.applyFilesystemVolumeProviderLocked()
+	s.reconcileMu.Unlock()
+}
+
+// SetDriveMountPackageFallback controls the development-only direct rclone
+// mount path. Explicit compositions should select the Drive Mounter Organizer
+// Package instead.
+func (s *Supervisor) SetDriveMountPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowDriveMountFallback.Store(enabled)
+}
+
+// SetDisplayPackageFallback controls the development-only native permission
+// onboarding path. Explicit compositions require the Display Organizer
+// Package for permission onboarding.
+func (s *Supervisor) SetDisplayPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowDisplayFallback.Store(enabled)
+}
+
+// SetComputerPackageFallback controls the development-only direct host
+// environment probe. Explicit compositions require the Computer Observer
+// Organizer Package for CPU, memory, network, and container facts.
+func (s *Supervisor) SetComputerPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowComputerFallback.Store(enabled)
+}
+
+// SetInteractionEnginePackageFallback controls the development-only direct
+// interaction provider client. Explicit compositions require the selected
+// interaction-engine Organizer Package for provider traffic.
+func (s *Supervisor) SetInteractionEnginePackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowInteractionEngineFallback.Store(enabled)
+}
+
+// SetInstallerPackageFallback controls the development-only direct host
+// package-manager path. Explicit compositions require the Installer Manager
+// Package for host-load verification and package installation.
+func (s *Supervisor) SetInstallerPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowInstallerFallback.Store(enabled)
+}
+
+func (s *Supervisor) packageAdapterSnapshot() PackageAdapter {
+	if s == nil {
+		return UnavailablePackageAdapter{}
+	}
+	s.reconcileMu.Lock()
+	adapter := s.packageAdapterSnapshotLocked()
+	s.reconcileMu.Unlock()
+	return adapter
+}
+
+// packageAdapterSnapshotLocked is used by reconciliation paths that already
+// hold Supervisor.reconcileMu.
+func (s *Supervisor) packageAdapterSnapshotLocked() PackageAdapter {
+	if s == nil {
+		return UnavailablePackageAdapter{}
+	}
+	adapter := s.packageAdapter
+	if adapter != nil && !isUnavailablePackageAdapter(adapter) {
+		return adapter
+	}
+	if s.allowInstallerFallback.Load() {
+		return HostPackageAdapter{}
+	}
+	return UnavailablePackageAdapter{}
+}
+
+func isUnavailablePackageAdapter(adapter PackageAdapter) bool {
+	switch adapter.(type) {
+	case nil, UnavailablePackageAdapter, *UnavailablePackageAdapter:
+		return true
+	default:
+		return false
+	}
 }
 
 // SetPackageAdapter installs the host manager-backed provider used by Pocket
@@ -533,11 +773,25 @@ func (s *Supervisor) SetHealthProber(prober HealthProber) {
 // the package setup approval is explicitly approved.
 func (s *Supervisor) SetPackageAdapter(adapter PackageAdapter) {
 	if adapter == nil {
-		adapter = HostPackageAdapter{}
+		adapter = UnavailablePackageAdapter{}
 	}
 	s.reconcileMu.Lock()
 	s.packageAdapter = adapter
+	s.packageAdapterExplicit = true
 	s.reconcileMu.Unlock()
+}
+
+// SetOCIPackageFallback controls the development-only direct engine probe.
+// Explicit RuntimeComposition profiles disable it so OCI engine discovery
+// comes only from the selected OCI Manager Package.
+func (s *Supervisor) SetOCIPackageFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.allowOCIFallback.Store(enabled)
+	if s.containerEngines != nil {
+		s.containerEngines.SetPackageFallback(enabled)
+	}
 }
 
 func (s *Supervisor) SetOCIRuntime(engines *EngineRegistry, containers *ContainerEngineRegistry) {
@@ -550,12 +804,15 @@ func (s *Supervisor) SetOCIRuntime(engines *EngineRegistry, containers *Containe
 	s.reconcileMu.Lock()
 	s.engines = engines
 	s.containerEngines = containers
+	s.containerEngines.SetPackageFallback(s.allowOCIFallback.Load())
 	s.pocketController = NewPocketController(s.store, containers)
 	s.pocketController.SetRoot(s.root)
+	s.applyFilesystemVolumeProviderLocked()
 	s.reconcileMu.Unlock()
 }
 
 func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
+	s.store.ClearQuarantine(load.ID)
 	s.store.ResetRestart(load.ID)
 
 	driver, err := s.driverFor(load)
@@ -584,12 +841,23 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	if driver.Kind == DriverOCI || driver.Kind == DriverDevContainer {
 		return s.startOCILoad(ctx, load, driver)
 	}
+	if driver.Kind == DriverProcess && strings.TrimSpace(driver.Package) != "" {
+		if s.workerPlacementIsRemote(load) {
+			return s.store.SetStatus(load.ID, StatusBlocked, "Worker is placed on another Computer; dispatch the placement explicitly"), errors.New("Worker placement targets another Computer")
+		}
+		return s.startWorkerPackage(ctx, load, driver)
+	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.startManagedProcess(load, driver)
 	}
 	if driver.Kind == DriverVirtualMachine {
 		if isExternalVMHypervisor(driver.Hypervisor) {
-			return s.runExternalVMCommand(ctx, load, driver)
+			if s.virtualizerPackage != nil {
+				result, actionErr := s.virtualizerPackage.Deploy(ctx, load, driver)
+				return s.finishVirtualizerPackage(load, result, actionErr, "deploy")
+			}
+			err := fmt.Errorf("virtualizer Organizer Package is not selected")
+			return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 		}
 		return s.startVirtualMachine(ctx, load, driver)
 	}
@@ -626,6 +894,7 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 }
 
 func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
+	s.store.ClearQuarantine(load.ID)
 	s.store.ResetRestart(load.ID)
 
 	driver, err := s.driverFor(load)
@@ -643,6 +912,9 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 		state, _ = s.store.Get(load.ID)
 		return state, nil
 	}
+	if driver.Kind == DriverProcess && strings.TrimSpace(driver.Package) != "" {
+		return s.stopWorkerPackage(ctx, load, driver)
+	}
 	if driver.Kind == DriverProcess && managesLongRunningProcess(driver) {
 		return s.stopManagedProcess(ctx, load.ID, driver)
 	}
@@ -651,9 +923,15 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 	}
 	if driver.Kind == DriverVirtualMachine {
 		if isExternalVMHypervisor(driver.Hypervisor) {
-			// External hypervisors (deploy-command, utm) own their guest as a
-			// one-shot command; there is no supervised process handle to stop.
-			return s.runExternalVMStop(ctx, load, driver)
+			if s.virtualizerPackage != nil {
+				result, actionErr := s.virtualizerPackage.Remove(ctx, load, driver)
+				return s.finishVirtualizerPackage(load, result, actionErr, "remove")
+			}
+			if driver.Hypervisor == HypervisorDeployCommand {
+				return s.store.SetStatus(load.ID, StatusStopped, "one-shot virtualizer load is not running"), nil
+			}
+			err := fmt.Errorf("virtualizer Organizer Package is not selected")
+			return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 		}
 		return s.stopVirtualMachine(ctx, load.ID, driver)
 	}
@@ -782,6 +1060,10 @@ func managesLongRunningProcess(driver *Driver) bool {
 
 func (s *Supervisor) startManagedProcess(load Manifest, driver *Driver) (State, error) {
 	loadID := load.ID
+	if !s.allowProcessFallback.Load() {
+		err := fmt.Errorf("Worker Package is not selected for long-running process")
+		return s.store.SetStatus(loadID, StatusUnsupported, err.Error()), err
+	}
 	if strings.TrimSpace(driver.Command) == "" {
 		err := errors.New("process driver command is required")
 		return s.store.SetStatus(loadID, StatusFailed, err.Error()), err
@@ -942,6 +1224,7 @@ func (s *Supervisor) consumeIntentionalProcessStop(loadID string, process Manage
 func (s *Supervisor) SetVirtualMachineManagers(managers map[VMHypervisor]VirtualMachineManager) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	s.vmPackageManagers = make(map[VMHypervisor]VirtualMachineManager)
 	s.vmManagers = make(map[VMHypervisor]VirtualMachineManager, len(managers))
 	for hypervisor, manager := range managers {
 		s.vmManagers[hypervisor] = manager
@@ -975,9 +1258,18 @@ func (s *Supervisor) ConfigureVMAdapters(adapters ...VMHypervisor) {
 func (s *Supervisor) AvailableVMAdapters() []VMHypervisor {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
-	adapters := make([]VMHypervisor, 0, len(s.vmManagers))
-	for hypervisor := range s.vmManagers {
-		adapters = append(adapters, hypervisor)
+	seen := make(map[VMHypervisor]struct{}, len(s.vmManagers)+len(s.vmPackageManagers))
+	adapters := make([]VMHypervisor, 0, len(s.vmManagers)+len(s.vmPackageManagers))
+	if s.allowVirtualizerFallback.Load() {
+		for hypervisor := range s.vmManagers {
+			seen[hypervisor] = struct{}{}
+			adapters = append(adapters, hypervisor)
+		}
+	}
+	for hypervisor := range s.vmPackageManagers {
+		if _, exists := seen[hypervisor]; !exists {
+			adapters = append(adapters, hypervisor)
+		}
 	}
 	sort.Slice(adapters, func(i, j int) bool { return adapters[i] < adapters[j] })
 	return adapters
@@ -985,6 +1277,14 @@ func (s *Supervisor) AvailableVMAdapters() []VMHypervisor {
 
 func (s *Supervisor) vmManagerFor(hypervisor VMHypervisor) (VirtualMachineManager, bool) {
 	s.reconcileMu.Lock()
+	if manager, ok := s.vmPackageManagers[hypervisor]; ok {
+		s.reconcileMu.Unlock()
+		return manager, true
+	}
+	if !s.allowVirtualizerFallback.Load() {
+		s.reconcileMu.Unlock()
+		return nil, false
+	}
 	manager, ok := s.vmManagers[hypervisor]
 	s.reconcileMu.Unlock()
 	return manager, ok
@@ -1023,8 +1323,13 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 			return s.store.SetStatus(loadID, StatusFailed, err.Error()), err
 		}
 	} else if driver.Disk != "" {
-		path, _, diskErr := prepareVirtualMachineDisk(ctx, s.root, loadID, driver.Disk, vmDiskFormat(driver.Hypervisor), s.runner)
-		if diskErr != nil {
+		if s.virtualizerDiskPackage == nil {
+			err := fmt.Errorf("%w: virtualizer Organizer Package is not selected", ErrUnsupportedDriver)
+			s.store.AppendLog(loadID, "provision disk failed: %v", err)
+			return s.store.SetStatus(loadID, StatusUnsupported, err.Error()), err
+		}
+		path := vmDiskPath(s.root, loadID)
+		if _, diskErr := s.virtualizerDiskPackage.CreateDisk(ctx, path, driver.Disk, vmDiskFormat(driver.Hypervisor)); diskErr != nil {
 			s.store.AppendLog(loadID, "provision disk failed: %v", diskErr)
 			return s.store.SetStatus(loadID, StatusFailed, diskErr.Error()), diskErr
 		}
@@ -1058,12 +1363,10 @@ func (s *Supervisor) startVirtualMachine(ctx context.Context, load Manifest, dri
 	s.vmMu.Lock()
 	s.virtualMachines[loadID] = machine
 	s.vmMu.Unlock()
-	command := qemuSystemBinary(runtime.GOARCH)
-	commandArgs, argErr := qemuRuntimeArgs(spec, runtime.GOARCH)
-	if argErr != nil {
-		commandArgs = nil
+	var argv []string
+	if metadata, ok := machine.(VirtualMachineCommandMetadata); ok {
+		argv = metadata.CommandLine()
 	}
-	argv := append([]string{command}, commandArgs...)
 	state := s.store.SetVirtualMachineStarted(
 		loadID,
 		machine.PID(),
@@ -1203,7 +1506,10 @@ func (s *Supervisor) VMSnapshotList(ctx context.Context, load Manifest) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	return listVMSnapshots(ctx, disk, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return nil, fmt.Errorf("virtualizer Organizer Package is not selected")
+	}
+	return s.virtualizerDiskPackage.ListSnapshots(ctx, disk)
 }
 
 // VMCreateSnapshot snapshots the load's disk and prunes beyond the
@@ -1217,7 +1523,10 @@ func (s *Supervisor) VMCreateSnapshot(ctx context.Context, load Manifest, name s
 	if driver.Snapshot != nil {
 		retention = driver.Snapshot.Retention
 	}
-	return createVMSnapshot(ctx, disk, name, retention, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return fmt.Errorf("virtualizer Organizer Package is not selected")
+	}
+	return s.virtualizerDiskPackage.CreateSnapshot(ctx, disk, name, retention)
 }
 
 // VMRestoreSnapshot applies a snapshot to the load's disk. It refuses while
@@ -1230,7 +1539,10 @@ func (s *Supervisor) VMRestoreSnapshot(ctx context.Context, load Manifest, name 
 	if err != nil {
 		return err
 	}
-	return restoreVMSnapshot(ctx, disk, name, s.runner)
+	if s.virtualizerDiskPackage == nil {
+		return fmt.Errorf("virtualizer Organizer Package is not selected")
+	}
+	return s.virtualizerDiskPackage.RestoreSnapshot(ctx, disk, name)
 }
 
 func (s *Supervisor) vmDriverAndDisk(load Manifest) (*Driver, string, error) {
@@ -1272,41 +1584,14 @@ func hasHealthProbe(load Manifest) bool {
 }
 
 func effectiveRestartPolicy(load Manifest) RestartPolicy {
-	policy := load.Restart
-	if policy.Mode == "" {
-		policy.Mode = "on-failure"
-	}
-	if policy.MaxAttempts == 0 {
-		policy.MaxAttempts = 10
-	}
-	if policy.BaseDelaySeconds <= 0 {
-		policy.BaseDelaySeconds = 1
-	}
-	if policy.MaxDelaySeconds <= 0 {
-		policy.MaxDelaySeconds = 60
-	}
-	if policy.UnhealthyThreshold <= 0 {
-		policy.UnhealthyThreshold = 3
-	}
-	return policy
+	return packagekernel.NormalizeRestartPolicy(load.Restart)
 }
 
 func (s *Supervisor) scheduleRestart(load Manifest, message string) State {
 	state, _ := s.store.Get(load.ID)
 	policy := effectiveRestartPolicy(load)
 	attempt := state.Reconcile.RestartAttempts
-	delay := time.Duration(policy.BaseDelaySeconds) * time.Second
-	maxDelay := time.Duration(policy.MaxDelaySeconds) * time.Second
-	for index := 0; index < attempt && delay < maxDelay; index++ {
-		if delay > maxDelay/2 {
-			delay = maxDelay
-			break
-		}
-		delay *= 2
-	}
-	if maxDelay > 0 && delay > maxDelay {
-		delay = maxDelay
-	}
+	delay := packagekernel.RestartDelay(policy, attempt)
 	return s.store.ScheduleRestart(load.ID, message, s.now().Add(delay))
 }
 

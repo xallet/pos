@@ -1,0 +1,4 @@
+php-version: 8.4
+extensions: pdo,pdo_sqlite,sqlite3,mbstring,tokenizer,phar,zlib,openssl
+sapi:
+  - cli

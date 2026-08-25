@@ -16,6 +16,12 @@ Package may have one or more roles:
 - **Worker** — describes software that can perform user, business,
   automation, service, or background work.
 
+An **Interface** is a Package boundary, not an additional role. It exposes an
+external protocol such as HTTP or ACP and communicates with the kernel through
+the Package contract. An Interface Package still has one or more of the four
+roles above; for example, ACP is a Worker Package because it performs active
+agent-session work while exposing the `interface` protocol kind.
+
 ```text
 Organizer → Manager → Builder → Worker
 Manager → Container → Worker
@@ -29,6 +35,21 @@ A **Container** is an optional isolation boundary. It is created and managed
 by a Manager Package, and may contain zero or more Workers. It is never a
 Package role. A Worker may also run directly on a Computer or inside a virtual
 Computer.
+
+Package relationships use a small canonical vocabulary:
+
+- `provides` — the source Package supplies or publishes the target Package.
+- `requires` — the source Package depends on the target Package.
+- `hosts` — an execution Package provides the environment for another Package
+  or Worker, such as a Manager hosting a Builder or a Builder hosting a Worker.
+- `creates` — a Manager creates a Container or other managed execution object.
+- `contains` — a Container contains a live Worker instance.
+- `observes` — a trusted Package reports an observation about the target.
+- `uses` — a Package consumes a target capability or execution object without
+  owning its lifecycle.
+
+Relationship targets are graph identities. Capability and role requirements
+that do not name one graph object remain structured Package requirements.
 
 ## Host discovery
 

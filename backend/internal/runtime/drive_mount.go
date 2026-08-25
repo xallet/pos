@@ -184,6 +184,44 @@ func (s *Supervisor) MountDriveDisk(ctx context.Context, diskID, grantID string)
 		MountPoint: disk.HostPath,
 		Remote:     driveRemote(drive),
 	}
+	s.reconcileMu.Lock()
+	packageAdapter := s.driveMountPackage
+	allowFallback := s.allowDriveMountFallback.Load()
+	nodeID := ""
+	s.reconcileMu.Unlock()
+	if packageAdapter != nil {
+		identity, identityErr := s.store.LocalIdentity()
+		if identityErr != nil {
+			return DriveMountRecord{}, identityErr
+		}
+		nodeID = identity.NodeID
+		response, invokeErr := packageAdapter.Mount(ctx, nodeID, spec, grantID)
+		if invokeErr != nil {
+			return DriveMountRecord{}, invokeErr
+		}
+		record := DriveMountRecord{
+			DiskID: disk.ID, DriveID: drive.ID, MountPoint: disk.HostPath,
+			Remote: response.Remote, Adapter: response.Adapter, Status: DriveMountMounted,
+			GrantID: strings.TrimSpace(grantID), PID: response.PID, Identity: response.Identity,
+			CreatedAt: time.Now().UTC(), MountedAt: time.Now().UTC(),
+		}
+		if record.Remote == "" {
+			record.Remote = spec.Remote
+		}
+		if record.Adapter == "" {
+			record.Adapter = "Package"
+		}
+		if err := s.store.SetDriveMount(record); err != nil {
+			return record, err
+		}
+		s.auditDriveMount("DRIVE_MOUNTED", record, map[string]any{
+			"adapter": record.Adapter, "remote": record.Remote, "grantId": record.GrantID,
+		})
+		return record, nil
+	}
+	if !allowFallback {
+		return DriveMountRecord{}, fmt.Errorf("drive mount Organizer Package is not provided by the active composition")
+	}
 	argv, err := adapter.MountCommand(ctx, spec)
 	if err != nil {
 		return DriveMountRecord{}, err
@@ -253,6 +291,32 @@ func (s *Supervisor) UnmountDriveDisk(ctx context.Context, diskID string) (Drive
 	}
 	if disk, diskErr := s.store.GetDisk(diskID); diskErr == nil {
 		if drive, driveErr := s.store.GetDrive(disk.DriveID); driveErr == nil {
+			s.reconcileMu.Lock()
+			packageAdapter := s.driveMountPackage
+			allowFallback := s.allowDriveMountFallback.Load()
+			s.reconcileMu.Unlock()
+			if packageAdapter != nil {
+				identity, identityErr := s.store.LocalIdentity()
+				if identityErr != nil {
+					return DriveMountRecord{}, identityErr
+				}
+				spec := DriveMountSpec{DiskID: disk.ID, Drive: drive, MountPoint: record.MountPoint, Remote: record.Remote}
+				if _, invokeErr := packageAdapter.Unmount(ctx, identity.NodeID, spec, record.GrantID); invokeErr != nil {
+					return DriveMountRecord{}, invokeErr
+				}
+				record.Status = DriveMountUnmounted
+				record.UnmountedAt = time.Now().UTC()
+				if err := s.store.SetDriveMount(record); err != nil {
+					return record, err
+				}
+				s.auditDriveMount("DRIVE_UNMOUNTED", record, map[string]any{
+					"adapter": record.Adapter, "remote": record.Remote,
+				})
+				return record, nil
+			}
+			if !allowFallback {
+				return DriveMountRecord{}, fmt.Errorf("drive mount Organizer Package is not provided by the active composition")
+			}
 			if process := s.lookupDriveMount(diskID); process != nil && process.Alive() {
 				stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_ = process.Stop(stopCtx, 10*time.Second)

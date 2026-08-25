@@ -4,16 +4,86 @@
   "title": "Xallet Plugin Manifest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "version", "protocol", "kinds", "capabilities"],
+  "required": ["id", "version", "protocol", "roles", "kinds", "capabilities"],
   "properties": {
     "id": {"type": "string", "minLength": 1},
     "name": {"type": "string"},
     "version": {"type": "string", "minLength": 1},
+    "publisher": {"type": "string"},
     "protocol": {"const": "xallet.plugin.v1"},
     "provider": {"type": "string"},
+    "roles": {"type": "array", "minItems": 1, "items": {"enum": ["organizer", "manager", "builder", "worker"]}, "uniqueItems": true},
     "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+    "surfaces": {"type": "array", "items": {"enum": ["observation", "action", "reconciliation", "interface", "event-source", "event-consumer", "storage", "transport"]}, "uniqueItems": true},
     "capabilities": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+    "provides": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "trust": {"enum": ["local", "trusted", "untrusted"]},
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "keyId", "signature"],
+      "properties": {
+        "protocol": {"const": "xallet.registry.signature.v1"},
+        "keyId": {"type": "string", "minLength": 1},
+        "signature": {"type": "string", "minLength": 1}
+      }
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "packageId": {"type": "string"},
+          "version": {"type": "string"},
+          "capability": {"type": "string"},
+          "role": {"enum": ["organizer", "manager", "builder", "worker"]}
+        }
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "packageId": {"type": "string"},
+          "version": {"type": "string"},
+          "capability": {"type": "string"},
+          "role": {"enum": ["organizer", "manager", "builder", "worker"]}
+        }
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "target"],
+        "properties": {
+          "kind": {"enum": ["provides", "requires", "hosts", "creates", "contains", "observes", "uses"]},
+          "target": {"type": "string", "minLength": 1}
+        }
+      },
+      "uniqueItems": true
+    },
+    "secretRefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "capability"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "capability": {"type": "string", "minLength": 1},
+          "required": {"type": "boolean"}
+        }
+      },
+      "uniqueItems": true
+    },
+    "platforms": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
     "executable": {"type": "string"},
+    "transport": {"enum": ["stdio", "ipc"]},
     "permissions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
     "artifacts": {
       "type": "array",

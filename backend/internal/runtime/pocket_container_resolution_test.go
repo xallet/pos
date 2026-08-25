@@ -33,6 +33,9 @@ func TestResolveLocalOCIContainerRuntimeUsesComputerRuntimeLayer(t *testing.T) {
 		resolved.EngineID != EnginePodman {
 		t.Fatalf("unexpected OCI container execution resolution: %+v", resolved)
 	}
+	if resolved.Resolution.Status != "resolved" || resolved.Resolution.SelectedPackageID != resolved.PackageID || len(resolved.Resolution.Steps) < 4 {
+		t.Fatalf("OCI resolution trail was not retained: %+v", resolved.Resolution)
+	}
 }
 
 func TestResolveLocalOCIContainerRuntimeRejectsStaleComputerInventory(t *testing.T) {

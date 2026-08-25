@@ -1,0 +1,11 @@
+{
+  "name": "xallet/database-migrator",
+  "description": "The Xallet database migration Worker",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "illuminate/database": "^12.0",
+    "illuminate/events": "^12.0",
+    "illuminate/filesystem": "^12.0"
+  }
+}

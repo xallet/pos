@@ -7,9 +7,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
 func TestFilesystemRegistrySourceLoadsDevelopmentManifests(t *testing.T) {
@@ -56,7 +57,7 @@ func TestFilesystemRegistrySourceLoadsPluginManifests(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(services, "test-service.xallet.yaml"), []byte("id: test-service\nname: Test Service\nrunners:\n  local:\n    driver: process\n    binary: echo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plugin := []byte("id: xallet.io/test\nname: Test Plugin\nversion: 0.1.0\nprotocol: xallet.plugin.v1\nkinds: [virtualizer]\ncapabilities: [apply, remove]\nexecutable: bin/test-plugin\n")
+	plugin := []byte("id: xallet.io/test\nname: Test Plugin\nversion: 0.1.0\nprotocol: xallet.plugin.v1\nroles: [organizer]\nkinds: [virtualizer]\nsurfaces: [observation, action]\ncapabilities: [apply, remove]\ntrust: trusted\nconflicts:\n  - role: worker\nrelationships:\n  - kind: observes\n    target: package:browser\nexecutable: bin/test-plugin\n")
 	if err := os.WriteFile(filepath.Join(plugins, "test.xallet.yaml"), plugin, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +66,52 @@ func TestFilesystemRegistrySourceLoadsPluginManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.PluginEntries()) != 1 || catalog.PluginEntries()[0].ID != "xallet.io/test" {
+	if len(catalog.PluginEntries()) != 1 || catalog.PluginEntries()[0].ID != "xallet.io/test" || catalog.PluginEntries()[0].EffectiveTrust() != PackageTrustTrusted || len(catalog.PluginEntries()[0].Conflicts) != 1 || len(catalog.PluginEntries()[0].Relationships) != 1 || len(catalog.PluginEntries()[0].Surfaces) != 2 {
 		t.Fatalf("unexpected plugin entries: %+v", catalog.PluginEntries())
+	}
+}
+
+func TestRepositoryPluginManifestsParse(t *testing.T) {
+	_, sourceFile, _, ok := goruntime.Caller(0)
+	if !ok {
+		t.Fatal("resolve repository test path")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "..", "..", ".."))
+	catalog, err := NewCatalogFromSource(context.Background(), FilesystemRegistrySource{Root: root})
+	if err != nil {
+		t.Fatalf("load repository plugin manifests: %v", err)
+	}
+	foundOCIManager := false
+	foundInstallerManager := false
+	foundVirtualizerOrganizer := false
+	for _, manifest := range catalog.PluginEntries() {
+		if manifest.ID == "xallet.io/oci-manager" {
+			foundOCIManager = true
+			if len(manifest.Roles) != 1 || manifest.Roles[0] != PackageRoleManager || len(manifest.Kinds) != 1 || manifest.Kinds[0] != pluginprotocol.KindManager {
+				t.Fatalf("unexpected OCI Manager manifest: %+v", manifest)
+			}
+		}
+		if manifest.ID == "xallet.io/installer-manager" {
+			foundInstallerManager = true
+			if !manifestProvides(manifest, "package.install.action") {
+				t.Fatalf("installer Manager action capability is missing: %+v", manifest.Provides)
+			}
+		}
+		if manifest.ID == "xallet.io/virtualizer-organizer" {
+			foundVirtualizerOrganizer = true
+			if !manifestProvides(manifest, "virtualizer.lifecycle") || len(manifest.Roles) != 1 || manifest.Roles[0] != PackageRoleOrganizer {
+				t.Fatalf("unexpected virtualizer Organizer manifest: %+v", manifest)
+			}
+		}
+	}
+	if !foundOCIManager {
+		t.Fatal("repository OCI Manager manifest was not loaded")
+	}
+	if !foundInstallerManager {
+		t.Fatal("repository installer Manager manifest was not loaded")
+	}
+	if !foundVirtualizerOrganizer {
+		t.Fatal("repository virtualizer Organizer manifest was not loaded")
 	}
 }
 

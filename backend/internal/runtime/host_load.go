@@ -9,6 +9,10 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	installerprotocol "github.com/akive/xallet/backend/protocol/installer"
+	"github.com/akive/xallet/backend/sdk/installerprobe"
+	"github.com/akive/xallet/backend/sdk/permissionprobe"
 )
 
 type HostLoadStatus string
@@ -51,7 +55,37 @@ type PackageAdapter interface {
 	Install(context.Context, string, PocketPackage) error
 }
 
+// BuilderRecipeProvider is the optional Manager capability used to resolve
+// Builder installation hints. The selected Installer Manager Package owns the
+// catalogue; the kernel only filters its provider-neutral recipes by observed
+// Manager Package.
+type BuilderRecipeProvider interface {
+	BuilderRecipes(context.Context, string) ([]installerprotocol.BuilderRecipe, error)
+}
+
+// UnavailablePackageAdapter is the kernel default when no installer Manager
+// Package is selected. It keeps prerequisite reconciliation honest: the
+// runtime may report that a package is missing, but it cannot execute native
+// installer commands without a composed Manager Package.
+type UnavailablePackageAdapter struct{}
+
+func (UnavailablePackageAdapter) Verify(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+func (UnavailablePackageAdapter) Install(context.Context, string, PocketPackage) error {
+	return errors.New("installer Manager Package is not selected")
+}
+
 type packageCommandRunner func(context.Context, string, []string) ([]byte, error)
+
+type packageActionCommandRunner struct {
+	run packageCommandRunner
+}
+
+func (r packageActionCommandRunner) Run(ctx context.Context, command string, args ...string) ([]byte, error) {
+	return r.run(ctx, command, args)
+}
 
 // HostPackageAdapter maps a Manager package declaration to the host package
 // manager. Native managers preserve package names as command arguments. The
@@ -64,25 +98,7 @@ type HostPackageAdapter struct {
 type packageLookPath func(string) (string, error)
 
 func (a HostPackageAdapter) Verify(_ context.Context, _ string, packageName, binary string) (bool, error) {
-	binary = strings.TrimSpace(binary)
-	if binary == "" {
-		binary = strings.TrimSpace(packageName)
-	}
-	if binary == "" {
-		return false, fmt.Errorf("package verification requires a binary")
-	}
-	lookPath := a.LookPath
-	if lookPath == nil {
-		lookPath = hostLoadLookPath
-	}
-	path, err := lookPath(binary)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
-	}
-	return strings.TrimSpace(path) != "", nil
+	return a.actions().Verify(context.Background(), packageName, binary)
 }
 
 func (a HostPackageAdapter) Install(ctx context.Context, managerID string, pkg PocketPackage) error {
@@ -90,88 +106,36 @@ func (a HostPackageAdapter) Install(ctx context.Context, managerID string, pkg P
 	if packageName == "" {
 		return fmt.Errorf("package name is required")
 	}
-	command, args, err := a.installCommand(managerID, pkg)
-	if err != nil {
-		return err
+	var command string
+	var args []string
+	if pkg.Install != nil {
+		command = pkg.Install.Command
+		args = append([]string(nil), pkg.Install.Args...)
 	}
-	run := a.Run
-	if run == nil {
-		run = func(ctx context.Context, command string, args []string) ([]byte, error) {
-			return exec.CommandContext(ctx, command, args...).CombinedOutput()
-		}
-	}
-	output, err := run(ctx, command, args)
-	if err != nil {
-		message := strings.TrimSpace(string(output))
-		if message != "" {
-			return fmt.Errorf("install package %s: %s: %w", packageName, message, err)
-		}
+	if err := a.actions().Change(ctx, managerID, installerprotocol.OperationInstall, packageName, command, args); err != nil {
 		return fmt.Errorf("install package %s: %w", packageName, err)
 	}
 	return nil
 }
 
-func (a HostPackageAdapter) installCommand(managerID string, pkg PocketPackage) (string, []string, error) {
-	packageName := strings.TrimSpace(pkg.Name)
+func (HostPackageAdapter) BuilderRecipes(_ context.Context, capability string) ([]installerprotocol.BuilderRecipe, error) {
+	recipes := installerprobe.BuilderRecipesFor(capability)
+	if len(recipes) == 0 {
+		return nil, fmt.Errorf("no trusted installation recipe for %s", capability)
+	}
+	return recipes, nil
+}
+
+func (a HostPackageAdapter) actions() installerprobe.Actions {
 	lookPath := a.LookPath
 	if lookPath == nil {
 		lookPath = hostLoadLookPath
 	}
-	manager := func(candidate string) bool {
-		_, err := lookPath(candidate)
-		return err == nil
+	var runner installerprobe.CommandRunner
+	if a.Run != nil {
+		runner = packageActionCommandRunner{run: a.Run}
 	}
-	managerID = strings.ToLower(strings.TrimSpace(managerID))
-	if managerID == "shell" {
-		if pkg.Install == nil || strings.TrimSpace(pkg.Install.Command) == "" {
-			return "", nil, fmt.Errorf("shell manager requires an install command for package %s", packageName)
-		}
-		return pkg.Install.Command, append([]string(nil), pkg.Install.Args...), nil
-	}
-	if managerID == "" || managerID == "host" {
-		switch runtime.GOOS {
-		case "darwin":
-			managerID = "homebrew"
-		case "linux":
-			if manager("apt-get") {
-				managerID = "apt"
-			} else if manager("dnf") {
-				managerID = "dnf"
-			} else if manager("pacman") {
-				managerID = "pacman"
-			}
-		case "windows":
-			managerID = "winget"
-		}
-	}
-	switch managerID {
-	case "homebrew", "brew":
-		if !manager("brew") {
-			return "", nil, fmt.Errorf("Homebrew is required to install package %s", packageName)
-		}
-		return "brew", []string{"install", packageName}, nil
-	case "apt", "apt-get":
-		if !manager("apt-get") {
-			return "", nil, fmt.Errorf("apt-get is required to install package %s", packageName)
-		}
-		return "sudo", []string{"apt-get", "install", "-y", packageName}, nil
-	case "dnf":
-		if !manager("dnf") {
-			return "", nil, fmt.Errorf("dnf is required to install package %s", packageName)
-		}
-		return "sudo", []string{"dnf", "install", "-y", packageName}, nil
-	case "pacman":
-		if !manager("pacman") {
-			return "", nil, fmt.Errorf("pacman is required to install package %s", packageName)
-		}
-		return "sudo", []string{"pacman", "-S", "--noconfirm", packageName}, nil
-	case "winget":
-		if !manager("winget") {
-			return "", nil, fmt.Errorf("winget is required to install package %s", packageName)
-		}
-		return "winget", []string{"install", "--id", packageName, "--exact", "--accept-source-agreements", "--accept-package-agreements"}, nil
-	}
-	return "", nil, fmt.Errorf("package manager %q is unavailable on %s", managerID, runtime.GOOS)
+	return installerprobe.NewActions(installerprobe.ActionConfig{LookPath: lookPath, Runner: runner})
 }
 
 var hostLoadDefinitions = map[string]hostLoadDefinition{
@@ -214,23 +178,75 @@ func inspectHostLoad(_ context.Context, id string, now time.Time) (HostLoad, err
 	return load, nil
 }
 
+// ObserveHostLoad routes host-load verification through the selected
+// Installer Manager Package. The direct inspection path remains available
+// only while the runtime is unconfigured.
+func (s *Supervisor) ObserveHostLoad(ctx context.Context, id string, now time.Time) (HostLoad, error) {
+	definition, ok := hostLoadDefinitions[strings.TrimSpace(id)]
+	if !ok {
+		return HostLoad{}, fmt.Errorf("host load %s was not found", id)
+	}
+	load := HostLoad{
+		ID: definition.ID, Name: definition.Name, Package: definition.Package,
+		Binary: definition.Binary, Capabilities: append([]string(nil), definition.Capabilities...),
+		Permissions: append([]string(nil), definition.Permissions...), CheckedAt: now,
+	}
+	if !containsHostLoadString(definition.Platforms, runtime.GOOS) {
+		load.Status = HostLoadUnsupported
+		load.Message = fmt.Sprintf("host load is not supported on %s", runtime.GOOS)
+		return load, nil
+	}
+	if s == nil {
+		return inspectHostLoad(ctx, id, now)
+	}
+	s.reconcileMu.Lock()
+	configuredAdapter := s.packageAdapter
+	s.reconcileMu.Unlock()
+	if s.allowInstallerFallback.Load() && isUnavailablePackageAdapter(configuredAdapter) {
+		return inspectHostLoad(ctx, id, now)
+	}
+	adapter := s.packageAdapterSnapshot()
+	installed, err := adapter.Verify(ctx, "", definition.Package, definition.Binary)
+	if err != nil {
+		return HostLoad{}, fmt.Errorf("verify host load %s: %w", id, err)
+	}
+	if !installed {
+		load.Status = HostLoadPackageRequired
+		load.Message = fmt.Sprintf("install package %s", definition.Package)
+		return load, nil
+	}
+	load.Status = HostLoadReady
+	load.Message = "host load is ready"
+	return load, nil
+}
+
 type hostLoadTaskAdapter struct {
-	Package PackageAdapter
+	Package    PackageAdapter
+	Permission func(context.Context, string) (string, error)
 }
 
 var hostPermissionOpener = openHostPermissionSettings
 
 func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTaskResult, error) {
+	adapter := h.Package
+	if adapter == nil {
+		// The native adapter is intentionally available only to direct, locally
+		// constructed development task adapters. Composed runtime paths pass an
+		// explicit PackageAdapter, including UnavailablePackageAdapter when the
+		// Installer Manager Package is not selected.
+		adapter = HostPackageAdapter{}
+	}
 	switch task.Action {
 	case LoadTaskDetectBinary:
 		if strings.TrimSpace(task.Binary) == "" {
 			return LoadTaskResult{Status: LoadTaskFailed, Message: "binary is required"}, nil
 		}
-		if _, err := hostLoadLookPath(task.Binary); err != nil {
-			if err == exec.ErrNotFound {
-				return LoadTaskResult{Status: LoadTaskReady, Message: "binary is not installed"}, nil
-			}
+		installed, err := adapter.Verify(ctx, "", firstNonEmpty(task.Package, task.Binary), task.Binary)
+		if err != nil {
 			return LoadTaskResult{}, err
+		}
+		if !installed {
+			return LoadTaskResult{Status: LoadTaskReady, Message: "binary is not installed"}, nil
 		}
 		return LoadTaskResult{Status: LoadTaskReady, Message: "binary is available"}, nil
 	case LoadTaskInstallPackage:
@@ -259,19 +275,23 @@ func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTa
 		if task.Approval == "required" {
 			return LoadTaskResult{Status: LoadTaskApprovalRequired, Message: "permission onboarding requires explicit approval"}, nil
 		}
-		target, err := hostPermissionOpener(ctx, task.Permission)
+		openPermission := h.Permission
+		if openPermission == nil {
+			openPermission = hostPermissionOpener
+		}
+		target, err := openPermission(ctx, task.Permission)
 		if err != nil {
 			return LoadTaskResult{}, err
 		}
 		return LoadTaskResult{Status: LoadTaskPermissionRequired, Message: "permission onboarding opened" + target}, nil
 	case LoadTaskVerify:
 		if task.Capability == "display.recording" {
-			load, err := inspectHostLoad(ctx, "ffmpeg", time.Now().UTC())
+			installed, err := adapter.Verify(ctx, "", "ffmpeg", "ffmpeg")
 			if err != nil {
 				return LoadTaskResult{}, err
 			}
-			if load.Status != HostLoadReady {
-				return LoadTaskResult{Status: LoadTaskBlocked, Message: load.Message}, nil
+			if !installed {
+				return LoadTaskResult{Status: LoadTaskBlocked, Message: "install package ffmpeg"}, nil
 			}
 		}
 		return LoadTaskResult{Status: LoadTaskReady, Message: "capability verified"}, nil
@@ -281,34 +301,14 @@ func (h hostLoadTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTa
 }
 
 func openHostPermissionSettings(ctx context.Context, permission string) (string, error) {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		if permission != "macos.screen-recording" {
-			return "", fmt.Errorf("unsupported macOS permission %s", permission)
-		}
-		command = exec.CommandContext(ctx, "open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-	case "windows":
-		if permission != "windows.screen-capture" {
-			return "", fmt.Errorf("unsupported Windows permission %s", permission)
-		}
-		command = exec.CommandContext(ctx, "cmd", "/c", "start", "ms-settings:privacy")
-	case "linux":
-		switch permission {
-		case "linux.pipewire-portal":
-			command = exec.CommandContext(ctx, "xdg-open", "settings://privacy")
-		case "linux.x11":
-			return " (X11 does not require a separate settings flow)", nil
-		default:
-			return "", fmt.Errorf("unsupported Linux permission %s", permission)
-		}
-	default:
-		return "", fmt.Errorf("permission onboarding is unsupported on %s", runtime.GOOS)
+	result, err := permissionprobe.New(permissionprobe.Config{}).Open(ctx, permission)
+	if err != nil {
+		return "", err
 	}
-	if err := command.Start(); err != nil {
-		return "", fmt.Errorf("open permission settings: %w", err)
+	if result.Message == "" {
+		return "", nil
 	}
-	return " (follow the operating system prompt)", nil
+	return " (" + result.Message + ")", nil
 }
 
 func containsHostLoadString(values []string, target string) bool {
@@ -337,7 +337,7 @@ func (s *Server) handleHostLoads(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if parts[0] != "" {
-		load, err := inspectHostLoad(r.Context(), parts[0], now)
+		load, err := s.supervisor.ObserveHostLoad(r.Context(), parts[0], now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -347,7 +347,7 @@ func (s *Server) handleHostLoads(w http.ResponseWriter, r *http.Request) {
 	}
 	loads := make([]HostLoad, 0, len(hostLoadDefinitions))
 	for id := range hostLoadDefinitions {
-		load, err := inspectHostLoad(r.Context(), id, now)
+		load, err := s.supervisor.ObserveHostLoad(r.Context(), id, now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

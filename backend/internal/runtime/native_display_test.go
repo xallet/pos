@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/akive/xallet/backend/internal/display"
@@ -57,6 +58,15 @@ func TestDisplaySurfaceRuntimeNativeUsesAdapter(t *testing.T) {
 	}
 	if got, err := handle.Capture(context.Background()); err != nil || string(got) != "png" {
 		t.Fatalf("native capture = %q, %v", got, err)
+	}
+}
+
+func TestDisplaySurfaceRuntimeNativeRequiresSelectedOrganizerWhenFallbackDisabled(t *testing.T) {
+	runtime := NewDisplaySurfaceRuntime(nil, nil)
+	runtime.SetNativeDisplayFallback(false)
+	_, err := runtime.Open(context.Background(), display.SurfaceSpec{ID: "native", Placement: display.SurfaceHostNative})
+	if err == nil || !strings.Contains(err.Error(), "Organizer Package is not selected") {
+		t.Fatalf("expected missing display Organizer error, got %v", err)
 	}
 }
 

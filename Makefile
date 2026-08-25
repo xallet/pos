@@ -15,7 +15,7 @@
 #   MACOS_SIGNING_IDENTITY  real identity for prod signing (macOS)
 #   WINDOWS_CERT_PFX/PASS/  signtool credentials (Windows)
 #   XALLET_SKIP_SIGN=1      build without signing
-.PHONY: build build-linux build-macos build-windows sign-macos notarize
+.PHONY: build build-linux build-macos build-windows package-boundaries sign-macos notarize
 NODE ?= node
 
 build:
@@ -29,6 +29,9 @@ build-macos:
 
 build-windows:
 	$(NODE) bin/build-daemon.mjs --platform windows --arch auto
+
+package-boundaries:
+	cd backend && GOCACHE=$${XALLET_GO_CACHE:-/tmp/xallet-go-build-cache} go run ./cmd/xallet-package-boundary-check -root ..
 
 sign-macos:
 	codesign --force --options runtime -s "$(MACOS_SIGNING_IDENTITY)" --entitlements backend/vz.entitlements "$(FILE)"

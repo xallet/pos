@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/google/uuid"
 )
 
@@ -140,36 +141,45 @@ type PocketItemRuntime struct {
 // of portable Pocket intent. The selected OCI Manager Package creates the
 // resulting Container through its engine adapter.
 type PocketContainerRuntime struct {
-	Status          string    `json:"status"`
-	Message         string    `json:"message,omitempty"`
-	ComputerNodeID  string    `json:"computerNodeId,omitempty"`
-	PackageID       string    `json:"packageId,omitempty"`
-	GuestComputerID string    `json:"guestComputerId,omitempty"`
-	EngineID        EngineID  `json:"engineId,omitempty"`
-	ObservedAt      time.Time `json:"observedAt,omitempty"`
+	Status          string                        `json:"status"`
+	Message         string                        `json:"message,omitempty"`
+	ComputerNodeID  string                        `json:"computerNodeId,omitempty"`
+	PackageID       string                        `json:"packageId,omitempty"`
+	GuestComputerID string                        `json:"guestComputerId,omitempty"`
+	EngineID        EngineID                      `json:"engineId,omitempty"`
+	ObservedAt      time.Time                     `json:"observedAt,omitempty"`
+	Resolution      packagekernel.ResolutionTrail `json:"resolution,omitempty"`
 }
 
-// PocketVirtualizerRuntime records the local virtualizer Package selected for a
+// PocketVirtualizerRuntime records the local virtualizer Organizer Package selected for a
 // virtualizer Item and the guest Computer it observes. It never substitutes a
 // guest address, account, or host identity for the guest's own Xallet node.
 type PocketVirtualizerRuntime struct {
-	Status           string    `json:"status"`
-	Message          string    `json:"message,omitempty"`
-	ComputerNodeID   string    `json:"computerNodeId,omitempty"`
-	ManagerPackageID string    `json:"managerPackageId,omitempty"`
-	GuestComputerID  string    `json:"guestComputerId,omitempty"`
-	GuestNodeID      string    `json:"guestNodeId,omitempty"`
-	Hypervisor       string    `json:"hypervisor,omitempty"`
-	ObservedAt       time.Time `json:"observedAt,omitempty"`
+	Status             string                        `json:"status"`
+	Message            string                        `json:"message,omitempty"`
+	ComputerNodeID     string                        `json:"computerNodeId,omitempty"`
+	OrganizerPackageID string                        `json:"organizerPackageId,omitempty"`
+	GuestComputerID    string                        `json:"guestComputerId,omitempty"`
+	GuestNodeID        string                        `json:"guestNodeId,omitempty"`
+	Hypervisor         string                        `json:"hypervisor,omitempty"`
+	ObservedAt         time.Time                     `json:"observedAt,omitempty"`
+	Resolution         packagekernel.ResolutionTrail `json:"resolution,omitempty"`
 }
 
 // PocketItemUseRuntime is the generic public view of resolving a declared
 // Item use. The resolver remains typed internally (browser is first).
 type PocketItemUseRuntime struct {
-	Status     string                `json:"status"`
-	Message    string                `json:"message,omitempty"`
-	Candidates []PocketItemUseTarget `json:"candidates,omitempty"`
-	Selected   *PocketItemUseTarget  `json:"selected,omitempty"`
+	Status      string                    `json:"status"`
+	Message     string                    `json:"message,omitempty"`
+	Candidates  []PocketItemUseTarget     `json:"candidates,omitempty"`
+	Selected    *PocketItemUseTarget      `json:"selected,omitempty"`
+	Resolutions []PocketItemUseResolution `json:"resolutions,omitempty"`
+}
+
+type PocketItemUseResolution struct {
+	Capability string                        `json:"capability"`
+	Version    string                        `json:"version,omitempty"`
+	Resolution packagekernel.ResolutionTrail `json:"resolution"`
 }
 
 type PocketItemUseTarget struct {
@@ -270,6 +280,23 @@ type PocketOrganizerObservation struct {
 	NativeIDs     []string `json:"nativeIds,omitempty"`
 }
 
+type PocketOrganizerPlanChange struct {
+	ID       string `json:"id"`
+	Action   string `json:"action"`
+	Resource string `json:"resource,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+}
+
+// PocketOrganizerPlan is the durable safe projection of the last Organizer
+// plan. It contains enough information for the kernel to explain and gate the
+// next mutation without retaining provider commands or native payloads.
+type PocketOrganizerPlan struct {
+	ID               string                      `json:"id"`
+	Status           string                      `json:"status,omitempty"`
+	RequiresApproval bool                        `json:"requiresApproval,omitempty"`
+	Changes          []PocketOrganizerPlanChange `json:"changes,omitempty"`
+}
+
 // PocketOrganizerState is the durable observation of a Pocket organizer. It
 // is not a Load because an organizer is a control-plane integration, not a
 // Worker, Container, or virtualizer it creates.
@@ -282,6 +309,7 @@ type PocketOrganizerState struct {
 	ApprovalID        string                        `json:"approvalId,omitempty"`
 	ApprovalAction    string                        `json:"approvalAction,omitempty"`
 	ApprovalStatus    PocketOrganizerApprovalStatus `json:"approvalStatus,omitempty"`
+	Plan              *PocketOrganizerPlan          `json:"plan,omitempty"`
 	ComputerNodeID    string                        `json:"computerNodeId,omitempty"`
 	ManagerPackageIDs []string                      `json:"managerPackageIds,omitempty"`
 	Observation       PocketOrganizerObservation    `json:"observation,omitempty"`
@@ -862,6 +890,11 @@ func clonePocketOrganizer(organizer *PocketOrganizer) *PocketOrganizer {
 func clonePocketOrganizerState(state PocketOrganizerState) PocketOrganizerState {
 	state.ManagerPackageIDs = append([]string(nil), state.ManagerPackageIDs...)
 	state.Observation.NativeIDs = append([]string(nil), state.Observation.NativeIDs...)
+	if state.Plan != nil {
+		plan := *state.Plan
+		plan.Changes = append([]PocketOrganizerPlanChange(nil), state.Plan.Changes...)
+		state.Plan = &plan
+	}
 	return state
 }
 
@@ -1359,7 +1392,7 @@ func (s *Store) materializePocketItemsLocked(pocket *PocketRecord, inert bool) e
 		}
 		for replica := len(item.LoadIDs) + 1; replica <= replicas; replica++ {
 			loadID := pocketItemLoadID(pocket.PocketID, *item, replica)
-			manifest := s.manifestForPocketItem(*item, loadID)
+			manifest := s.manifestForPocketItem(pocket.PocketID, *item, loadID)
 			state := newLoadState(s.host, manifest, time.Now().UTC())
 			if inert {
 				state.DesiredStatus = StatusStopped
@@ -1419,7 +1452,7 @@ func uniquePocketStrings(values []string) []string {
 	return result
 }
 
-func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
+func (s *Store) manifestForPocketItem(pocketID string, item PocketItem, loadID string) Manifest {
 	source := strings.TrimSpace(item.Source)
 	if source == "" {
 		source = strings.TrimSpace(item.Name)
@@ -1430,6 +1463,9 @@ func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
 	}
 	manifest.ID = loadID
 	manifest.ItemID = item.ID
+	if item.Kind == PocketItemWorker && manifest.WorkerID == "" {
+		manifest.WorkerID = workerIdentityForPocket(pocketID, item.ID)
+	}
 	if manifest.ServiceID == "" {
 		manifest.ServiceID = item.ID
 	}
@@ -1457,6 +1493,10 @@ func (s *Store) manifestForPocketItem(item PocketItem, loadID string) Manifest {
 		manifest.Hosts[s.host] = HostTarget{Enabled: true, Driver: driverForPocketItem(item)}
 	}
 	return manifest
+}
+
+func workerIdentityForPocket(pocketID, itemID string) string {
+	return "worker:process/" + runtimeIdentifierSegment(pocketID) + "/" + runtimeIdentifierSegment(itemID)
 }
 
 func itemDesiredStatus(item PocketItem) LoadStatus {
@@ -1569,7 +1609,19 @@ func driverForPocketItem(item PocketItem) *Driver {
 	case PocketItemWorker:
 		base.Kind = DriverProcess
 		base.Command = stringValue("command")
-		base.Detached = true
+		base.Args = stringSliceValue("args")
+		if base.Command == "" && len(item.Command) > 0 {
+			base.Command = item.Command[0]
+			base.Args = append([]string(nil), item.Command[1:]...)
+		}
+		base.CWD = item.CWD
+		base.Environment = cloneStringMap(item.Environment)
+		base.Provider = item.Provider
+		base.Component = item.Component
+		if item.Plugin != nil {
+			base.Package = strings.TrimSpace(item.Plugin.Source)
+			base.PluginVersion = strings.TrimSpace(item.Plugin.Version)
+		}
 	default:
 		base.Kind = DriverScriptedLoad
 	}

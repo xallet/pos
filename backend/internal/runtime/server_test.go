@@ -1817,7 +1817,7 @@ func TestServerVMSnapshotEndpoints(t *testing.T) {
 	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, runner)
 	server := NewServer(HostDesktop, catalog, store, supervisor)
 	base := "/api/loads/" + load.ID + "/vm-snapshots"
 

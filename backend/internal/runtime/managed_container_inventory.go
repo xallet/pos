@@ -158,15 +158,15 @@ func (c *ControlPlane) ObserveLocalOCIResources(ctx context.Context, engines *Co
 				MemoryObserved:   memoryObserved,
 				ObservedAt:       now,
 			})
-			relations = append(relations, HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: managerID, To: objectID, Kind: "creates", Evidence: []string{source}, Confidence: "high", ObservedAt: now})
+			relations = append(relations, HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: managerID, To: objectID, Kind: packageRelationCreates, Evidence: []string{source}, Confidence: "high", ObservedAt: now})
 			if state.Running {
 				workerPackage := observedContainerWorkerPackage(c.store, objectID, managerID, engine.ID(), ownership, managedRuntime, now)
 				packages = append(packages, workerPackage)
 				workerID := "worker:" + strings.TrimPrefix(objectID, "container:")
 				workers = append(workers, HostRuntimeWorker{Schema: "xallet.runtime.worker.v1", ID: workerID, PackageID: workerPackage.ID, ContainerID: objectID, ManagerPackageID: managerID, Status: state.Status, Health: state.Health, Ownership: ownership, CPUPercent: cpuPercent, MemoryBytes: memoryBytes, CPUObserved: cpuObserved, MemoryObserved: memoryObserved, ObservedAt: now})
 				relations = append(relations,
-					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: workerPackage.ID, To: workerID, Kind: "instantiates", Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
-					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: objectID, To: workerID, Kind: "contains", Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
+					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: workerPackage.ID, To: workerID, Kind: packageRelationCreates, Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
+					HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: objectID, To: workerID, Kind: packageRelationContains, Evidence: []string{"container.inspect"}, Confidence: "high", ObservedAt: now},
 				)
 			}
 		}

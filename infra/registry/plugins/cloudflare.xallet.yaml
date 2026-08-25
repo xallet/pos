@@ -3,13 +3,23 @@ name: Xallet Cloudflare Plugin
 version: 0.1.0
 protocol: xallet.plugin.v1
 provider: cloudflare
+roles:
+  - organizer
 kinds:
   - organizer
+surfaces:
+  - observation
+  - action
+  - reconciliation
 capabilities:
   - apply
   - observe
   - remove
 executable: backend/bin/xallet-plugin-cloudflare
+transport: ipc
 permissions:
   - network
   - secret:CLOUDFLARE_API_TOKEN
+secretRefs:
+  - name: CLOUDFLARE_API_TOKEN
+    capability: action

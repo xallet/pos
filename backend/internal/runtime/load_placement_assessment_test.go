@@ -3,6 +3,8 @@ package runtime
 import (
 	"testing"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 func TestAssessLoadPlacementExplainsComputerEligibility(t *testing.T) {
@@ -41,6 +43,9 @@ func TestAssessLoadPlacementExplainsComputerEligibility(t *testing.T) {
 	}
 	if assessment.Selected == nil || assessment.Selected.ComputerNodeID != identity.NodeID || assessment.Selected.EngineID != EngineDocker {
 		t.Fatalf("expected local healthy Computer to be selected: %+v", assessment)
+	}
+	if assessment.Resolution.Status != packagekernel.ResolutionResolved || assessment.Resolution.SelectedNodeID != identity.NodeID || assessment.Resolution.SelectedPackageID != ociPackageID(EngineDocker) {
+		t.Fatalf("placement must be resolved through the kernel Package/Node resolver: %+v", assessment.Resolution)
 	}
 	reasons := map[string]string{}
 	for _, candidate := range assessment.Candidates {

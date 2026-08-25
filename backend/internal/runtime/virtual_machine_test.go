@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
 type fakeVM struct {
@@ -120,7 +121,7 @@ func TestSupervisorManagesVirtualMachineLifecycle(t *testing.T) {
 	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: manager,
 	})
@@ -171,7 +172,7 @@ func TestSupervisorRejectsUnsupportedHypervisor(t *testing.T) {
 	catalog := NewCatalog([]Manifest{load})
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: manager,
 	})
@@ -191,7 +192,7 @@ func TestSupervisorMarksUnavailableHypervisorUnsupported(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	manager.available = false
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
 		HypervisorQEMU: manager,
 	})
@@ -275,38 +276,6 @@ func TestQEMURuntimeArgs(t *testing.T) {
 	}
 }
 
-func TestPrepareVirtualMachineDisk(t *testing.T) {
-	root := t.TempDir()
-	runner := &fakeRunner{}
-	ctx := context.Background()
-
-	path, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "", "qcow2", runner)
-	if err != nil || created || path != "" {
-		t.Fatalf("expected no disk for empty size, got path=%q created=%t err=%v", path, created, err)
-	}
-
-	path, created, err = prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", "qcow2", runner)
-	if err != nil || !created || path == "" {
-		t.Fatalf("expected disk creation, got path=%q created=%t err=%v", path, created, err)
-	}
-	if len(runner.calls) != 1 || !strings.HasPrefix(runner.calls[0], "qemu-img create") ||
-		!strings.Contains(runner.calls[0], "-f qcow2") {
-		t.Fatalf("expected qemu-img create -f qcow2 call, got %v", runner.calls)
-	}
-
-	// Idempotence: the backing file now exists, so no second create.
-	if err := os.WriteFile(path, []byte("disk"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	again, created, err := prepareVirtualMachineDisk(ctx, root, "vm-1", "40G", "raw", runner)
-	if err != nil || created || again != path {
-		t.Fatalf("expected reused disk, got path=%q created=%t err=%v", again, created, err)
-	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("expected no second qemu-img create, got %v", runner.calls)
-	}
-}
-
 func TestVMDiskFormat(t *testing.T) {
 	if format := vmDiskFormat(HypervisorVirtualization); format != "raw" {
 		t.Fatalf("vz should use raw, got %q", format)
@@ -316,61 +285,6 @@ func TestVMDiskFormat(t *testing.T) {
 			t.Fatalf("%s should use qcow2, got %q", hypervisor, format)
 		}
 	}
-}
-
-func TestParseVMSnapshotImageNames(t *testing.T) {
-	output := "Snapshot list:\n" +
-		"ID        TAG                 VM SIZE                DATE     VM CLOCK     ICOUNT\n" +
-		"1         baseline             0 B 2026-01-01 00:00 00:00:00.000 0\n" +
-		"2         after-setup          0 B 2026-01-01 00:05 00:00:05.000 0\n"
-	names := parseVMSnapshotImageNames(output)
-	if len(names) != 2 || names[0] != "baseline" || names[1] != "after-setup" {
-		t.Fatalf("unexpected snapshot names: %v", names)
-	}
-}
-
-func TestCreateVMSnapshotPrunesBeyondRetention(t *testing.T) {
-	ctx := context.Background()
-
-	// With an empty snapshot list nothing is pruned.
-	empty := &snapshotFakeRunner{listOutput: ""}
-	if err := createVMSnapshot(ctx, "/data/disk.qcow2", "new", 2, empty); err != nil {
-		t.Fatalf("create snapshot without pruning: %v", err)
-	}
-	if len(empty.prunes) != 0 {
-		t.Fatalf("expected no pruning, got %v", empty.prunes)
-	}
-
-	// With more snapshots than retention, the oldest are pruned.
-	listOutput := "Snapshot list:\nID        TAG\n1         old\n2         mid\n3         new\n"
-	runner := &snapshotFakeRunner{listOutput: listOutput}
-	if err := createVMSnapshot(ctx, "/data/disk.qcow2", "new", 1, runner); err != nil {
-		t.Fatalf("create snapshot with pruning: %v", err)
-	}
-	if runner.prunes["old"] != true || runner.prunes["mid"] != true {
-		t.Fatalf("expected pruning of old and mid, got %v", runner.prunes)
-	}
-	if runner.prunes["new"] {
-		t.Fatal("current snapshot must not be pruned")
-	}
-}
-
-type snapshotFakeRunner struct {
-	listOutput string
-	prunes     map[string]bool
-}
-
-func (r *snapshotFakeRunner) Run(ctx context.Context, _ string, _ map[string]string, name string, args ...string) ([]byte, error) {
-	if name == "qemu-img" && len(args) >= 2 && args[0] == "snapshot" && args[1] == "-d" {
-		if r.prunes == nil {
-			r.prunes = map[string]bool{}
-		}
-		r.prunes[args[2]] = true
-	}
-	if name == "qemu-img" && len(args) >= 2 && args[0] == "snapshot" && args[1] == "-l" {
-		return []byte(r.listOutput), nil
-	}
-	return []byte("ok"), nil
 }
 
 func TestGuestHealthAddress(t *testing.T) {
@@ -477,6 +391,14 @@ func TestSupervisorRunsVMDeployCommand(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	plugin := &recordingVirtualizerActionPackage{}
+	supervisor.plugins.Register(plugin)
+	supervisor.configureVirtualizerOrganizerPackagesLocked([]PluginManifest{
+		{ID: plugin.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+			Roles: []PackageRole{PackageRoleOrganizer}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
+			Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityRemove},
+			Provides:     []string{"virtualizer.lifecycle"}},
+	})
 
 	state, err := supervisor.Start(context.Background(), load)
 	if err != nil {
@@ -485,8 +407,8 @@ func TestSupervisorRunsVMDeployCommand(t *testing.T) {
 	if state.Status != StatusStopped {
 		t.Fatalf("expected one-shot deploy to finish stopped, got %+v", state)
 	}
-	if len(runner.calls) != 1 || runner.calls[0] != "limactl start template" {
-		t.Fatalf("expected deploy command run, got %v", runner.calls)
+	if len(plugin.invocations) != 1 || plugin.invocations[0].Operation != pluginprotocol.OperationApply || len(runner.calls) != 0 {
+		t.Fatalf("expected external VM action to run through Organizer Package, invocations=%+v runner=%v", plugin.invocations, runner.calls)
 	}
 }
 

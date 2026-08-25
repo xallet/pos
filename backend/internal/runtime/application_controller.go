@@ -129,6 +129,21 @@ func (c *PocketController) SetRoot(root string) {
 	c.root = root
 }
 
+// SetLocalXSI binds the selected host-local volume boundary. The default is
+// the direct development provider; explicit compositions replace it with the
+// filesystem Organizer Package or an unavailable boundary.
+func (c *PocketController) SetLocalXSI(provider XSI) {
+	if c == nil {
+		return
+	}
+	if provider == nil {
+		provider = unavailableLocalXSI{}
+	}
+	c.mu.Lock()
+	c.localXSI = provider
+	c.mu.Unlock()
+}
+
 func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

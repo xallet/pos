@@ -12,22 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 10
+const persistedStateVersion = 11
 
 type persistedRuntimeState struct {
-	Version          int                   `json:"version"`
-	LocalIdentity    *LocalNodeIdentity    `json:"localIdentity,omitempty"`
-	Nodes            []NodeRecord          `json:"nodes"`
-	ControlEvents    []ControlEvent        `json:"controlEvents"`
-	Loads            []State               `json:"loads,omitempty"`
-	RuntimeManifests []Manifest            `json:"runtimeManifests,omitempty"`
-	PocketRuntimes   []PocketRuntimeRecord `json:"pocketRuntimes,omitempty"`
-	Pockets          []PocketRecord        `json:"pockets,omitempty"`
-	Disks            []DiskRecord          `json:"disks,omitempty"`
-	Drives           []DriveRecord         `json:"drives,omitempty"`
-	DriveMounts      []DriveMountRecord    `json:"driveMounts,omitempty"`
-	PairingTokens    []PairingToken        `json:"pairingTokens,omitempty"`
-	SyncSeq          int64                 `json:"syncSeq"`
+	Version            int                   `json:"version"`
+	LocalIdentity      *LocalNodeIdentity    `json:"localIdentity,omitempty"`
+	Nodes              []NodeRecord          `json:"nodes"`
+	ControlEvents      []ControlEvent        `json:"controlEvents"`
+	Loads              []State               `json:"loads,omitempty"`
+	RuntimeManifests   []Manifest            `json:"runtimeManifests,omitempty"`
+	PocketRuntimes     []PocketRuntimeRecord `json:"pocketRuntimes,omitempty"`
+	Pockets            []PocketRecord        `json:"pockets,omitempty"`
+	Disks              []DiskRecord          `json:"disks,omitempty"`
+	Drives             []DriveRecord         `json:"drives,omitempty"`
+	DriveMounts        []DriveMountRecord    `json:"driveMounts,omitempty"`
+	PairingTokens      []PairingToken        `json:"pairingTokens,omitempty"`
+	RuntimeComposition *RuntimeComposition   `json:"runtimeComposition,omitempty"`
+	SyncSeq            int64                 `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -55,7 +56,7 @@ func (s *Store) loadPersistedState() error {
 	if persisted.Version < 0 || persisted.Version > persistedStateVersion {
 		return fmt.Errorf("unsupported xallet runtime state version %d", persisted.Version)
 	}
-	if persisted.Version < persistedStateVersion && len(persisted.Nodes) > 0 {
+	if persisted.Version < 10 && len(persisted.Nodes) > 0 {
 		return fmt.Errorf("xallet runtime state version %d predates protected node-key storage; reset local state and pair this Xallet again", persisted.Version)
 	}
 
@@ -65,6 +66,15 @@ func (s *Store) loadPersistedState() error {
 	if persisted.LocalIdentity != nil {
 		identity := cloneLocalIdentity(*persisted.LocalIdentity)
 		s.localIdentity = &identity
+	}
+	if persisted.Version >= 11 && persisted.RuntimeComposition != nil {
+		composition := cloneRuntimeComposition(*persisted.RuntimeComposition)
+		composition.Configured = true
+		if err := validateRuntimeComposition(composition); err != nil {
+			return fmt.Errorf("load persisted runtime composition: %w", err)
+		}
+		s.runtimeComposition = composition
+		s.hasRuntimeComposition = true
 	}
 
 	s.nodes = make(map[string]NodeRecord, len(persisted.Nodes))
@@ -266,6 +276,10 @@ func (s *Store) persistLocked() error {
 		DriveMounts:      []DriveMountRecord{},
 		PairingTokens:    []PairingToken{},
 		SyncSeq:          s.syncSeq,
+	}
+	if s.hasRuntimeComposition {
+		composition := cloneRuntimeComposition(s.runtimeComposition)
+		state.RuntimeComposition = &composition
 	}
 	now := time.Now().UTC()
 	for tokenValue, token := range s.pairingTokens {

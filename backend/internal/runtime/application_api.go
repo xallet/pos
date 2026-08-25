@@ -18,10 +18,7 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(r.Context())
-	}
+	inventories := s.supervisor.engineInventory(r.Context())
 	_ = s.publishRuntimeInventory(r.Context(), inventories)
 	writeJSON(w, map[string]any{"engines": inventories}, http.StatusOK)
 }
@@ -35,7 +32,7 @@ func (s *Server) handleEngineProbe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	inventories := s.engines.ProbeAll(r.Context())
+	inventories := s.supervisor.ProbeEngineInventory(r.Context())
 	if err := s.publishRuntimeInventory(r.Context(), inventories); err != nil {
 		http.Error(w, "refresh Computer inventory: "+err.Error(), http.StatusInternalServerError)
 		return

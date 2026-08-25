@@ -28,11 +28,7 @@ func (s *Supervisor) startOCILoad(ctx context.Context, load Manifest, driver *Dr
 	if err := s.prepareOCIPeerRoutes(load, spec.Name, ociLoadServiceID); err != nil {
 		return s.blockOCILoad(load.ID, "prepare XNI peer routes", err)
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
-	}
-	plan, err := s.planner.Plan(spec, inventories)
+	plan, err := s.planPocket(ctx, spec)
 	if err != nil {
 		if strings.Contains(err.Error(), "no healthy available engine") || strings.Contains(err.Error(), "pinned engine") && strings.Contains(err.Error(), " is ") {
 			return s.blockOCILoad(load.ID, "plan managed application", err)

@@ -49,7 +49,7 @@ mkdirSync(binDir, { recursive: true });
 
 const result = spawnSync(
   process.env.GO_BINARY || 'go',
-  ['build', '-o', output, './xalletd'],
+  ['build', '-o', output, './cmd/xalletd'],
   {
     cwd: backendRoot,
     env: { ...process.env, GOCACHE: goCache },

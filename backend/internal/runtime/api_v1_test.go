@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -101,6 +102,21 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	if len(computer.Software.Packages) != 2 || len(computer.Software.Installations) != 1 || !slices.Contains(computer.Software.Installations[0].Provides, "package:toolchain/python") {
 		t.Fatalf("computer software did not retain Package relationships: %#v", computer.Software)
 	}
+	if len(computer.Software.Relations) != 1 || computer.Software.Relations[0].From != "package:homebrew/python@3.12" {
+		t.Fatalf("computer software did not expose graph relationships: %#v", computer.Software.Relations)
+	}
+	if computer.Software.Packages[0].ObservedByPackageID == "" || computer.Software.Packages[0].ObservedAt.IsZero() ||
+		computer.Software.Installations[0].ObservedByPackageID == "" || computer.Software.Relations[0].ObservedByPackageID == "" {
+		t.Fatalf("computer software did not expose observation provenance: %#v", computer.Software)
+	}
+	server.SetRuntimeComposition(RuntimeComposition{
+		APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "desktop", Configured: true,
+		Packages: []CompositionPackageReference{{ID: "xallet.io/browser-observer"}},
+	}, []PluginManifest{{ID: "xallet.io/browser-observer", Name: "Browser Observer", Version: "0.1.0", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"observe"}, Executable: "/private/path/should-not-be-public"}})
+	response = request(http.MethodGet, "/v1/composition", nil)
+	if response.Code != http.StatusOK || bytes.Contains(response.Body.Bytes(), []byte("should-not-be-public")) || !bytes.Contains(response.Body.Bytes(), []byte("Browser Observer")) {
+		t.Fatalf("composition projection leaked or omitted active Package: %d %s", response.Code, response.Body.String())
+	}
 	response = request(http.MethodGet, "/v1/entity/security", nil)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"seedConfigured":true`)) {
 		t.Fatalf("entity security: %d %s", response.Code, response.Body.String())
@@ -167,6 +183,11 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	response = request(http.MethodGet, "/v1/capabilities", nil)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"title"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"nextAction"`)) {
 		t.Fatalf("capability guidance: %d %s", response.Code, response.Body.String())
+	}
+	capabilityID := "package:" + packageManagerPackageID("homebrew") + ":" + setup.ComputerRegistration.ComputerID
+	response = request(http.MethodGet, "/v1/capabilities/explain?id="+url.QueryEscape(capabilityID), nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"reasons"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"resolution"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"kind":"manager"`)) || !bytes.Contains(response.Body.Bytes(), []byte("Package was observed on this Computer")) {
+		t.Fatalf("capability explanation: %d %s", response.Code, response.Body.String())
 	}
 
 	op, err := control.CreateOperation("test", "connection:"+connection.ID)

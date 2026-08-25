@@ -5,10 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +21,9 @@ import (
 	"sync"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	workerprotocol "github.com/akive/xallet/backend/protocol/worker"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,17 +34,398 @@ var (
 )
 
 type ControlPlane struct {
-	db     *sql.DB
-	now    func() time.Time
-	client *http.Client
-	wake   chan struct{}
-	stop   chan struct{}
-	once   sync.Once
-	store  *Store
+	db                       *sql.DB
+	now                      func() time.Time
+	client                   *http.Client
+	wake                     chan struct{}
+	stop                     chan struct{}
+	once                     sync.Once
+	store                    *Store
+	identityStore            packagekernel.IdentityStore
+	authorizationStore       packagekernel.AuthorizationStore
+	profileStore             packagekernel.ProfileStore
+	eventStore               packagekernel.EventStore
+	deliveryStore            packagekernel.DeliveryStore
+	auditStore               packagekernel.AuditStore
+	loadAuthorizationStore   packagekernel.LoadAuthorizationStore
+	operationStore           packagekernel.OperationStore
+	observationGrantStore    packagekernel.ObservationGrantStore
+	externalObservationStore packagekernel.ExternalObservationStore
+	executionLeaseStore      packagekernel.ExecutionLeaseStore
+	passkeyStore             packagekernel.PasskeyStore
+	computerInventoryStore   packagekernel.ComputerInventoryStore
+	browserBindingStore      packagekernel.BrowserBindingStore
+	browserInboxStore        packagekernel.BrowserInboxStore
+	nodeEndpointStore        packagekernel.NodeEndpointStore
+	routeLeaseStore          packagekernel.RouteLeaseStore
+	loadObservationStore     packagekernel.LoadObservationStore
+	remoteLoadCommandStore   packagekernel.RemoteLoadCommandStore
+	loadPlacementStore       packagekernel.LoadPlacementStore
+	entityIngressStore       packagekernel.EntityIngressStore
+	workerHandoffStore       packagekernel.WorkerHandoffStore
+	peerGatewayReceiptStore  packagekernel.PeerGatewayReceiptStore
+	loadReplicaStore         packagekernel.LoadReplicaStore
+	remoteLoadLogNonceStore  packagekernel.RemoteLoadLogNonceStore
+	replicationStore         packagekernel.ReplicationStore
+	builderObserverMu        sync.RWMutex
+	builderPackageObserver   BuilderPackageObserver
+	allowBuilderFallback     bool
+	managerPackageObserver   ManagerPackageObserver
+	allowManagerFallback     bool
+	computerObserver         ComputerPackageObserver
+	allowComputerFallback    bool
+	installerObserver        InstallerPackageObserver
+	allowInstallerFallback   bool
+	ociObserver              OCIPackageObserver
+	allowOCIFallback         bool
+	virtualizerObserver      VirtualizerPackageObserver
+	allowVirtualizerFallback bool
+	processObserverMu        sync.RWMutex
+	processObserver          ComputerProcessPackageObserver
+	allowProcessFallback     bool
+	displayObserverMu        sync.RWMutex
+	displayObserver          DisplayPackageObserver
+	allowDisplayFallback     bool
+	observationPolicyMu      sync.RWMutex
+	observationPolicies      map[string]observationPackagePolicy
+	observationManifests     map[string]PluginManifest
+	observationComposition   bool
 }
 
-func OpenControlPlane(statePath string, store *Store) (*ControlPlane, error) {
-	path := filepath.Join(filepath.Dir(statePath), "control.db")
+// BuilderPackageObserver is the narrow boundary used by the control plane to
+// ask an independently running Builder Package for normalized local package
+// facts. The callback never returns executable paths or provider output.
+type BuilderPackageObserver func(context.Context, time.Time, []builderprotocol.Candidate) ([]HostRuntimePackage, error)
+
+// ManagerPackageObserver is the narrow boundary used by the control plane to
+// ask a Manager Package for normalized local manager facts.
+type ManagerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, error)
+
+// ComputerPackageObserver is the normalized boundary for the Organizer
+// Package that observes placement-safe host environment facts.
+type ComputerPackageObserver func(context.Context, time.Time) (Computer, error)
+
+// InstallerPackageObserver is the normalized boundary for installer Manager
+// Packages, including their installed-package and relationship observations.
+type InstallerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimeInstallation, []HostRuntimeRelation, error)
+
+// OCIPackageObserver is the normalized boundary for Container Manager and
+// container Builder observations.
+type OCIPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, error)
+
+// VirtualizerPackageObserver is the normalized boundary for Organizer
+// Packages that provide guest Computer environments.
+type VirtualizerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error)
+
+// ComputerProcessPackageObserver is the normalized boundary for the process
+// observation Organizer Package.
+type ComputerProcessPackageObserver func(context.Context, time.Time) (ComputerProcessObservation, error)
+
+// DisplayPackageObserver is the normalized boundary for the display
+// observation Organizer Package.
+type DisplayPackageObserver func(context.Context, time.Time) (HostRuntimeDisplay, error)
+
+func (c *ControlPlane) SetBuilderPackageObserver(observer BuilderPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.builderPackageObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+// SetBuilderPackageFallback controls the development-only in-process probe.
+// Explicit RuntimeComposition profiles disable it so removing a Builder
+// Package really removes that capability from the Computer.
+func (c *ControlPlane) SetBuilderPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowBuilderFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetManagerPackageObserver(observer ManagerPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.managerPackageObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetManagerPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowManagerFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetComputerPackageObserver(observer ComputerPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.computerObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+// SetComputerPackageFallback controls the development-only in-process host
+// environment probe. Explicit compositions disable it when the Computer
+// Observer Organizer Package is not selected.
+func (c *ControlPlane) SetComputerPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowComputerFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetInstallerPackageObserver(observer InstallerPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.installerObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetInstallerPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowInstallerFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetOCIPackageObserver(observer OCIPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.ociObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetOCIPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowOCIFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetVirtualizerPackageObserver(observer VirtualizerPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.virtualizerObserver = observer
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetVirtualizerPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.builderObserverMu.Lock()
+	c.allowVirtualizerFallback = enabled
+	c.builderObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetComputerProcessPackageObserver(observer ComputerProcessPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.processObserverMu.Lock()
+	c.processObserver = observer
+	c.processObserverMu.Unlock()
+}
+
+// SetComputerProcessPackageFallback controls the development-only in-process
+// process probe. Explicit RuntimeComposition profiles disable it so removing
+// the Organizer Package removes that observation capability from the Computer.
+func (c *ControlPlane) SetComputerProcessPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.processObserverMu.Lock()
+	c.allowProcessFallback = enabled
+	c.processObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetDisplayPackageObserver(observer DisplayPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.displayObserverMu.Lock()
+	c.displayObserver = observer
+	c.displayObserverMu.Unlock()
+}
+
+// SetDisplayPackageFallback controls the development-only in-process display
+// probe. Explicit compositions disable it when no display Package is chosen.
+func (c *ControlPlane) SetDisplayPackageFallback(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.displayObserverMu.Lock()
+	c.allowDisplayFallback = enabled
+	c.displayObserverMu.Unlock()
+}
+
+func (c *ControlPlane) builderPackageObserverSnapshot() BuilderPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.builderPackageObserver
+}
+
+func (c *ControlPlane) builderPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowBuilderFallback
+}
+
+func (c *ControlPlane) managerPackageObserverSnapshot() ManagerPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.managerPackageObserver
+}
+
+func (c *ControlPlane) managerPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowManagerFallback
+}
+
+func (c *ControlPlane) computerPackageObserverSnapshot() ComputerPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.computerObserver
+}
+
+func (c *ControlPlane) computerPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowComputerFallback
+}
+
+func (c *ControlPlane) installerPackageObserverSnapshot() InstallerPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.installerObserver
+}
+
+func (c *ControlPlane) installerPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowInstallerFallback
+}
+
+func (c *ControlPlane) ociPackageObserverSnapshot() OCIPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.ociObserver
+}
+
+func (c *ControlPlane) ociPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowOCIFallback
+}
+
+func (c *ControlPlane) virtualizerPackageObserverSnapshot() VirtualizerPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.virtualizerObserver
+}
+
+func (c *ControlPlane) virtualizerPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.builderObserverMu.RLock()
+	defer c.builderObserverMu.RUnlock()
+	return c.allowVirtualizerFallback
+}
+
+func (c *ControlPlane) computerProcessPackageObserverSnapshot() ComputerProcessPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.processObserverMu.RLock()
+	defer c.processObserverMu.RUnlock()
+	return c.processObserver
+}
+
+func (c *ControlPlane) computerProcessPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.processObserverMu.RLock()
+	defer c.processObserverMu.RUnlock()
+	return c.allowProcessFallback
+}
+
+func (c *ControlPlane) displayPackageObserverSnapshot() DisplayPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.displayObserverMu.RLock()
+	defer c.displayObserverMu.RUnlock()
+	return c.displayObserver
+}
+
+func (c *ControlPlane) displayPackageFallbackEnabled() bool {
+	if c == nil {
+		return false
+	}
+	c.displayObserverMu.RLock()
+	defer c.displayObserverMu.RUnlock()
+	return c.allowDisplayFallback
+}
+
+func OpenControlPlane(statePath string, store *Store, migrators ...DatabaseMigrator) (*ControlPlane, error) {
+	path := DatabasePath(statePath)
 	dsn := path
 	if statePath == "" {
 		// No durable path: use an ephemeral in-memory database so the control
@@ -59,11 +441,28 @@ func OpenControlPlane(statePath string, store *Store) (*ControlPlane, error) {
 		return nil, fmt.Errorf("open control plane: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	cp := &ControlPlane{db: db, now: func() time.Time { return time.Now().UTC() }, wake: make(chan struct{}, 1), stop: make(chan struct{}), store: store}
+	cp := &ControlPlane{db: db, now: func() time.Time { return time.Now().UTC() }, wake: make(chan struct{}, 1), stop: make(chan struct{}), store: store, identityStore: &sqliteIdentityStore{db: db}, authorizationStore: &sqliteAuthorizationStore{db: db}, profileStore: &sqliteProfileStore{db: db}, eventStore: &sqliteEventStore{db: db}, deliveryStore: &sqliteDeliveryStore{db: db}, auditStore: &sqliteAuditStore{db: db}, loadAuthorizationStore: &sqliteLoadAuthorizationStore{db: db}, operationStore: &sqliteOperationStore{db: db}, observationGrantStore: &sqliteObservationGrantStore{db: db}, externalObservationStore: &sqliteExternalObservationStore{db: db}, executionLeaseStore: &sqliteExecutionLeaseStore{db: db}, passkeyStore: &sqlitePasskeyStore{db: db}, computerInventoryStore: &sqliteComputerInventoryStore{db: db}, browserBindingStore: &sqliteBrowserBindingStore{db: db}, browserInboxStore: &sqliteBrowserInboxStore{db: db}, nodeEndpointStore: &sqliteNodeEndpointStore{db: db}, routeLeaseStore: &sqliteRouteLeaseStore{db: db}, loadObservationStore: &sqliteLoadObservationStore{db: db}, remoteLoadCommandStore: &sqliteRemoteLoadCommandStore{db: db}, loadPlacementStore: &sqliteLoadPlacementStore{db: db}, entityIngressStore: &sqliteEntityIngressStore{db: db}, workerHandoffStore: &sqliteWorkerHandoffStore{db: db}, peerGatewayReceiptStore: &sqlitePeerGatewayReceiptStore{db: db}, loadReplicaStore: &sqliteLoadReplicaStore{db: db}, remoteLoadLogNonceStore: &sqliteRemoteLoadLogNonceStore{db: db}, replicationStore: &sqliteReplicationStore{db: db}, allowBuilderFallback: true, allowManagerFallback: true, allowComputerFallback: true, allowInstallerFallback: true, allowOCIFallback: true, allowVirtualizerFallback: true, allowProcessFallback: true, allowDisplayFallback: true, observationPolicies: map[string]observationPackagePolicy{}, observationManifests: map[string]PluginManifest{}}
 	cp.client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if err := cp.migrate(); err != nil {
-		db.Close()
-		return nil, err
+	var migratedByWorker bool
+	for _, migrator := range migrators {
+		if migrator == nil || statePath == "" {
+			continue
+		}
+		if err := migrator.Migrate(context.Background(), path); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("run control-plane database migration Worker: %w", err)
+		}
+		migratedByWorker = true
+		break
+	}
+	// The Go migration remains only for in-process memory databases, tests, and
+	// callers that have not supplied the PHP Worker yet. xalletd passes a
+	// DatabaseMigrator for every durable production backend.
+	if !migratedByWorker {
+		if err := cp.migrate(); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return cp, nil
 }
@@ -104,7 +503,9 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS resource_versions(kind TEXT NOT NULL, resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, origin_node_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))`,
 		`CREATE TABLE IF NOT EXISTS replication_peers(node_id TEXT PRIMARY KEY, pull_cursor INTEGER NOT NULL DEFAULT 0, push_cursor INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_sync_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, environment TEXT NOT NULL DEFAULT '{}', engines TEXT NOT NULL, packages TEXT NOT NULL DEFAULT '[]', workers TEXT NOT NULL DEFAULT '[]', containers TEXT NOT NULL DEFAULT '[]', relations TEXT NOT NULL DEFAULT '[]', installations TEXT NOT NULL DEFAULT '[]', display TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS load_placements(load_id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS package_observation_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, package_id TEXT NOT NULL, node_id TEXT NOT NULL DEFAULT '', allow_details INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(entity_id,package_id,node_id))`,
+		`CREATE TABLE IF NOT EXISTS external_runtime_observations(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, node_id TEXT NOT NULL, package_id TEXT NOT NULL, payload TEXT NOT NULL, observed_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS load_placements(load_id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', package_id TEXT NOT NULL DEFAULT '', engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS route_leases(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, pocket_id TEXT NOT NULL, route_key TEXT NOT NULL, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, network TEXT NOT NULL DEFAULT '', from_service TEXT NOT NULL, to_service TEXT NOT NULL, endpoint TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT '', gateway_port INTEGER NOT NULL DEFAULT 0, backend_ports TEXT NOT NULL DEFAULT '[]', revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(pocket_id,route_key))`,
 		// A local receipt makes the signed XNI gateway request one-time within
 		// its validity window. It intentionally records no request path, query,
@@ -115,8 +516,9 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS load_observations(load_id TEXT NOT NULL, node_id TEXT NOT NULL, pocket_id TEXT NOT NULL DEFAULT '', item_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', health TEXT NOT NULL, instance_count INTEGER NOT NULL DEFAULT 0, process TEXT NOT NULL DEFAULT '{}', virtual_machine TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL, PRIMARY KEY(load_id,node_id))`,
 		`CREATE TABLE IF NOT EXISTS load_replica_members(parent_load_id TEXT NOT NULL, ordinal INTEGER NOT NULL, load_id TEXT NOT NULL UNIQUE, service_id TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(parent_load_id,ordinal))`,
 		`CREATE TABLE IF NOT EXISTS entity_ingresses(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '', path_prefix TEXT NOT NULL, target_capability TEXT NOT NULL, tls_mode TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS remote_load_commands(id TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, load_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, engine_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, approval_id TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS remote_load_commands(id TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, load_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, package_id TEXT NOT NULL DEFAULT '', engine_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, approval_id TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS remote_load_log_nonces(nonce TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, load_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS worker_handoffs(id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, worker_id TEXT NOT NULL, package_id TEXT NOT NULL, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, pocket_id TEXT NOT NULL DEFAULT '', item_id TEXT NOT NULL DEFAULT '', approval_id TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL, stage TEXT NOT NULL, target_load_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', retryable INTEGER NOT NULL DEFAULT 0, checkpoint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS browser_bindings(pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, computer_node_id TEXT NOT NULL, manager_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capabilities TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approved_at TEXT, rejected_at TEXT, released_at TEXT, PRIMARY KEY(pocket_id,item_id))`,
 		`CREATE TABLE IF NOT EXISTS browser_inbox_commands(id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, load_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capability TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, expires_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`,
@@ -193,6 +595,12 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("load_placements", "pocket_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := c.ensureColumn("load_placements", "package_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := c.ensureColumn("remote_load_commands", "package_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := c.ensureColumn("route_leases", "hostname", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -201,6 +609,16 @@ func (c *ControlPlane) migrate() error {
 		{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := c.ensureColumn("remote_load_commands", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"pocket_id", "TEXT NOT NULL DEFAULT ''"},
+		{"item_id", "TEXT NOT NULL DEFAULT ''"},
+		{"approval_id", "TEXT NOT NULL DEFAULT ''"},
+		{"checkpoint", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := c.ensureColumn("worker_handoffs", column.name, column.definition); err != nil {
 			return err
 		}
 	}
@@ -418,23 +836,29 @@ func parseNullableTime(v sql.NullString) *time.Time {
 }
 func jsonText(v any) string { payload, _ := json.Marshal(v); return string(payload) }
 
+func (c *ControlPlane) identityRepository() packagekernel.IdentityStore {
+	if c.identityStore != nil {
+		return c.identityStore
+	}
+	return &sqliteIdentityStore{db: c.db}
+}
+
 func (c *ControlPlane) entityID() (string, error) {
-	var id string
-	err := c.db.QueryRow(`SELECT id FROM entities LIMIT 1`).Scan(&id)
+	entity, err := c.identityRepository().GetEntity()
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrControlPlaneNotConfigured
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	return entity.ID, nil
 }
 
 func (c *ControlPlane) GetEntity() (Entity, error) {
-	var v Entity
-	var created, updated string
-	err := c.db.QueryRow(`SELECT id,display_name,coordinator_node_id,status,created_at,updated_at FROM entities LIMIT 1`).Scan(&v.ID, &v.DisplayName, &v.CoordinatorNodeID, &v.Status, &created, &updated)
+	v, err := c.identityRepository().GetEntity()
 	if errors.Is(err, sql.ErrNoRows) {
-		return v, ErrControlPlaneNotConfigured
+		return Entity{}, ErrControlPlaneNotConfigured
 	}
-	v.CreatedAt, v.UpdatedAt = parseTime(created), parseTime(updated)
 	return v, err
 }
 
@@ -449,18 +873,15 @@ func (c *ControlPlane) PutEntity(input EntityInput) (Entity, error) {
 			return Entity{}, errors.New("coordinator must be a Host Node's Main peer belonging to the Entity")
 		}
 	}
-	var existing string
-	err := c.db.QueryRow(`SELECT id FROM entities LIMIT 1`).Scan(&existing)
-	if err == nil && existing != input.ID {
+	existing, err := c.identityRepository().GetEntity()
+	if err == nil && existing.ID != input.ID {
 		return Entity{}, errors.New("this host is already authoritative for another entity")
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Entity{}, err
 	}
 	now := c.now()
-	nowText := timeText(now)
-	_, err = c.db.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,coordinator_node_id=excluded.coordinator_node_id,status=excluded.status,updated_at=excluded.updated_at`, input.ID, input.DisplayName, input.CoordinatorNodeID, EntityActive, nowText, nowText)
-	if err != nil {
+	if _, err = c.identityRepository().PutEntity(Entity{ID: input.ID, DisplayName: input.DisplayName, CoordinatorNodeID: input.CoordinatorNodeID, Status: EntityActive, CreatedAt: now, UpdatedAt: now}); err != nil {
 		return Entity{}, err
 	}
 	c.audit(input.ID, "ENTITY_UPDATED", input.ID, map[string]any{"displayName": input.DisplayName, "coordinatorNodeId": input.CoordinatorNodeID})
@@ -469,20 +890,7 @@ func (c *ControlPlane) PutEntity(input EntityInput) (Entity, error) {
 }
 
 func (c *ControlPlane) ListAccountLinks() ([]AccountLink, error) {
-	rows, err := c.db.Query(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links ORDER BY created_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []AccountLink{}
-	for rows.Next() {
-		v, err := scanAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.identityRepository().ListAccountLinks()
 }
 
 type rowScanner interface{ Scan(...any) error }
@@ -505,12 +913,11 @@ func (c *ControlPlane) UpsertAccount(input AccountLinkInput) (AccountLink, error
 		return AccountLink{}, errors.New("provider and providerAccountId are required")
 	}
 	if input.ID == "" {
-		var existingID, existingAdapter string
-		existingErr := c.db.QueryRow(`SELECT id,adapter_id FROM account_links WHERE entity_id=? AND provider=? AND provider_account_id=?`, entityID, input.Provider, input.ProviderAccountID).Scan(&existingID, &existingAdapter)
+		existing, existingErr := c.identityRepository().FindAccountLink(entityID, input.Provider, input.ProviderAccountID)
 		if existingErr == nil {
-			input.ID = existingID
+			input.ID = existing.ID
 			if input.AdapterID == "" {
-				input.AdapterID = existingAdapter
+				input.AdapterID = existing.AdapterID
 			}
 		} else if !errors.Is(existingErr, sql.ErrNoRows) {
 			return AccountLink{}, existingErr
@@ -526,18 +933,17 @@ func (c *ControlPlane) UpsertAccount(input AccountLinkInput) (AccountLink, error
 	default:
 		return AccountLink{}, errors.New("invalid account status")
 	}
-	now := timeText(c.now())
-	_, err = c.db.Exec(`INSERT INTO account_links(id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,status=excluded.status,metadata=excluded.metadata,updated_at=excluded.updated_at`, input.ID, entityID, input.AdapterID, input.Provider, input.ProviderAccountID, input.Label, input.Status, jsonText(input.Metadata), now, now)
+	now := c.now()
+	value, err := c.identityRepository().PutAccountLink(AccountLink{ID: input.ID, EntityID: entityID, AdapterID: input.AdapterID, Provider: input.Provider, ProviderAccountID: input.ProviderAccountID, Label: input.Label, Status: input.Status, Metadata: input.Metadata, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return AccountLink{}, err
 	}
 	c.audit(entityID, "ACCOUNT_LINK_UPDATED", input.ID, nil)
 	c.control("ACCOUNT_LINK_UPDATED", entityID, map[string]any{"accountLinkId": input.ID})
-	value, scanErr := scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE id=?`, input.ID))
-	if scanErr == nil && value.Status == AccountActive {
+	if value.Status == AccountActive {
 		c.reprocessQuarantine(value)
 	}
-	return value, scanErr
+	return value, nil
 }
 
 func (c *ControlPlane) PatchAccount(id string, input AccountLinkInput) (AccountLink, error) {
@@ -546,20 +952,7 @@ func (c *ControlPlane) PatchAccount(id string, input AccountLinkInput) (AccountL
 }
 
 func (c *ControlPlane) ListAccountBindings(accountLinkID string) ([]AccountBinding, error) {
-	rows, err := c.db.Query(`SELECT id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE account_link_id=? ORDER BY priority DESC,created_at`, accountLinkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []AccountBinding{}
-	for rows.Next() {
-		value, scanErr := scanBinding(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		out = append(out, value)
-	}
-	return out, rows.Err()
+	return c.identityRepository().ListAccountBindings(accountLinkID)
 }
 
 func scanBinding(row rowScanner) (AccountBinding, error) {
@@ -577,10 +970,11 @@ func (c *ControlPlane) UpsertAccountBinding(accountLinkID string, input AccountB
 	if err != nil {
 		return AccountBinding{}, err
 	}
-	var accountEntity, defaultAdapter, canonicalProviderAccountID string
-	if err = c.db.QueryRow(`SELECT entity_id,adapter_id,provider_account_id FROM account_links WHERE id=? AND status<>?`, accountLinkID, AccountDisabled).Scan(&accountEntity, &defaultAdapter, &canonicalProviderAccountID); err != nil || accountEntity != entityID {
+	account, accountErr := c.identityRepository().GetAccountLink(accountLinkID)
+	if accountErr != nil || account.EntityID != entityID || account.Status == AccountDisabled {
 		return AccountBinding{}, errors.New("account link not found")
 	}
+	defaultAdapter, canonicalProviderAccountID := account.AdapterID, account.ProviderAccountID
 	if strings.TrimSpace(input.AdapterID) == "" {
 		input.AdapterID = defaultAdapter
 	}
@@ -614,91 +1008,50 @@ func (c *ControlPlane) UpsertAccountBinding(accountLinkID string, input AccountB
 	if input.ID == "" {
 		input.ID = routingID("binding")
 	}
-	now := timeText(c.now())
-	_, err = c.db.Exec(`INSERT INTO account_bindings(id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id,adapter_id=excluded.adapter_id,provider_account_id=excluded.provider_account_id,session_ref=excluded.session_ref,capabilities=excluded.capabilities,status=excluded.status,priority=excluded.priority,metadata=excluded.metadata,last_seen=excluded.last_seen,updated_at=excluded.updated_at`, input.ID, entityID, accountLinkID, input.NodeID, input.AdapterID, input.ProviderAccountID, input.SessionRef, jsonText(input.Capabilities), input.Status, input.Priority, jsonText(input.Metadata), now, now, now)
+	now := c.now()
+	value, err := c.identityRepository().PutAccountBinding(AccountBinding{ID: input.ID, EntityID: entityID, AccountLinkID: accountLinkID, NodeID: input.NodeID, AdapterID: input.AdapterID, ProviderAccountID: input.ProviderAccountID, SessionRef: input.SessionRef, Capabilities: input.Capabilities, Status: input.Status, Priority: input.Priority, Metadata: input.Metadata, LastSeen: now, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return AccountBinding{}, err
 	}
-	value, err := scanBinding(c.db.QueryRow(`SELECT id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at FROM account_bindings WHERE id=?`, input.ID))
-	if err == nil {
-		c.audit(entityID, "ACCOUNT_BINDING_UPDATED", value.ID, map[string]any{"accountLinkId": accountLinkID, "nodeId": input.NodeID})
-		c.control("ACCOUNT_BINDING_UPDATED", entityID, map[string]any{"binding": value})
-		if account, accountErr := scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE id=?`, accountLinkID)); accountErr == nil {
-			c.reprocessQuarantine(account)
-		}
-	}
-	return value, err
+	c.audit(entityID, "ACCOUNT_BINDING_UPDATED", value.ID, map[string]any{"accountLinkId": accountLinkID, "nodeId": input.NodeID})
+	c.control("ACCOUNT_BINDING_UPDATED", entityID, map[string]any{"binding": value})
+	c.reprocessQuarantine(account)
+	return value, nil
 }
 
 func (c *ControlPlane) reprocessQuarantine(account AccountLink) {
-	rows, err := c.db.Query(`SELECT event_id,body FROM quarantined_events WHERE resolved_at IS NULL`)
+	items, err := c.eventRepository().ListQuarantinedEvents()
 	if err != nil {
 		return
 	}
-	type pending struct{ id, body string }
-	items := []pending{}
-	for rows.Next() {
-		var value pending
-		if rows.Scan(&value.id, &value.body) == nil {
-			items = append(items, value)
-		}
-	}
-	rows.Close()
 	for _, item := range items {
-		var event ChannelEvent
-		if json.Unmarshal([]byte(item.body), &event) != nil || event.Provider != account.Provider {
+		if item.ResolvedAt != nil || item.Event.Provider != account.Provider {
 			continue
 		}
+		event := item.Event
 		if event.AccountBindingID != "" {
-			var count int
-			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE id=? AND account_link_id=? AND adapter_id=? AND status<>?`, event.AccountBindingID, account.ID, event.AdapterID, BindingDisabled).Scan(&count)
-			if count == 0 {
+			binding, bindingErr := c.identityRepository().GetAccountBinding(event.AccountBindingID)
+			if bindingErr != nil || binding.AccountLinkID != account.ID || binding.AdapterID != event.AdapterID || binding.Status == BindingDisabled {
 				continue
 			}
 		} else if event.SourceNodeID != "" {
 			if event.ProviderAccountID != account.ProviderAccountID {
 				continue
 			}
-			var count int
-			_ = c.db.QueryRow(`SELECT COUNT(*) FROM account_bindings WHERE account_link_id=? AND node_id=? AND adapter_id=? AND status IN (?,?)`, account.ID, event.SourceNodeID, event.AdapterID, BindingOnline, BindingDegraded).Scan(&count)
-			if count == 0 {
+			if _, bindingErr := c.identityRepository().FindActiveAccountBinding(account.ID, event.SourceNodeID, event.AdapterID); bindingErr != nil {
 				continue
 			}
 		} else if event.ProviderAccountID != account.ProviderAccountID {
 			continue
 		}
 		if c.routeEvent(event, true) == nil {
-			_, _ = c.db.Exec(`UPDATE quarantined_events SET resolved_at=? WHERE event_id=?`, timeText(c.now()), item.id)
+			_ = c.eventRepository().ResolveQuarantinedEvent(event.ID, c.now())
 		}
 	}
 }
 
 func (c *ControlPlane) ListEndpoints(nodeID string) ([]NodeEndpoint, error) {
-	rows, err := c.db.Query(`SELECT id,node_id,capability,url,enabled,last_status_code,last_error,last_attempt_at,created_at,updated_at FROM node_endpoints WHERE node_id=? ORDER BY capability`, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []NodeEndpoint{}
-	for rows.Next() {
-		v, e := scanEndpoint(rows)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-func scanEndpoint(row rowScanner) (NodeEndpoint, error) {
-	var v NodeEndpoint
-	var enabled int
-	var attempted sql.NullString
-	var created, updated string
-	err := row.Scan(&v.ID, &v.NodeID, &v.Capability, &v.URL, &enabled, &v.LastStatusCode, &v.LastError, &attempted, &created, &updated)
-	v.Enabled = enabled != 0
-	v.LastAttemptAt = parseNullableTime(attempted)
-	v.CreatedAt, v.UpdatedAt = parseTime(created), parseTime(updated)
-	return v, err
+	return c.nodeEndpointRepository().ListNodeEndpoints(nodeID)
 }
 
 func (c *ControlPlane) UpsertEndpoint(nodeID string, input NodeEndpointInput) (NodeEndpoint, error) {
@@ -726,14 +1079,13 @@ func (c *ControlPlane) UpsertEndpoint(nodeID string, input NodeEndpointInput) (N
 		input.ID = routingID("ep")
 	}
 	enabled := defaultEnabled(input.Enabled)
-	now := timeText(c.now())
-	_, err := c.db.Exec(`INSERT INTO node_endpoints(id,node_id,capability,url,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET capability=excluded.capability,url=excluded.url,enabled=excluded.enabled,updated_at=excluded.updated_at`, input.ID, nodeID, input.Capability, input.URL, boolInt(enabled), now, now)
-	if err != nil {
+	now := c.now()
+	if err := c.nodeEndpointRepository().PutNodeEndpoint(NodeEndpoint{ID: input.ID, NodeID: nodeID, Capability: input.Capability, URL: input.URL, Enabled: enabled, CreatedAt: now, UpdatedAt: now}); err != nil {
 		return NodeEndpoint{}, err
 	}
 	c.audit(node.EntityID, "NODE_ENDPOINT_UPDATED", input.ID, map[string]any{"nodeId": nodeID, "capability": input.Capability})
 	c.control("NODE_ENDPOINT_UPDATED", node.EntityID, map[string]any{"endpointId": input.ID, "nodeId": nodeID})
-	return scanEndpoint(c.db.QueryRow(`SELECT id,node_id,capability,url,enabled,last_status_code,last_error,last_attempt_at,created_at,updated_at FROM node_endpoints WHERE id=?`, input.ID))
+	return c.nodeEndpointRepository().GetNodeEndpoint(input.ID)
 }
 
 func validateEndpointURL(raw string, placement NodePlacement) error {
@@ -761,20 +1113,7 @@ func validateEndpointURL(raw string, placement NodePlacement) error {
 }
 
 func (c *ControlPlane) ListGrants() ([]Grant, error) {
-	rows, err := c.db.Query(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants ORDER BY created_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Grant{}
-	for rows.Next() {
-		v, e := scanGrant(rows)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.authorizationRepository().ListGrants()
 }
 func scanGrant(row rowScanner) (Grant, error) {
 	var v Grant
@@ -795,8 +1134,8 @@ func (c *ControlPlane) UpsertGrant(input GrantInput) (Grant, error) {
 	if input.Name == "" || input.AccountLinkID == "" || len(input.EventTypes) == 0 || len(input.AllowedFields) == 0 {
 		return Grant{}, errors.New("name, accountLinkId, eventTypes, and allowedFields are required")
 	}
-	var accountEntity string
-	if err := c.db.QueryRow(`SELECT entity_id FROM account_links WHERE id=? AND status=?`, input.AccountLinkID, AccountActive).Scan(&accountEntity); err != nil || accountEntity != entityID {
+	account, accountErr := c.identityRepository().GetAccountLink(input.AccountLinkID)
+	if accountErr != nil || account.EntityID != entityID || account.Status != AccountActive {
 		return Grant{}, errors.New("active account link not found")
 	}
 	if input.Approval != "" && input.Approval != ApprovalAutomatic && input.Approval != ApprovalEveryTime {
@@ -808,31 +1147,18 @@ func (c *ControlPlane) UpsertGrant(input GrantInput) (Grant, error) {
 	if input.ID == "" {
 		input.ID = routingID("grant")
 	}
-	now := timeText(c.now())
-	_, err = c.db.Exec(`INSERT INTO grants(id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,account_link_id=excluded.account_link_id,event_types=excluded.event_types,allowed_fields=excluded.allowed_fields,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`, input.ID, entityID, input.Name, input.AccountLinkID, jsonText(input.EventTypes), jsonText(input.AllowedFields), input.Approval, boolInt(defaultEnabled(input.Enabled)), now, now)
+	now := c.now()
+	value, err := c.authorizationRepository().PutGrant(Grant{ID: input.ID, EntityID: entityID, Name: input.Name, AccountLinkID: input.AccountLinkID, EventTypes: input.EventTypes, AllowedFields: input.AllowedFields, Approval: input.Approval, Enabled: defaultEnabled(input.Enabled), CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return Grant{}, err
 	}
 	c.audit(entityID, "GRANT_UPDATED", input.ID, nil)
 	c.control("GRANT_UPDATED", entityID, map[string]any{"grantId": input.ID})
-	return scanGrant(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants WHERE id=?`, input.ID))
+	return value, nil
 }
 
 func (c *ControlPlane) ListRoutes() ([]Route, error) {
-	rows, err := c.db.Query(`SELECT id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at FROM routes ORDER BY created_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Route{}
-	for rows.Next() {
-		v, e := scanRoute(rows)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.authorizationRepository().ListRoutes()
 }
 func scanRoute(row rowScanner) (Route, error) {
 	var v Route
@@ -854,25 +1180,24 @@ func (c *ControlPlane) UpsertRoute(input RouteInput) (Route, error) {
 	if input.TargetPlacement != "" && input.TargetPlacement != NodePlacementDevice && input.TargetPlacement != NodePlacementRemote {
 		return Route{}, errors.New("targetPlacement must be device or remote")
 	}
-	var grantAccount string
-	err = c.db.QueryRow(`SELECT account_link_id FROM grants WHERE id=? AND entity_id=? AND enabled=1`, input.GrantID, entityID).Scan(&grantAccount)
-	if err != nil {
+	grant, grantErr := c.authorizationRepository().GetGrant(input.GrantID)
+	if grantErr != nil || grant.EntityID != entityID || !grant.Enabled {
 		return Route{}, errors.New("active grant not found")
 	}
-	if grantAccount != input.AccountLinkID {
+	if grant.AccountLinkID != input.AccountLinkID {
 		return Route{}, errors.New("route and grant must use the same account")
 	}
 	if input.ID == "" {
 		input.ID = routingID("route")
 	}
-	now := timeText(c.now())
-	_, err = c.db.Exec(`INSERT INTO routes(id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,event_type=excluded.event_type,grant_id=excluded.grant_id,target_capability=excluded.target_capability,target_placement=excluded.target_placement,preferred_node_id=excluded.preferred_node_id,enabled=excluded.enabled,updated_at=excluded.updated_at`, input.ID, entityID, input.Name, input.AccountLinkID, input.EventType, input.GrantID, input.TargetCapability, input.TargetPlacement, input.PreferredNodeID, boolInt(defaultEnabled(input.Enabled)), now, now)
+	now := c.now()
+	value, err := c.authorizationRepository().PutRoute(Route{ID: input.ID, EntityID: entityID, Name: input.Name, AccountLinkID: input.AccountLinkID, EventType: input.EventType, GrantID: input.GrantID, TargetCapability: input.TargetCapability, TargetPlacement: input.TargetPlacement, PreferredNodeID: input.PreferredNodeID, Enabled: defaultEnabled(input.Enabled), CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return Route{}, err
 	}
 	c.audit(entityID, "ROUTE_UPDATED", input.ID, nil)
 	c.control("ROUTE_UPDATED", entityID, map[string]any{"routeId": input.ID})
-	return scanRoute(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at FROM routes WHERE id=?`, input.ID))
+	return value, nil
 }
 
 func (c *ControlPlane) RouteEvent(event ChannelEvent) error { return c.routeEvent(event, true) }
@@ -884,22 +1209,21 @@ func (c *ControlPlane) routeEvent(event ChannelEvent, replicate bool) error {
 	bindingID := event.AccountBindingID
 	var account AccountLink
 	if bindingID != "" {
-		var bindingNode, bindingAdapter, bindingProviderAccountID string
-		var bindingStatus AccountBindingStatus
-		var metadata, created, updated string
-		err = c.db.QueryRow(`SELECT a.id,a.entity_id,a.adapter_id,a.provider,a.provider_account_id,a.label,a.status,a.metadata,a.created_at,a.updated_at,b.node_id,b.adapter_id,b.provider_account_id,b.status FROM account_bindings b JOIN account_links a ON a.id=b.account_link_id WHERE b.id=? AND a.entity_id=? AND a.status=?`, bindingID, entityID, AccountActive).Scan(&account.ID, &account.EntityID, &account.AdapterID, &account.Provider, &account.ProviderAccountID, &account.Label, &account.Status, &metadata, &created, &updated, &bindingNode, &bindingAdapter, &bindingProviderAccountID, &bindingStatus)
-		if err != nil || bindingStatus == BindingDisabled || bindingAdapter != event.AdapterID || account.Provider != event.Provider || event.ProviderAccountID != "" && bindingProviderAccountID != "" && bindingProviderAccountID != event.ProviderAccountID {
+		binding, bindingErr := c.identityRepository().GetAccountBinding(bindingID)
+		if bindingErr != nil {
 			return c.quarantine(event, "binding_not_linked")
 		}
-		_ = json.Unmarshal([]byte(metadata), &account.Metadata)
-		account.CreatedAt, account.UpdatedAt = parseTime(created), parseTime(updated)
-		if event.SourceNodeID != "" && event.SourceNodeID != bindingNode {
+		account, err = c.identityRepository().GetAccountLink(binding.AccountLinkID)
+		if err != nil || account.EntityID != entityID || account.Status != AccountActive || binding.Status == BindingDisabled || binding.AdapterID != event.AdapterID || account.Provider != event.Provider || event.ProviderAccountID != "" && binding.ProviderAccountID != "" && binding.ProviderAccountID != event.ProviderAccountID {
+			return c.quarantine(event, "binding_not_linked")
+		}
+		if event.SourceNodeID != "" && event.SourceNodeID != binding.NodeID {
 			return c.quarantine(event, "binding_node_mismatch")
 		}
-		event.SourceNodeID = bindingNode
+		event.SourceNodeID = binding.NodeID
 	} else {
-		account, err = scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE entity_id=? AND provider=? AND provider_account_id=? AND status=?`, entityID, event.Provider, event.ProviderAccountID, AccountActive))
-		if errors.Is(err, sql.ErrNoRows) {
+		account, err = c.identityRepository().FindAccountLink(entityID, event.Provider, event.ProviderAccountID)
+		if errors.Is(err, sql.ErrNoRows) || account.Status != AccountActive {
 			return c.quarantine(event, "account_not_linked")
 		}
 		if err != nil {
@@ -907,165 +1231,71 @@ func (c *ControlPlane) routeEvent(event ChannelEvent, replicate bool) error {
 		}
 	}
 	if bindingID == "" && event.SourceNodeID != "" {
-		err = c.db.QueryRow(`SELECT id FROM account_bindings WHERE account_link_id=? AND node_id=? AND adapter_id=? AND status IN (?,?) ORDER BY priority DESC LIMIT 1`, account.ID, event.SourceNodeID, event.AdapterID, BindingOnline, BindingDegraded).Scan(&bindingID)
+		binding, bindingErr := c.identityRepository().FindActiveAccountBinding(account.ID, event.SourceNodeID, event.AdapterID)
+		err = bindingErr
 		if err != nil {
 			return c.quarantine(event, "binding_not_linked")
 		}
+		bindingID = binding.ID
 		event.AccountBindingID = bindingID
 	}
-	identity := identifyEvent(entityID, account, event)
+	identity := packagekernel.IdentifyEvent(entityID, account, event)
 	event.ContentID = identity.ContentID
 	event.PayloadCID = identity.PayloadID
 	c.store.annotateEventIdentity(event.ID, event.ContentID, event.PayloadCID)
-	result, err := c.db.Exec(`INSERT OR IGNORE INTO canonical_events(content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at) VALUES(?,?,?,?,?,?,?)`, event.ContentID, entityID, account.ID, jsonText(identity.Document), jsonText(event), identity.Strength, timeText(event.ReceivedAt))
+	canonicalInserted, err := c.eventRepository().AppendCanonicalEvent(CanonicalEvent{ContentID: event.ContentID, EntityID: entityID, AccountLinkID: account.ID, Identity: identity.Document, Event: event, IdentityStrength: identity.Strength, FirstObservedAt: event.ReceivedAt})
 	if err != nil {
 		return err
 	}
-	_, err = c.db.Exec(`INSERT OR IGNORE INTO event_observations(id,event_id,content_id,binding_id,node_id,adapter_id,provider_event_id,payload_cid,body,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, event.ID, event.ContentID, event.ContentID, bindingID, event.SourceNodeID, event.AdapterID, event.ProviderEventID, event.PayloadCID, jsonText(event), timeText(c.now()))
+	_, err = c.eventRepository().AppendEventObservation(EventObservation{ID: event.ID, ContentID: event.ContentID, BindingID: bindingID, NodeID: event.SourceNodeID, AdapterID: event.AdapterID, ProviderEventID: event.ProviderEventID, PayloadCID: event.PayloadCID, Event: event, ObservedAt: c.now()})
 	if err != nil {
 		return err
 	}
 	// Keep the original channel-event table populated for existing local readers
 	// while canonical_events becomes the routing identity boundary.
-	_, _ = c.db.Exec(`INSERT OR IGNORE INTO channel_events(id,account_link_id,provider_event_id,logical_key,body,received_at) VALUES(?,?,?,?,?,?)`, event.ContentID, account.ID, event.ProviderEventID, event.ContentID, jsonText(event), timeText(event.ReceivedAt))
+	_, _ = c.eventRepository().AppendChannelEvent(event, account.ID)
 	if replicate {
 		c.recordReplicationValue("CHANNEL_EVENT", event.ID, entityID, event)
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
+	if !canonicalInserted {
 		return nil
 	}
-	rows, err := c.db.Query(`SELECT r.id,r.grant_id,r.target_capability,g.allowed_fields,g.approval FROM routes r JOIN grants g ON g.id=r.grant_id AND g.enabled=1 WHERE r.entity_id=? AND r.account_link_id=? AND r.enabled=1 AND (r.event_type='' OR r.event_type=?)`, entityID, account.ID, event.EventType)
+	candidates, err := c.authorizationRepository().ListEventRouteCandidates(entityID, account.ID)
 	if err != nil {
 		return err
 	}
-	type match struct {
-		routeID, grantID, capability, fieldsRaw string
-		approval                                ApprovalPolicy
-	}
-	var matches []match
-	for rows.Next() {
-		var value match
-		if err := rows.Scan(&value.routeID, &value.grantID, &value.capability, &value.fieldsRaw, &value.approval); err != nil {
-			rows.Close()
-			return err
-		}
-		matches = append(matches, value)
-	}
-	if err := rows.Close(); err != nil {
+	plans, err := packagekernel.PlanEventDeliveries(packagekernel.EventRoutingRequest{EntityID: entityID, Account: account, Event: event, Candidates: candidates, Now: c.now()})
+	if err != nil {
 		return err
 	}
-	for _, value := range matches {
-		var fields []string
-		_ = json.Unmarshal([]byte(value.fieldsRaw), &fields)
-		if !grantAllowsEvent(c.db, value.grantID, event.EventType) {
-			continue
-		}
-		payload := filterEvent(event, fields)
-		sum := sha256.Sum256([]byte(event.ContentID + "\x00" + value.routeID))
-		key := hex.EncodeToString(sum[:])
-		deliveryID := "del_" + key[:24]
-		created := c.now()
-		envelope := DeliveryEnvelope{Version: "xallet-delivery-v2", DeliveryID: deliveryID, EntityID: entityID, EventID: event.ContentID, ContentID: event.ContentID, RouteID: value.routeID, Capability: value.capability, Payload: payload, CreatedAt: created}
-		envelopeJSON, _ := json.Marshal(envelope)
-		status := DeliveryQueued
-		if value.approval == ApprovalEveryTime {
-			status = DeliveryPendingApproval
-		}
-		result, execErr := c.db.Exec(`INSERT OR IGNORE INTO deliveries(id,entity_id,event_id,content_id,route_id,grant_id,target_capability,status,envelope,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, deliveryID, entityID, event.ContentID, event.ContentID, value.routeID, value.grantID, value.capability, status, envelopeJSON, key, timeText(created), timeText(created))
+	for _, plan := range plans {
+		envelopeJSON, _ := json.Marshal(plan.Envelope)
+		created := plan.Envelope.CreatedAt
+		createdInserted, execErr := c.deliveryRepository().CreateDelivery(Delivery{ID: plan.DeliveryID, EntityID: plan.EntityID, EventID: plan.EventID, ContentID: plan.ContentID, RouteID: plan.RouteID, GrantID: plan.GrantID, TargetCapability: plan.TargetCapability, Status: plan.Status, Envelope: envelopeJSON, IdempotencyKey: plan.IdempotencyKey, CreatedAt: created, UpdatedAt: created})
 		err = execErr
 		if err != nil {
 			return err
 		}
-		if affected, _ := result.RowsAffected(); affected == 1 {
-			c.audit(entityID, "DELIVERY_CREATED", deliveryID, map[string]any{"routeId": value.routeID, "status": status})
-			c.control("DELIVERY_STATUS_CHANGED", entityID, map[string]any{"deliveryId": deliveryID, "status": status})
+		if createdInserted {
+			c.audit(entityID, "DELIVERY_CREATED", plan.DeliveryID, map[string]any{"routeId": plan.RouteID, "status": plan.Status})
+			c.control("DELIVERY_STATUS_CHANGED", entityID, map[string]any{"deliveryId": plan.DeliveryID, "status": plan.Status})
 		}
 	}
 	c.Wake()
 	return nil
 }
 
-func grantAllowsEvent(db *sql.DB, id, eventType string) bool {
-	var raw string
-	if db.QueryRow(`SELECT event_types FROM grants WHERE id=?`, id).Scan(&raw) != nil {
-		return false
-	}
-	var values []string
-	_ = json.Unmarshal([]byte(raw), &values)
-	for _, v := range values {
-		if v == "*" || v == eventType {
-			return true
-		}
-	}
-	return false
-}
-func filterEvent(event ChannelEvent, fields []string) map[string]any {
-	raw, _ := json.Marshal(event)
-	var source map[string]any
-	_ = json.Unmarshal(raw, &source)
-	out := map[string]any{}
-	for _, path := range fields {
-		parts := strings.Split(path, ".")
-		var value any = source
-		ok := true
-		for _, part := range parts {
-			m, isMap := value.(map[string]any)
-			if !isMap {
-				ok = false
-				break
-			}
-			value, ok = m[part]
-			if !ok {
-				break
-			}
-		}
-		if ok {
-			setNested(out, parts, value)
-		}
-	}
-	return out
-}
-func setNested(root map[string]any, parts []string, value any) {
-	current := root
-	for _, part := range parts[:len(parts)-1] {
-		next, ok := current[part].(map[string]any)
-		if !ok {
-			next = map[string]any{}
-			current[part] = next
-		}
-		current = next
-	}
-	current[parts[len(parts)-1]] = value
-}
 func (c *ControlPlane) quarantine(event ChannelEvent, reason string) error {
-	_, err := c.db.Exec(`INSERT OR IGNORE INTO quarantined_events(event_id,body,reason,created_at) VALUES(?,?,?,?)`, event.ID, jsonText(event), reason, timeText(c.now()))
+	_, err := c.eventRepository().PutQuarantinedEvent(QuarantinedEvent{Event: event, Reason: reason, CreatedAt: c.now()})
 	return err
 }
 
 func (c *ControlPlane) ListQuarantine() ([]QuarantinedEvent, error) {
-	rows, err := c.db.Query(`SELECT body,reason,created_at,resolved_at FROM quarantined_events ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []QuarantinedEvent{}
-	for rows.Next() {
-		var body, created string
-		var resolved sql.NullString
-		var v QuarantinedEvent
-		if err := rows.Scan(&body, &v.Reason, &created, &resolved); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(body), &v.Event)
-		v.CreatedAt = parseTime(created)
-		v.ResolvedAt = parseNullableTime(resolved)
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.eventRepository().ListQuarantinedEvents()
 }
 func (c *ControlPlane) LinkQuarantined(eventID string, input AccountLinkInput) (AccountLink, error) {
-	var body string
-	if err := c.db.QueryRow(`SELECT body FROM quarantined_events WHERE event_id=? AND resolved_at IS NULL`, eventID).Scan(&body); err != nil {
+	quarantined, err := c.eventRepository().GetUnresolvedQuarantinedEvent(eventID)
+	if err != nil {
 		return AccountLink{}, ErrRoutingResourceNotFound
 	}
 	account, err := c.UpsertAccount(input)
@@ -1073,77 +1303,30 @@ func (c *ControlPlane) LinkQuarantined(eventID string, input AccountLinkInput) (
 		return account, err
 	}
 	now := c.now()
-	_, err = c.db.Exec(`UPDATE quarantined_events SET resolved_at=? WHERE event_id=?`, timeText(now), eventID)
-	if err != nil {
+	if err = c.eventRepository().ResolveQuarantinedEvent(eventID, now); err != nil {
 		return account, err
 	}
-	var event ChannelEvent
-	_ = json.Unmarshal([]byte(body), &event)
-	return account, c.RouteEvent(event)
+	return account, c.RouteEvent(quarantined.Event)
 }
 
 func (c *ControlPlane) ListDeliveries() ([]Delivery, error) {
-	rows, err := c.db.Query(deliverySelect + ` ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Delivery{}
-	for rows.Next() {
-		v, e := scanDelivery(rows)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.deliveryRepository().ListDeliveries()
 }
 
 func (c *ControlPlane) ListCanonicalEvents(limit int) ([]CanonicalEvent, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	rows, err := c.db.Query(`SELECT content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at FROM canonical_events ORDER BY first_observed_at DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	values := []CanonicalEvent{}
-	for rows.Next() {
-		value, scanErr := scanCanonicalEvent(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
+	return c.eventRepository().ListCanonicalEvents(limit)
 }
 
 func (c *ControlPlane) GetCanonicalEvent(contentID string) (CanonicalEvent, []EventObservation, error) {
-	value, err := scanCanonicalEvent(c.db.QueryRow(`SELECT content_id,entity_id,account_link_id,identity_body,event_body,identity_strength,first_observed_at FROM canonical_events WHERE content_id=?`, contentID))
+	value, err := c.eventRepository().GetCanonicalEvent(contentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, nil, ErrRoutingResourceNotFound
 	}
 	if err != nil {
 		return value, nil, err
 	}
-	rows, err := c.db.Query(`SELECT id,content_id,binding_id,node_id,adapter_id,provider_event_id,payload_cid,body,observed_at FROM event_observations WHERE content_id=? ORDER BY observed_at`, contentID)
-	if err != nil {
-		return value, nil, err
-	}
-	defer rows.Close()
-	observations := []EventObservation{}
-	for rows.Next() {
-		var observation EventObservation
-		var body, observed string
-		if err = rows.Scan(&observation.ID, &observation.ContentID, &observation.BindingID, &observation.NodeID, &observation.AdapterID, &observation.ProviderEventID, &observation.PayloadCID, &body, &observed); err != nil {
-			return value, nil, err
-		}
-		_ = json.Unmarshal([]byte(body), &observation.Event)
-		observation.ObservedAt = parseTime(observed)
-		observations = append(observations, observation)
-	}
-	return value, observations, rows.Err()
+	observations, err := c.eventRepository().ListEventObservations(contentID)
+	return value, observations, err
 }
 
 func scanCanonicalEvent(row rowScanner) (CanonicalEvent, error) {
@@ -1171,7 +1354,7 @@ func scanDelivery(row rowScanner) (Delivery, error) {
 	return v, err
 }
 func (c *ControlPlane) GetDelivery(id string) (Delivery, error) {
-	v, err := scanDelivery(c.db.QueryRow(deliverySelect+` WHERE id=?`, id))
+	v, err := c.deliveryRepository().GetDelivery(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrRoutingResourceNotFound
 	}
@@ -1188,18 +1371,19 @@ func (c *ControlPlane) transitionDelivery(id, action string) (Delivery, error) {
 		if v.Status != DeliveryPendingApproval {
 			return v, ErrInvalidDeliveryTransition
 		}
-		_, err = c.db.Exec(`UPDATE deliveries SET status=?,approved_at=?,next_attempt_at=NULL,updated_at=? WHERE id=?`, DeliveryQueued, timeText(now), timeText(now), id)
+		v.Status, v.ApprovedAt, v.NextAttemptAt, v.UpdatedAt = DeliveryQueued, &now, nil, now
 	case "reject":
 		if v.Status != DeliveryPendingApproval {
 			return v, ErrInvalidDeliveryTransition
 		}
-		_, err = c.db.Exec(`UPDATE deliveries SET status=?,rejected_at=?,updated_at=? WHERE id=?`, DeliveryRejected, timeText(now), timeText(now), id)
+		v.Status, v.RejectedAt, v.UpdatedAt = DeliveryRejected, &now, now
 	case "retry":
 		if v.Status != DeliveryFailed && v.Status != DeliveryWaitingTarget && v.Status != DeliveryRetryWait {
 			return v, ErrInvalidDeliveryTransition
 		}
-		_, err = c.db.Exec(`UPDATE deliveries SET status=?,next_attempt_at=NULL,last_error='',updated_at=? WHERE id=?`, DeliveryQueued, timeText(now), id)
+		v.Status, v.NextAttemptAt, v.LastError, v.UpdatedAt = DeliveryQueued, nil, "", now
 	}
+	err = c.deliveryRepository().UpsertDelivery(v)
 	if err != nil {
 		return v, err
 	}
@@ -1223,26 +1407,10 @@ func (c *ControlPlane) ListAudit() ([]AuditEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db.Query(`SELECT id,entity_id,kind,resource_id,details,occurred_at FROM audit_entries WHERE entity_id=? ORDER BY occurred_at DESC LIMIT 500`, entity.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []AuditEntry{}
-	for rows.Next() {
-		var v AuditEntry
-		var details, occurred string
-		if err := rows.Scan(&v.ID, &v.EntityID, &v.Kind, &v.ResourceID, &details, &occurred); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(details), &v.Details)
-		v.OccurredAt = parseTime(occurred)
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return c.auditRepository().ListAuditEntries(entity.ID, 500)
 }
 func (c *ControlPlane) audit(entityID, kind, resourceID string, details map[string]any) {
-	_, _ = c.db.Exec(`INSERT INTO audit_entries(id,entity_id,kind,resource_id,details,occurred_at) VALUES(?,?,?,?,?,?)`, routingID("audit"), entityID, kind, resourceID, jsonText(details), timeText(c.now()))
+	_ = c.auditRepository().AppendAuditEntry(packagekernel.AuditEntry{ID: routingID("audit"), EntityID: entityID, Kind: kind, ResourceID: resourceID, Details: details, OccurredAt: c.now()})
 }
 func (c *ControlPlane) control(kind, entityID string, payload map[string]any) {
 	if c.store == nil {
@@ -1253,6 +1421,80 @@ func (c *ControlPlane) control(kind, entityID string, payload map[string]any) {
 	_ = c.store.persistLocked()
 	c.store.mu.Unlock()
 	c.recordReplicationSnapshot(kind, entityID, payload)
+}
+
+// PublishWorkerEvents persists safe facts emitted by a Worker Package as
+// control-plane events. Entity and node placement are assigned here, after
+// the event crosses the Package boundary; a Worker cannot claim authority for
+// another Entity or Node.
+func (c *ControlPlane) PublishWorkerEvents(nodeID string, events []workerprotocol.Event) error {
+	if c == nil || len(events) == 0 {
+		return nil
+	}
+	if c.store == nil {
+		return ErrControlPlaneNotConfigured
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(nodeID) == "" && c.store != nil {
+		if identity, identityErr := c.store.LocalIdentity(); identityErr == nil {
+			nodeID = identity.NodeID
+		}
+	}
+	for _, event := range events {
+		if err := event.Validate(); err != nil {
+			return err
+		}
+		payload := map[string]any{
+			"schema":     workerprotocol.Version,
+			"eventId":    event.ID,
+			"type":       event.Type,
+			"packageId":  event.PackageID,
+			"workerId":   event.WorkerID,
+			"loadId":     event.LoadID,
+			"status":     event.Status,
+			"message":    event.Message,
+			"nodeId":     nodeID,
+			"occurredAt": event.OccurredAt,
+			"payload":    event.Payload,
+		}
+		c.store.mu.Lock()
+		if c.workerEventRecordedLocked(event.ID, event.PackageID, event.WorkerID) {
+			c.store.mu.Unlock()
+			continue
+		}
+		c.store.appendControlEventLocked(ControlEvent{
+			EntityID: entity.ID, NodeID: nodeID, Kind: ControlEventWorkerEvent,
+			Payload: payload, OccurredAt: event.OccurredAt,
+		})
+		persistErr := c.store.persistLocked()
+		c.store.mu.Unlock()
+		if persistErr != nil {
+			return persistErr
+		}
+		c.audit(entity.ID, string(ControlEventWorkerEvent), event.ID, payload)
+		c.recordReplicationSnapshot(string(ControlEventWorkerEvent), entity.ID, payload)
+	}
+	return nil
+}
+
+// workerEventRecordedLocked must be called while c.store.mu is held. Keeping
+// the duplicate check and append under the same lock makes retries from
+// concurrent reconciliation workers idempotent as well as persistent.
+func (c *ControlPlane) workerEventRecordedLocked(eventID, packageID, workerID string) bool {
+	for _, recorded := range c.store.control {
+		if recorded.Kind != ControlEventWorkerEvent || recorded.Payload == nil {
+			continue
+		}
+		if stringValue(recorded.Payload["eventId"]) == eventID &&
+			stringValue(recorded.Payload["packageId"]) == packageID &&
+			stringValue(recorded.Payload["workerId"]) == workerID {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *ControlPlane) StartWorker() { go c.worker(); go c.replicationWorker() }
@@ -1305,44 +1547,26 @@ func (c *ControlPlane) deliverNext(ctx context.Context) (bool, error) {
 		}
 	}
 	now := c.now()
-	tx, err := c.db.BeginTx(ctx, nil)
+	delivery, claimed, err := c.deliveryRepository().ClaimNextDelivery(now)
 	if err != nil {
 		return false, err
 	}
-	row := tx.QueryRow(deliverySelect+` WHERE status=? OR (status=? AND (next_attempt_at IS NULL OR next_attempt_at<=?)) ORDER BY created_at LIMIT 1`, DeliveryQueued, DeliveryRetryWait, timeText(now))
-	delivery, err := scanDelivery(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		tx.Rollback()
+	if !claimed {
 		return false, nil
-	}
-	if err != nil {
-		tx.Rollback()
-		return false, err
-	}
-	result, err := tx.Exec(`UPDATE deliveries SET status=?,updated_at=? WHERE id=? AND status IN (?,?)`, DeliveryDelivering, timeText(now), delivery.ID, DeliveryQueued, DeliveryRetryWait)
-	if err != nil {
-		tx.Rollback()
-		return false, err
-	}
-	affected, _ := result.RowsAffected()
-	if affected != 1 {
-		tx.Rollback()
-		return false, nil
-	}
-	if err = tx.Commit(); err != nil {
-		return false, err
 	}
 	if acquired, leaseErr := c.acquireExecutionLease(delivery); leaseErr != nil {
 		return true, leaseErr
 	} else if !acquired {
 		retryAt := c.now().Add(5 * time.Second)
-		_, _ = c.db.Exec(`UPDATE deliveries SET status=?,next_attempt_at=?,last_error='execution lease held by another host',updated_at=? WHERE id=?`, DeliveryRetryWait, timeText(retryAt), timeText(c.now()), delivery.ID)
+		delivery.Status, delivery.NextAttemptAt, delivery.LastError, delivery.UpdatedAt = DeliveryRetryWait, &retryAt, "execution lease held by another host", c.now()
+		_ = c.deliveryRepository().UpsertDelivery(delivery)
 		c.control("DELIVERY_STATUS_CHANGED", delivery.EntityID, map[string]any{"deliveryId": delivery.ID, "status": DeliveryRetryWait})
 		return true, nil
 	}
 	endpoint, node, err := c.selectEndpoint(delivery)
 	if err != nil {
-		_, _ = c.db.Exec(`UPDATE deliveries SET status=?,last_error=?,updated_at=? WHERE id=?`, DeliveryWaitingTarget, err.Error(), timeText(c.now()), delivery.ID)
+		delivery.Status, delivery.LastError, delivery.UpdatedAt = DeliveryWaitingTarget, err.Error(), c.now()
+		_ = c.deliveryRepository().UpsertDelivery(delivery)
 		c.audit(delivery.EntityID, "DELIVERY_WAITING_TARGET", delivery.ID, map[string]any{"error": err.Error()})
 		c.control("DELIVERY_STATUS_CHANGED", delivery.EntityID, map[string]any{"deliveryId": delivery.ID, "status": DeliveryWaitingTarget})
 		return true, nil
@@ -1351,10 +1575,11 @@ func (c *ControlPlane) deliverNext(ctx context.Context) (bool, error) {
 }
 
 func (c *ControlPlane) acquireExecutionLease(delivery Delivery) (bool, error) {
-	var accountLinkID string
-	if err := c.db.QueryRow(`SELECT account_link_id FROM routes WHERE id=?`, delivery.RouteID).Scan(&accountLinkID); err != nil {
+	route, err := c.authorizationRepository().GetRoute(delivery.RouteID)
+	if err != nil {
 		return false, err
 	}
+	accountLinkID := route.AccountLinkID
 	identity, err := c.store.LocalIdentity()
 	if err != nil {
 		return false, err
@@ -1362,12 +1587,11 @@ func (c *ControlPlane) acquireExecutionLease(delivery Delivery) (bool, error) {
 	now := c.now()
 	expires := now.Add(2 * time.Minute)
 	token := routingID("lease")
-	result, err := c.db.Exec(`INSERT INTO execution_leases(action_key,account_link_id,holder_node_id,token,expires_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(action_key) DO UPDATE SET holder_node_id=excluded.holder_node_id,token=excluded.token,expires_at=excluded.expires_at,updated_at=excluded.updated_at WHERE execution_leases.expires_at<=? OR execution_leases.holder_node_id=excluded.holder_node_id`, delivery.IdempotencyKey, accountLinkID, identity.NodeID, token, timeText(expires), timeText(now), timeText(now))
+	acquired, err := c.executionLeaseRepository().ClaimExecutionLease(packagekernel.ExecutionLease{ActionKey: delivery.IdempotencyKey, AccountLinkID: accountLinkID, HolderNodeID: identity.NodeID, Token: token, ExpiresAt: expires, UpdatedAt: now}, now)
 	if err != nil {
 		return false, err
 	}
-	affected, _ := result.RowsAffected()
-	if affected == 1 {
+	if acquired {
 		c.audit(delivery.EntityID, "EXECUTION_LEASE_CLAIMED", delivery.ID, map[string]any{"accountLinkId": accountLinkID, "holderNodeId": identity.NodeID, "expiresAt": expires})
 		c.recordReplicationValue("EXECUTION_LEASE_CLAIMED", delivery.IdempotencyKey, delivery.EntityID, map[string]any{"accountLinkId": accountLinkID, "holderNodeId": identity.NodeID, "token": token, "expiresAt": timeText(expires)})
 		return true, nil
@@ -1376,9 +1600,7 @@ func (c *ControlPlane) acquireExecutionLease(delivery Delivery) (bool, error) {
 }
 
 func (c *ControlPlane) selectEndpoint(delivery Delivery) (NodeEndpoint, NodeRecord, error) {
-	var route Route
-	var err error
-	route, err = scanRoute(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at FROM routes WHERE id=?`, delivery.RouteID))
+	route, err := c.authorizationRepository().GetRoute(delivery.RouteID)
 	if err != nil {
 		return NodeEndpoint{}, NodeRecord{}, err
 	}
@@ -1487,8 +1709,9 @@ func (c *ControlPlane) sendDelivery(ctx context.Context, delivery Delivery, endp
 }
 func (c *ControlPlane) finishSuccess(d Delivery, ep NodeEndpoint, node NodeRecord, status int) error {
 	now := c.now()
-	_, err := c.db.Exec(`UPDATE deliveries SET status=?,selected_node_id=?,endpoint_id=?,attempt_count=attempt_count+1,last_status_code=?,last_error='',delivered_at=?,updated_at=? WHERE id=?`, DeliveryDelivered, node.NodeID, ep.ID, status, timeText(now), timeText(now), d.ID)
-	_, _ = c.db.Exec(`UPDATE node_endpoints SET last_status_code=?,last_error='',last_attempt_at=?,updated_at=? WHERE id=?`, status, timeText(now), timeText(now), ep.ID)
+	d.Status, d.SelectedNodeID, d.EndpointID, d.AttemptCount, d.LastStatusCode, d.LastError, d.DeliveredAt, d.UpdatedAt = DeliveryDelivered, node.NodeID, ep.ID, d.AttemptCount+1, status, "", &now, now
+	err := c.deliveryRepository().UpsertDelivery(d)
+	_ = c.nodeEndpointRepository().UpdateNodeEndpointStatus(ep.ID, status, "", now, now)
 	c.audit(d.EntityID, "DELIVERY_DELIVERED", d.ID, map[string]any{"nodeId": node.NodeID, "statusCode": status})
 	c.control("DELIVERY_STATUS_CHANGED", d.EntityID, map[string]any{"deliveryId": d.ID, "status": DeliveryDelivered})
 	return err
@@ -1504,8 +1727,9 @@ func (c *ControlPlane) finishAttempt(d Delivery, ep NodeEndpoint, node NodeRecor
 		next = &value
 		nextStatus = DeliveryRetryWait
 	}
-	_, err := c.db.Exec(`UPDATE deliveries SET status=?,selected_node_id=?,endpoint_id=?,attempt_count=?,next_attempt_at=?,last_status_code=?,last_error=?,updated_at=? WHERE id=?`, nextStatus, node.NodeID, ep.ID, attempt, nullableTimeText(next), status, message, timeText(now), d.ID)
-	_, _ = c.db.Exec(`UPDATE node_endpoints SET last_status_code=?,last_error=?,last_attempt_at=?,updated_at=? WHERE id=?`, status, message, timeText(now), timeText(now), ep.ID)
+	d.Status, d.SelectedNodeID, d.EndpointID, d.AttemptCount, d.NextAttemptAt, d.LastStatusCode, d.LastError, d.UpdatedAt = nextStatus, node.NodeID, ep.ID, attempt, next, status, message, now
+	err := c.deliveryRepository().UpsertDelivery(d)
+	_ = c.nodeEndpointRepository().UpdateNodeEndpointStatus(ep.ID, status, message, now, now)
 	c.audit(d.EntityID, "DELIVERY_ATTEMPT_FAILED", d.ID, map[string]any{"attempt": attempt, "retryable": retryable, "error": message})
 	c.control("DELIVERY_STATUS_CHANGED", d.EntityID, map[string]any{"deliveryId": d.ID, "status": nextStatus})
 	return err

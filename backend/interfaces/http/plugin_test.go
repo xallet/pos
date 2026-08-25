@@ -1,0 +1,30 @@
+package httpinterface
+
+import (
+	"net/http"
+	"testing"
+)
+
+type testFacade struct{}
+
+func (testFacade) V1Handler() http.Handler { return http.NotFoundHandler() }
+func (testFacade) LegacyRoutes() []Route {
+	return []Route{{Pattern: "/api/test", Handler: http.NotFoundHandler()}}
+}
+
+func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
+	v1 := NewV1Plugin()
+	if descriptor := v1.Descriptor(); descriptor.ID != "xallet-api-v1" || descriptor.Prefix != "/v1" {
+		t.Fatalf("unexpected V1 descriptor: %+v", descriptor)
+	}
+	if routes := v1.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/v1/" {
+		t.Fatalf("unexpected V1 routes: %+v", routes)
+	}
+	legacy := NewLegacyPlugin()
+	if descriptor := legacy.Descriptor(); descriptor.ID != "xallet-api-legacy" || descriptor.Prefix != "/api" {
+		t.Fatalf("unexpected legacy descriptor: %+v", descriptor)
+	}
+	if routes := legacy.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/test" {
+		t.Fatalf("unexpected legacy routes: %+v", routes)
+	}
+}

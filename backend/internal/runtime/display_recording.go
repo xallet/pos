@@ -34,7 +34,7 @@ func (s *Server) startDisplayRecording(ctx context.Context, surfaceID string, sp
 	if err := s.authorizeDisplaySurfaceAccess(surfaceID, spec.RecordingGrant, display.DisplayGrantRecording); err != nil {
 		return display.Recording{}, err
 	}
-	capability := probeDisplayRecordingCapability(ctx, time.Now().UTC())
+	capability := s.displayRecordingCapability(ctx)
 	if capability.Status != DisplayRecordingReady {
 		return display.Recording{}, &displayRecordingCapabilityError{Capability: capability}
 	}

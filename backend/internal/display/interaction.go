@@ -1,93 +1,27 @@
-// Package display defines Xallet-owned contracts for observing and operating
-// display runtimes. These are protocol and interface types, not an AI agent
-// runtime.
+// Package display keeps the runtime-facing aliases for the Webview Organizer
+// interaction contract during the display subsystem migration. Provider
+// implementations live under the standalone Webview Organizer Package.
 package display
 
-import (
-	"context"
-	"encoding/json"
-	"time"
-)
+import webviewprotocol "github.com/akive/xallet/backend/protocol/webview"
 
-type Effect string
+type Effect = webviewprotocol.Effect
 
 const (
-	EffectRead     Effect = "read"
-	EffectWrite    Effect = "write"
-	EffectExternal Effect = "external"
+	EffectRead     = webviewprotocol.EffectRead
+	EffectWrite    = webviewprotocol.EffectWrite
+	EffectExternal = webviewprotocol.EffectExternal
 )
 
-type Capability struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-	Effect      Effect          `json:"effect"`
-}
-
-type Artifact struct {
-	Name      string `json:"name"`
-	MediaType string `json:"mediaType"`
-	URI       string `json:"uri"`
-}
-
-type ObserveRequest struct {
-	Input json.RawMessage `json:"input,omitempty"`
-}
-
-type Observation struct {
-	ObservedAt  time.Time       `json:"observedAt"`
-	State       json.RawMessage `json:"state,omitempty"`
-	Events      []Event         `json:"events,omitempty"`
-	EventCursor string          `json:"eventCursor,omitempty"`
-	Artifacts   []Artifact      `json:"artifacts,omitempty"`
-}
-
-type Event struct {
-	ID         string          `json:"id"`
-	Type       string          `json:"type"`
-	OccurredAt time.Time       `json:"occurredAt"`
-	Data       json.RawMessage `json:"data,omitempty"`
-}
-
-type EventRequest struct {
-	After string
-	Types []string
-	Limit int
-	Wait  time.Duration
-}
-
-type EventBatch struct {
-	Events []Event `json:"events"`
-	Cursor string  `json:"cursor"`
-}
-
-type ActionRequest struct {
-	Name           string          `json:"name"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
-}
-
-type ActionResult struct {
-	Output      json.RawMessage `json:"output,omitempty"`
-	Observation *Observation    `json:"observation,omitempty"`
-	Artifacts   []Artifact      `json:"artifacts,omitempty"`
-}
-
-type Controller interface {
-	Close(context.Context) error
-	Capabilities(context.Context) ([]Capability, error)
-	Observe(context.Context, ObserveRequest) (Observation, error)
-	Act(context.Context, ActionRequest) (ActionResult, error)
-}
-
-type EventController interface {
-	Events(context.Context, EventRequest) (EventBatch, error)
-}
-
-type Endpoint struct {
-	Name       string `json:"name"`
-	Protocol   string `json:"protocol"`
-	URL        string `json:"url,omitempty"`
-	TargetPort int    `json:"targetPort,omitempty"`
-	Visibility string `json:"visibility"`
-}
+type Capability = webviewprotocol.Capability
+type Artifact = webviewprotocol.Artifact
+type ObserveRequest = webviewprotocol.ObserveRequest
+type Observation = webviewprotocol.Observation
+type Event = webviewprotocol.Event
+type EventRequest = webviewprotocol.EventRequest
+type EventBatch = webviewprotocol.EventBatch
+type ActionRequest = webviewprotocol.ActionRequest
+type ActionResult = webviewprotocol.ActionResult
+type Controller = webviewprotocol.Controller
+type EventController = webviewprotocol.EventController
+type Endpoint = webviewprotocol.Endpoint

@@ -83,10 +83,24 @@ app is optional.
 
 ```sh
 cd backend
-XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./xalletd
+XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./cmd/xalletd
 
 # Inspect the local runtime.
 curl http://127.0.0.1:8090/v1/entity
+```
+
+The backend is composable. By default, a development daemon activates all
+discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON
+`RuntimeComposition` file to select the Packages and capabilities active for a
+specific Computer. Inspect the resolved composition at
+`GET /api/registry/composition`.
+
+Development profiles live under `infra/registry/compositions/`: `minimal`,
+`desktop`, `guest`, `server`, and `development`. For example:
+
+```sh
+XALLET_ROOT=.. XALLET_COMPOSITION=infra/registry/compositions/minimal.xallet.yaml \
+  go run ./cmd/xalletd
 ```
 
 Start the desktop client with:
@@ -106,6 +120,7 @@ Useful references:
 - [Entity Routing Kernel](doc/entity-routing-kernel.md)
 - [Node Runtime Architecture](doc/node-runtime-architecture.md)
 - [Runtime Installation](doc/xallet-runtime-installation.md)
+- [Database Migrations](doc/database-migrations.md)
 - [Display Surfaces](doc/display-surfaces.md)
 
 ## Development
@@ -114,5 +129,5 @@ Useful references:
 npm install
 npm run build
 npm --workspace @xallet/runtime-core run compile
-cd backend && go test ./internal/runtime ./xalletd
+cd backend && go test ./internal/runtime ./cmd/xalletd
 ```

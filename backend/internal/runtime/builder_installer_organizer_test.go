@@ -2,10 +2,22 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
+
+	installerprotocol "github.com/akive/xallet/backend/protocol/installer"
+	"github.com/akive/xallet/backend/sdk/installerprobe"
 )
+
+func (f *fakePackageAdapter) BuilderRecipes(_ context.Context, capability string) ([]installerprotocol.BuilderRecipe, error) {
+	recipes := installerprobe.BuilderRecipesFor(capability)
+	if len(recipes) == 0 {
+		return nil, fmt.Errorf("no trusted installation recipe for %s", capability)
+	}
+	return recipes, nil
+}
 
 func TestBuilderInstallerOrganizerPlansKnownRecipeAndRequiresApproval(t *testing.T) {
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
@@ -86,7 +98,7 @@ func TestBuilderInstallerPrefersRegistryScriptedLoadServiceForCustomBuilderPacka
 		t.Fatalf("publish inventory: %v", err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
-	plan, err := supervisor.planBuilderInstall(control, []PocketBuilderRequirement{{Capability: "runtime.acme-cli"}})
+	plan, err := supervisor.planBuilderInstall(context.Background(), control, []PocketBuilderRequirement{{Capability: "runtime.acme-cli"}})
 	if err != nil {
 		t.Fatalf("plan custom service package: %v", err)
 	}

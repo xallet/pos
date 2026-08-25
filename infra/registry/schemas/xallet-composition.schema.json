@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xallet.dev/schemas/xallet-composition.schema.json",
+  "title": "Xallet Runtime Composition",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {"const": "xallet.io/v1"},
+    "kind": {"const": "RuntimeComposition"},
+    "id": {"type": "string"},
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string"},
+          "optional": {"type": "boolean"}
+        }
+      }
+    },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": {"type": "string"},
+      "uniqueItems": true
+    }
+  }
+}

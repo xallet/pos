@@ -142,6 +142,23 @@ func TestSupervisorManagesLongRunningProcessLifecycle(t *testing.T) {
 	}
 }
 
+func TestExplicitCompositionDisablesDirectLongRunningProcessFallback(t *testing.T) {
+	load := managedProcessTestLoad()
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
+	manager := newFakeProcessManager()
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetProcessManager(manager)
+	supervisor.SetProcessPackageFallback(false)
+
+	state, err := supervisor.Start(context.Background(), load)
+	if err == nil || state.Status != StatusUnsupported {
+		t.Fatalf("expected direct process fallback to be unavailable, state=%+v err=%v", state, err)
+	}
+	if len(manager.starts) != 0 {
+		t.Fatalf("direct process manager started despite explicit composition: %d", len(manager.starts))
+	}
+}
+
 func TestSupervisorMarksUnexpectedProcessExitFailed(t *testing.T) {
 	load := managedProcessTestLoad()
 	catalog := NewCatalog([]Manifest{load})

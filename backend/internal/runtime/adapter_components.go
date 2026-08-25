@@ -5,11 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
+	transportipc "github.com/akive/xallet/backend/transport/ipc"
 )
 
 // Plugin is the process-backed provider boundary. Provider mechanics live
@@ -25,13 +32,26 @@ type Plugin interface {
 // the original apply/remove boundary so organizers can use the same plugin
 // transport for validate, plan, observe, update, and health operations.
 type PluginInvocation struct {
-	Operation string
-	Kind      pluginprotocol.Kind
-	Load      Manifest
-	Driver    *Driver
-	PocketID  string
-	ItemID    string
-	Intent    json.RawMessage
+	Operation         string
+	Kind              pluginprotocol.Kind
+	Load              Manifest
+	Driver            *Driver
+	PocketID          string
+	ItemID            string
+	PackageID         string
+	NodeID            string
+	WorkerID          string
+	ContainerID       string
+	ApprovalID        string
+	CapabilityContext []string
+	Authorization     *packageprotocol.AuthorizationContext
+	SecretRefs        []packageprotocol.SecretReference
+	// SecretEnvironment is host-only process configuration. Values are merged
+	// into the Package process environment and are never serialized into the
+	// plugin request or Intent payload.
+	SecretEnvironment map[string]string
+	Intent            json.RawMessage
+	Checkpoint        *packageprotocol.WorkerCheckpoint
 }
 
 // PluginInvoker is implemented by plugins that support the complete
@@ -42,6 +62,45 @@ type PluginInvoker interface {
 	Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error)
 }
 
+type PluginLifecycleStatus string
+
+const (
+	PluginStatusConfigured PluginLifecycleStatus = "configured"
+	PluginStatusStarting   PluginLifecycleStatus = "starting"
+	PluginStatusReady      PluginLifecycleStatus = "ready"
+	PluginStatusStopped    PluginLifecycleStatus = "stopped"
+	PluginStatusFailed     PluginLifecycleStatus = "failed"
+)
+
+// PluginLifecycleState is the kernel's safe operational projection of one
+// Package host. It contains no command line, host path, provider response, or
+// credential material.
+type PluginLifecycleState struct {
+	PluginID     string                `json:"pluginId"`
+	Version      string                `json:"version"`
+	Status       PluginLifecycleStatus `json:"status"`
+	Ready        bool                  `json:"ready"`
+	Health       string                `json:"health"`
+	RestartCount int                   `json:"restartCount"`
+	FailureCount int                   `json:"failureCount"`
+	LastError    string                `json:"lastError,omitempty"`
+	ConfiguredAt *time.Time            `json:"configuredAt,omitempty"`
+	StartedAt    *time.Time            `json:"startedAt,omitempty"`
+	ReadyAt      *time.Time            `json:"readyAt,omitempty"`
+	StoppedAt    *time.Time            `json:"stoppedAt,omitempty"`
+	LastHealthAt *time.Time            `json:"lastHealthAt,omitempty"`
+}
+
+// PluginLifecycle is implemented by process-backed Packages that can be
+// started, stopped, restarted, and health-checked by the host.
+type PluginLifecycle interface {
+	Start(context.Context) error
+	Stop(context.Context) error
+	Restart(context.Context) error
+	CheckHealth(context.Context) (PluginLifecycleState, error)
+	LifecycleState() PluginLifecycleState
+}
+
 type VirtualizerComponent = Plugin
 
 type ProcessPlugin struct {
@@ -50,7 +109,14 @@ type ProcessPlugin struct {
 	args        []string
 	environment map[string]string
 	root        string
+	endpoint    string
 	descriptor  pluginprotocol.Descriptor
+	lifecycleMu sync.RWMutex
+	startMu     sync.Mutex
+	processMu   sync.Mutex
+	process     *exec.Cmd
+	processDone chan error
+	lifecycle   PluginLifecycleState
 }
 
 func NewProcessPlugin(id, executable string, args []string, environment map[string]string, root string) *ProcessPlugin {
@@ -59,6 +125,11 @@ func NewProcessPlugin(id, executable string, args []string, environment map[stri
 		Version:  "0.1.0",
 		Protocol: pluginprotocol.Version,
 		Kinds:    []pluginprotocol.Kind{pluginprotocol.KindVirtualizer},
+		Surfaces: []pluginprotocol.Surface{
+			pluginprotocol.SurfaceObservation,
+			pluginprotocol.SurfaceAction,
+			pluginprotocol.SurfaceReconciliation,
+		},
 		Capabilities: []string{
 			string(pluginprotocol.CapabilityApply),
 			string(pluginprotocol.CapabilityObserve),
@@ -83,7 +154,21 @@ func NewProcessPluginWithDescriptor(id, executable string, args []string, enviro
 		environment: cloneStringMap(environment),
 		root:        root,
 		descriptor:  clonePluginDescriptor(descriptor),
+		lifecycle: PluginLifecycleState{
+			PluginID: strings.TrimSpace(descriptor.ID), Version: strings.TrimSpace(descriptor.Version),
+			Status: PluginStatusConfigured, Health: "unknown", ConfiguredAt: lifecycleTimeNow(),
+		},
 	}
+}
+
+// NewPersistentProcessPluginWithDescriptor creates a Package host that serves
+// the plugin contract over a local IPC endpoint for its entire lifecycle.
+// Stateful Packages use this boundary; one-shot Packages should continue to
+// use NewProcessPluginWithDescriptor.
+func NewPersistentProcessPluginWithDescriptor(id, executable string, args []string, environment map[string]string, root, endpoint string, descriptor pluginprotocol.Descriptor) *ProcessPlugin {
+	plugin := NewProcessPluginWithDescriptor(id, executable, args, environment, root, descriptor)
+	plugin.endpoint = strings.TrimSpace(endpoint)
+	return plugin
 }
 
 // ProcessVirtualizerComponent is retained as a compatibility name for the
@@ -109,7 +194,11 @@ func (c *ProcessPlugin) Descriptor() pluginprotocol.Descriptor {
 }
 
 func (c *ProcessPlugin) Apply(ctx context.Context, load Manifest, driver *Driver) (pluginprotocol.Result, error) {
-	return c.Invoke(ctx, PluginInvocation{Operation: pluginprotocol.OperationApply, Kind: pluginprotocol.KindVirtualizer, Load: load, Driver: driver})
+	invocation, err := admitPackageInvocation(PluginInvocation{Operation: pluginprotocol.OperationApply, Kind: c.defaultPluginKind(), Load: load, Driver: driver}, c, packageRoleForKind(c.defaultPluginKind()))
+	if err != nil {
+		return pluginprotocol.Result{}, err
+	}
+	return c.Invoke(ctx, invocation)
 }
 
 func (c *ProcessPlugin) Deploy(ctx context.Context, load Manifest, driver *Driver) (pluginprotocol.Result, error) {
@@ -117,12 +206,22 @@ func (c *ProcessPlugin) Deploy(ctx context.Context, load Manifest, driver *Drive
 }
 
 func (c *ProcessPlugin) Remove(ctx context.Context, load Manifest, driver *Driver) (pluginprotocol.Result, error) {
-	return c.Invoke(ctx, PluginInvocation{Operation: pluginprotocol.OperationRemove, Kind: pluginprotocol.KindVirtualizer, Load: load, Driver: driver})
+	invocation, err := admitPackageInvocation(PluginInvocation{Operation: pluginprotocol.OperationRemove, Kind: c.defaultPluginKind(), Load: load, Driver: driver}, c, packageRoleForKind(c.defaultPluginKind()))
+	if err != nil {
+		return pluginprotocol.Result{}, err
+	}
+	return c.Invoke(ctx, invocation)
 }
 
 func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation) (pluginprotocol.Result, error) {
 	if c == nil || strings.TrimSpace(c.executable) == "" {
 		return pluginprotocol.Result{}, fmt.Errorf("plugin %q executable is not configured", c.ID())
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if state := c.LifecycleState(); state.Status == PluginStatusStopped {
+		return pluginprotocol.Result{}, fmt.Errorf("%s plugin is stopped", c.ID())
 	}
 	driver := invocation.Driver
 	if driver == nil {
@@ -134,7 +233,7 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	}
 	kind := invocation.Kind
 	if kind == "" {
-		kind = pluginprotocol.KindVirtualizer
+		kind = c.defaultPluginKind()
 	}
 	requestID := strings.TrimSpace(invocation.Load.ID)
 	if requestID == "" {
@@ -143,60 +242,93 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	if requestID == "" {
 		requestID = c.ID()
 	}
-	environment := mergedEnvironment(mergedEnvironmentOverrides(c.environment, driver.Environment))
-	handshake := pluginprotocol.Request{
-		Protocol:  pluginprotocol.Version,
-		RequestID: requestID + ":handshake",
-		Operation: pluginprotocol.OperationHandshake,
-		Plugin:    c.ID(),
-		Provider:  driver.Provider,
-		Kind:      kind,
+	environmentOverrides := mergedEnvironmentOverrides(c.environment, driver.Environment)
+	environmentOverrides = mergedEnvironmentOverrides(environmentOverrides, invocation.SecretEnvironment)
+	environment := mergedEnvironment(environmentOverrides)
+	if c.persistent() && len(invocation.SecretEnvironment) > 0 {
+		return pluginprotocol.Result{}, fmt.Errorf("persistent Package %s requires startup-scoped secret references", c.id)
 	}
-	handshakeResponse, err := c.invoke(ctx, handshake, environment)
+	handshakeDescriptor, err := c.handshakeDescriptor(ctx, requestID+":handshake", kind, firstNonEmpty(invocation.PackageID, c.ID()), invocation.NodeID, driver.Provider, environment)
 	if err != nil {
+		c.recordPluginFailure(err)
 		return pluginprotocol.Result{}, err
 	}
-	if handshakeResponse.Plugin == nil {
-		return pluginprotocol.Result{}, fmt.Errorf("%s plugin handshake did not return a descriptor", c.id)
-	}
-	if !strings.EqualFold(handshakeResponse.Plugin.ID, c.ID()) {
-		return pluginprotocol.Result{}, fmt.Errorf("plugin handshake identified %q, expected %q", handshakeResponse.Plugin.ID, c.ID())
-	}
-	if !containsPluginKind(handshakeResponse.Plugin.Kinds, kind) {
-		return pluginprotocol.Result{}, fmt.Errorf("%s plugin does not advertise %s kind", c.id, kind)
-	}
 	requiredCapability := operation
-	if !containsPluginCapability(handshakeResponse.Plugin.Capabilities, requiredCapability) {
+	if !containsPluginCapability(handshakeDescriptor.Capabilities, requiredCapability) {
 		return pluginprotocol.Result{}, fmt.Errorf("%s plugin does not advertise %s capability", c.id, requiredCapability)
 	}
+	if requiredSurface := pluginprotocol.SurfaceForOperation(operation); requiredSurface != "" && len(handshakeDescriptor.Surfaces) > 0 && !containsPluginSurface(handshakeDescriptor.Surfaces, requiredSurface) {
+		return pluginprotocol.Result{}, fmt.Errorf("%s plugin does not advertise %s surface", c.id, requiredSurface)
+	}
+	if err := packageprotocol.ValidateSecretReferences(invocation.SecretRefs); err != nil {
+		return pluginprotocol.Result{}, fmt.Errorf("%s plugin secret references: %w", c.id, err)
+	}
+	for _, requested := range invocation.SecretRefs {
+		if !containsSecretReference(handshakeDescriptor.SecretRefs, requested) {
+			return pluginprotocol.Result{}, fmt.Errorf("%s plugin does not advertise secret reference %q", c.id, requested.Name)
+		}
+	}
 	request := pluginprotocol.Request{
-		Protocol:      pluginprotocol.Version,
-		RequestID:     requestID + ":" + operation,
-		Operation:     operation,
-		Plugin:        c.ID(),
-		Provider:      driver.Provider,
-		Kind:          kind,
-		Component:     driver.Component,
-		PocketID:      invocation.PocketID,
-		ItemID:        firstNonEmpty(invocation.ItemID, invocation.Load.ItemID),
-		LoadID:        invocation.Load.ID,
-		ServiceID:     invocation.Load.ServiceID,
-		Project:       driver.Project,
-		WorkDir:       c.workDir(driver),
-		Command:       driver.Command,
-		Args:          driver.Args,
-		RemoveCommand: driver.RemoveCommand,
-		RemoveArgs:    driver.RemoveArgs,
-		Intent:        append(json.RawMessage(nil), invocation.Intent...),
+		Protocol:          pluginprotocol.Version,
+		RequestID:         requestID + ":" + operation,
+		Operation:         operation,
+		Surface:           pluginprotocol.SurfaceForOperation(operation),
+		Plugin:            c.ID(),
+		PackageID:         firstNonEmpty(invocation.PackageID, c.ID()),
+		NodeID:            invocation.NodeID,
+		WorkerID:          invocation.WorkerID,
+		ContainerID:       invocation.ContainerID,
+		ApprovalID:        invocation.ApprovalID,
+		CapabilityContext: append([]string(nil), invocation.CapabilityContext...),
+		Authorization:     cloneAuthorizationContext(invocation.Authorization),
+		SecretRefs:        append([]packageprotocol.SecretReference(nil), invocation.SecretRefs...),
+		Provider:          driver.Provider,
+		Kind:              kind,
+		Component:         driver.Component,
+		PocketID:          invocation.PocketID,
+		ItemID:            firstNonEmpty(invocation.ItemID, invocation.Load.ItemID),
+		LoadID:            invocation.Load.ID,
+		ServiceID:         invocation.Load.ServiceID,
+		Project:           driver.Project,
+		WorkDir:           c.workDir(driver),
+		Command:           driver.Command,
+		Args:              driver.Args,
+		RemoveCommand:     driver.RemoveCommand,
+		RemoveArgs:        driver.RemoveArgs,
+		Intent:            append(json.RawMessage(nil), invocation.Intent...),
+		Checkpoint:        packageprotocol.CloneWorkerCheckpoint(invocation.Checkpoint),
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Deadline = deadline
 	}
 	response, err := c.invoke(ctx, request, environment)
 	if err != nil {
+		c.recordPluginFailure(err)
 		return dereferenceResult(response.Result), err
 	}
 	if !response.OK {
-		return dereferenceResult(response.Result), fmt.Errorf("%s plugin: %s", c.id, response.Error)
+		err := fmt.Errorf("%s plugin: %s", c.id, response.Error)
+		c.recordPluginFailure(err)
+		return dereferenceResult(response.Result), err
 	}
+	c.markPluginReady(resultHealthStatus(operation, response.Result))
 	return dereferenceResult(response.Result), nil
+}
+
+func cloneAuthorizationContext(value *packageprotocol.AuthorizationContext) *packageprotocol.AuthorizationContext {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	clone.CapabilityContext = append([]string(nil), value.CapabilityContext...)
+	return &clone
+}
+
+func resultHealthStatus(operation string, result *pluginprotocol.Result) string {
+	if operation != pluginprotocol.OperationHealth || result == nil || strings.TrimSpace(result.Status) == "" {
+		return "healthy"
+	}
+	return strings.ToLower(strings.TrimSpace(result.Status))
 }
 
 func containsPluginKind(kinds []pluginprotocol.Kind, required pluginprotocol.Kind) bool {
@@ -210,7 +342,14 @@ func containsPluginKind(kinds []pluginprotocol.Kind, required pluginprotocol.Kin
 
 func clonePluginDescriptor(descriptor pluginprotocol.Descriptor) pluginprotocol.Descriptor {
 	descriptor.Kinds = append([]pluginprotocol.Kind(nil), descriptor.Kinds...)
+	descriptor.Surfaces = append([]pluginprotocol.Surface(nil), descriptor.Surfaces...)
 	descriptor.Capabilities = append([]string(nil), descriptor.Capabilities...)
+	descriptor.Provides = append([]string(nil), descriptor.Provides...)
+	descriptor.Requires = append([]pluginprotocol.Requirement(nil), descriptor.Requires...)
+	descriptor.Relationships = append([]packageprotocol.PackageRelationship(nil), descriptor.Relationships...)
+	descriptor.SecretRefs = append([]packageprotocol.SecretReference(nil), descriptor.SecretRefs...)
+	descriptor.Permissions = append([]string(nil), descriptor.Permissions...)
+	descriptor.Platforms = append([]string(nil), descriptor.Platforms...)
 	return descriptor
 }
 
@@ -224,6 +363,9 @@ func firstNonEmpty(values ...string) string {
 }
 
 func (c *ProcessPlugin) invoke(ctx context.Context, request pluginprotocol.Request, environment []string) (pluginprotocol.Response, error) {
+	if c.persistent() {
+		return c.invokePersistent(ctx, request)
+	}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return pluginprotocol.Response{}, fmt.Errorf("encode plugin request: %w", err)
@@ -250,15 +392,162 @@ func (c *ProcessPlugin) invoke(ctx context.Context, request pluginprotocol.Reque
 	if response.Protocol != pluginprotocol.Version {
 		return response, fmt.Errorf("%s plugin returned unsupported protocol %q", c.id, response.Protocol)
 	}
+	if err := pluginprotocol.ValidateResponse(request, response); err != nil {
+		return response, fmt.Errorf("%s plugin response: %w", c.id, err)
+	}
 	if !response.OK {
 		return response, fmt.Errorf("%s plugin: %s", c.id, response.Error)
 	}
 	return response, nil
 }
 
+func (c *ProcessPlugin) persistent() bool {
+	return c != nil && strings.TrimSpace(c.endpoint) != ""
+}
+
+func (c *ProcessPlugin) invokePersistent(ctx context.Context, request pluginprotocol.Request) (pluginprotocol.Response, error) {
+	response, err := transportipc.PluginCall(ctx, c.endpoint, request)
+	if err != nil {
+		return response, err
+	}
+	if !response.OK {
+		return response, fmt.Errorf("%s plugin: %s", c.id, response.Error)
+	}
+	return response, nil
+}
+
+func (c *ProcessPlugin) startPersistentProcess(ctx context.Context) error {
+	if !c.persistent() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.processMu.Lock()
+	if c.process != nil {
+		c.processMu.Unlock()
+		return c.waitPersistentEndpoint(ctx)
+	}
+	if goruntime.GOOS != "windows" {
+		if err := os.Remove(c.endpoint); err != nil && !os.IsNotExist(err) {
+			c.processMu.Unlock()
+			return fmt.Errorf("remove stale %s Package IPC endpoint: %w", c.id, err)
+		}
+	}
+	command := exec.Command(c.executable, c.args...)
+	command.Dir = c.root
+	command.Env = mergedEnvironment(mergedEnvironmentOverrides(c.environment, map[string]string{
+		"XALLET_PACKAGE_IPC_ENDPOINT": c.endpoint,
+	}))
+	command.Stdin = nil
+	command.Stdout = io.Discard
+	command.Stderr = io.Discard
+	if err := command.Start(); err != nil {
+		c.processMu.Unlock()
+		return fmt.Errorf("start %s Package: %w", c.id, err)
+	}
+	done := make(chan error, 1)
+	c.process = command
+	c.processDone = done
+	c.processMu.Unlock()
+	go func() { done <- command.Wait() }()
+	return c.waitPersistentEndpoint(ctx)
+}
+
+func (c *ProcessPlugin) waitPersistentEndpoint(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitContext := ctx
+	cancel := func() {}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		waitContext, cancel = context.WithTimeout(ctx, 5*time.Second)
+	}
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		client, err := transportipc.DialPlugin(waitContext, c.endpoint)
+		if err == nil {
+			_ = client.Close()
+			return nil
+		}
+		c.processMu.Lock()
+		done := c.processDone
+		c.processMu.Unlock()
+		if done != nil {
+			select {
+			case processErr := <-done:
+				if processErr == nil {
+					return fmt.Errorf("%s Package exited before opening IPC", c.id)
+				}
+				return fmt.Errorf("%s Package exited before opening IPC: %w", c.id, processErr)
+			default:
+			}
+		}
+		select {
+		case <-waitContext.Done():
+			return fmt.Errorf("wait for %s Package IPC endpoint: %w", c.id, waitContext.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *ProcessPlugin) stopPersistentProcess(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.processMu.Lock()
+	command, done := c.process, c.processDone
+	c.processMu.Unlock()
+	if command == nil || command.Process == nil || done == nil {
+		return nil
+	}
+	if err := command.Process.Signal(os.Interrupt); err != nil {
+		_ = command.Process.Kill()
+	}
+	select {
+	case <-done:
+		c.clearPersistentProcess(command)
+		return nil
+	case <-ctx.Done():
+		_ = command.Process.Kill()
+		<-done
+		c.clearPersistentProcess(command)
+		return ctx.Err()
+	}
+}
+
+func (c *ProcessPlugin) clearPersistentProcess(command *exec.Cmd) {
+	c.processMu.Lock()
+	if c.process == command {
+		c.process = nil
+		c.processDone = nil
+	}
+	c.processMu.Unlock()
+}
+
 func containsPluginCapability(capabilities []string, required string) bool {
 	for _, capability := range capabilities {
 		if strings.EqualFold(strings.TrimSpace(capability), required) || strings.HasSuffix(strings.ToLower(strings.TrimSpace(capability)), "."+strings.ToLower(required)) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsPluginSurface(surfaces []pluginprotocol.Surface, required pluginprotocol.Surface) bool {
+	for _, surface := range surfaces {
+		if strings.EqualFold(strings.TrimSpace(string(surface)), strings.TrimSpace(string(required))) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsSecretReference(references []packageprotocol.SecretReference, wanted packageprotocol.SecretReference) bool {
+	for _, reference := range references {
+		if reference.Name == wanted.Name && reference.Capability == wanted.Capability && reference.Required == wanted.Required {
 			return true
 		}
 	}

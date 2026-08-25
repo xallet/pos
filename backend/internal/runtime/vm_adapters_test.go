@@ -48,29 +48,6 @@ func TestExternalVMHypervisor(t *testing.T) {
 	}
 }
 
-func TestUTMInstanceName(t *testing.T) {
-	driver := &Driver{Image: "xallet-vm/ubuntu:24.04"}
-	name := utmInstanceName(driver)
-	if !strings.Contains(name, "xallet-vm-ubuntu") {
-		t.Fatalf("unexpected utm instance name %q", name)
-	}
-	if name != utmInstanceName(driver) {
-		t.Fatal("utm instance name should be stable")
-	}
-}
-
-func TestExternalVMCommand(t *testing.T) {
-	if externalVMCommand(&Driver{Hypervisor: HypervisorUTM, Image: "xallet-vm/ubuntu"}) != "utmctl boot xallet-vm-ubuntu" {
-		t.Fatal("expected synthesized utmctl boot command")
-	}
-	if externalVMCommand(&Driver{Hypervisor: HypervisorUTM, Image: "x", Command: "utmctl boot custom"}) != "utmctl boot custom" {
-		t.Fatal("explicit command should win for utm")
-	}
-	if externalVMCommand(&Driver{Hypervisor: HypervisorDeployCommand}) != "" {
-		t.Fatal("deploy-command without command should be empty")
-	}
-}
-
 type recordingRunner struct {
 	mu    sync.Mutex
 	calls []string
@@ -89,51 +66,6 @@ func (r *recordingRunner) callsCopy() []string {
 	return append([]string(nil), r.calls...)
 }
 
-func TestRunExternalVMCommandUTM(t *testing.T) {
-	runner := &recordingRunner{}
-	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
-
-	driver := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorUTM, Image: "xallet-vm/ubuntu"}
-	load := Manifest{ID: "vm-1", ServiceID: "vm-1"}
-	state, err := su.runExternalVMCommand(context.Background(), load, driver)
-	if err != nil {
-		t.Fatalf("run utm command: %v", err)
-	}
-	if state.Status != StatusStopped {
-		t.Fatalf("expected stopped, got %s", state.Status)
-	}
-	calls := runner.callsCopy()
-	if len(calls) != 1 || calls[0] != "utmctl boot xallet-vm-ubuntu" {
-		t.Fatalf("unexpected runner calls: %v", calls)
-	}
-}
-
-func TestRunExternalVMStopUTM(t *testing.T) {
-	runner := &recordingRunner{}
-	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
-
-	driver := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorUTM, Image: "xallet-vm/ubuntu"}
-	load := Manifest{ID: "vm-1", ServiceID: "vm-1"}
-	if _, err := su.runExternalVMStop(context.Background(), load, driver); err != nil {
-		t.Fatalf("run utm stop: %v", err)
-	}
-	calls := runner.callsCopy()
-	if len(calls) != 1 || calls[0] != "utmctl stop xallet-vm-ubuntu" {
-		t.Fatalf("unexpected runner calls: %v", calls)
-	}
-
-	// deploy-command has no stop verb and must not invoke anything.
-	deploy := &Driver{Kind: DriverVirtualMachine, Hypervisor: HypervisorDeployCommand, Command: "limactl x"}
-	if _, err := su.runExternalVMStop(context.Background(), load, deploy); err != nil {
-		t.Fatalf("deploy stop: %v", err)
-	}
-	if len(runner.callsCopy()) != 1 {
-		t.Fatalf("deploy-command should not run a stop command: %v", runner.callsCopy())
-	}
-}
-
 func TestConfigureVMAdapters(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
@@ -147,5 +79,25 @@ func TestConfigureVMAdapters(t *testing.T) {
 	}
 	if _, ok := su.vmManagerFor(HypervisorQEMU); !ok {
 		t.Fatal("qemu manager not available")
+	}
+}
+
+func TestExplicitCompositionDisablesInProcessVirtualizerFallback(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{
+		HypervisorQEMU: newFakeVirtualMachineManager(HypervisorQEMU),
+	})
+	su.SetVirtualizerPackageFallback(false)
+	if _, ok := su.vmManagerFor(HypervisorQEMU); ok {
+		t.Fatal("in-process QEMU manager remained available after the Organizer fallback was disabled")
+	}
+	if adapters := su.AvailableVMAdapters(); len(adapters) != 0 {
+		t.Fatalf("in-process virtualizer adapters remained visible: %v", adapters)
+	}
+
+	su.SetVirtualizerPackageFallback(true)
+	if _, ok := su.vmManagerFor(HypervisorQEMU); !ok {
+		t.Fatal("development virtualizer fallback was not restored")
 	}
 }

@@ -10,9 +10,58 @@ import (
 	"testing"
 )
 
+type fakeVirtualizerDiskPackage struct {
+	snapshots map[string][]string
+}
+
+func newDiskTestSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
+	supervisor := NewSupervisor(root, host, store, runner)
+	supervisor.virtualizerDiskPackage = &fakeVirtualizerDiskPackage{snapshots: map[string][]string{}}
+	return supervisor
+}
+
+func (p *fakeVirtualizerDiskPackage) CreateDisk(_ context.Context, path, _, _ string) (bool, error) {
+	if _, err := os.Stat(path); err == nil {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (p *fakeVirtualizerDiskPackage) DeleteDisk(_ context.Context, path string) error {
+	return os.RemoveAll(filepath.Dir(path))
+}
+
+func (p *fakeVirtualizerDiskPackage) InspectDisk(context.Context, string) (int64, bool, error) {
+	return 0, true, nil
+}
+
+func (p *fakeVirtualizerDiskPackage) ResizeDisk(context.Context, string, string) error { return nil }
+
+func (p *fakeVirtualizerDiskPackage) CreateSnapshot(_ context.Context, path, name string, retention int) error {
+	p.snapshots[path] = append(p.snapshots[path], name)
+	if retention > 0 && len(p.snapshots[path]) > retention {
+		p.snapshots[path] = p.snapshots[path][len(p.snapshots[path])-retention:]
+	}
+	return nil
+}
+
+func (p *fakeVirtualizerDiskPackage) ListSnapshots(_ context.Context, path string) ([]string, error) {
+	return append([]string(nil), p.snapshots[path]...), nil
+}
+
+func (p *fakeVirtualizerDiskPackage) RestoreSnapshot(context.Context, string, string) error {
+	return nil
+}
+
 func TestCreateDiskVMPlacement(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 
 	disk, err := su.CreateDisk(context.Background(), "scratch", "10G", DiskVM)
 	if err != nil {
@@ -39,7 +88,7 @@ func TestCreateDiskVMPlacement(t *testing.T) {
 
 func TestCreateDiskUnsupportedPlacement(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	if _, err := su.CreateDisk(context.Background(), "x", "10G", DiskDrive); err == nil {
 		t.Fatal("expected unsupported placement error")
 	}
@@ -48,7 +97,7 @@ func TestCreateDiskUnsupportedPlacement(t *testing.T) {
 func TestDiskSnapshotLifecycle(t *testing.T) {
 	runner := &fakeRunner{}
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, runner)
 
 	disk, err := su.CreateDisk(context.Background(), "snap", "10G", DiskVM)
 	if err != nil {
@@ -81,7 +130,7 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 
 func TestDeleteDiskRefusesWhenAttached(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 
 	disk, err := su.CreateDisk(context.Background(), "busy", "10G", DiskVM)
 	if err != nil {
@@ -110,7 +159,7 @@ func TestDeleteDiskRefusesWhenAttached(t *testing.T) {
 
 func TestDiskAPI(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/disks",
@@ -148,7 +197,7 @@ func TestDiskViewsProjectLoadsAndVolumes(t *testing.T) {
 		},
 	}
 	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 
 	// Mark the VM load running with a persisted disk path.
 	_ = store.SetStatus(load.ID, StatusRunning, "running")
@@ -180,7 +229,7 @@ func TestDiskAttachDetachAndVMStartUsesAttachedDisk(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	root := t.TempDir()
-	supervisor := NewSupervisor(root, HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(root, HostDesktop, store, &fakeRunner{})
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{HypervisorQEMU: manager})
 
 	disk, err := supervisor.CreateDisk(context.Background(), "attached", "10G", DiskVM)
@@ -229,7 +278,7 @@ func TestDiskAttachDetachAndVMStartUsesAttachedDisk(t *testing.T) {
 
 func TestDiskResizeRefusesWhileAttached(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	disk, err := supervisor.CreateDisk(context.Background(), "grow", "10G", DiskVM)
 	if err != nil {
 		t.Fatalf("create disk: %v", err)
@@ -255,7 +304,7 @@ func TestDiskResizeRefusesWhileAttached(t *testing.T) {
 
 func TestCreateHostAndOCIDisks(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 
 	hostDisk, err := su.CreateDisk(context.Background(), "webdir", "", DiskHost)
 	if err != nil {
@@ -295,7 +344,7 @@ func TestAttachHostAndOCIDisksInjectIntoLoads(t *testing.T) {
 	}
 	catalog := NewCatalog([]Manifest{proc, oci})
 	store := NewStore(HostDesktop, catalog)
-	su := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	su := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 
 	hostDisk, err := su.CreateDisk(context.Background(), "webroot", "", DiskHost)
 	if err != nil {

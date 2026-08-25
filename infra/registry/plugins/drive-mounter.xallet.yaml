@@ -1,0 +1,22 @@
+id: xallet.io/drive-mounter
+name: Xallet Drive Mounter Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - action
+  - observation
+capabilities:
+  - apply
+  - remove
+  - health
+provides:
+  - storage.mount
+executable: backend/bin/xallet-package-drive-mounter
+transport: ipc
+permissions:
+  - process
+  - filesystem:write

@@ -70,3 +70,19 @@ func TestDefaultHealthProberReportsUnhealthyHTTPStatus(t *testing.T) {
 		t.Fatalf("expected unhealthy 503 result, got %+v", result)
 	}
 }
+
+func TestDefaultHealthProberDoesNotExposeShellOutput(t *testing.T) {
+	prober := NewDefaultHealthProber(&healthRunner{
+		output: []byte("private token and /Users/example/project"),
+		err:    errors.New("command failed with private details"),
+	})
+	result := prober.Probe(context.Background(), ".", Manifest{
+		Health: &HealthCheck{Command: "health-check --ready"},
+	}, nil)
+	if result.Healthy || result.Message != "shell command probe failed" {
+		t.Fatalf("expected generic shell failure, got %+v", result)
+	}
+	if strings.Contains(result.Message, "private") || strings.Contains(result.Message, "/Users/example") {
+		t.Fatalf("shell output leaked into health result: %q", result.Message)
+	}
+}

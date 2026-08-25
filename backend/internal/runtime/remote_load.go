@@ -15,6 +15,9 @@ import (
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/google/uuid"
 )
 
@@ -388,14 +391,14 @@ func (s *Server) handleRemoteLoadLogs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "load log access is not approved", http.StatusForbidden)
 		return
 	}
-	_, _ = control.db.Exec(
-		`DELETE FROM remote_load_log_nonces WHERE created_at<?`,
-		timeText(control.now().Add(-24*time.Hour)),
-	)
-	if _, err := control.db.Exec(
-		`INSERT INTO remote_load_log_nonces(nonce,source_node_id,load_id,created_at) VALUES(?,?,?,?)`,
-		input.Nonce, source.NodeID, load.ID, timeText(control.now()),
-	); err != nil {
+	_ = control.remoteLoadLogNonceRepository().PruneRemoteLoadLogNonces(control.now().Add(-24 * time.Hour))
+	inserted, err := control.remoteLoadLogNonceRepository().RecordRemoteLoadLogNonce(packagekernel.RemoteLoadLogNonce{
+		Nonce:        input.Nonce,
+		SourceNodeID: source.NodeID,
+		LoadID:       load.ID,
+		CreatedAt:    control.now(),
+	})
+	if err != nil || !inserted {
 		http.Error(w, "remote load log request was already used", http.StatusConflict)
 		return
 	}
@@ -540,14 +543,15 @@ func (s *Server) acceptRemoteLoadCommand(
 			existing.PocketID != placement.PocketID ||
 			existing.GuestComputerID != input.GuestComputerID ||
 			existing.ServiceID != placement.ServiceID ||
-			existing.EngineID != placement.EngineID ||
+			existing.PackageID != placement.PackageID ||
+			string(existing.EngineID) != string(placement.EngineID) ||
 			existing.PlacementRevision != input.PlacementRevision ||
-			existing.DesiredStatus != input.DesiredStatus ||
+			string(existing.DesiredStatus) != string(input.DesiredStatus) ||
 			existing.ApprovalID != input.ApprovalID {
 			return RemoteLoadCommandRecord{}, false, errors.New("idempotency key was already used for another command")
 		}
 		if existing.Status == "accepted" {
-			if err := s.activateRemoteLoadCommand(control, &existing); err != nil {
+			if err := s.activateRemoteLoadCommand(ctx, control, &existing); err != nil {
 				return RemoteLoadCommandRecord{}, false, err
 			}
 		}
@@ -583,8 +587,8 @@ func (s *Server) acceptRemoteLoadCommand(
 		return RemoteLoadCommandRecord{}, false, errors.New("target host does not have the service definition")
 	}
 	driver, err := s.supervisor.driverFor(manifest)
-	if err != nil || driver.Kind != DriverOCI {
-		return RemoteLoadCommandRecord{}, false, errors.New("target service definition is not an OCI load")
+	if err != nil || !placementDriverSupported(driver) {
+		return RemoteLoadCommandRecord{}, false, errors.New("target service definition is not a placeable execution Package")
 	}
 	if source.NodeID != identity.NodeID {
 		approval, err := resolveRemoteLoadApproval(control, input)
@@ -601,12 +605,23 @@ func (s *Server) acceptRemoteLoadCommand(
 			return RemoteLoadCommandRecord{}, false, errors.New("load approval is not approved")
 		}
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
-	}
-	if !engineAvailable(inventories, placement.EngineID) {
-		return RemoteLoadCommandRecord{}, false, errors.New("placed engine is not ready on the target host")
+	if isWorkerPlacementDriver(driver) {
+		inventory, inventoryErr := control.GetHostRuntimeInventory(identity.NodeID)
+		if inventoryErr != nil {
+			return RemoteLoadCommandRecord{}, false, inventoryErr
+		}
+		pkg, reason := findWorkerPlacementPackage(inventory, driver)
+		if pkg.ID == "" || pkg.ID != placement.PackageID {
+			if reason == "" {
+				reason = "placed Worker Package is not ready on the target host"
+			}
+			return RemoteLoadCommandRecord{}, false, errors.New(reason)
+		}
+	} else {
+		inventories := s.supervisor.engineInventory(ctx)
+		if !engineAvailable(inventories, placement.EngineID) {
+			return RemoteLoadCommandRecord{}, false, errors.New("placed engine is not ready on the target host")
+		}
 	}
 
 	now := time.Now().UTC()
@@ -618,9 +633,10 @@ func (s *Server) acceptRemoteLoadCommand(
 		PocketID:          placement.PocketID,
 		GuestComputerID:   placement.GuestComputerID,
 		ServiceID:         placement.ServiceID,
-		EngineID:          placement.EngineID,
+		PackageID:         placement.PackageID,
+		EngineID:          string(placement.EngineID),
 		PlacementRevision: placement.Revision,
-		DesiredStatus:     input.DesiredStatus,
+		DesiredStatus:     string(input.DesiredStatus),
 		ApprovalID:        input.ApprovalID,
 		IdempotencyKey:    input.IdempotencyKey,
 		Status:            "accepted",
@@ -639,13 +655,14 @@ func (s *Server) acceptRemoteLoadCommand(
 		"desiredStatus":     record.DesiredStatus,
 		"approvalId":        record.ApprovalID,
 	})
-	if err := s.activateRemoteLoadCommand(control, &record); err != nil {
+	if err := s.activateRemoteLoadCommand(ctx, control, &record); err != nil {
 		return RemoteLoadCommandRecord{}, false, err
 	}
 	return record, false, nil
 }
 
 func (s *Server) activateRemoteLoadCommand(
+	ctx context.Context,
 	control *ControlPlane,
 	record *RemoteLoadCommandRecord,
 ) error {
@@ -673,7 +690,46 @@ func (s *Server) activateRemoteLoadCommand(
 	} else if !acquired {
 		return errors.New("load execution lease is held by another host")
 	}
-	if _, err := s.supervisor.SetDesired(load, record.DesiredStatus); err != nil {
+	if driver, driverErr := s.supervisor.driverFor(load); driverErr == nil && isWorkerPlacementDriver(driver) && LoadStatus(record.DesiredStatus) == StatusRunning {
+		approval, approvalErr := control.GetLoadApproval(record.ApprovalID)
+		if approvalErr != nil {
+			return approvalErr
+		}
+		identity, identityErr := s.store.LocalIdentity()
+		if identityErr != nil {
+			return identityErr
+		}
+		workerID := strings.TrimSpace(load.WorkerID)
+		if workerID == "" {
+			workerID = s.store.WorkerIDForLoad(load.ID)
+		}
+		authorizationRequest := packageprotocol.AuthorizationRequest{
+			Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: record.ID + ":apply",
+			Action: pluginprotocol.OperationApply, Capability: workerPlacementCapability,
+			PackageID: driver.Package, NodeID: identity.NodeID, WorkerID: workerID,
+			PocketID: placement.PocketID, ItemID: load.ItemID, ApprovalID: approval.ID,
+			CapabilityContext: append([]string(nil), load.Capabilities...),
+		}
+		authorization, authorizationErr := packagekernel.BuildAuthorizationContext(authorizationRequest, packageprotocol.AuthorizationDecisionRecord{
+			Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: authorizationRequest.RequestID,
+			Decision: packageprotocol.AuthorizationApproved, GrantID: approval.GrantID,
+			ApprovalID: approval.ID, Reason: "approved signed remote Worker activation",
+		})
+		if authorizationErr != nil {
+			return authorizationErr
+		}
+		s.store.SetDesiredStatus(load.ID, StatusRunning)
+		state, startErr := s.supervisor.startWorkerPackageWithAuthorization(ctx, load, driver, &authorization)
+		if startErr != nil {
+			return startErr
+		}
+		if state.Status != StatusRunning && state.Status != StatusStarting {
+			return errors.New("remote Worker did not remain running after activation")
+		}
+		record.Status = "started"
+		return control.UpdateRemoteLoadCommandStatus(record.ID, record.Status)
+	}
+	if _, err := s.supervisor.SetDesired(load, LoadStatus(record.DesiredStatus)); err != nil {
 		return err
 	}
 	if state, ok := s.store.Get(load.ID); ok {
@@ -689,14 +745,22 @@ func runtimeManifestForPlacement(
 	host HostKind,
 ) (Manifest, error) {
 	target, ok := definition.Hosts[host]
-	if !ok || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverOCI {
-		return Manifest{}, errors.New("target service definition is not enabled for OCI on this host")
+	if !ok || !target.Enabled || target.Driver == nil || !placementDriverSupported(target.Driver) {
+		return Manifest{}, errors.New("target service definition is not enabled for placement on this host")
 	}
 	driver := *target.Driver
-	driver.Engine = cloneEnginePlacement(target.Driver.Engine)
-	driver.Engine.Pin = placement.EngineID
-	driver.Engine.Prefer = nil
-	driver.Engine.Avoid = nil
+	if driver.Kind == DriverOCI {
+		driver.Engine = cloneEnginePlacement(target.Driver.Engine)
+		driver.Engine.Pin = placement.EngineID
+		driver.Engine.Prefer = nil
+		driver.Engine.Avoid = nil
+	} else if isWorkerPlacementDriver(&driver) {
+		if placement.PackageID == "" || placement.PackageID != strings.TrimSpace(driver.Package) {
+			return Manifest{}, errors.New("target Worker placement Package does not match the service definition")
+		}
+	} else {
+		return Manifest{}, errors.New("target service definition does not have a supported placement driver")
+	}
 	target.Driver = &driver
 	hosts := make(map[HostKind]HostTarget, len(definition.Hosts))
 	for hostID, hostTarget := range definition.Hosts {
@@ -822,7 +886,7 @@ func remoteLoadCommandPlacement(input RemoteLoadCommandInput, entityID, targetNo
 	if placement.LoadID != input.LoadID || placement.PocketID != input.PocketID ||
 		placement.GuestComputerID != input.GuestComputerID || placement.Revision != input.PlacementRevision ||
 		placement.EntityID != entityID || placement.TargetNodeID != targetNodeID ||
-		placement.ServiceID == "" || placement.EngineID == "" || placement.Status != LoadPlacementPlanned {
+		placement.ServiceID == "" || (placement.EngineID == "") == (placement.PackageID == "") || placement.Status != LoadPlacementPlanned {
 		return LoadPlacement{}, errors.New("remote load command placement is not valid for this target")
 	}
 	return placement, nil
@@ -832,7 +896,7 @@ func sameRemoteLoadPlacement(left, right LoadPlacement) bool {
 	return left.LoadID == right.LoadID && left.PocketID == right.PocketID &&
 		left.ServiceID == right.ServiceID && left.EntityID == right.EntityID &&
 		left.TargetNodeID == right.TargetNodeID && left.GuestComputerID == right.GuestComputerID &&
-		left.EngineID == right.EngineID && left.Revision == right.Revision && left.Status == right.Status &&
+		left.PackageID == right.PackageID && left.EngineID == right.EngineID && left.Revision == right.Revision && left.Status == right.Status &&
 		left.Reason == right.Reason
 }
 
@@ -853,56 +917,13 @@ func manifestWithID(value Manifest, loadID string) Manifest {
 }
 
 func (c *ControlPlane) SaveRemoteLoadCommand(value RemoteLoadCommandRecord) error {
-	_, err := c.db.Exec(
-		`INSERT INTO remote_load_commands(id,source_node_id,target_node_id,load_id,pocket_id,guest_computer_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		value.ID,
-		value.SourceNodeID,
-		value.TargetNodeID,
-		value.LoadID,
-		value.PocketID,
-		value.GuestComputerID,
-		value.ServiceID,
-		value.EngineID,
-		value.PlacementRevision,
-		value.DesiredStatus,
-		value.ApprovalID,
-		value.IdempotencyKey,
-		value.Status,
-		timeText(value.AcceptedAt),
-	)
-	return err
+	return c.remoteLoadCommandRepository().PutRemoteLoadCommand(value)
 }
 
 func (c *ControlPlane) GetRemoteLoadCommand(idempotencyKey string) (RemoteLoadCommandRecord, error) {
-	var value RemoteLoadCommandRecord
-	var accepted string
-	err := c.db.QueryRow(
-		`SELECT id,source_node_id,target_node_id,load_id,pocket_id,guest_computer_id,service_id,engine_id,placement_revision,desired_status,approval_id,idempotency_key,status,accepted_at FROM remote_load_commands WHERE idempotency_key=?`,
-		idempotencyKey,
-	).Scan(
-		&value.ID,
-		&value.SourceNodeID,
-		&value.TargetNodeID,
-		&value.LoadID,
-		&value.PocketID,
-		&value.GuestComputerID,
-		&value.ServiceID,
-		&value.EngineID,
-		&value.PlacementRevision,
-		&value.DesiredStatus,
-		&value.ApprovalID,
-		&value.IdempotencyKey,
-		&value.Status,
-		&accepted,
-	)
-	if err != nil {
-		return value, err
-	}
-	value.AcceptedAt = parseTime(accepted)
-	return value, nil
+	return c.remoteLoadCommandRepository().GetRemoteLoadCommand(idempotencyKey)
 }
 
 func (c *ControlPlane) UpdateRemoteLoadCommandStatus(id, status string) error {
-	_, err := c.db.Exec(`UPDATE remote_load_commands SET status=? WHERE id=?`, status, id)
-	return err
+	return c.remoteLoadCommandRepository().UpdateRemoteLoadCommandStatus(id, status)
 }

@@ -22,6 +22,7 @@ export type DesktopComputerSoftware = {
   workers: Array<{ id: string; packageId: string; containerId?: string; status: string; health?: string }>;
   containers: Array<{ id: string; managerPackageId: string; status: string; health?: string }>;
   installations: Array<{ id: string; packageId: string; name: string; version?: string; status: string; provides?: string[] }>;
+  relations: Array<{ from: string; to: string; kind: string; confidence?: string }>;
 };
 
 export type DesktopComputerDetail = DesktopComputer & { software: DesktopComputerSoftware };

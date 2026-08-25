@@ -97,7 +97,7 @@ Acceptance:
 - unsupported hypervisor combinations fail with an explicit planning message;
 - catalog and inventory tests cover the new fields; and
 - `npm --workspace @xallet/runtime-core run compile` and
-  `go test ./internal/runtime ./xalletd` pass.
+  `go test ./internal/runtime ./cmd/xalletd` pass.
 
 ### Milestone 2: Hypervisor adapter contract and QEMU lifecycle
 
@@ -140,7 +140,8 @@ Implemented in the current slice:
 
 Remaining in this milestone:
 
-- per-workload qcow2 disk creation via `qemu-img` from a base image;
+- per-workload qcow2 disk creation through the selected virtualizer Organizer
+  Package;
 - guest-health probing (TCP/SSH) wired to the `guestHealth` manifest field;
 - graceful guest powerdown through the QEMU QMP monitor instead of SIGTERM;
 - endpoint publication through the existing entity ingress model.
@@ -154,13 +155,13 @@ adapter remains the final, cgo-bound piece.
 
 Deliverables:
 
-- per-workload qcow2 disk provisioning via `qemu-img`, idempotent across
-  restarts and reused under `workloads/virtual-machines/<id>/`;
+- per-workload qcow2 disk provisioning via the typed virtualizer Organizer
+  contract, idempotent across restarts and reused under the runtime disk tree;
 - guest user-mode networking with per-endpoint host forwarding;
 - guest health probing (TCP/SSH round-trip) that drives `healthy`/
   `unhealthy` workload status;
-- VM snapshots with configurable retention: create, list, and restore over
-  `qemu-img`, exposed through the workload API;
+- VM snapshots with configurable retention: create, list, and restore through
+  `xallet.virtualizer.v1`, exposed through the workload API;
 - `graphics: vnc` and `virtio` display support for interactive guest sessions;
 - a generic `deploy-command` fallback for remote virtualisers (cloud VMs,
   WSL/UTM CLI, Lima), before provider-specific drivers; and
@@ -176,13 +177,14 @@ Acceptance:
 
 Implemented in the current slice:
 
-- `prepareVirtualMachineDisk`: idempotent qcow2 provisioning (`qemu-img create`)
-  with the resolved disk path persisted in VM state;
+- typed virtualizer Organizer disk operations: idempotent qcow2/raw
+  provisioning, inspection, resize/delete, and snapshot actions with the
+  resolved disk path persisted in VM state;
 - `qemuNetArgs`: user-mode networking with `hostfwd` for declared endpoints;
 - `probeVMGuest`/`guestHealthAddress` wired into `reconcileVirtualMachine` to
   drive guest `healthy`/`unhealthy`/`not-configured` status;
-- snapshot `createVMSnapshot`/`listVMSnapshots`/`restoreVMSnapshot` with
-  retention pruning, plus `/api/workloads/{id}/vm-snapshots` API;
+- Package-owned snapshot create/list/restore with retention pruning, plus
+  `/api/workloads/{id}/vm-snapshots` API;
 - `deploy-command` hypervisor fallback executing a one-shot virtualiser
   command (e.g. `limactl`, UTM CLI);
 - restart-safe restore: restoring requires the VM to be stopped; and

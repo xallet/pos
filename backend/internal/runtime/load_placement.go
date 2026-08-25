@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 	"github.com/google/uuid"
 )
 
@@ -29,11 +31,302 @@ var ErrCrossComputerStoragePlacement = errors.New("cross-Computer storage placem
 // engines on one Computer; an entity-wide peer tunnel is a later XNI driver.
 var ErrCrossComputerNetworkPlacement = errors.New("cross-Computer network placement is not supported")
 
+func loadPlacementResolutionCandidate(node NodeRecord, engine EngineInventory, priority int) packagekernel.ResolutionCandidate {
+	capabilities := []string{"container.create", "oci.containers", "runtime.oci." + string(engine.EngineID)}
+	capabilities = append(capabilities, engine.Capabilities...)
+	return packagekernel.ResolutionCandidate{
+		PackageID: ociPackageID(engine.EngineID),
+		PackageRoles: []packageprotocol.Role{
+			packageprotocol.RoleManager,
+			packageprotocol.RoleBuilder,
+		},
+		NodeID: node.NodeID, Priority: priority,
+		ManagerPackageID: ociPackageID(engine.EngineID),
+		BuilderPackageID: ociPackageID(engine.EngineID),
+		Capabilities:     uniqueSortedStrings(capabilities),
+		Status:           "available",
+		Health:           enginePlacementHealth(engine),
+		Trust:            string(node.TrustLevel),
+	}
+}
+
+func loadPlacementResolutionKey(packageID, nodeID string) string {
+	return strings.TrimSpace(packageID) + "\x00" + strings.TrimSpace(nodeID)
+}
+
+const workerPlacementCapability = "worker.apply"
+
+func isWorkerPlacementDriver(driver *Driver) bool {
+	return driver != nil && driver.Kind == DriverProcess && strings.TrimSpace(driver.Package) != ""
+}
+
+func placementDriverSupported(driver *Driver) bool {
+	return driver != nil && (driver.Kind == DriverOCI || isWorkerPlacementDriver(driver))
+}
+
+func workerPlacementPackageCapabilities(pkg HostRuntimePackage) []string {
+	capabilities := append([]string(nil), pkg.Capabilities...)
+	for _, capability := range pkg.Capabilities {
+		if strings.TrimSpace(capability) == "apply" || strings.TrimSpace(capability) == workerPlacementCapability {
+			capabilities = append(capabilities, workerPlacementCapability)
+		}
+	}
+	return uniqueSortedStrings(capabilities)
+}
+
+func workerPlacementResolutionCandidate(node NodeRecord, pkg HostRuntimePackage, priority int) packagekernel.ResolutionCandidate {
+	roles := make([]packageprotocol.Role, 0, len(pkg.Roles))
+	for _, role := range pkg.Roles {
+		roles = append(roles, packageprotocol.Role(role))
+	}
+	status := strings.TrimSpace(pkg.Status)
+	if status == "" {
+		status = "available"
+	}
+	return packagekernel.ResolutionCandidate{
+		PackageID: pkg.ID, PackageRoles: roles, NodeID: node.NodeID, Priority: priority,
+		Capabilities: workerPlacementPackageCapabilities(pkg), Status: status,
+		Health: "healthy", Trust: string(node.TrustLevel),
+	}
+}
+
+func findWorkerPlacementPackage(inventory HostRuntimeInventory, driver *Driver) (HostRuntimePackage, string) {
+	for _, pkg := range inventory.Packages {
+		if pkg.ID != strings.TrimSpace(driver.Package) {
+			continue
+		}
+		hasWorkerRole := false
+		for _, role := range pkg.Roles {
+			if role == PackageRoleWorker {
+				hasWorkerRole = true
+				break
+			}
+		}
+		if !hasWorkerRole {
+			return HostRuntimePackage{}, "observed Package is not a Worker Package"
+		}
+		if version := strings.TrimSpace(driver.PluginVersion); version != "" && strings.TrimSpace(pkg.Version) != "" && version != pkg.Version {
+			return HostRuntimePackage{}, "observed Worker Package version does not match the requested version"
+		}
+		capabilities := workerPlacementPackageCapabilities(pkg)
+		for _, capability := range capabilities {
+			if capability == workerPlacementCapability {
+				status := strings.ToLower(strings.TrimSpace(pkg.Status))
+				if status == "blocked" || status == "failed" || status == "disabled" || status == "unavailable" {
+					return HostRuntimePackage{}, "Worker Package is unavailable"
+				}
+				pkg.Capabilities = capabilities
+				return pkg, "observed Worker Package provides worker.apply"
+			}
+		}
+		return HostRuntimePackage{}, "Worker Package does not provide worker.apply"
+	}
+	return HostRuntimePackage{}, "requested Worker Package is not observed on Computer"
+}
+
+type workerPlacementCandidate struct {
+	view       LoadPlacementCandidate
+	packageRef HostRuntimePackage
+	node       NodeRecord
+	trust      NodeTrustLevel
+	lastSeen   time.Time
+	cpuPercent float64
+	memory     uint64
+	metrics    bool
+	cpuLimit   float64
+	memoryCap  uint64
+}
+
+func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, input LoadPlacementInput) (LoadPlacementAssessment, error) {
+	assessment := LoadPlacementAssessment{LoadID: load.ID, Candidates: []LoadPlacementCandidate{}, CheckedAt: c.now()}
+	if !isWorkerPlacementDriver(driver) {
+		assessment.BlockedReason = "Load does not have a direct Worker Package"
+		return assessment, nil
+	}
+	if input.GuestComputerID != "" {
+		assessment.BlockedReason = "direct Worker placement cannot target a guest Computer"
+		return assessment, nil
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return assessment, err
+	}
+	inventories, err := c.ListHostRuntimeInventories()
+	if err != nil {
+		return assessment, err
+	}
+	eligible := []workerPlacementCandidate{}
+	for _, inventory := range inventories {
+		if inventory.EntityID != entity.ID {
+			continue
+		}
+		view := LoadPlacementCandidate{ComputerNodeID: inventory.NodeID, PackageID: strings.TrimSpace(driver.Package)}
+		if !runtimeInventoryObservedFresh(inventory.ObservedAt, assessment.CheckedAt) {
+			view.Reason = "runtime inventory is stale"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		node, found := c.store.GetNode(inventory.NodeID)
+		if !found || !isRuntimePeer(node) {
+			view.Reason = "node is not an eligible host Computer"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if node.TrustLevel != NodeTrustPaired && node.TrustLevel != NodeTrustTrusted {
+			view.Reason = "host Computer is not paired or trusted"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if input.PreferredNodeID != "" && node.NodeID != input.PreferredNodeID {
+			view.Reason = "not the requested Computer"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if loadPlacementNodeExcluded(node.NodeID, input) {
+			view.Reason = "Computer is excluded from this placement"
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if capacityErr := validateComputerResourceCapacity(driver.Resources, inventory.Computer); capacityErr != nil {
+			view.Reason = capacityErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		pkg, reason := findWorkerPlacementPackage(inventory, driver)
+		if pkg.ID == "" {
+			view.Reason = reason
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		if constraintErr := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, node.NodeID, EngineID(""), "", input); constraintErr != nil {
+			view.Reason = constraintErr.Error()
+			assessment.Candidates = append(assessment.Candidates, view)
+			continue
+		}
+		view.Eligible = true
+		view.Reason = reason
+		assessment.Candidates = append(assessment.Candidates, view)
+		eligible = append(eligible, workerPlacementCandidate{
+			view: view, packageRef: pkg, node: node, trust: node.TrustLevel, lastSeen: node.LastSeen,
+			cpuPercent: inventory.Computer.Health.ManagedCPUPercent + inventory.Computer.Health.ExternalCPUPercent,
+			memory:     inventory.Computer.Health.ManagedMemoryBytes + inventory.Computer.Health.ExternalMemoryBytes,
+			metrics:    inventory.Computer.Health.ResourcePressureKnown, cpuLimit: computerCPUCapacity(inventory.Computer),
+			memoryCap: inventory.Computer.MemoryCapacityBytes,
+		})
+	}
+	if len(eligible) == 0 {
+		assessment.BlockedReason = "no trusted host observes the requested Worker Package"
+		if trail, resolveErr := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{ID: "placement:" + load.ID, Capability: workerPlacementCapability}, nil); resolveErr == nil {
+			assessment.Resolution = trail
+		}
+		return assessment, nil
+	}
+	sort.Slice(eligible, func(i, j int) bool {
+		left, right := eligible[i], eligible[j]
+		if left.trust != right.trust {
+			return left.trust == NodeTrustTrusted
+		}
+		if left.metrics != right.metrics {
+			return left.metrics
+		}
+		if left.metrics {
+			if left.cpuLimit > 0 && right.cpuLimit > 0 {
+				leftCPU, rightCPU := left.cpuPercent/left.cpuLimit, right.cpuPercent/right.cpuLimit
+				if leftCPU != rightCPU {
+					return leftCPU < rightCPU
+				}
+			} else if left.cpuPercent != right.cpuPercent {
+				return left.cpuPercent < right.cpuPercent
+			}
+			if left.memoryCap > 0 && right.memoryCap > 0 {
+				leftMemory, rightMemory := float64(left.memory)/float64(left.memoryCap), float64(right.memory)/float64(right.memoryCap)
+				if leftMemory != rightMemory {
+					return leftMemory < rightMemory
+				}
+			} else if left.memory != right.memory {
+				return left.memory < right.memory
+			}
+		}
+		if !left.lastSeen.Equal(right.lastSeen) {
+			return left.lastSeen.After(right.lastSeen)
+		}
+		return left.view.ComputerNodeID < right.view.ComputerNodeID
+	})
+	resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0, len(eligible))
+	byKey := make(map[string]LoadPlacementCandidate, len(eligible))
+	for index, value := range eligible {
+		candidate := workerPlacementResolutionCandidate(value.node, value.packageRef, len(eligible)-index)
+		resolutionCandidates = append(resolutionCandidates, candidate)
+		byKey[loadPlacementResolutionKey(candidate.PackageID, candidate.NodeID)] = value.view
+	}
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{ID: "placement:" + load.ID, Capability: workerPlacementCapability}, resolutionCandidates)
+	if err != nil {
+		return assessment, err
+	}
+	assessment.Resolution = trail
+	if trail.Status != packagekernel.ResolutionResolved {
+		assessment.BlockedReason = "no eligible Worker Package/Computer can provide worker.apply"
+		return assessment, nil
+	}
+	selected, found := byKey[loadPlacementResolutionKey(trail.SelectedPackageID, trail.SelectedNodeID)]
+	if !found {
+		assessment.BlockedReason = "kernel selected an unknown Worker placement candidate"
+		return assessment, nil
+	}
+	assessment.Selected = &selected
+	return assessment, nil
+}
+
+func (c *ControlPlane) PlanWorkerLoadPlacement(load Manifest, driver *Driver, input LoadPlacementInput) (LoadPlacement, error) {
+	assessment, err := c.AssessWorkerLoadPlacement(load, driver, input)
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	if assessment.Selected == nil {
+		if assessment.BlockedReason != "" {
+			return LoadPlacement{}, errors.New(assessment.BlockedReason)
+		}
+		return LoadPlacement{}, errors.New("kernel could not resolve Worker placement")
+	}
+	entity, err := c.GetEntity()
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	now := c.now()
+	placement := LoadPlacement{
+		LoadID: load.ID, PocketID: c.store.PocketIDForLoad(load.ID), ServiceID: load.ServiceID,
+		EntityID: entity.ID, TargetNodeID: assessment.Selected.ComputerNodeID,
+		PackageID: assessment.Selected.PackageID, Revision: 1, Status: LoadPlacementPlanned,
+		Reason: assessment.Selected.Reason, CreatedAt: now, UpdatedAt: now,
+	}
+	if existing, getErr := c.GetLoadPlacement(load.ID); getErr == nil {
+		placement.Revision = existing.Revision + 1
+		placement.CreatedAt = existing.CreatedAt
+	}
+	if err := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, placement.TargetNodeID, EngineID(""), "", input); err != nil {
+		return LoadPlacement{}, err
+	}
+	if err := c.applyLoadPlacement(placement); err != nil {
+		return LoadPlacement{}, err
+	}
+	c.audit(entity.ID, "LOAD_PLACEMENT_RESOLVED", load.ID, map[string]any{
+		"resolution": assessment.Resolution, "targetNodeId": placement.TargetNodeID, "packageId": placement.PackageID,
+	})
+	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
+		"targetNodeId": placement.TargetNodeID, "packageId": placement.PackageID, "revision": placement.Revision,
+	})
+	c.control("LOAD_PLACEMENT_UPDATED", entity.ID, map[string]any{"loadId": load.ID})
+	return placement, nil
+}
+
 // AssessLoadPlacement is the planner's read-only Computer view. It evaluates
 // the same fresh inventory, trust, capacity, runtime, and Pocket-Core
 // boundaries used by placement, but never writes a placement record.
 func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input LoadPlacementInput) (LoadPlacementAssessment, error) {
 	assessment := LoadPlacementAssessment{LoadID: load.ID, Candidates: []LoadPlacementCandidate{}, CheckedAt: c.now()}
+	if isWorkerPlacementDriver(driver) {
+		return c.AssessWorkerLoadPlacement(load, driver, input)
+	}
 	if driver == nil || driver.Kind != DriverOCI {
 		assessment.BlockedReason = "Load does not have an OCI runtime definition"
 		return assessment, nil
@@ -52,6 +345,8 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 	}
 	type candidate struct {
 		view           LoadPlacementCandidate
+		node           NodeRecord
+		engine         EngineInventory
 		trust          NodeTrustLevel
 		lastSeen       time.Time
 		cpuPercent     float64
@@ -119,7 +414,7 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 		view.Reason = reason
 		assessment.Candidates = append(assessment.Candidates, view)
 		eligible = append(eligible, candidate{
-			view: view, trust: node.TrustLevel, lastSeen: node.LastSeen,
+			view: view, node: node, engine: engine, trust: node.TrustLevel, lastSeen: node.LastSeen,
 			cpuPercent:  inventory.Computer.Health.ManagedCPUPercent + inventory.Computer.Health.ExternalCPUPercent,
 			memoryBytes: inventory.Computer.Health.ManagedMemoryBytes + inventory.Computer.Health.ExternalMemoryBytes,
 			metrics:     inventory.Computer.Health.ResourcePressureKnown, cpuCapacity: computerCPUCapacity(inventory.Computer),
@@ -128,6 +423,11 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 	}
 	if len(eligible) == 0 {
 		assessment.BlockedReason = "no trusted host has a fresh compatible runtime inventory"
+		if trail, resolveErr := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+			ID: "placement:" + load.ID, Capability: "container.create",
+		}, nil); resolveErr == nil {
+			assessment.Resolution = trail
+		}
 		return assessment, nil
 	}
 	sort.Slice(eligible, func(i, j int) bool {
@@ -161,7 +461,30 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 		}
 		return left.view.ComputerNodeID < right.view.ComputerNodeID
 	})
-	selected := eligible[0].view
+	resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0, len(eligible))
+	byKey := make(map[string]LoadPlacementCandidate, len(eligible))
+	for index, value := range eligible {
+		priority := len(eligible) - index
+		candidate := loadPlacementResolutionCandidate(value.node, value.engine, priority)
+		resolutionCandidates = append(resolutionCandidates, candidate)
+		byKey[loadPlacementResolutionKey(candidate.PackageID, candidate.NodeID)] = value.view
+	}
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "placement:" + load.ID, Capability: "container.create",
+	}, resolutionCandidates)
+	if err != nil {
+		return assessment, err
+	}
+	assessment.Resolution = trail
+	if trail.Status != packagekernel.ResolutionResolved {
+		assessment.BlockedReason = "no eligible Package/Node can provide container.create"
+		return assessment, nil
+	}
+	selected, found := byKey[loadPlacementResolutionKey(trail.SelectedPackageID, trail.SelectedNodeID)]
+	if !found {
+		assessment.BlockedReason = "kernel selected an unknown placement candidate"
+		return assessment, nil
+	}
 	assessment.Selected = &selected
 	return assessment, nil
 }
@@ -171,6 +494,9 @@ func (c *ControlPlane) PlanLoadPlacement(
 	driver *Driver,
 	input LoadPlacementInput,
 ) (LoadPlacement, error) {
+	if isWorkerPlacementDriver(driver) {
+		return c.PlanWorkerLoadPlacement(load, driver, input)
+	}
 	if input.GuestComputerID != "" {
 		return c.PlanGuestLoadPlacement(load, driver, input.GuestComputerID, input)
 	}
@@ -289,6 +615,27 @@ func (c *ControlPlane) PlanLoadPlacement(
 		return left.node.NodeID < right.node.NodeID
 	})
 	selected := candidates[0]
+	resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0, len(candidates))
+	byKey := make(map[string]candidate, len(candidates))
+	for index, value := range candidates {
+		priority := len(candidates) - index
+		resolvedCandidate := loadPlacementResolutionCandidate(value.node, value.engine, priority)
+		resolutionCandidates = append(resolutionCandidates, resolvedCandidate)
+		byKey[loadPlacementResolutionKey(resolvedCandidate.PackageID, resolvedCandidate.NodeID)] = value
+	}
+	resolution, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "placement:" + load.ID, Capability: "container.create",
+	}, resolutionCandidates)
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	if resolution.Status != packagekernel.ResolutionResolved {
+		return LoadPlacement{}, fmt.Errorf("kernel could not resolve container.create placement for Load %s", load.ID)
+	}
+	selected, found := byKey[loadPlacementResolutionKey(resolution.SelectedPackageID, resolution.SelectedNodeID)]
+	if !found {
+		return LoadPlacement{}, errors.New("kernel selected an unknown Load placement candidate")
+	}
 	if err := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, selected.node.NodeID, selected.engine.EngineID, "", input); err != nil {
 		return LoadPlacement{}, err
 	}
@@ -313,6 +660,11 @@ func (c *ControlPlane) PlanLoadPlacement(
 	if err := c.applyLoadPlacement(placement); err != nil {
 		return LoadPlacement{}, err
 	}
+	c.audit(entity.ID, "LOAD_PLACEMENT_RESOLVED", load.ID, map[string]any{
+		"resolution":   resolution,
+		"targetNodeId": placement.TargetNodeID,
+		"engineId":     placement.EngineID,
+	})
 	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
 		"targetNodeId":     placement.TargetNodeID,
 		"guestComputerId":  placement.GuestComputerID,
@@ -468,6 +820,19 @@ func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, gue
 	if err := c.validateLoadPlacementCoreAnchorsWithInput(load.ID, node.NodeID, resolved.EngineID, guestComputerID, placementInput); err != nil {
 		return LoadPlacement{}, err
 	}
+	resolution, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "placement:" + load.ID, Capability: "container.create",
+	}, []packagekernel.ResolutionCandidate{
+		loadPlacementResolutionCandidate(node, selected, 1),
+	})
+	if err != nil {
+		return LoadPlacement{}, err
+	}
+	if resolution.Status != packagekernel.ResolutionResolved ||
+		resolution.SelectedPackageID != resolved.PackageID || resolution.SelectedNodeID != node.NodeID {
+		return LoadPlacement{}, errors.New("kernel could not resolve guest Computer container.create placement")
+	}
+	resolved.Resolution = resolution
 	now := c.now()
 	placement := LoadPlacement{
 		LoadID:          load.ID,
@@ -493,6 +858,9 @@ func (c *ControlPlane) PlanGuestLoadPlacement(load Manifest, driver *Driver, gue
 	if pocketID, item, found := c.store.loadPocketContext(load.ID); found && item.Kind == PocketItemContainer {
 		_, _ = c.store.SetPocketItemContainerRuntime(pocketID, item.ID, resolved)
 	}
+	c.audit(entity.ID, "LOAD_PLACEMENT_RESOLVED", load.ID, map[string]any{
+		"resolution": resolution, "targetNodeId": node.NodeID, "guestComputerId": guestComputerID, "engineId": resolved.EngineID,
+	})
 	c.audit(entity.ID, "LOAD_PLACEMENT_UPDATED", load.ID, map[string]any{
 		"targetNodeId": node.NodeID, "guestComputerId": guestComputerID, "engineId": resolved.EngineID, "revision": placement.Revision,
 	})
@@ -807,8 +1175,8 @@ func (c *ControlPlane) applyLoadPlacement(value LoadPlacement) error {
 	if value.LoadID == "" {
 		return errors.New("load placement load ID is required")
 	}
-	if value.ServiceID == "" || value.EngineID == "" || value.Revision <= 0 || value.Status != LoadPlacementPlanned {
-		return errors.New("load placement service, engine, planned status, and positive revision are required")
+	if value.ServiceID == "" || (value.EngineID == "") == (value.PackageID == "") || value.Revision <= 0 || value.Status != LoadPlacementPlanned {
+		return errors.New("load placement service, execution Package, planned status, and positive revision are required")
 	}
 	if value.PocketID == "" {
 		value.PocketID = c.store.PocketIDForLoad(value.LoadID)
@@ -820,68 +1188,59 @@ func (c *ControlPlane) applyLoadPlacement(value LoadPlacement) error {
 	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
 		return errors.New("load placement target must be a host node in the entity")
 	}
-	_, err := c.db.Exec(
-		`INSERT INTO load_placements(load_id,pocket_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(load_id) DO UPDATE SET pocket_id=excluded.pocket_id,service_id=excluded.service_id,entity_id=excluded.entity_id,target_node_id=excluded.target_node_id,guest_computer_id=excluded.guest_computer_id,engine_id=excluded.engine_id,revision=excluded.revision,status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`,
-		value.LoadID,
-		value.PocketID,
-		value.ServiceID,
-		value.EntityID,
-		value.TargetNodeID,
-		value.GuestComputerID,
-		value.EngineID,
-		value.Revision,
-		value.Status,
-		value.Reason,
-		timeText(value.CreatedAt),
-		timeText(value.UpdatedAt),
-	)
-	return err
+	return c.loadPlacementRepository().PutLoadPlacement(packagekernel.LoadPlacementRecord{
+		LoadID:          value.LoadID,
+		PocketID:        value.PocketID,
+		ServiceID:       value.ServiceID,
+		EntityID:        value.EntityID,
+		TargetNodeID:    value.TargetNodeID,
+		GuestComputerID: value.GuestComputerID,
+		PackageID:       value.PackageID,
+		EngineID:        string(value.EngineID),
+		Revision:        value.Revision,
+		Status:          string(value.Status),
+		Reason:          value.Reason,
+		CreatedAt:       value.CreatedAt,
+		UpdatedAt:       value.UpdatedAt,
+	})
 }
 
 func (c *ControlPlane) GetLoadPlacement(loadID string) (LoadPlacement, error) {
-	var value LoadPlacement
-	var created, updated string
-	err := c.db.QueryRow(
-		`SELECT load_id,pocket_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements WHERE load_id=?`,
-		loadID,
-	).Scan(
-		&value.LoadID,
-		&value.PocketID,
-		&value.ServiceID,
-		&value.EntityID,
-		&value.TargetNodeID,
-		&value.GuestComputerID,
-		&value.EngineID,
-		&value.Revision,
-		&value.Status,
-		&value.Reason,
-		&created,
-		&updated,
-	)
+	record, err := c.loadPlacementRepository().GetLoadPlacement(loadID)
 	if err != nil {
-		return value, err
+		return LoadPlacement{}, err
 	}
-	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-	return value, nil
+	return loadPlacementFromRecord(record), nil
 }
 
 func (c *ControlPlane) ListLoadPlacements() ([]LoadPlacement, error) {
-	rows, err := c.db.Query(`SELECT load_id,pocket_id,service_id,entity_id,target_node_id,guest_computer_id,engine_id,revision,status,reason,created_at,updated_at FROM load_placements ORDER BY created_at`)
+	records, err := c.loadPlacementRepository().ListLoadPlacements()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	values := []LoadPlacement{}
-	for rows.Next() {
-		var value LoadPlacement
-		var created, updated string
-		if err := rows.Scan(&value.LoadID, &value.PocketID, &value.ServiceID, &value.EntityID, &value.TargetNodeID, &value.GuestComputerID, &value.EngineID, &value.Revision, &value.Status, &value.Reason, &created, &updated); err != nil {
-			return nil, err
-		}
-		value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-		values = append(values, value)
+	values := make([]LoadPlacement, 0, len(records))
+	for _, record := range records {
+		values = append(values, loadPlacementFromRecord(record))
 	}
-	return values, rows.Err()
+	return values, nil
+}
+
+func loadPlacementFromRecord(record packagekernel.LoadPlacementRecord) LoadPlacement {
+	return LoadPlacement{
+		LoadID:          record.LoadID,
+		PocketID:        record.PocketID,
+		ServiceID:       record.ServiceID,
+		EntityID:        record.EntityID,
+		TargetNodeID:    record.TargetNodeID,
+		GuestComputerID: record.GuestComputerID,
+		PackageID:       record.PackageID,
+		EngineID:        EngineID(record.EngineID),
+		Revision:        record.Revision,
+		Status:          LoadPlacementStatus(record.Status),
+		Reason:          record.Reason,
+		CreatedAt:       record.CreatedAt,
+		UpdatedAt:       record.UpdatedAt,
+	}
 }
 
 func (s *Server) handleLoadPlacement(w http.ResponseWriter, r *http.Request, load Manifest) {
@@ -904,8 +1263,8 @@ func (s *Server) handleLoadPlacement(w http.ResponseWriter, r *http.Request, loa
 			return
 		}
 		driver, err := s.supervisor.driverFor(load)
-		if err != nil || driver.Kind != DriverOCI {
-			http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+		if err != nil || !placementDriverSupported(driver) {
+			http.Error(w, "load does not have a placeable execution Package", http.StatusUnprocessableEntity)
 			return
 		}
 		value, err := control.PlanLoadPlacement(load, driver, input)
@@ -930,8 +1289,8 @@ func (s *Server) handleLoadPlacementCandidates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	driver, err := s.supervisor.driverFor(load)
-	if err != nil || driver.Kind != DriverOCI {
-		http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
+	if err != nil || !placementDriverSupported(driver) {
+		http.Error(w, "load does not have a placeable execution Package", http.StatusUnprocessableEntity)
 		return
 	}
 	assessment, err := control.AssessLoadPlacement(load, driver, LoadPlacementInput{PreferredNodeID: strings.TrimSpace(r.URL.Query().Get("preferredNodeId"))})

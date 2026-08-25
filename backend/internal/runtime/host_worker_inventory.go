@@ -25,7 +25,7 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 	}}
 	relations := []HostRuntimeRelation{{
 		Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: workers[0].ID,
-		Kind: "instantiates", Evidence: []string{"xallet.runtime"}, Confidence: "high", ObservedAt: observedAt,
+		Kind: packageRelationCreates, Evidence: []string{"xallet.runtime"}, Confidence: "high", ObservedAt: observedAt,
 	}}
 	if store == nil {
 		return packages, workers, relations
@@ -52,7 +52,7 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 			Roles: []PackageRole{PackageRoleWorker}, SourceKind: "process", InstalledBy: localRuntimePackageID,
 			Capabilities: capabilities, Ownership: "managed", Status: "available", ObservedAt: observedAt,
 		})
-		workerID := "worker:process/" + runtimeIdentifierSegment(state.LoadID)
+		workerID := store.WorkerIDForLoad(state.LoadID)
 		health := string(state.Health.Status)
 		if health == "" {
 			health = string(HealthUnknown)
@@ -62,8 +62,8 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 			Status: string(state.Status), Health: health, Ownership: "managed", ObservedAt: observedAt,
 		})
 		relations = append(relations,
-			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: packageID, Kind: "supervises", Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
-			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: packageID, To: workerID, Kind: "instantiates", Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
+			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: packageID, Kind: packageRelationObserves, Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
+			HostRuntimeRelation{Schema: "xallet.runtime.relation.v1", From: packageID, To: workerID, Kind: packageRelationCreates, Evidence: []string{"load.state"}, Confidence: "high", ObservedAt: observedAt},
 		)
 	}
 	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
@@ -72,7 +72,7 @@ func observeLocalRuntimeWorkers(store *Store, nodeID string, observedAt time.Tim
 }
 
 // localRuntimePackageRelations records which Manager Packages the local
-// Organizer coordinates. Both endpoints must have been independently observed.
+// Organizer uses. Both endpoints must have been independently observed.
 func localRuntimePackageRelations(packages []HostRuntimePackage, observedAt time.Time) []HostRuntimeRelation {
 	result := []HostRuntimeRelation{}
 	for _, pkg := range packages {
@@ -81,7 +81,7 @@ func localRuntimePackageRelations(packages []HostRuntimePackage, observedAt time
 		}
 		result = append(result, HostRuntimeRelation{
 			Schema: "xallet.runtime.relation.v1", From: localRuntimePackageID, To: pkg.ID,
-			Kind: "coordinates", Evidence: []string{"computer.inventory"}, Confidence: "high", ObservedAt: observedAt,
+			Kind: packageRelationUses, Evidence: []string{"computer.inventory"}, Confidence: "high", ObservedAt: observedAt,
 		})
 	}
 	return result

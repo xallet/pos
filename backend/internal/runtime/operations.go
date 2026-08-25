@@ -23,11 +23,7 @@ func (c *ControlPlane) CreateOperation(kind, subject string) (Operation, error) 
 	if value.Kind == "" || value.Subject == "" {
 		return Operation{}, errors.New("operation kind and subject are required")
 	}
-	_, err = c.db.Exec(
-		`INSERT INTO operations(id,entity_id,kind,subject,status,message,result,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,NULL)`,
-		value.ID, value.EntityID, value.Kind, value.Subject, value.Status, "", "{}", timeText(now), timeText(now),
-	)
-	if err != nil {
+	if err := c.operationRepository().CreateOperation(value); err != nil {
 		return Operation{}, err
 	}
 	c.audit(entity.ID, "OPERATION_CREATED", value.ID, map[string]any{"kind": value.Kind, "subject": value.Subject})
@@ -40,28 +36,31 @@ func (c *ControlPlane) UpdateOperation(id string, status OperationStatus, messag
 	}
 	now := c.now()
 	completed := status == OperationCompleted || status == OperationBlocked || status == OperationRequiresApproval || status == OperationFailed || status == OperationCancelled
-	var completedAt any
+	value, err := c.operationRepository().GetOperation(strings.TrimSpace(id))
+	if err != nil {
+		return Operation{}, err
+	}
+	value.Status = status
+	value.Message = strings.TrimSpace(message)
+	value.Result = result
+	value.UpdatedAt = now
 	if completed {
-		completedAt = timeText(now)
+		value.CompletedAt = &now
+	} else {
+		value.CompletedAt = nil
 	}
-	update := `UPDATE operations SET status=?,message=?,result=?,updated_at=?,completed_at=? WHERE id=?`
-	response, err := c.db.Exec(update, status, strings.TrimSpace(message), jsonText(result), timeText(now), completedAt, id)
+	changed, err := c.operationRepository().UpdateOperation(value)
 	if err != nil {
 		return Operation{}, err
 	}
-	changed, err := response.RowsAffected()
-	if err != nil {
-		return Operation{}, err
-	}
-	if changed == 0 {
+	if !changed {
 		return Operation{}, ErrOperationNotFound
 	}
-	return c.GetOperation(id)
+	return value, nil
 }
 
 func (c *ControlPlane) GetOperation(id string) (Operation, error) {
-	row := c.db.QueryRow(`SELECT id,entity_id,kind,subject,status,message,result,created_at,updated_at,completed_at FROM operations WHERE id=?`, strings.TrimSpace(id))
-	return scanOperation(row)
+	return c.operationRepository().GetOperation(strings.TrimSpace(id))
 }
 
 func (c *ControlPlane) ListOperations(limit int) ([]Operation, error) {
@@ -69,23 +68,7 @@ func (c *ControlPlane) ListOperations(limit int) ([]Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := c.db.Query(`SELECT id,entity_id,kind,subject,status,message,result,created_at,updated_at,completed_at FROM operations WHERE entity_id=? ORDER BY created_at DESC LIMIT ?`, entity.ID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	values := []Operation{}
-	for rows.Next() {
-		value, scanErr := scanOperation(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
+	return c.operationRepository().ListOperations(entity.ID, limit)
 }
 
 type operationScanner interface{ Scan(...any) error }

@@ -63,6 +63,34 @@ func TestApplicationPlannerPlacesServicesAcrossEngines(t *testing.T) {
 	}
 }
 
+func TestPocketPlannerResolvesPackageAndNodeThroughKernel(t *testing.T) {
+	spec := PocketSpec{
+		Name: "kernel-pocket",
+		Items: map[string]PocketItem{
+			"api": {
+				Image:     "example/api:1",
+				Extension: PocketItemExtension{Engine: EnginePlacement{Prefer: []EngineID{EnginePodman}}},
+			},
+		},
+	}
+	docker := pocketEngineCandidate(EngineInventory{EngineID: EngineDocker, Available: true, Health: "healthy"}, "node-docker")
+	docker.Resolution.PackageID = "manager:docker"
+	podman := pocketEngineCandidate(EngineInventory{EngineID: EnginePodman, Available: true, Health: "healthy"}, "node-podman")
+	podman.Resolution.PackageID = "manager:podman"
+	plan, err := (PocketPlanner{}).PlanWithCandidates(spec, []PocketEngineCandidate{docker, podman})
+	if err != nil {
+		t.Fatalf("plan Pocket with kernel candidates: %v", err)
+	}
+	if len(plan.Items) != 1 {
+		t.Fatalf("expected one planned Item, got %#v", plan.Items)
+	}
+	resolution := plan.Items[0].Resolution
+	if resolution.Status != "resolved" || resolution.Request.Capability != "container.create" ||
+		resolution.SelectedPackageID != "manager:podman" || resolution.SelectedNodeID != "node-podman" {
+		t.Fatalf("expected kernel Package/Node resolution, got %+v", resolution)
+	}
+}
+
 func TestApplicationPlannerGroupsServicesByPocket(t *testing.T) {
 	spec := PocketSpec{
 		Name: "pocket-demo",

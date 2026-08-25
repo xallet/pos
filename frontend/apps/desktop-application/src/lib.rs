@@ -448,7 +448,7 @@ fn find_workspace_root() -> Option<PathBuf> {
     for candidate in candidates {
         for ancestor in candidate.ancestors() {
             if ancestor.join("backend/go.mod").is_file()
-                || ancestor.join("backend/xalletd").is_dir()
+                || ancestor.join("backend/cmd/xalletd").is_dir()
                 || ancestor.join(".xallet").is_dir()
             {
                 return Some(ancestor.to_path_buf());
@@ -1166,7 +1166,7 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
         if let Some(binary) = sibling.filter(|path| path.is_file()) {
             let description = binary.display().to_string();
             (Command::new(binary), description)
-        } else if root.join("backend/xalletd").is_dir() {
+        } else if root.join("backend/cmd/xalletd").is_dir() {
             let go = [
                 env::var_os("GO_BINARY").map(PathBuf::from),
                 Some(PathBuf::from("/usr/local/go/bin/go")),
@@ -1178,9 +1178,9 @@ fn start_daemon_if_needed(root: &Path, features: &DesktopFeatures) -> (Option<Ch
             .find(|path| path.is_file() || path.components().count() == 1)
             .unwrap_or_else(|| PathBuf::from("go"));
             let mut command = Command::new(&go);
-            command.args(["run", "./xalletd"]);
+            command.args(["run", "./cmd/xalletd"]);
             command.current_dir(root.join("backend"));
-            (command, format!("{} run ./xalletd", go.to_string_lossy()))
+            (command, format!("{} run ./cmd/xalletd", go.to_string_lossy()))
         } else {
             return (
                 None,

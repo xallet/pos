@@ -25,7 +25,7 @@ not the model that desktop, browser, or mobile clients present to a person.
 
 A virtualized guest is a child Computer with its own host-node executor; it is
 not a browser/mobile link node. The parent Computer owns guest lifecycle and
-delegated execution through its Virtualizer Manager. See
+delegated execution through its virtualizer Organizer. See
 [Guest Computer Execution](guest-computer-execution.md) for the enforced
 binding, enrollment, and command-delivery protocol.
 
@@ -95,9 +95,9 @@ Identity, topology, declared capabilities, and observed environment are distinct
 Host nodes publish `xallet.computer.v1` as part of their durable,
 replicated runtime inventory. The observation includes operating system,
 architecture, Go runtime, CPU count, containerized state, a redacted network
-shape, and observed Packages. Chrome, Docker, Podman, Homebrew, and a
-virtualizer are all Packages with the Manager role; a virtualizer also has the
-Organizer role. The Computer also carries safe relationships, installation
+shape, and observed Packages. Chrome, Docker, Podman, and Homebrew are Manager
+Packages, while a virtualizer is an Organizer Package. Browser and container
+controls have the Manager role. The Computer also carries safe relationships, installation
 evidence, Containers, Workers, and executable Builder Package observations.
 
 A **Builder Package** is a usable execution surface. Xallet observes

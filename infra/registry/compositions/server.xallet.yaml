@@ -1,0 +1,50 @@
+apiVersion: xallet.io/v1
+kind: RuntimeComposition
+id: server
+packages:
+  - id: xallet.io/interaction-engine-organizer
+    optional: true
+  - id: xallet.io/computer-observer
+    optional: true
+  - id: xallet.io/script-runner
+    optional: true
+  - id: xallet.io/process-runner
+    optional: true
+  - id: xallet.io/shell-organizer
+    optional: true
+  - id: xallet.io/webview-organizer
+    optional: true
+  - id: xallet.io/filesystem-observer
+    optional: true
+  - id: xallet.io/filesystem-organizer
+    optional: true
+  - id: xallet.io/network-observer
+    optional: true
+  - id: xallet.io/display-observer
+    optional: true
+  - id: xallet.io/process-observer
+    optional: true
+  - id: xallet.io/browser-observer
+    optional: true
+  - id: xallet.io/installer-observer
+    optional: true
+  - id: xallet.io/installer-manager
+    optional: true
+  - id: xallet.io/oci-observer
+    optional: true
+  - id: xallet.io/oci-manager
+    optional: true
+  - id: xallet.io/virtualizer-observer
+    optional: true
+  - id: xallet.io/virtualizer-organizer
+    optional: true
+  - id: xallet.io/toolchain-observer
+    optional: true
+  - id: xallet.io/cloudflare
+    optional: true
+  - id: xallet.io/kubernetes
+    optional: true
+  - id: xallet.io/terraform
+    optional: true
+  - id: xallet.io/vercel
+    optional: true

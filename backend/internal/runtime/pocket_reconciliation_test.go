@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -243,6 +244,30 @@ func TestShellManagerUsesExplicitBootstrapCommand(t *testing.T) {
 	}
 	if command != "/bin/bash" || strings.Join(args, "|") != "-lc|install-homebrew" {
 		t.Fatalf("expected explicit bootstrap recipe, command=%q args=%v", command, args)
+	}
+}
+
+func TestHostPackageAdapterUsesSharedInstallerActions(t *testing.T) {
+	var command string
+	var args []string
+	adapter := HostPackageAdapter{
+		LookPath: func(binary string) (string, error) {
+			if binary == "brew" {
+				return "/opt/homebrew/bin/brew", nil
+			}
+			return "", exec.ErrNotFound
+		},
+		Run: func(_ context.Context, value string, values []string) ([]byte, error) {
+			command = value
+			args = append([]string(nil), values...)
+			return nil, nil
+		},
+	}
+	if err := adapter.Install(context.Background(), "homebrew", PocketPackage{Name: "python@3.12"}); err != nil {
+		t.Fatal(err)
+	}
+	if command != "brew" || strings.Join(args, "|") != "install|python@3.12" {
+		t.Fatalf("unexpected shared installer action command=%q args=%v", command, args)
 	}
 }
 

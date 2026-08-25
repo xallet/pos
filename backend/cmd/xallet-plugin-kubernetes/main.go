@@ -1,42 +1,35 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
-	"github.com/akive/xallet/backend/internal/adaptercomponent"
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	kubernetes "github.com/akive/xallet/backend/components/organizers/kubernetes"
+	"github.com/akive/xallet/backend/protocol/plugin"
+	transportipc "github.com/akive/xallet/backend/transport/ipc"
 )
 
 func main() {
-	handler := adaptercomponent.NewHandler(adaptercomponent.Config{
-		PluginID: "xallet.io/kubernetes",
-		Version:  "0.1.0",
-		Provider: "kubernetes",
-		Kinds:    []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
-		Capabilities: []string{
-			string(pluginprotocol.CapabilityValidate),
-			string(pluginprotocol.CapabilityApply),
-			string(pluginprotocol.CapabilityObserve),
-			string(pluginprotocol.CapabilityRemove),
-		},
-		// The Pocket organizer cwd is a Kubernetes manifest directory.
-		// Credentials and cluster choice come from KUBECONFIG or the host's
-		// standard kubectl configuration.
-		ValidateBinary: "kubectl",
-		ValidateArgs:   []string{"apply", "--dry-run=server", "-f", "."},
-		DeployBinary:   "kubectl",
-		DeployArgs:     []string{"apply", "-f", "."},
-		ObserveBinary:  "kubectl",
-		ObserveArgs:    []string{"get", "-f", ".", "-o", "json"},
-		ObserveResult:  adaptercomponent.KubernetesObservation,
-		RemoveBinary: func(string) string {
-			return "kubectl"
-		},
-		RemoveArgs: func(string) []string {
-			return []string{"delete", "-f", "."}
-		},
-	})
+	handler := kubernetes.NewHandler()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if endpoint := os.Getenv("XALLET_PACKAGE_IPC_ENDPOINT"); endpoint != "" {
+		server, err := transportipc.NewPluginServer(endpoint, handler.HandleContext)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-kubernetes:", err)
+			os.Exit(1)
+		}
+		if err := server.Serve(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-kubernetes:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := pluginprotocol.Serve(os.Stdin, os.Stdout, handler.Handle); err != nil {
+		fmt.Fprintln(os.Stderr, "xallet-plugin-kubernetes:", err)
 		os.Exit(1)
 	}
 }

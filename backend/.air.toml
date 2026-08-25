@@ -2,7 +2,7 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/xalletd ./xalletd"
+cmd = "go build -o ./tmp/xalletd ./cmd/xalletd"
 entrypoint = "./tmp/xalletd"
 include_ext = ["go"]
 exclude_dir = ["tmp", "vendor", "frontend", "node_modules", "docker"]

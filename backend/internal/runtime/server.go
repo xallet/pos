@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/google/uuid"
 )
@@ -23,6 +25,7 @@ type Server struct {
 	host                      HostKind
 	catalog                   Catalog
 	store                     *Store
+	controlEvents             packagekernel.ControlEventStore
 	supervisor                *Supervisor
 	engines                   *EngineRegistry
 	planner                   PocketPlanner
@@ -55,6 +58,9 @@ type Server struct {
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
 	interfacePlugins          []InterfacePlugin
+	composition               RuntimeComposition
+	activePluginEntries       []PluginManifest
+	compositionMu             sync.RWMutex
 }
 
 func (s *Server) RequireAdminToken(token string) error {
@@ -66,16 +72,31 @@ func (s *Server) RequireAdminToken(token string) error {
 }
 
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
+	if store != nil && store.ControlPlane() != nil && supervisor != nil {
+		store.ControlPlane().SetBuilderPackageObserver(supervisor.ObserveBuilderPackages)
+		store.ControlPlane().SetManagerPackageObserver(supervisor.ObserveBrowserManagerPackages)
+		store.ControlPlane().SetComputerPackageObserver(supervisor.ObserveComputer)
+		store.ControlPlane().SetInstallerPackageObserver(supervisor.ObserveInstallerManagerPackages)
+		store.ControlPlane().SetOCIPackageObserver(supervisor.ObserveOCIPackages)
+		store.ControlPlane().SetVirtualizerPackageObserver(supervisor.ObserveVirtualizerPackages)
+		store.ControlPlane().SetComputerProcessPackageObserver(supervisor.ObserveComputerProcesses)
+		store.ControlPlane().SetDisplayPackageObserver(supervisor.ObserveHostDisplay)
+	}
+	surfaceRuntime := NewDisplaySurfaceRuntime(store, supervisor)
+	if supervisor != nil {
+		surfaceRuntime.SetNativeDisplayAdapter(supervisor.NativeDisplayAdapter())
+	}
 	server := &Server{
 		host:                     host,
 		catalog:                  catalog,
 		store:                    store,
+		controlEvents:            store,
 		supervisor:               supervisor,
 		engines:                  supervisor.engines,
 		containerEngines:         supervisor.containerEngines,
 		pocketController:         supervisor.pocketController,
 		ingressTransport:         http.DefaultTransport,
-		surfaceRuntime:           NewDisplaySurfaceRuntime(store, supervisor),
+		surfaceRuntime:           surfaceRuntime,
 		surfaces:                 map[string]*DisplaySurfaceHandle{},
 		surfaceAccess:            map[string]display.AccessGrantReferences{},
 		displayArtifactDir:       filepath.Join(os.TempDir(), "xallet-artifacts"),
@@ -86,10 +107,144 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		displayRate:              map[string]displayRateWindow{},
 		displayRecordings:        map[string]displayRecordingRecord{},
 		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin()},
+		activePluginEntries:      catalog.PluginEntries(),
 		passkeyRPID:              "localhost",
 		passkeyOrigins:           []string{"http://localhost:8090"},
 	}
 	return server
+}
+
+// SetRuntimeComposition records the resolved Package composition used by this
+// daemon. The active plugin list is kept separate from the registry so clients
+// can distinguish available Packages from active Packages.
+func (s *Server) SetRuntimeComposition(composition RuntimeComposition, active []PluginManifest) {
+	s.compositionMu.Lock()
+	defer s.compositionMu.Unlock()
+	s.composition = composition
+	s.activePluginEntries = append([]PluginManifest(nil), active...)
+	if s.store != nil && s.store.ControlPlane() != nil {
+		s.store.ControlPlane().SetObservationPackagePolicies(composition, active)
+		s.store.ControlPlane().SetBuilderPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetManagerPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetComputerPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetInstallerPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetOCIPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetVirtualizerPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetComputerProcessPackageFallback(!composition.Configured)
+		s.store.ControlPlane().SetDisplayPackageFallback(!composition.Configured)
+	}
+	if s.supervisor != nil {
+		s.supervisor.SetCompositionConfigured(composition.Configured)
+		s.supervisor.SetShellPackageFallback(!composition.Configured)
+		s.supervisor.SetScriptPackageFallback(!composition.Configured)
+		s.supervisor.SetVirtualizerPackageFallback(!composition.Configured)
+		s.supervisor.SetProcessPackageFallback(!composition.Configured)
+		s.supervisor.SetWebviewPackageFallback(!composition.Configured)
+		s.supervisor.SetComputerPackageFallback(!composition.Configured)
+		s.supervisor.SetFilesystemPackageFallback(!composition.Configured)
+		s.supervisor.SetFilesystemVolumePackageFallback(!composition.Configured)
+		s.supervisor.SetDriveMountPackageFallback(!composition.Configured)
+		s.supervisor.SetDisplayPackageFallback(!composition.Configured)
+		s.supervisor.SetInteractionEnginePackageFallback(!composition.Configured)
+		s.supervisor.SetInstallerPackageFallback(!composition.Configured)
+		s.supervisor.SetOCIPackageFallback(!composition.Configured)
+		s.supervisor.SetNetworkPackageFallback(!composition.Configured)
+	}
+	if s.surfaceRuntime != nil {
+		if s.supervisor != nil {
+			s.surfaceRuntime.SetNativeDisplayAdapter(s.supervisor.NativeDisplayAdapter())
+		}
+		s.surfaceRuntime.SetNativeDisplayFallback(!composition.Configured)
+	}
+}
+
+func (s *Server) RuntimeComposition() RuntimeComposition {
+	s.compositionMu.RLock()
+	defer s.compositionMu.RUnlock()
+	return cloneRuntimeComposition(s.composition)
+}
+
+func (s *Server) activePluginManifests() []PluginManifest {
+	s.compositionMu.RLock()
+	defer s.compositionMu.RUnlock()
+	result := make([]PluginManifest, len(s.activePluginEntries))
+	for index, manifest := range s.activePluginEntries {
+		result[index] = clonePluginManifest(manifest)
+	}
+	return result
+}
+
+// ApplyRuntimeComposition resolves and applies a new Package composition,
+// then persists its desired state. The mutex serializes operator mutations so
+// revision checks and Package lifecycle changes are one control-plane action.
+func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCompositionMutation) (RuntimeComposition, []PluginManifest, error) {
+	composition := mutation.Composition
+	composition.Configured = true
+	if err := validateRuntimeComposition(composition); err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	if strings.TrimSpace(composition.ID) == "" {
+		return RuntimeComposition{}, nil, errors.New("runtime composition id is required")
+	}
+	s.compositionMu.Lock()
+	defer s.compositionMu.Unlock()
+	if mutation.ExpectedRevision != nil {
+		currentRevision := uint64(0)
+		if current, found := s.store.DesiredRuntimeComposition(); found {
+			currentRevision = current.Revision
+		}
+		if *mutation.ExpectedRevision != currentRevision {
+			return RuntimeComposition{}, nil, fmt.Errorf("%w: expected %d, current %d", ErrRuntimeCompositionConflict, *mutation.ExpectedRevision, currentRevision)
+		}
+	}
+	active, err := s.catalog.PluginEntriesForComposition(composition)
+	if err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	if err := s.supervisor.ApplyPluginComposition(ctx, active); err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	accepted, err := s.store.SetDesiredRuntimeComposition(composition, mutation.ExpectedRevision)
+	if err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	s.composition = accepted
+	s.activePluginEntries = append([]PluginManifest(nil), active...)
+	if s.store != nil && s.store.ControlPlane() != nil {
+		s.store.ControlPlane().SetObservationPackagePolicies(accepted, active)
+		s.store.ControlPlane().SetBuilderPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetManagerPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetComputerPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetInstallerPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetOCIPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetVirtualizerPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetComputerProcessPackageFallback(!accepted.Configured)
+		s.store.ControlPlane().SetDisplayPackageFallback(!accepted.Configured)
+	}
+	if s.supervisor != nil {
+		s.supervisor.SetCompositionConfigured(accepted.Configured)
+		s.supervisor.SetShellPackageFallback(!accepted.Configured)
+		s.supervisor.SetScriptPackageFallback(!accepted.Configured)
+		s.supervisor.SetVirtualizerPackageFallback(!accepted.Configured)
+		s.supervisor.SetProcessPackageFallback(!accepted.Configured)
+		s.supervisor.SetWebviewPackageFallback(!accepted.Configured)
+		s.supervisor.SetComputerPackageFallback(!accepted.Configured)
+		s.supervisor.SetFilesystemPackageFallback(!accepted.Configured)
+		s.supervisor.SetFilesystemVolumePackageFallback(!accepted.Configured)
+		s.supervisor.SetDriveMountPackageFallback(!accepted.Configured)
+		s.supervisor.SetDisplayPackageFallback(!accepted.Configured)
+		s.supervisor.SetInteractionEnginePackageFallback(!accepted.Configured)
+		s.supervisor.SetInstallerPackageFallback(!accepted.Configured)
+		s.supervisor.SetOCIPackageFallback(!accepted.Configured)
+		s.supervisor.SetNetworkPackageFallback(!accepted.Configured)
+	}
+	if s.surfaceRuntime != nil {
+		if s.supervisor != nil {
+			s.surfaceRuntime.SetNativeDisplayAdapter(s.supervisor.NativeDisplayAdapter())
+		}
+		s.surfaceRuntime.SetNativeDisplayFallback(!accepted.Configured)
+	}
+	return cloneRuntimeComposition(accepted), append([]PluginManifest(nil), active...), nil
 }
 
 // SetPasskeyRelyingParty configures the self-hosted WebAuthn origin used for
@@ -189,6 +344,10 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if r.Method == http.MethodPost && isWorkerHandoffPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Guest enrollment claims and the first signed inventory report use a
 		// one-time claim or the admitted guest node key, respectively.
 		if r.Method == http.MethodPost && (r.URL.Path == "/api/pairing/claim" || isGuestEnrollmentInventoryPath(r.URL)) {
@@ -230,6 +389,10 @@ func isPeerGatewayPath(path string) bool {
 	return strings.HasPrefix(path, "/api/peer-gateway/")
 }
 
+func isWorkerHandoffPath(path string) bool {
+	return path == "/api/worker-handoffs" || strings.HasPrefix(path, "/api/worker-handoffs/")
+}
+
 func isPasskeyAuthenticationPath(path string) bool {
 	return path == "/v1/entity/security/authentication" || path == "/v1/entity/recovery"
 }
@@ -251,7 +414,7 @@ func isControlPlanePath(path string) bool {
 	if path == "/api/replication/peers" {
 		return true
 	}
-	for _, prefix := range []string{"/v1", "/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
+	for _, prefix := range []string{"/v1", "/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/worker-handoffs", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -345,19 +508,197 @@ func (s *Server) handleRegistryServices(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleRegistryPlugins(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/registry/plugins" {
+	const prefix = "/api/registry/plugins"
+	if r.URL.Path != prefix && !strings.HasPrefix(r.URL.Path, prefix+"/") {
 		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == prefix {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, map[string]any{
+			"schema":    "xallet.plugin.registry.v1",
+			"source":    s.catalog.RegistrySource(),
+			"plugins":   s.catalog.PluginEntries(),
+			"lifecycle": s.supervisor.PluginLifecycleStates(),
+		}, http.StatusOK)
+		return
+	}
+	suffix := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"/"), "/")
+	parts := strings.Split(suffix, "/")
+	if len(parts) < 2 {
+		http.NotFound(w, r)
+		return
+	}
+	operation := parts[len(parts)-1]
+	pluginID := strings.Join(parts[:len(parts)-1], "/")
+	if r.Method == http.MethodGet && operation == "status" {
+		state, err := s.supervisor.CheckPluginHealth(r.Context(), pluginID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, state, http.StatusOK)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var (
+		state PluginLifecycleState
+		err   error
+	)
+	switch operation {
+	case "start":
+		err = s.supervisor.StartPlugin(r.Context(), pluginID)
+	case "stop":
+		err = s.supervisor.StopPlugin(r.Context(), pluginID)
+	case "restart":
+		err = s.supervisor.RestartPlugin(r.Context(), pluginID)
+	case "health":
+		state, err = s.supervisor.CheckPluginHealth(r.Context(), pluginID)
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		state = lifecycleStateForPlugin(s.supervisor.PluginLifecycleStates(), pluginID)
+		writeJSON(w, map[string]any{"error": "plugin lifecycle operation failed", "lifecycle": state}, http.StatusServiceUnavailable)
+		return
+	}
+	if state.PluginID == "" {
+		state = lifecycleStateForPlugin(s.supervisor.PluginLifecycleStates(), pluginID)
+	}
+	writeJSON(w, state, http.StatusOK)
+}
+
+func lifecycleStateForPlugin(states []PluginLifecycleState, pluginID string) PluginLifecycleState {
+	for _, state := range states {
+		if strings.EqualFold(state.PluginID, strings.TrimSpace(pluginID)) {
+			return state
+		}
+	}
+	return PluginLifecycleState{PluginID: pluginID, Status: PluginStatusFailed, Health: "unavailable"}
+}
+
+func (s *Server) handleRegistryComposition(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/registry/composition" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPut {
+		var mutation RuntimeCompositionMutation
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&mutation); err != nil {
+			http.Error(w, "invalid composition request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		mutation.Composition.Configured = true
+		if err := validateRuntimeComposition(mutation.Composition); err != nil || strings.TrimSpace(mutation.Composition.ID) == "" {
+			if err == nil {
+				err = errors.New("runtime composition id is required")
+			}
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		control := s.store.ControlPlane()
+		if control == nil {
+			http.Error(w, "xallet control plane is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		op, err := control.CreateOperation("composition.apply", "composition:"+mutation.Composition.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = control.UpdateOperation(op.ID, OperationRunning, "applying Package composition", nil)
+		accepted, active, applyErr := s.ApplyRuntimeComposition(r.Context(), mutation)
+		if applyErr != nil {
+			_, _ = control.UpdateOperation(op.ID, OperationFailed, applyErr.Error(), nil)
+			status := http.StatusUnprocessableEntity
+			if errors.Is(applyErr, ErrRuntimeCompositionConflict) {
+				status = http.StatusConflict
+			}
+			http.Error(w, applyErr.Error(), status)
+			return
+		}
+		result := map[string]any{"composition": accepted, "activePackages": active}
+		completed, _ := control.UpdateOperation(op.ID, OperationCompleted, "Package composition applied", result)
+		if entity, entityErr := control.GetEntity(); entityErr == nil {
+			control.audit(entity.ID, "RUNTIME_COMPOSITION_UPDATED", "composition:"+accepted.ID, map[string]any{"revision": accepted.Revision})
+		}
+		writeJSON(w, map[string]any{"operation": completed, "composition": accepted, "activePackages": active}, http.StatusOK)
 		return
 	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	s.compositionMu.RLock()
+	composition := cloneRuntimeComposition(s.composition)
+	active := make([]PluginManifest, len(s.activePluginEntries))
+	copy(active, s.activePluginEntries)
+	s.compositionMu.RUnlock()
 	writeJSON(w, map[string]any{
-		"schema":  "xallet.plugin.registry.v1",
-		"source":  s.catalog.RegistrySource(),
-		"plugins": s.catalog.PluginEntries(),
+		"schema":         "xallet.runtime.composition.v1",
+		"composition":    composition,
+		"activePackages": active,
 	}, http.StatusOK)
+}
+
+func (s *Server) handleRegistryObservationGrants(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/registry/observation-grants" {
+		http.NotFound(w, r)
+		return
+	}
+	control := s.store.ControlPlane()
+	if control == nil {
+		http.Error(w, "xallet control plane is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if r.Method == http.MethodGet {
+		grants, err := control.ListObservationGrants()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, grants, http.StatusOK)
+		return
+	}
+	if r.Method != http.MethodPut {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var input ObservationGrantInput
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "invalid observation grant request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(input.PackageID) == "" {
+		http.Error(w, "packageId is required", http.StatusBadRequest)
+		return
+	}
+	op, err := control.CreateOperation("observation.grant", "package:"+strings.TrimSpace(input.PackageID))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = control.UpdateOperation(op.ID, OperationRunning, "updating Package observation grant", nil)
+	grant, err := control.UpsertObservationGrant(input)
+	if err != nil {
+		_, _ = control.UpdateOperation(op.ID, OperationFailed, err.Error(), nil)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.supervisor.WakeReconciler()
+	completed, _ := control.UpdateOperation(op.ID, OperationCompleted, "Package observation grant updated", map[string]any{"grant": grant})
+	writeJSON(w, map[string]any{"operation": completed, "grant": grant}, http.StatusOK)
 }
 
 func (s *Server) handleRetiredApplicationAPI(w http.ResponseWriter, r *http.Request) {
@@ -458,6 +799,10 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
 		s.handleLoadFailover(w, r, load)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "handoff" {
+		s.handleWorkerLoadHandoff(w, r, load)
 		return
 	}
 	if len(parts) == 3 && parts[1] == "vm-snapshots" {
@@ -1016,12 +1361,30 @@ func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	events := s.store.ListControlEvents(r.URL.Query().Get("after"), limit)
+	afterID := r.URL.Query().Get("after")
+	events := s.controlEvents.ListControlEvents(afterID, limit)
+	waited := false
+	if len(events) == 0 && r.URL.Query().Get("waitMs") != "" {
+		waitMs, err := strconv.Atoi(r.URL.Query().Get("waitMs"))
+		if err != nil || waitMs < 0 || waitMs > 30000 {
+			http.Error(w, "invalid waitMs", http.StatusBadRequest)
+			return
+		}
+		if waitMs > 0 {
+			waited = true
+			waitContext, cancel := context.WithTimeout(r.Context(), time.Duration(waitMs)*time.Millisecond)
+			waitedEvents, waitErr := s.controlEvents.WaitForControlEvents(waitContext, afterID, limit)
+			cancel()
+			if waitErr == nil {
+				events = waitedEvents
+			}
+		}
+	}
 	nextCursor := ""
 	if len(events) > 0 {
 		nextCursor = events[len(events)-1].ID
 	}
-	writeJSON(w, map[string]any{"events": events, "nextCursor": nextCursor}, http.StatusOK)
+	writeJSON(w, map[string]any{"events": events, "nextCursor": nextCursor, "waited": waited}, http.StatusOK)
 }
 
 func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
@@ -1034,7 +1397,7 @@ func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sourceNodeId is required", http.StatusBadRequest)
 		return
 	}
-	result, err := s.store.IngestControlEvents(input)
+	result, err := s.controlEvents.IngestControlEvents(input)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNodeNotFound):
@@ -1719,6 +2082,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"syncEvents":     "/api/sync/events",
 			"replication":    "/api/replication/events",
 			"loads":          "/api/loads",
+			"workerHandoff":  "/api/worker-handoffs",
 			"ingress":        "/api/ingress",
 			"peerGateway":    "/api/peer-gateway/{routeLeaseId}/{path}",
 		},

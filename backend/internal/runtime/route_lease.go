@@ -3,7 +3,6 @@ package runtime
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -226,29 +225,7 @@ func (c *ControlPlane) UpsertRouteLease(value RouteLease) error {
 	if value.Status == "" {
 		value.Status = RouteLeaseActive
 	}
-	_, err := c.db.Exec(`
-		INSERT INTO route_leases(
-			id,entity_id,pocket_id,route_key,source_node_id,target_node_id,
-			network,from_service,to_service,endpoint,hostname,protocol,visibility,
-			gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET
-			entity_id=excluded.entity_id,pocket_id=excluded.pocket_id,
-			route_key=excluded.route_key,source_node_id=excluded.source_node_id,
-			target_node_id=excluded.target_node_id,network=excluded.network,
-			from_service=excluded.from_service,to_service=excluded.to_service,
-			endpoint=excluded.endpoint,hostname=excluded.hostname,protocol=excluded.protocol,
-			visibility=excluded.visibility,gateway_port=excluded.gateway_port,
-			backend_ports=excluded.backend_ports,revision=excluded.revision,
-			status=excluded.status,expires_at=excluded.expires_at,
-			updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.PocketID, value.RouteKey,
-		value.SourceNodeID, value.TargetNodeID, value.Network, value.FromService,
-		value.ToService, value.Endpoint, value.Hostname, value.Protocol, value.Visibility,
-		value.GatewayPort, jsonText(value.BackendPorts), value.Revision,
-		value.Status, timeText(value.ExpiresAt), timeText(value.CreatedAt),
-		value.UpdatedAt,
-	)
+	err := c.routeLeaseRepository().PutRouteLease(value)
 	if err != nil {
 		return err
 	}
@@ -260,57 +237,27 @@ func (c *ControlPlane) UpsertRouteLease(value RouteLease) error {
 	return nil
 }
 
-func scanRouteLease(row interface{ Scan(...any) error }) (RouteLease, error) {
-	var value RouteLease
-	var backendPorts, expires, created, updated string
-	err := row.Scan(
-		&value.ID, &value.EntityID, &value.PocketID, &value.RouteKey,
-		&value.SourceNodeID, &value.TargetNodeID, &value.Network,
-		&value.FromService, &value.ToService, &value.Endpoint, &value.Hostname, &value.Protocol,
-		&value.Visibility, &value.GatewayPort, &backendPorts, &value.Revision,
-		&value.Status, &expires, &created, &updated,
-	)
-	if err != nil {
-		return value, err
-	}
-	if backendPorts != "" {
-		if err := json.Unmarshal([]byte(backendPorts), &value.BackendPorts); err != nil {
-			return RouteLease{}, fmt.Errorf("decode route lease backend ports: %w", err)
-		}
-	}
-	value.ExpiresAt, value.CreatedAt, value.UpdatedAt = parseTime(expires), parseTime(created), parseTime(updated)
-	if value.Status == RouteLeaseActive && !value.ExpiresAt.After(time.Now().UTC()) {
-		value.Status = RouteLeaseExpired
-	}
-	return value, nil
-}
-
 func (c *ControlPlane) GetRouteLease(id string) (RouteLease, error) {
-	return scanRouteLease(c.db.QueryRow(`SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,hostname,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases WHERE id=?`, id))
+	value, err := c.routeLeaseRepository().GetRouteLease(id)
+	c.normalizeRouteLease(&value)
+	return value, err
 }
 
 func (c *ControlPlane) ListRouteLeases(pocketID string) ([]RouteLease, error) {
-	query := `SELECT id,entity_id,pocket_id,route_key,source_node_id,target_node_id,network,from_service,to_service,endpoint,hostname,protocol,visibility,gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at FROM route_leases`
-	args := []any{}
-	if pocketID != "" {
-		query += " WHERE pocket_id=?"
-		args = append(args, pocketID)
-	}
-	query += " ORDER BY created_at, id"
-	rows, err := c.db.Query(query, args...)
+	values, err := c.routeLeaseRepository().ListRouteLeases(pocketID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	values := []RouteLease{}
-	for rows.Next() {
-		value, err := scanRouteLease(rows)
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, value)
+	for index := range values {
+		c.normalizeRouteLease(&values[index])
 	}
-	return values, rows.Err()
+	return values, nil
+}
+
+func (c *ControlPlane) normalizeRouteLease(value *RouteLease) {
+	if value != nil && value.Status == RouteLeaseActive && !value.ExpiresAt.After(c.now()) {
+		value.Status = RouteLeaseExpired
+	}
 }
 
 func (c *ControlPlane) ReleasePocketRouteLeases(pocketID string, keep map[string]bool) error {
@@ -340,7 +287,7 @@ func (c *ControlPlane) releasePocketRouteLeases(pocketID, sourceNodeID string, k
 		lease.Status = RouteLeaseReleased
 		lease.ExpiresAt = now
 		lease.UpdatedAt = now
-		if _, err := c.db.Exec(`UPDATE route_leases SET status=?,expires_at=?,updated_at=? WHERE id=?`, lease.Status, timeText(now), timeText(now), lease.ID); err != nil {
+		if err := c.routeLeaseRepository().PutRouteLease(lease); err != nil {
 			return err
 		}
 		c.audit(lease.EntityID, "ROUTE_LEASE_RELEASED", lease.ID, map[string]any{"pocketId": lease.PocketID})
@@ -350,28 +297,5 @@ func (c *ControlPlane) releasePocketRouteLeases(pocketID, sourceNodeID string, k
 }
 
 func (c *ControlPlane) applyRouteLease(value RouteLease) error {
-	_, err := c.db.Exec(`
-		INSERT INTO route_leases(
-			id,entity_id,pocket_id,route_key,source_node_id,target_node_id,
-			network,from_service,to_service,endpoint,hostname,protocol,visibility,
-			gateway_port,backend_ports,revision,status,expires_at,created_at,updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET
-			entity_id=excluded.entity_id,pocket_id=excluded.pocket_id,
-			route_key=excluded.route_key,source_node_id=excluded.source_node_id,
-			target_node_id=excluded.target_node_id,network=excluded.network,
-			from_service=excluded.from_service,to_service=excluded.to_service,
-			endpoint=excluded.endpoint,hostname=excluded.hostname,protocol=excluded.protocol,
-			visibility=excluded.visibility,gateway_port=excluded.gateway_port,
-			backend_ports=excluded.backend_ports,revision=excluded.revision,
-			status=excluded.status,expires_at=excluded.expires_at,
-			updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.PocketID, value.RouteKey,
-		value.SourceNodeID, value.TargetNodeID, value.Network, value.FromService,
-		value.ToService, value.Endpoint, value.Hostname, value.Protocol, value.Visibility,
-		value.GatewayPort, jsonText(value.BackendPorts), value.Revision,
-		value.Status, timeText(value.ExpiresAt), timeText(value.CreatedAt),
-		value.UpdatedAt,
-	)
-	return err
+	return c.routeLeaseRepository().PutRouteLease(value)
 }

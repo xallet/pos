@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base32"
@@ -13,44 +14,51 @@ import (
 	"sync"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/google/uuid"
 )
 
+var _ packagekernel.ControlEventStore = (*Store)(nil)
+
 var (
-	ErrNodeNotFound            = errors.New("node not found")
-	ErrNodeNotTrusted          = errors.New("node is not trusted for sync")
-	ErrInvalidControlEvent     = errors.New("invalid control event")
-	ErrPairingTokenNotFound    = errors.New("pairing token not found")
-	ErrPairingTokenExpired     = errors.New("pairing token expired")
-	ErrPairingTokenUsed        = errors.New("pairing token already used")
-	ErrPairingRoleNotAllowed   = errors.New("pairing token does not allow node role")
-	ErrPairingEntityMismatch   = errors.New("pairing token entity does not match node")
-	ErrPairingSignatureInvalid = errors.New("pairing claim signature is invalid")
+	ErrNodeNotFound               = errors.New("node not found")
+	ErrNodeNotTrusted             = errors.New("node is not trusted for sync")
+	ErrInvalidControlEvent        = errors.New("invalid control event")
+	ErrPairingTokenNotFound       = errors.New("pairing token not found")
+	ErrPairingTokenExpired        = errors.New("pairing token expired")
+	ErrPairingTokenUsed           = errors.New("pairing token already used")
+	ErrPairingRoleNotAllowed      = errors.New("pairing token does not allow node role")
+	ErrPairingEntityMismatch      = errors.New("pairing token entity does not match node")
+	ErrPairingSignatureInvalid    = errors.New("pairing claim signature is invalid")
+	ErrRuntimeCompositionConflict = errors.New("runtime composition revision conflict")
 )
 
 type Store struct {
-	host           HostKind
-	catalog        Catalog
-	mu             sync.RWMutex
-	states         map[string]State
-	manifests      map[string]Manifest
-	events         []ChannelEvent
-	nodes          map[string]NodeRecord
-	control        []ControlEvent
-	pocketRuntimes map[string]PocketRuntimeRecord
-	pockets        map[string]PocketRecord
-	disks          map[string]DiskRecord
-	drives         map[string]DriveRecord
-	driveMounts    map[string]DriveMountRecord
-	pairingTokens  map[string]PairingToken
-	localIdentity  *LocalNodeIdentity
-	eventSeq       int64
-	nodeSeq        int64
-	syncSeq        int64
-	statePath      string
-	snapshot       stateSnapshotStore
-	controlPlane   *ControlPlane
-	nodeKeyStore   NodeKeyStore
+	host                  HostKind
+	catalog               Catalog
+	mu                    sync.RWMutex
+	states                map[string]State
+	manifests             map[string]Manifest
+	events                []ChannelEvent
+	nodes                 map[string]NodeRecord
+	control               []ControlEvent
+	controlWake           chan struct{}
+	pocketRuntimes        map[string]PocketRuntimeRecord
+	pockets               map[string]PocketRecord
+	disks                 map[string]DiskRecord
+	drives                map[string]DriveRecord
+	driveMounts           map[string]DriveMountRecord
+	pairingTokens         map[string]PairingToken
+	localIdentity         *LocalNodeIdentity
+	eventSeq              int64
+	nodeSeq               int64
+	syncSeq               int64
+	statePath             string
+	snapshot              stateSnapshotStore
+	controlPlane          *ControlPlane
+	nodeKeyStore          NodeKeyStore
+	runtimeComposition    RuntimeComposition
+	hasRuntimeComposition bool
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -69,6 +77,7 @@ func NewStore(host HostKind, catalog Catalog) *Store {
 		events:         []ChannelEvent{},
 		nodes:          map[string]NodeRecord{},
 		control:        []ControlEvent{},
+		controlWake:    make(chan struct{}),
 		pocketRuntimes: map[string]PocketRuntimeRecord{},
 		pockets:        map[string]PocketRecord{},
 		disks:          map[string]DiskRecord{},
@@ -115,6 +124,147 @@ func (s *Store) RegisterRuntimeManifest(load Manifest) (State, error) {
 		return State{}, err
 	}
 	return cloneState(state), nil
+}
+
+// DesiredRuntimeComposition returns the last composition accepted through the
+// control plane. It is deliberately separate from the catalog: the catalog is
+// what is available, while this is what the host intends to activate.
+func (s *Store) DesiredRuntimeComposition() (RuntimeComposition, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.hasRuntimeComposition {
+		return RuntimeComposition{}, false
+	}
+	return cloneRuntimeComposition(s.runtimeComposition), true
+}
+
+// SetDesiredRuntimeComposition persists a new Package composition revision.
+// Worker and Load records are not recreated or deleted when this changes.
+func (s *Store) SetDesiredRuntimeComposition(composition RuntimeComposition, expectedRevision *uint64) (RuntimeComposition, error) {
+	composition.Configured = true
+	if err := validateRuntimeComposition(composition); err != nil {
+		return RuntimeComposition{}, err
+	}
+	if strings.TrimSpace(composition.ID) == "" {
+		return RuntimeComposition{}, errors.New("runtime composition id is required")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if expectedRevision != nil {
+		currentRevision := uint64(0)
+		if s.hasRuntimeComposition {
+			currentRevision = s.runtimeComposition.Revision
+		}
+		if *expectedRevision != currentRevision {
+			return RuntimeComposition{}, fmt.Errorf("%w: expected %d, current %d", ErrRuntimeCompositionConflict, *expectedRevision, currentRevision)
+		}
+	}
+	previous, hadPrevious := s.runtimeComposition, s.hasRuntimeComposition
+	currentRevision := uint64(0)
+	if hadPrevious {
+		currentRevision = previous.Revision
+	}
+	composition.Revision = currentRevision + 1
+	s.runtimeComposition = cloneRuntimeComposition(composition)
+	s.hasRuntimeComposition = true
+	if err := s.persistLocked(); err != nil {
+		s.runtimeComposition, s.hasRuntimeComposition = previous, hadPrevious
+		return RuntimeComposition{}, err
+	}
+	return cloneRuntimeComposition(composition), nil
+}
+
+// ListRuntimeManifestsForPackage identifies Worker Loads whose process driver
+// is supplied by one Package. The manifest and state remain owned by Xallet;
+// this only provides the lifecycle set that a Package change must address.
+func (s *Store) ListRuntimeManifestsForPackage(packageID string) []Manifest {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	values := []Manifest{}
+	for _, manifest := range s.manifests {
+		if manifestUsesPackage(manifest, packageID) {
+			values = append(values, manifest)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
+	return values
+}
+
+// QuarantinePackageWorkers pauses Workers supplied by a removed Package while
+// retaining desired state, Worker identity, logs, and restart history.
+func (s *Store) QuarantinePackageWorkers(packageID, reason string) []State {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	values := []State{}
+	for loadID, manifest := range s.manifests {
+		if !manifestUsesPackage(manifest, packageID) {
+			continue
+		}
+		state, ok := s.states[loadID]
+		if !ok || state.DesiredStatus != StatusRunning {
+			continue
+		}
+		state.Status = StatusFailed
+		state.Message = reason
+		state.Reconcile.Quarantined = true
+		state.Reconcile.QuarantineReason = reason
+		state.Reconcile.NextRestartAt = nil
+		state.UpdatedAt = now
+		s.states[loadID] = state
+		values = append(values, cloneState(state))
+	}
+	_ = s.persistLocked()
+	return values
+}
+
+// ResumePackageWorkers removes the Package-unavailable quarantine without
+// changing the desired running intent. The next reconciliation can then start
+// the same Worker ID against the newly active Package.
+func (s *Store) ResumePackageWorkers(packageID string) []State {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	values := []State{}
+	for loadID, manifest := range s.manifests {
+		if !manifestUsesPackage(manifest, packageID) {
+			continue
+		}
+		state, ok := s.states[loadID]
+		if !ok || !state.Reconcile.Quarantined || state.Reconcile.QuarantineReason == "" {
+			continue
+		}
+		state.Reconcile.Quarantined = false
+		state.Reconcile.QuarantineReason = ""
+		state.Reconcile.NextRestartAt = nil
+		state.Message = "Worker Package is active; awaiting reconciliation"
+		state.UpdatedAt = time.Now().UTC()
+		s.states[loadID] = state
+		values = append(values, cloneState(state))
+	}
+	_ = s.persistLocked()
+	return values
+}
+
+func manifestUsesPackage(manifest Manifest, packageID string) bool {
+	for _, target := range manifest.Hosts {
+		if target.Enabled && target.Driver != nil && strings.TrimSpace(target.Driver.Package) == packageID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) ensurePocketLocked(pocketID, applicationID, name string) PocketRecord {
@@ -547,7 +697,7 @@ func (s *Store) SetPocketItemContainerRuntime(pocketID, itemID string, state Poc
 	return PocketRecord{}, errors.New("container Pocket item not found")
 }
 
-// SetPocketItemVirtualizerRuntime records the local Manager selection and the
+// SetPocketItemVirtualizerRuntime records the local Organizer selection and the
 // observed guest Computer for a virtualizer Item. Neither is portable Pocket
 // intent and neither exposes guest-private connection data.
 func (s *Store) SetPocketItemVirtualizerRuntime(pocketID, itemID string, state PocketVirtualizerRuntime) (PocketRecord, error) {
@@ -651,6 +801,15 @@ func (s *Store) GetRuntimeManifest(loadID string) (Manifest, bool) {
 	defer s.mu.RUnlock()
 	value, ok := s.manifests[loadID]
 	return value, ok
+}
+
+func (s *Store) WorkerIDForLoad(loadID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if manifest, ok := s.manifests[loadID]; ok && strings.TrimSpace(manifest.WorkerID) != "" {
+		return manifest.WorkerID
+	}
+	return "worker:process/" + runtimeIdentifierSegment(loadID)
 }
 
 func (s *Store) GetRuntimeManifestByServiceID(serviceID string) (Manifest, bool) {
@@ -819,6 +978,38 @@ func (s *Store) ResetRestart(loadID string) State {
 	state := s.ensure(loadID)
 	state.Reconcile.RestartAttempts = 0
 	state.Reconcile.NextRestartAt = nil
+	state.UpdatedAt = time.Now().UTC()
+	s.states[loadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+// Quarantine pauses automatic reconciliation after a Worker exhausts its
+// configured retry policy. Desired state remains intact so the operator can
+// see what Xallet still intends; an explicit Start or Stop clears the pause.
+func (s *Store) Quarantine(loadID, reason string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state := s.ensure(loadID)
+	state.Status = StatusFailed
+	state.Message = reason
+	state.Reconcile.Quarantined = true
+	state.Reconcile.QuarantineReason = reason
+	state.Reconcile.NextRestartAt = nil
+	state.UpdatedAt = time.Now().UTC()
+	s.states[loadID] = state
+	_ = s.persistLocked()
+	return cloneState(state)
+}
+
+func (s *Store) ClearQuarantine(loadID string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state := s.ensure(loadID)
+	state.Reconcile.Quarantined = false
+	state.Reconcile.QuarantineReason = ""
 	state.UpdatedAt = time.Now().UTC()
 	s.states[loadID] = state
 	_ = s.persistLocked()
@@ -1337,6 +1528,10 @@ func nodeTopologies(records []NodeRecord) []NodeTopology {
 func (s *Store) ListControlEvents(afterID string, limit int) []ControlEvent {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.listControlEventsLocked(afterID, limit)
+}
+
+func (s *Store) listControlEventsLocked(afterID string, limit int) []ControlEvent {
 
 	start := 0
 	if afterID != "" {
@@ -1362,6 +1557,32 @@ func (s *Store) ListControlEvents(afterID string, limit int) []ControlEvent {
 		events = append(events, cloneControlEvent(event))
 	}
 	return events
+}
+
+// WaitForControlEvents provides a bounded cursor subscription for Interfaces
+// and Link peers. It wakes only when a new durable control event is appended;
+// callers still receive the same cursor-ordered batch as ListControlEvents.
+func (s *Store) WaitForControlEvents(ctx context.Context, afterID string, limit int) ([]ControlEvent, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		s.mu.RLock()
+		events := s.listControlEventsLocked(afterID, limit)
+		wake := s.controlWake
+		if wake == nil {
+			wake = make(chan struct{})
+		}
+		s.mu.RUnlock()
+		if len(events) > 0 {
+			return events, nil
+		}
+		select {
+		case <-ctx.Done():
+			return []ControlEvent{}, ctx.Err()
+		case <-wake:
+		}
+	}
 }
 
 func (s *Store) IngestControlEvents(input SyncEventBatchInput) (SyncEventBatchResult, error) {
@@ -1438,6 +1659,11 @@ func (s *Store) appendControlEventLocked(event ControlEvent) ControlEvent {
 	if len(s.control) > 5000 {
 		s.control = s.control[len(s.control)-5000:]
 	}
+	if s.controlWake == nil {
+		s.controlWake = make(chan struct{})
+	}
+	close(s.controlWake)
+	s.controlWake = make(chan struct{})
 	return cloneControlEvent(event)
 }
 

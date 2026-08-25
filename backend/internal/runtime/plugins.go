@@ -2,10 +2,21 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
 // PluginRegistry holds separately installed Xallet plugins. It is deliberately
@@ -13,6 +24,7 @@ import (
 // serve virtualizer, container, package, manager, network, and storage intents;
 // a package itself is an artifact managed by a manager, not a plugin kind.
 type PluginRegistry struct {
+	mu      sync.RWMutex
 	plugins map[string]Plugin
 }
 
@@ -24,6 +36,8 @@ func (r *PluginRegistry) Register(plugin Plugin) {
 	if r == nil || plugin == nil || strings.TrimSpace(plugin.ID()) == "" {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.plugins == nil {
 		r.plugins = make(map[string]Plugin)
 	}
@@ -39,6 +53,8 @@ func (r *PluginRegistry) RegisterAlias(alias string, plugin Plugin) {
 	if r == nil || plugin == nil || strings.TrimSpace(alias) == "" {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.plugins == nil {
 		r.plugins = make(map[string]Plugin)
 	}
@@ -49,8 +65,35 @@ func (r *PluginRegistry) Get(id string) (Plugin, bool) {
 	if r == nil {
 		return nil, false
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	plugin, ok := r.plugins[strings.ToLower(strings.TrimSpace(id))]
 	return plugin, ok
+}
+
+// Remove unregisters one Package and all aliases that point at it. Existing
+// Worker and Load records are intentionally outside this registry and remain
+// available for reconciliation when the Package is selected again.
+func (r *PluginRegistry) Remove(id string) (Plugin, bool) {
+	if r == nil {
+		return nil, false
+	}
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	plugin, ok := r.plugins[id]
+	if !ok {
+		return nil, false
+	}
+	for key, candidate := range r.plugins {
+		if key == id || strings.HasPrefix(key, id+"@") || (candidate != nil && strings.EqualFold(candidate.ID(), id)) {
+			delete(r.plugins, key)
+		}
+	}
+	return plugin, true
 }
 
 func (r *PluginRegistry) GetVersion(id, version string) (Plugin, bool) {
@@ -70,6 +113,104 @@ func (r *PluginRegistry) GetVersion(id, version string) (Plugin, bool) {
 	return plugin, true
 }
 
+func (r *PluginRegistry) LifecycleStates() []PluginLifecycleState {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	states := make([]PluginLifecycleState, 0)
+	seen := make(map[string]struct{})
+	for id, plugin := range r.plugins {
+		canonicalID := strings.ToLower(strings.TrimSpace(plugin.ID()))
+		if canonicalID == "" || id != canonicalID {
+			continue
+		}
+		if _, exists := seen[canonicalID]; exists {
+			continue
+		}
+		seen[canonicalID] = struct{}{}
+		if lifecycle, ok := plugin.(PluginLifecycle); ok {
+			states = append(states, lifecycle.LifecycleState())
+			continue
+		}
+		states = append(states, PluginLifecycleState{
+			PluginID: canonicalID, Version: plugin.Descriptor().Version,
+			Status: PluginStatusConfigured, Health: "unknown",
+		})
+	}
+	sort.Slice(states, func(i, j int) bool { return states[i].PluginID < states[j].PluginID })
+	return states
+}
+
+func (r *PluginRegistry) Start(ctx context.Context, id string) error {
+	plugin, ok := r.Get(id)
+	if !ok {
+		return fmt.Errorf("plugin %s is not registered", id)
+	}
+	lifecycle, ok := plugin.(PluginLifecycle)
+	if !ok {
+		return fmt.Errorf("plugin %s does not expose lifecycle control", id)
+	}
+	return lifecycle.Start(ctx)
+}
+
+func (r *PluginRegistry) Stop(ctx context.Context, id string) error {
+	plugin, ok := r.Get(id)
+	if !ok {
+		return fmt.Errorf("plugin %s is not registered", id)
+	}
+	lifecycle, ok := plugin.(PluginLifecycle)
+	if !ok {
+		return fmt.Errorf("plugin %s does not expose lifecycle control", id)
+	}
+	return lifecycle.Stop(ctx)
+}
+
+func (r *PluginRegistry) Restart(ctx context.Context, id string) error {
+	plugin, ok := r.Get(id)
+	if !ok {
+		return fmt.Errorf("plugin %s is not registered", id)
+	}
+	lifecycle, ok := plugin.(PluginLifecycle)
+	if !ok {
+		return fmt.Errorf("plugin %s does not expose lifecycle control", id)
+	}
+	return lifecycle.Restart(ctx)
+}
+
+func (r *PluginRegistry) CheckHealth(ctx context.Context, id string) (PluginLifecycleState, error) {
+	plugin, ok := r.Get(id)
+	if !ok {
+		return PluginLifecycleState{}, fmt.Errorf("plugin %s is not registered", id)
+	}
+	lifecycle, ok := plugin.(PluginLifecycle)
+	if !ok {
+		return PluginLifecycleState{PluginID: plugin.ID(), Version: plugin.Descriptor().Version, Status: PluginStatusConfigured, Health: "unknown"}, nil
+	}
+	return lifecycle.CheckHealth(ctx)
+}
+
+// StopAll terminates every lifecycle-managed Package owned by this host. The
+// registry keeps the Package records intact so the kernel can still expose a
+// stopped lifecycle projection after shutdown; it only releases the child
+// processes and transports.
+func (r *PluginRegistry) StopAll(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var stopErrs []error
+	for _, state := range r.LifecycleStates() {
+		if err := r.Stop(ctx, state.PluginID); err != nil {
+			stopErrs = append(stopErrs, fmt.Errorf("stop Package %s: %w", state.PluginID, err))
+		}
+	}
+	return errors.Join(stopErrs...)
+}
+
 func (s *Supervisor) SetPlugin(plugin Plugin) {
 	if plugin == nil {
 		return
@@ -86,13 +227,43 @@ func (s *Supervisor) SetPlugin(plugin Plugin) {
 	s.WakeReconciler()
 }
 
+// Shutdown releases all process-backed Package resources owned by this
+// Supervisor. xalletd calls this after its public interfaces stop accepting
+// requests so persistent Package IPC endpoints do not outlive the daemon.
+func (s *Supervisor) Shutdown(ctx context.Context) error {
+	if s == nil || s.plugins == nil {
+		return nil
+	}
+	return s.plugins.StopAll(ctx)
+}
+
+func (s *Supervisor) SetWorkerHandoffPolicy(policy packagekernel.WorkerHandoffPolicy) {
+	s.workerHandoffPolicy = policy
+}
+
+func (s *Supervisor) WorkerHandoffPolicy() packagekernel.WorkerHandoffPolicy {
+	return s.workerHandoffPolicy
+}
+
 // ConfigurePlugins registers executable artifacts selected by the registry.
 // Downloading and verifying artifacts belongs to the registry installer; this
 // method only connects installed artifacts to the runtime plugin registry.
 func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifests []PluginManifest) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	return s.configurePluginsLocked(ctx, root, manifests)
+}
+
+func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, manifests []PluginManifest) error {
 	for _, manifest := range manifests {
 		if manifest.Protocol != pluginprotocol.Version {
 			return fmt.Errorf("plugin %s uses unsupported protocol %q", manifest.ID, manifest.Protocol)
+		}
+		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 {
+			if strings.TrimSpace(manifest.Provider) != "" {
+				s.plugins.RegisterAlias(manifest.Provider, existing)
+			}
+			continue
 		}
 		executable, installErr := installPlugin(ctx, root, manifest)
 		if installErr != nil {
@@ -101,26 +272,963 @@ func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifest
 		if strings.TrimSpace(executable) == "" {
 			continue
 		}
-		plugin := NewProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, pluginprotocol.Descriptor{
-			ID:           manifest.ID,
-			Version:      manifest.Version,
-			Protocol:     manifest.Protocol,
-			Kinds:        manifest.Kinds,
-			Capabilities: manifest.Capabilities,
-		})
-		s.SetPlugin(plugin)
+		descriptor := pluginprotocol.Descriptor{
+			ID:            manifest.ID,
+			Version:       manifest.Version,
+			Protocol:      manifest.Protocol,
+			Roles:         packageRoleStrings(manifest.EffectiveRoles()),
+			Kinds:         manifest.Kinds,
+			Surfaces:      append([]pluginprotocol.Surface(nil), manifest.Surfaces...),
+			Capabilities:  manifest.Capabilities,
+			Provides:      manifest.Provides,
+			Requires:      packageRequirementDescriptors(manifest.Requires),
+			Relationships: append([]packageprotocol.PackageRelationship(nil), manifest.Relationships...),
+			SecretRefs:    append([]packageprotocol.SecretReference(nil), manifest.SecretRefs...),
+			Permissions:   manifest.Permissions,
+			Platforms:     manifest.Platforms,
+		}
+		transport := strings.ToLower(strings.TrimSpace(manifest.Transport))
+		var plugin *ProcessPlugin
+		switch transport {
+		case "", "stdio":
+			plugin = NewProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, descriptor)
+		case "ipc":
+			endpoint, endpointErr := packageIPCEndpoint(root, manifest.ID)
+			if endpointErr != nil {
+				return endpointErr
+			}
+			plugin = NewPersistentProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, endpoint, descriptor)
+		default:
+			return fmt.Errorf("Package %s uses unsupported transport %q", manifest.ID, manifest.Transport)
+		}
+		s.plugins.Register(plugin)
+		if lifecycle, ok := interface{}(plugin).(PluginLifecycle); ok {
+			// A failed Package is retained and reported in lifecycle state; one
+			// unavailable provider must not prevent the kernel from starting.
+			_ = lifecycle.Start(ctx)
+		}
 		if strings.TrimSpace(manifest.Provider) != "" {
-			s.reconcileMu.Lock()
 			s.plugins.RegisterAlias(manifest.Provider, plugin)
-			s.reconcileMu.Unlock()
 			s.WakeReconciler()
 		}
 	}
+	s.activePluginManifests = make(map[string]PluginManifest, len(manifests))
+	for _, manifest := range manifests {
+		s.activePluginManifests[strings.ToLower(strings.TrimSpace(manifest.ID))] = clonePluginManifest(manifest)
+	}
+	s.configureContainerManagerPackagesLocked(manifests)
+	s.configurePackageManagerPackagesLocked(manifests)
+	s.configureVirtualizerOrganizerPackagesLocked(manifests)
+	s.configureComputerObserverPackagesLocked(manifests)
+	s.configureInteractionEngineOrganizerPackagesLocked(manifests)
+	s.configureDisplayOrganizerPackagesLocked(manifests)
+	s.configureWebviewOrganizerPackagesLocked(manifests)
+	s.configureFilesystemObserverPackagesLocked(manifests)
+	s.configureFilesystemVolumeOrganizerPackagesLocked(manifests)
+	s.configureDriveMountOrganizerPackagesLocked(manifests)
+	s.configureNetworkObserverPackagesLocked(manifests)
+	s.configureShellOrganizerPackagesLocked(manifests)
+	s.configureScriptWorkerPackagesLocked(manifests)
 	return nil
+}
+
+func packageIPCEndpoint(root, packageID string) (string, error) {
+	packageID = strings.ToLower(strings.TrimSpace(packageID))
+	if packageID == "" {
+		return "", errors.New("Package IPC endpoint requires a Package id")
+	}
+	safeID := strings.Map(func(value rune) rune {
+		switch {
+		case value >= 'a' && value <= 'z', value >= '0' && value <= '9':
+			return value
+		default:
+			return '-'
+		}
+	}, packageID)
+	if goruntime.GOOS == "windows" {
+		return `\\.\pipe\xallet-` + safeID, nil
+	}
+	directory := filepath.Join(root, ".xallet", "ipc")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return "", fmt.Errorf("create Package IPC directory: %w", err)
+	}
+	return filepath.Join(directory, safeID+".sock"), nil
+}
+
+func (s *Supervisor) configureContainerManagerPackagesLocked(manifests []PluginManifest) {
+	s.ociManagerPackage = nil
+	s.ociManagerPackageID = ""
+	if s.containerEngines != nil {
+		s.containerEngines.ClearPackageEngines()
+		s.containerEngines.SetPackageFallback(s.allowOCIFallback.Load())
+	}
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "container.lifecycle", packageprotocol.RoleManager)
+	if !found {
+		return
+	}
+	s.ociManagerPackage = invoker
+	s.ociManagerPackageID = manifest.ID
+	if s.containerEngines == nil {
+		return
+	}
+	for _, engineID := range []EngineID{EngineDocker, EnginePodman, EngineAppleContainer} {
+		if engine := newPackageContainerEngine(invoker, manifest.ID, engineID); engine != nil {
+			s.containerEngines.SetPackageEngine(engine)
+		}
+	}
+}
+
+func manifestProvides(manifest PluginManifest, wanted string) bool {
+	for _, provided := range manifest.Provides {
+		if strings.EqualFold(strings.TrimSpace(provided), wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Supervisor) configurePackageManagerPackagesLocked(manifests []PluginManifest) {
+	if s.packageAdapterExplicit {
+		return
+	}
+	s.packageAdapter = UnavailablePackageAdapter{}
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "package.install.action", packageprotocol.RoleManager)
+	if found {
+		if adapter := newPackageInstallerAdapter(invoker, manifest.ID); adapter != nil {
+			s.packageAdapter = adapter
+		}
+	}
+}
+
+func (s *Supervisor) configureVirtualizerOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.virtualizerPackage = nil
+	s.virtualizerDiskPackage = nil
+	s.vmPackageManagers = make(map[VMHypervisor]VirtualMachineManager)
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "virtualizer.lifecycle", packageprotocol.RoleOrganizer)
+	if found {
+		if adapter := newPackageVirtualizerAdapter(invoker, manifest.ID); adapter != nil {
+			s.virtualizerPackage = adapter
+			if diskAdapter, ok := adapter.(VirtualizerDiskAdapter); ok {
+				s.virtualizerDiskPackage = diskAdapter
+			}
+			if machineProvider, ok := adapter.(VirtualizerMachineProvider); ok {
+				for _, hypervisor := range []VMHypervisor{HypervisorQEMU, HypervisorVirtualization} {
+					if manager, available := machineProvider.MachineManager(hypervisor); available {
+						s.vmPackageManagers[hypervisor] = manager
+					}
+				}
+			}
+		}
+	}
+}
+
+func (s *Supervisor) configureComputerObserverPackagesLocked(manifests []PluginManifest) {
+	s.computerPackage = nil
+	s.computerPackageID = ""
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "computer.environment", packageprotocol.RoleOrganizer)
+	if found {
+		s.computerPackage = invoker
+		s.computerPackageID = manifest.ID
+	}
+}
+
+func (s *Supervisor) configureInteractionEngineOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.interactionEnginePackage = nil
+	s.interactionEnginePackageID = ""
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "interaction.engine.provider", packageprotocol.RoleOrganizer)
+	if found {
+		s.interactionEnginePackage = invoker
+		s.interactionEnginePackageID = manifest.ID
+	}
+}
+
+func (s *Supervisor) configureDisplayOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.displayPackage = nil
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "display.surface.native", packageprotocol.RoleOrganizer)
+	if found {
+		if adapter := newPackageNativeDisplayAdapter(invoker, manifest.ID); adapter != nil {
+			s.displayPackage = adapter
+		}
+	}
+}
+
+func (s *Supervisor) configureWebviewOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.webviewPackage = nil
+	_, invoker, found := s.resolveConfiguredPackage(manifests, "webview.cdp", packageprotocol.RoleOrganizer)
+	if !found {
+		_, invoker, found = s.resolveConfiguredPackage(manifests, "webview.scene", packageprotocol.RoleOrganizer)
+	}
+	if found {
+		s.webviewPackage = invoker
+	}
+}
+
+func (s *Supervisor) configureFilesystemObserverPackagesLocked(manifests []PluginManifest) {
+	s.filesystemPackage = nil
+	s.filesystemPackageID = ""
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "filesystem.usage", packageprotocol.RoleOrganizer)
+	if found {
+		s.filesystemPackage = invoker
+		s.filesystemPackageID = manifest.ID
+	}
+}
+
+func (s *Supervisor) configureFilesystemVolumeOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.filesystemVolumePackage = nil
+	s.filesystemVolumePackageID = ""
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "filesystem.volume", packageprotocol.RoleOrganizer)
+	if found {
+		nodeID := ""
+		if s.store != nil {
+			if identity, err := s.store.LocalIdentity(); err == nil {
+				nodeID = identity.NodeID
+			}
+		}
+		if adapter := newPackageFilesystemVolumeAdapter(invoker, manifest.ID, nodeID); adapter != nil {
+			s.filesystemVolumePackage = adapter
+			s.filesystemVolumePackageID = manifest.ID
+		}
+	}
+	s.applyFilesystemVolumeProviderLocked()
+}
+
+func (s *Supervisor) applyFilesystemVolumeProviderLocked() {
+	if s == nil || s.pocketController == nil {
+		return
+	}
+	if s.filesystemVolumePackage != nil {
+		s.pocketController.SetLocalXSI(s.filesystemVolumePackage)
+		return
+	}
+	if s.allowFilesystemVolumeFallback.Load() {
+		s.pocketController.SetLocalXSI(LocalXSI{})
+		return
+	}
+	s.pocketController.SetLocalXSI(unavailableLocalXSI{})
+}
+
+func (s *Supervisor) configureDriveMountOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.driveMountPackage = nil
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "storage.mount", packageprotocol.RoleOrganizer)
+	if found {
+		s.driveMountPackage = newPackageDriveMountAdapter(invoker, manifest.ID)
+	}
+}
+
+func (s *Supervisor) configureNetworkObserverPackagesLocked(manifests []PluginManifest) {
+	s.networkPackage = nil
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "network.probe", packageprotocol.RoleOrganizer)
+	if found {
+		if adapter := newPackageNetworkProbe(invoker, manifest.ID); adapter != nil {
+			s.networkPackage = adapter
+		}
+	}
+	if prober, ok := s.healthProber.(*DefaultHealthProber); ok {
+		prober.SetNetworkProbeAdapter(s.networkPackage)
+	}
+}
+
+func (s *Supervisor) configureShellOrganizerPackagesLocked(manifests []PluginManifest) {
+	s.shellPackage = nil
+	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "shell.probe", packageprotocol.RoleOrganizer)
+	if found {
+		if adapter := newPackageShellProbe(invoker, manifest.ID); adapter != nil {
+			s.shellPackage = adapter
+		}
+	}
+	if prober, ok := s.healthProber.(*DefaultHealthProber); ok {
+		prober.SetShellProbeAdapter(s.shellPackage)
+	}
+}
+
+func (s *Supervisor) configureScriptWorkerPackagesLocked(manifests []PluginManifest) {
+	s.scriptPackage = nil
+	_, invoker, found := s.resolveConfiguredPackage(manifests, "worker.local-script", packageprotocol.RoleWorker)
+	if found {
+		s.scriptPackage = invoker
+	}
+}
+
+// resolveConfiguredPackage is the activation boundary for standalone
+// Packages. Composition order is not provider authority: the kernel resolves
+// the requested capability against the declared role and the Package's public
+// descriptor, then the Supervisor binds only the selected invoker.
+func (s *Supervisor) resolveConfiguredPackage(manifests []PluginManifest, capability string, role packageprotocol.Role) (PluginManifest, PluginInvoker, bool) {
+	if s == nil || s.plugins == nil {
+		return PluginManifest{}, nil, false
+	}
+	capability = strings.TrimSpace(capability)
+	if capability == "" {
+		return PluginManifest{}, nil, false
+	}
+	candidates := make([]packagekernel.ResolutionCandidate, 0, len(manifests))
+	invokers := make(map[string]PluginInvoker)
+	selectedManifests := make(map[string]PluginManifest)
+	for _, manifest := range manifests {
+		if !manifestProvides(manifest, capability) {
+			continue
+		}
+		if !packageRolePresent(manifest.EffectiveRoles(), packageRoleFromProtocol(role)) {
+			continue
+		}
+		provider, found := s.plugins.Get(manifest.ID)
+		invoker, ok := provider.(PluginInvoker)
+		if !found || !ok {
+			continue
+		}
+		packageID := strings.TrimSpace(manifest.ID)
+		if packageID == "" {
+			continue
+		}
+		provided := append([]string(nil), manifest.Provides...)
+		provided = append(provided, capability)
+		roles := packageProtocolRoles(manifest.EffectiveRoles())
+		if len(roles) == 0 {
+			roles = []packageprotocol.Role{role}
+		}
+		candidates = append(candidates, packagekernel.ResolutionCandidate{
+			PackageID: packageID, PackageRoles: roles,
+			Capabilities: uniqueSortedStrings(provided), Status: "available", Health: "healthy", Trust: string(manifest.EffectiveTrust()),
+		})
+		invokers[packageID] = invoker
+		selectedManifests[packageID] = clonePluginManifest(manifest)
+	}
+	trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: "composition:" + capability, Capability: capability,
+	}, candidates)
+	if err != nil || trail.Status != packagekernel.ResolutionResolved {
+		return PluginManifest{}, nil, false
+	}
+	invoker, found := invokers[trail.SelectedPackageID]
+	manifest, manifestFound := selectedManifests[trail.SelectedPackageID]
+	if !found || !manifestFound {
+		return PluginManifest{}, nil, false
+	}
+	return manifest, invoker, true
+}
+
+func packageRoleFromProtocol(role packageprotocol.Role) PackageRole {
+	switch role {
+	case packageprotocol.RoleOrganizer:
+		return PackageRoleOrganizer
+	case packageprotocol.RoleManager:
+		return PackageRoleManager
+	case packageprotocol.RoleBuilder:
+		return PackageRoleBuilder
+	case packageprotocol.RoleWorker:
+		return PackageRoleWorker
+	default:
+		return PackageRole("")
+	}
+}
+
+// resolveObservedPackage applies the same capability/role selection to
+// observation Packages. A non-empty active Package set is enough during
+// startup; compositionConfigured covers an explicit kernel-only composition,
+// where a removed Package must not be rediscovered by its legacy ID.
+func (s *Supervisor) resolveObservedPackage(capability string, role packageprotocol.Role, developmentID string) (PluginManifest, PluginInvoker, bool) {
+	if s == nil || s.plugins == nil {
+		return PluginManifest{}, nil, false
+	}
+	s.reconcileMu.Lock()
+	manifests := pluginManifestMapValues(s.activePluginManifests)
+	configured := s.compositionConfigured
+	s.reconcileMu.Unlock()
+	if configured || len(manifests) > 0 {
+		return s.resolveConfiguredPackage(manifests, capability, role)
+	}
+	provider, found := s.plugins.Get(developmentID)
+	if !found || provider == nil {
+		return PluginManifest{}, nil, false
+	}
+	invoker, ok := provider.(PluginInvoker)
+	if !ok {
+		return PluginManifest{}, nil, false
+	}
+	return PluginManifest{ID: invoker.ID()}, invoker, true
+}
+
+// NativeDisplayAdapter returns the selected display Organizer action boundary.
+// It is nil when the active composition does not provide native display
+// actions; the caller decides whether a development fallback is permitted.
+func (s *Supervisor) NativeDisplayAdapter() NativeDisplayAdapter {
+	if s == nil {
+		return nil
+	}
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	return s.displayPackage
+}
+
+// ActivePluginManifests returns the last resolved Package set applied to this
+// Supervisor. It is a desired composition view, not a replacement for the
+// complete registry catalog.
+func (s *Supervisor) ActivePluginManifests() []PluginManifest {
+	if s == nil {
+		return nil
+	}
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	return pluginManifestMapValues(s.activePluginManifests)
+}
+
+// ApplyPluginComposition changes the active Package set without deleting
+// Worker or Load records. Workers using removed or replaced Packages are
+// stopped first; removed Packages quarantine their desired Workers, while a
+// replacement can resume the same Worker identity on the next reconciliation.
+func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []PluginManifest) error {
+	if s == nil || s.plugins == nil {
+		return fmt.Errorf("plugin registry is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	next := make(map[string]PluginManifest, len(manifests))
+	for _, manifest := range manifests {
+		if strings.TrimSpace(manifest.ID) == "" {
+			return errors.New("active Package id is required")
+		}
+		if manifest.Protocol != pluginprotocol.Version {
+			return fmt.Errorf("plugin %s uses unsupported protocol %q", manifest.ID, manifest.Protocol)
+		}
+		key := strings.ToLower(strings.TrimSpace(manifest.ID))
+		if _, exists := next[key]; exists {
+			return fmt.Errorf("active Package %s is selected more than once", manifest.ID)
+		}
+		next[key] = clonePluginManifest(manifest)
+	}
+	// Resolve/download every new artifact before stopping the currently active
+	// set. A registry failure therefore leaves the old composition serving.
+	for _, manifest := range manifests {
+		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 {
+			continue
+		}
+		if _, err := installPlugin(ctx, s.root, manifest); err != nil {
+			return err
+		}
+	}
+
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	previous := s.activePluginManifests
+	for id, previousManifest := range previous {
+		nextManifest, stillSelected := next[id]
+		changed := stillSelected && comparePluginVersions(previousManifest.Version, nextManifest.Version) != 0
+		if stillSelected && !changed {
+			continue
+		}
+		if err := s.stopWorkersForPackageLocked(ctx, previousManifest.ID); err != nil {
+			return err
+		}
+		if previousPlugin, found := s.plugins.Get(previousManifest.ID); found {
+			if lifecycle, ok := previousPlugin.(PluginLifecycle); ok {
+				if err := lifecycle.Stop(ctx); err != nil {
+					return fmt.Errorf("stop Package %s: %w", previousManifest.ID, err)
+				}
+			}
+			s.plugins.Remove(previousManifest.ID)
+		}
+		if stillSelected {
+			s.store.ResumePackageWorkers(previousManifest.ID)
+		} else {
+			s.store.QuarantinePackageWorkers(previousManifest.ID, "Worker Package was removed from the active composition")
+		}
+	}
+
+	if err := s.configurePluginsLocked(ctx, s.root, manifests); err != nil {
+		return err
+	}
+	// configurePluginsLocked records the full set; retain an explicit copy here
+	// so a composition with no executable artifact still has durable intent.
+	s.activePluginManifests = next
+	s.compositionConfigured = true
+	for id, manifest := range next {
+		if _, previousSelected := previous[id]; !previousSelected {
+			s.store.ResumePackageWorkers(manifest.ID)
+		}
+	}
+	s.WakeReconciler()
+	return nil
+}
+
+func (s *Supervisor) stopWorkersForPackageLocked(ctx context.Context, packageID string) error {
+	for _, load := range s.store.ListRuntimeManifestsForPackage(packageID) {
+		state, ok := s.store.Get(load.ID)
+		if !ok || (state.Status != StatusRunning && state.Status != StatusStarting) {
+			continue
+		}
+		driver, err := s.driverFor(load)
+		if err != nil || driver == nil || strings.TrimSpace(driver.Package) != strings.TrimSpace(packageID) {
+			continue
+		}
+		if _, err := s.stopWorkerPackage(ctx, load, driver); err != nil {
+			return fmt.Errorf("stop Worker %s before changing Package %s: %w", load.WorkerID, packageID, err)
+		}
+	}
+	return nil
+}
+
+func clonePluginManifest(manifest PluginManifest) PluginManifest {
+	manifest.Roles = append([]PackageRole(nil), manifest.Roles...)
+	manifest.Kinds = append([]pluginprotocol.Kind(nil), manifest.Kinds...)
+	manifest.Surfaces = append([]pluginprotocol.Surface(nil), manifest.Surfaces...)
+	manifest.Capabilities = append([]string(nil), manifest.Capabilities...)
+	manifest.Provides = append([]string(nil), manifest.Provides...)
+	manifest.Requires = append([]PackageRequirement(nil), manifest.Requires...)
+	manifest.Conflicts = append([]PackageRequirement(nil), manifest.Conflicts...)
+	manifest.Relationships = append([]packageprotocol.PackageRelationship(nil), manifest.Relationships...)
+	manifest.SecretRefs = append([]packageprotocol.SecretReference(nil), manifest.SecretRefs...)
+	manifest.Platforms = append([]string(nil), manifest.Platforms...)
+	manifest.Artifacts = append([]PluginArtifact(nil), manifest.Artifacts...)
+	manifest.Permissions = append([]string(nil), manifest.Permissions...)
+	if manifest.Signature != nil {
+		signature := *manifest.Signature
+		manifest.Signature = &signature
+	}
+	return manifest
+}
+
+func pluginManifestMapValues(values map[string]PluginManifest) []PluginManifest {
+	result := make([]PluginManifest, 0, len(values))
+	for _, manifest := range values {
+		result = append(result, clonePluginManifest(manifest))
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
+func packageRoleStrings(roles []PackageRole) []string {
+	values := make([]string, 0, len(roles))
+	for _, role := range roles {
+		values = append(values, string(role))
+	}
+	return values
+}
+
+func packageRequirementDescriptors(requirements []PackageRequirement) []pluginprotocol.Requirement {
+	values := make([]pluginprotocol.Requirement, 0, len(requirements))
+	for _, requirement := range requirements {
+		values = append(values, pluginprotocol.Requirement{
+			PackageID: requirement.PackageID, Version: requirement.Version,
+			Capability: requirement.Capability, Role: string(requirement.Role),
+		})
+	}
+	return values
 }
 
 // SetVirtualizerComponent is retained as a source-compatible name while the
 // first plugin category migrates from virtualizer adapters to plugins.
 func (s *Supervisor) SetVirtualizerComponent(component VirtualizerComponent) {
 	s.SetPlugin(component)
+}
+
+func (s *Supervisor) PluginLifecycleStates() []PluginLifecycleState {
+	if s == nil || s.plugins == nil {
+		return nil
+	}
+	return s.plugins.LifecycleStates()
+}
+
+func (s *Supervisor) StartPlugin(ctx context.Context, id string) error {
+	if s == nil || s.plugins == nil {
+		return fmt.Errorf("plugin registry is unavailable")
+	}
+	packageID := strings.TrimSpace(id)
+	s.reconcileMu.Lock()
+	err := s.plugins.Start(ctx, packageID)
+	if err == nil {
+		resumed := s.store.ResumePackageWorkers(packageID)
+		s.auditPackageLifecycle(packageID, "PACKAGE_STARTED", len(resumed))
+	}
+	s.reconcileMu.Unlock()
+	if err == nil {
+		s.WakeReconciler()
+	}
+	return err
+}
+
+func (s *Supervisor) StopPlugin(ctx context.Context, id string) error {
+	if s == nil || s.plugins == nil {
+		return fmt.Errorf("plugin registry is unavailable")
+	}
+	packageID := strings.TrimSpace(id)
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	if err := s.stopWorkersForPackageLocked(ctx, packageID); err != nil {
+		return err
+	}
+	if err := s.plugins.Stop(ctx, packageID); err != nil {
+		return err
+	}
+	quarantined := s.store.QuarantinePackageWorkers(packageID, "Worker Package was stopped by an operator")
+	s.auditPackageLifecycle(packageID, "PACKAGE_STOPPED", len(quarantined))
+	return nil
+}
+
+func (s *Supervisor) RestartPlugin(ctx context.Context, id string) error {
+	if s == nil || s.plugins == nil {
+		return fmt.Errorf("plugin registry is unavailable")
+	}
+	if err := s.StopPlugin(ctx, id); err != nil {
+		return err
+	}
+	return s.StartPlugin(ctx, id)
+}
+
+func (s *Supervisor) auditPackageLifecycle(packageID, kind string, workerCount int) {
+	if s == nil || s.store == nil || s.store.ControlPlane() == nil || strings.TrimSpace(packageID) == "" {
+		return
+	}
+	control := s.store.ControlPlane()
+	entity, err := control.GetEntity()
+	if err != nil || entity.ID == "" {
+		return
+	}
+	control.audit(entity.ID, kind, packageID, map[string]any{
+		"packageId": packageID, "workerCount": workerCount,
+	})
+}
+
+func (s *Supervisor) CheckPluginHealth(ctx context.Context, id string) (PluginLifecycleState, error) {
+	if s == nil || s.plugins == nil {
+		return PluginLifecycleState{}, fmt.Errorf("plugin registry is unavailable")
+	}
+	return s.plugins.CheckHealth(ctx, id)
+}
+
+// ObserveBuilderPackages asks the independently scoped toolchain Builder
+// Package for normalized local software facts. The runtime maps those facts
+// into its host inventory without importing the Builder implementation.
+func (s *Supervisor) ObserveBuilderPackages(ctx context.Context, observedAt time.Time, candidates []builderprotocol.Candidate) ([]HostRuntimePackage, error) {
+	if s == nil || s.plugins == nil {
+		return nil, fmt.Errorf("builder Package registry is unavailable")
+	}
+	manifest, invoker, ok := s.resolveObservedPackage("runtime.toolchain-observation", packageprotocol.RoleBuilder, "xallet.io/toolchain-observer")
+	if !ok {
+		return nil, fmt.Errorf("toolchain observer Package is not installed")
+	}
+	packageID := manifest.ID
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	request := builderprotocol.NewRequest("package-observation:"+packageID, candidates...)
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode builder observation request: %w", err)
+	}
+	invocation := PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindPackage,
+		PackageID: packageID,
+		NodeID:    identity.NodeID,
+		Load:      Manifest{ID: request.RequestID, ItemID: packageID},
+		Driver:    &Driver{Component: "toolchain-observer"},
+		Intent:    payload,
+	}
+	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleBuilder)
+	if err != nil {
+		return nil, err
+	}
+	result, err := invoker.Invoke(ctx, invocation)
+	if err != nil {
+		return nil, err
+	}
+	if result.Observation == nil {
+		return nil, fmt.Errorf("toolchain observer returned no package observation")
+	}
+	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
+	for _, observed := range result.Observation.Packages {
+		if strings.TrimSpace(observed.ID) == "" {
+			continue
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
+			Roles: []PackageRole{PackageRoleBuilder}, SourceKind: observed.Kind,
+			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
+			Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages, nil
+}
+
+// ObserveBrowserManagerPackages asks the independently scoped browser Manager
+// Package for normalized local browser facts.
+func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, error) {
+	if s == nil || s.plugins == nil {
+		return nil, fmt.Errorf("browser Manager Package registry is unavailable")
+	}
+	manifest, invoker, ok := s.resolveObservedPackage("browser.runtime", packageprotocol.RoleManager, "xallet.io/browser-observer")
+	if !ok {
+		return nil, fmt.Errorf("browser observer Package is not installed")
+	}
+	packageID := manifest.ID
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invocation := PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindManager,
+		PackageID: packageID,
+		NodeID:    identity.NodeID,
+		Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
+		Driver:    &Driver{Component: "browser-observer"},
+	}
+	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
+	if err != nil {
+		return nil, err
+	}
+	result, err := invoker.Invoke(ctx, invocation)
+	if err != nil {
+		return nil, err
+	}
+	if result.Observation == nil {
+		return nil, fmt.Errorf("browser observer returned no package observation")
+	}
+	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
+	for _, observed := range result.Observation.Packages {
+		if strings.TrimSpace(observed.ID) == "" {
+			continue
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
+			Roles: []PackageRole{PackageRoleManager}, SourceKind: observed.Kind,
+			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
+			Ownership: "observed", Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages, nil
+}
+
+// ObserveInstallerManagerPackages asks the independently scoped installer
+// Manager Package for normalized managers, installations, and relationships.
+func (s *Supervisor) ObserveInstallerManagerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeInstallation, []HostRuntimeRelation, error) {
+	if s == nil || s.plugins == nil {
+		return nil, nil, nil, fmt.Errorf("installer Manager Package registry is unavailable")
+	}
+	manifest, invoker, ok := s.resolveObservedPackage("package.install", packageprotocol.RoleManager, "xallet.io/installer-observer")
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("installer observer Package is not installed")
+	}
+	packageID := manifest.ID
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invocation := PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindManager,
+		PackageID: packageID,
+		NodeID:    identity.NodeID,
+		Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
+		Driver:    &Driver{Component: "installer-observer"},
+	}
+	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	result, err := invoker.Invoke(ctx, invocation)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if result.Observation == nil {
+		return nil, nil, nil, fmt.Errorf("installer observer returned no package observation")
+	}
+	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
+	for _, observed := range result.Observation.Packages {
+		if strings.TrimSpace(observed.ID) == "" {
+			continue
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
+			Roles: []PackageRole{PackageRoleManager}, SourceKind: observed.Kind,
+			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
+			Ownership: "observed", Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	installations := make([]HostRuntimeInstallation, 0, len(result.Observation.Installations))
+	for _, observed := range result.Observation.Installations {
+		if strings.TrimSpace(observed.ID) == "" || strings.TrimSpace(observed.PackageID) == "" || strings.TrimSpace(observed.Name) == "" {
+			continue
+		}
+		installations = append(installations, HostRuntimeInstallation{
+			Schema: "xallet.runtime.installation.v1", ID: observed.ID, PackageID: observed.PackageID,
+			Name: observed.Name, Version: observed.Version, Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	relations := make([]HostRuntimeRelation, 0, len(result.Observation.Relations))
+	for _, observed := range result.Observation.Relations {
+		if strings.TrimSpace(observed.From) == "" || strings.TrimSpace(observed.To) == "" || strings.TrimSpace(observed.Kind) == "" {
+			continue
+		}
+		relations = append(relations, HostRuntimeRelation{
+			Schema: "xallet.runtime.relation.v1", From: observed.From, To: observed.To,
+			Kind: observed.Kind, Evidence: append([]string(nil), observed.Evidence...),
+			Confidence: observed.Confidence, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	sort.Slice(installations, func(i, j int) bool { return installations[i].ID < installations[j].ID })
+	sort.Slice(relations, func(i, j int) bool {
+		if relations[i].From == relations[j].From {
+			return relations[i].To < relations[j].To
+		}
+		return relations[i].From < relations[j].From
+	})
+	return packages, installations, relations, nil
+}
+
+// ObserveOCIPackages asks the independently scoped Container Manager Package
+// for normalized OCI Package facts. Engine health and resource enumeration
+// remain separate runtime concerns used by placement and Container state.
+func (s *Supervisor) ObserveOCIPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, error) {
+	if s == nil || s.plugins == nil {
+		return nil, fmt.Errorf("OCI Manager Package registry is unavailable")
+	}
+	manifest, invoker, ok := s.resolveObservedPackage("oci.containers", packageprotocol.RoleManager, "xallet.io/oci-observer")
+	if !ok {
+		return nil, fmt.Errorf("OCI observer Package is not installed")
+	}
+	packageID := manifest.ID
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invocation := PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindManager,
+		PackageID: packageID,
+		NodeID:    identity.NodeID,
+		Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
+		Driver:    &Driver{Component: "oci-observer"},
+	}
+	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
+	if err != nil {
+		return nil, err
+	}
+	result, err := invoker.Invoke(ctx, invocation)
+	if err != nil {
+		return nil, err
+	}
+	if result.Observation == nil {
+		return nil, fmt.Errorf("OCI observer returned no package observation")
+	}
+	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
+	for _, observed := range result.Observation.Packages {
+		if strings.TrimSpace(observed.ID) == "" {
+			continue
+		}
+		roles := observedPackageRoles(observed.Roles, PackageRoleManager, PackageRoleBuilder)
+		runtimeID := strings.TrimSpace(observed.RuntimeID)
+		if runtimeID == "" {
+			runtimeID = strings.TrimPrefix(observed.ID, "package:oci/")
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
+			Roles: roles, SourceKind: firstNonEmpty(observed.SourceKind, "engine"),
+			RuntimeID: EngineID(runtimeID), Version: observed.Version,
+			Capabilities: uniqueSortedStrings(observed.Capabilities), Ownership: "observed",
+			Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages, nil
+}
+
+// ObserveVirtualizerPackages asks the independently scoped virtualizer
+// Organizer Package for normalized guest-Computer capabilities.
+func (s *Supervisor) ObserveVirtualizerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error) {
+	if s == nil || s.plugins == nil {
+		return nil, nil, fmt.Errorf("virtualizer Organizer Package registry is unavailable")
+	}
+	manifest, invoker, ok := s.resolveObservedPackage("computer.guest.lifecycle", packageprotocol.RoleOrganizer, "xallet.io/virtualizer-observer")
+	if !ok {
+		return nil, nil, fmt.Errorf("virtualizer observer Package is not installed")
+	}
+	packageID := manifest.ID
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invocation := PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindVirtualizer,
+		PackageID: packageID,
+		NodeID:    identity.NodeID,
+		Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
+		Driver:    &Driver{Component: "virtualizer-observer"},
+	}
+	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleOrganizer)
+	if err != nil {
+		return nil, nil, err
+	}
+	result, err := invoker.Invoke(ctx, invocation)
+	if err != nil {
+		return nil, nil, err
+	}
+	if result.Observation == nil {
+		return nil, nil, fmt.Errorf("virtualizer observer returned no package observation")
+	}
+	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
+	for _, observed := range result.Observation.Packages {
+		if strings.TrimSpace(observed.ID) == "" {
+			continue
+		}
+		packages = append(packages, HostRuntimePackage{
+			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
+			Roles:      observedPackageRoles(observed.Roles, PackageRoleOrganizer),
+			SourceKind: firstNonEmpty(observed.SourceKind, "virtualization"), Version: observed.Version,
+			Capabilities: uniqueSortedStrings(observed.Capabilities), Ownership: "observed",
+			Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	relations := make([]HostRuntimeRelation, 0, len(result.Observation.Relations))
+	for _, observed := range result.Observation.Relations {
+		if strings.TrimSpace(observed.From) == "" || strings.TrimSpace(observed.To) == "" || strings.TrimSpace(observed.Kind) == "" {
+			continue
+		}
+		relations = append(relations, HostRuntimeRelation{
+			Schema: "xallet.runtime.relation.v1", From: observed.From, To: observed.To,
+			Kind: observed.Kind, Evidence: append([]string(nil), observed.Evidence...),
+			Confidence: observed.Confidence, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	sort.Slice(relations, func(i, j int) bool { return relations[i].From < relations[j].From })
+	return packages, relations, nil
+}
+
+func observedPackageRoles(values []string, defaults ...PackageRole) []PackageRole {
+	roles := make([]PackageRole, 0, len(values))
+	for _, value := range values {
+		role := PackageRole(strings.ToLower(strings.TrimSpace(value)))
+		switch role {
+		case PackageRoleOrganizer, PackageRoleManager, PackageRoleBuilder, PackageRoleWorker:
+			if !packageRolePresent(roles, role) {
+				roles = append(roles, role)
+			}
+		}
+	}
+	if len(roles) == 0 {
+		roles = append(roles, defaults...)
+	}
+	return roles
 }

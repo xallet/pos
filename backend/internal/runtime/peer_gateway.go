@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 const (
@@ -282,7 +284,7 @@ func (c *ControlPlane) verifyPeerGatewayRequest(r *http.Request, lease RouteLeas
 // source of provider request data.
 func (c *ControlPlane) consumePeerGatewayRequest(request PeerGatewayRequest) error {
 	now := c.now().UTC()
-	if _, err := c.db.Exec(`DELETE FROM peer_gateway_receipts WHERE expires_at<=?`, timeText(now)); err != nil {
+	if err := c.peerGatewayReceiptRepository().PrunePeerGatewayReceipts(now); err != nil {
 		return fmt.Errorf("prune peer gateway receipts: %w", err)
 	}
 	digest := sha256.Sum256([]byte(request.Signature))
@@ -292,15 +294,17 @@ func (c *ControlPlane) consumePeerGatewayRequest(request PeerGatewayRequest) err
 	// whole interval makes an exact signed request single-use, including after
 	// a daemon restart, without retaining it indefinitely.
 	expiresAt := request.Timestamp.Add(2 * time.Minute)
-	result, err := c.db.Exec(`INSERT OR IGNORE INTO peer_gateway_receipts(signature_hash,source_node_id,route_lease_id,expires_at,accepted_at) VALUES(?,?,?,?,?)`, signatureHash, request.SourceNodeID, request.RouteLeaseID, timeText(expiresAt), timeText(now))
+	inserted, err := c.peerGatewayReceiptRepository().RecordPeerGatewayReceipt(packagekernel.PeerGatewayReceipt{
+		SignatureHash: signatureHash,
+		SourceNodeID:  request.SourceNodeID,
+		RouteLeaseID:  request.RouteLeaseID,
+		ExpiresAt:     expiresAt,
+		AcceptedAt:    now,
+	})
 	if err != nil {
 		return fmt.Errorf("record peer gateway receipt: %w", err)
 	}
-	inserted, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read peer gateway receipt: %w", err)
-	}
-	if inserted != 1 {
+	if !inserted {
 		return errors.New("peer gateway request was already accepted")
 	}
 	return nil

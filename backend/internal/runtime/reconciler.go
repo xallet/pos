@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 const defaultReconcileInterval = 10 * time.Second
@@ -110,7 +113,7 @@ func (s *Supervisor) refreshLocalComputerInventory(ctx context.Context) error {
 	if !s.lastComputerRefresh.IsZero() && now.Sub(s.lastComputerRefresh) < computerMonitorInterval {
 		return nil
 	}
-	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engineInventory(ctx)); err != nil {
 		return err
 	}
 	if _, err := control.ObserveLocalOCIResources(ctx, s.containerEngines); err != nil {
@@ -197,7 +200,15 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 
 	switch driver.Kind {
 	case DriverProcess:
+		if strings.TrimSpace(driver.Package) != "" {
+			s.reconcileWorkerPackage(ctx, load, driver, state)
+			return
+		}
 		if !managesLongRunningProcess(driver) {
+			return
+		}
+		if !s.allowProcessFallback.Load() {
+			s.store.SetStatus(load.ID, StatusUnsupported, "Worker Package is not selected for long-running process")
 			return
 		}
 		s.reconcileManagedProcess(ctx, load, driver, state)
@@ -514,19 +525,16 @@ func (s *Supervisor) observeHealth(
 
 func (s *Supervisor) restartAllowed(load Manifest, state State) bool {
 	policy := effectiveRestartPolicy(load)
-	if policy.Mode == "never" {
-		s.store.SetStatus(load.ID, StatusFailed, "automatic restart disabled by recovery policy")
-		return false
-	}
-	if policy.MaxAttempts > 0 && state.Reconcile.RestartAttempts >= policy.MaxAttempts {
-		s.store.SetStatus(load.ID, StatusFailed, "automatic restart limit reached")
+	allowed, reason := packagekernel.RestartAllowed(policy, state.Reconcile.RestartAttempts)
+	if !allowed {
+		s.store.SetStatus(load.ID, StatusFailed, reason)
 		return false
 	}
 	return true
 }
 
 func (s *Supervisor) restartDue(state State) bool {
-	return state.Reconcile.NextRestartAt == nil || !s.now().Before(*state.Reconcile.NextRestartAt)
+	return packagekernel.RestartDue(state.Reconcile.NextRestartAt, s.now())
 }
 
 func processStableFor(state State, now time.Time, duration time.Duration) bool {

@@ -35,3 +35,17 @@ func TestHostLoadTaskAdapterPermissionRequiresApproval(t *testing.T) {
 		t.Fatalf("result=%#v called=%t err=%v", result, called, err)
 	}
 }
+
+func TestHostLoadTaskAdapterUsesDisplayOrganizerForPermission(t *testing.T) {
+	called := ""
+	taskAdapter := hostLoadTaskAdapter{Permission: func(_ context.Context, permission string) (string, error) {
+		called = permission
+		return " (Organizer)", nil
+	}}
+	result, err := taskAdapter.Execute(context.Background(), LoadTask{
+		Action: LoadTaskRequestPermission, Permission: "windows.screen-capture",
+	})
+	if err != nil || result.Status != LoadTaskPermissionRequired || called != "windows.screen-capture" || result.Message != "permission onboarding opened (Organizer)" {
+		t.Fatalf("unexpected Organizer permission result=%+v called=%q err=%v", result, called, err)
+	}
+}

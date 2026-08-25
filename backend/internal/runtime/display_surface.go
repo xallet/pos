@@ -29,12 +29,33 @@ type displayLoadRuntime interface {
 }
 
 type DisplaySurfaceRuntime struct {
-	store *Store
-	loads displayLoadRuntime
+	store               *Store
+	loads               displayLoadRuntime
+	nativeMu            sync.RWMutex
+	nativeAdapter       NativeDisplayAdapter
+	allowNativeFallback bool
 }
 
 func NewDisplaySurfaceRuntime(store *Store, loads displayLoadRuntime) *DisplaySurfaceRuntime {
-	return &DisplaySurfaceRuntime{store: store, loads: loads}
+	return &DisplaySurfaceRuntime{store: store, loads: loads, allowNativeFallback: true}
+}
+
+func (r *DisplaySurfaceRuntime) SetNativeDisplayAdapter(adapter NativeDisplayAdapter) {
+	if r == nil {
+		return
+	}
+	r.nativeMu.Lock()
+	r.nativeAdapter = adapter
+	r.nativeMu.Unlock()
+}
+
+func (r *DisplaySurfaceRuntime) SetNativeDisplayFallback(enabled bool) {
+	if r == nil {
+		return
+	}
+	r.nativeMu.Lock()
+	r.allowNativeFallback = enabled
+	r.nativeMu.Unlock()
 }
 
 type DisplaySurfaceHandle struct {
@@ -92,7 +113,19 @@ func (r *DisplaySurfaceRuntime) Open(
 		return nil, fmt.Errorf("display audio requires OCI display-session composition")
 	}
 	if spec.Placement == display.SurfaceHostNative {
-		session, err := nativeDisplayAdapterFactory().Open(ctx, spec)
+		adapter, allowFallback := NativeDisplayAdapter(nil), true
+		if r != nil {
+			r.nativeMu.RLock()
+			adapter, allowFallback = r.nativeAdapter, r.allowNativeFallback
+			r.nativeMu.RUnlock()
+		}
+		if adapter == nil && allowFallback {
+			adapter = nativeDisplayAdapterFactory()
+		}
+		if adapter == nil {
+			return nil, fmt.Errorf("native display Organizer Package is not selected")
+		}
+		session, err := adapter.Open(ctx, spec)
 		if err != nil {
 			return nil, fmt.Errorf("open native display surface: %w", err)
 		}
@@ -440,7 +473,7 @@ func displayVirtualizerGatewayLoadID(id string) string {
 
 func ConnectDisplayEngineToTarget(
 	ctx context.Context,
-	provider *DisplayEngineProviderClient,
+	provider DisplayEngineProvider,
 	target DisplayInteractionTarget,
 	request DisplayEngineConnectRequest,
 ) (DisplayEngineInstance, error) {

@@ -1,11 +1,18 @@
 import { XalletHubSDK } from '@xallet/browser-ext-sdk';
 import {
+  xalletBrowserCommandCapability,
+  xalletBrowserCommandsForCapabilities,
+  XalletBrowserLinkCapabilities,
+  xalletBrowserInboxPollSigningPayload,
+  xalletBrowserInboxResultSigningPayload,
   getRegistryService,
   listRegistryTargetsForBrowser,
   listRegistryServices,
   toRegistryTargetView,
 } from '@xallet/runtime-core';
 import type {
+  XalletBrowserInboxCommand,
+  XalletBrowserUseCommand,
   XalletControlEvent,
   XalletNodeDiscovery,
   XalletNodeRecord,
@@ -21,15 +28,7 @@ type XalletControlEventLike = {
   occurredAt?: string;
 };
 
-type BrowserUseCommand =
-  | 'open_url'
-  | 'get_active_tab'
-  | 'observe_page'
-  | 'click'
-  | 'type'
-  | 'extract_text'
-  | 'run_script'
-  | 'screenshot';
+type BrowserUseCommand = XalletBrowserUseCommand;
 
 type BrowserUseRequest = {
   type: 'BROWSER_USE_COMMAND';
@@ -37,14 +36,7 @@ type BrowserUseRequest = {
   payload?: Record<string, unknown>;
 };
 
-type BrowserInboxCommand = {
-  id: string;
-  loadId: string;
-  contextId: string;
-  capability: string;
-  payload: { command?: BrowserUseCommand; payload?: Record<string, unknown> };
-  expiresAt: string;
-};
+type BrowserInboxCommand = XalletBrowserInboxCommand;
 
 type BrowserTabView = {
   id?: number;
@@ -114,22 +106,8 @@ const DEFAULT_HOST_URL = 'http://127.0.0.1:8090';
 const IDENTITY_KEY = 'xalletHubLinkIdentity';
 const PAIRING_KEY = 'xalletHubLinkPairing';
 const OUTBOX_KEY = 'xalletHubLinkOutbox';
-const BROWSER_USE_COMMANDS: BrowserUseCommand[] = [
-  'open_url',
-  'get_active_tab',
-  'observe_page',
-  'click',
-  'type',
-  'extract_text',
-  'run_script',
-  'screenshot',
-];
 const HUB_BROWSER_CAPABILITIES = [
-  'browser.context',
-  'browser.tabs',
-  'browser.scripting',
-  'browser.dom',
-  'browser.screenshot',
+  ...XalletBrowserLinkCapabilities,
   'link.outbox',
 ];
 
@@ -149,7 +127,7 @@ export default defineBackground(() => {
     },
     browserUse: {
       status: 'Ready',
-      commands: BROWSER_USE_COMMANDS,
+      commands: xalletBrowserCommandsForCapabilities(HUB_BROWSER_CAPABILITIES),
       history: ['Browser capability ready in Xallet.'],
     },
     peers: [],
@@ -301,6 +279,11 @@ export default defineBackground(() => {
   async function handleBrowserUseCommand(message: BrowserUseRequest) {
     const payload = message.payload ?? {};
     appendBrowserHistory(`> ${message.command}`);
+
+    const requiredCapability = xalletBrowserCommandCapability(message.command);
+    if (!requiredCapability || !HUB_BROWSER_CAPABILITIES.includes(requiredCapability)) {
+      return finishBrowserCommand(message.command, { ok: false, error: `Browser Link Package does not expose ${requiredCapability || message.command}.` });
+    }
 
     switch (message.command) {
       case 'open_url':
@@ -526,7 +509,7 @@ export default defineBackground(() => {
       nodeId: claim.node.nodeId,
       entityId,
       pairedNode: claim.node,
-      syncCursor: claim.syncCursor || claim.node.syncCursor,
+      syncCursor: claim.syncCursor,
       pairedAt: new Date().toISOString(),
     };
     await savePairing(pairing);
@@ -680,7 +663,7 @@ export default defineBackground(() => {
       contextId,
       occurredAt,
       signature: await signBrowserInboxPayload(
-        ['xallet-browser-inbox-poll-v1', identity.nodeId, contextId, occurredAt].join('\n'),
+        xalletBrowserInboxPollSigningPayload(identity.nodeId, contextId, occurredAt),
         identity,
       ),
     };
@@ -692,7 +675,7 @@ export default defineBackground(() => {
       let result: unknown;
       let success = false;
       try {
-        result = operation && browserCommandCapability(operation) === command.capability
+        result = operation && xalletBrowserCommandCapability(operation) === command.capability
           ? await handleBrowserUseCommand({ type: 'BROWSER_USE_COMMAND', command: operation, payload })
           : { ok: false, error: 'Inbox command capability mismatch' };
         success = Boolean((result as { ok?: boolean })?.ok);
@@ -710,7 +693,7 @@ export default defineBackground(() => {
         resultJson,
         occurredAt: resultOccurredAt,
         signature: await signBrowserInboxPayload(
-          ['xallet-browser-inbox-result-v1', identity.nodeId, contextId, command.id, String(success), digest, resultOccurredAt].join('\n'),
+          xalletBrowserInboxResultSigningPayload(identity.nodeId, contextId, command.id, success, digest, resultOccurredAt),
           identity,
         ),
       });
@@ -893,13 +876,6 @@ export default defineBackground(() => {
   async function sha256Hex(value: string) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
     return Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, '0')).join('');
-  }
-
-  function browserCommandCapability(command: BrowserUseCommand) {
-    if (command === 'open_url' || command === 'get_active_tab') return 'browser.tabs';
-    if (command === 'observe_page' || command === 'click' || command === 'type' || command === 'extract_text') return 'browser.dom';
-    if (command === 'run_script') return 'browser.scripting';
-    return 'browser.screenshot';
   }
 
   function base64URL(buffer: ArrayBuffer) {

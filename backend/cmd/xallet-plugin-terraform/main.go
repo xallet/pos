@@ -1,45 +1,35 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
-	"github.com/akive/xallet/backend/internal/adaptercomponent"
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	terraform "github.com/akive/xallet/backend/components/organizers/terraform"
+	"github.com/akive/xallet/backend/protocol/plugin"
+	transportipc "github.com/akive/xallet/backend/transport/ipc"
 )
 
 func main() {
-	handler := adaptercomponent.NewHandler(adaptercomponent.Config{
-		PluginID: "xallet.io/terraform",
-		Version:  "0.1.0",
-		Provider: "terraform",
-		Kinds:    []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
-		Capabilities: []string{
-			string(pluginprotocol.CapabilityValidate),
-			string(pluginprotocol.CapabilityPlan),
-			string(pluginprotocol.CapabilityApply),
-			string(pluginprotocol.CapabilityObserve),
-			string(pluginprotocol.CapabilityRemove),
-		},
-		ValidateBinary: "terraform",
-		// Terraform initialization is the prerequisite for provider validation
-		// and planning. It is idempotent, so it can safely be the organizer's
-		// validate phase.
-		ValidateArgs:  []string{"init", "-input=false", "-no-color"},
-		PlanBinary:    "terraform",
-		PlanArgs:      []string{"plan", "-input=false", "-no-color"},
-		DeployBinary:  "terraform",
-		DeployArgs:    []string{"apply", "-auto-approve", "-input=false", "-no-color"},
-		ObserveBinary: "terraform",
-		ObserveArgs:   []string{"show", "-json"},
-		ObserveResult: adaptercomponent.TerraformObservation,
-		RemoveBinary: func(string) string {
-			return "terraform"
-		},
-		RemoveArgs: func(string) []string {
-			return []string{"destroy", "-auto-approve", "-input=false", "-no-color"}
-		},
-	})
+	handler := terraform.NewHandler()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if endpoint := os.Getenv("XALLET_PACKAGE_IPC_ENDPOINT"); endpoint != "" {
+		server, err := transportipc.NewPluginServer(endpoint, handler.HandleContext)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-terraform:", err)
+			os.Exit(1)
+		}
+		if err := server.Serve(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "xallet-plugin-terraform:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := pluginprotocol.Serve(os.Stdin, os.Stdout, handler.Handle); err != nil {
+		fmt.Fprintln(os.Stderr, "xallet-plugin-terraform:", err)
 		os.Exit(1)
 	}
 }

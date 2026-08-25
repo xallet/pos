@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
 type recordingVirtualizerComponent struct {
@@ -79,6 +79,9 @@ func TestSupervisorDeploysAndRemovesVirtualizerLoad(t *testing.T) {
 	}
 	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	// Native command execution is an explicit development injection. Normal
+	// runtime composition selects xallet.io/virtualizer-organizer instead.
+	supervisor.SetVirtualizerAdapters(NewVirtualizerAdapterRegistry(GenericVirtualizerAdapter{}))
 
 	state, err := supervisor.Start(context.Background(), load)
 	if err != nil || state.Status != StatusRunning {
@@ -91,6 +94,25 @@ func TestSupervisorDeploysAndRemovesVirtualizerLoad(t *testing.T) {
 	calls := runner.callsCopy()
 	if len(calls) != 2 || calls[0] != "npm run deploy:cloudflare" || calls[1] != "npm run remove:cloudflare" {
 		t.Fatalf("unexpected virtualizer commands: %v", calls)
+	}
+}
+
+func TestSupervisorDoesNotUseGenericVirtualizerAdapterByDefault(t *testing.T) {
+	load := Manifest{
+		ID: "cloud-no-package", ServiceID: "worker",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverDeployCommand, Provider: "generic", Command: "npm run deploy",
+		}}},
+	}
+	runner := &recordingRunner{}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, runner)
+	state, err := supervisor.Start(context.Background(), load)
+	if err == nil || state.Status != StatusUnsupported {
+		t.Fatalf("expected unselected virtualizer Organizer Package to be unavailable, state=%+v err=%v", state, err)
+	}
+	if len(runner.callsCopy()) != 0 {
+		t.Fatalf("generic host adapter ran without explicit injection: %v", runner.callsCopy())
 	}
 }
 

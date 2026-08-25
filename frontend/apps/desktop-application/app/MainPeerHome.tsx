@@ -41,6 +41,14 @@ function timeLabel(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+function packageLabel(value: { id: string; name: string }) {
+  return value.name || value.id;
+}
+
+function roleLabel(roles: string[]) {
+  return roles.length ? roles.join(' · ') : 'package';
+}
+
 async function saveRecoveryKit(fileName: string, descriptor: XalletEntityRecoveryDescriptor): Promise<string | null> {
   const native = nativeApp();
   if (native?.SaveEntityRecoveryFile) return native.SaveEntityRecoveryFile(fileName, descriptor);
@@ -252,6 +260,55 @@ export function MainPeerHome({ onOpenBrowser }: Props) {
         <div className="section-heading"><div><p className="card-label">Next steps</p><h4>Connect what matters</h4></div></div>
         <div className="next-steps">
           <button type="button" onClick={onOpenBrowser}><strong>Connect a browser</strong><span>Let the browser Manager bring browser context into your Entity.</span></button>
+        </div>
+      </section>
+
+      <section className="home-section" aria-label="Computer software graph">
+        <div className="section-heading">
+          <div><p className="card-label">Computer graph</p><h4>What is installed and active here</h4></div>
+        </div>
+        <p className="software-intro">Every software unit is a Package. Its role explains what it does; Workers and Containers describe live activity and isolation boundaries. Xallet keeps the observed relationships between them.</p>
+        <div className="software-grid">
+          <article className="software-column">
+            <p className="software-label">Packages · {data.computer?.software.packages.length ?? 0}</p>
+            {data.computer?.software.packages.map((pkg) => (
+              <div className="software-row" key={pkg.id}>
+                <strong title={pkg.id}>{packageLabel(pkg)}</strong>
+                <span>{roleLabel(pkg.roles)}{pkg.version ? ` · ${pkg.version}` : ''}</span>
+                {pkg.capabilities?.length ? <span title={pkg.capabilities.join(', ')}>{pkg.capabilities.join(', ')}</span> : null}
+              </div>
+            ))}
+            {!data.computer?.software.packages.length && <p className="empty-copy">No Packages have been observed yet.</p>}
+          </article>
+          <article className="software-column">
+            <p className="software-label">Live work · {(data.computer?.software.workers.length ?? 0) + (data.computer?.software.containers.length ?? 0)}</p>
+            {data.computer?.software.workers.map((worker) => (
+              <div className="software-row" key={worker.id}>
+                <strong title={worker.id}>{worker.packageId}</strong>
+                <span>Worker · {worker.status}{worker.health ? ` · ${worker.health}` : ''}</span>
+                {worker.containerId ? <span>inside {worker.containerId}</span> : null}
+              </div>
+            ))}
+            {data.computer?.software.containers.map((container) => (
+              <div className="software-row" key={container.id}>
+                <strong title={container.id}>{container.id}</strong>
+                <span>Container · {container.status}{container.health ? ` · ${container.health}` : ''}</span>
+                <span>managed by {container.managerPackageId}</span>
+              </div>
+            ))}
+            {!data.computer?.software.workers.length && !data.computer?.software.containers.length && <p className="empty-copy">No active Workers or Containers.</p>}
+          </article>
+          <article className="software-column">
+            <p className="software-label">Relationships · {data.computer?.software.relations.length ?? 0}</p>
+            {data.computer?.software.relations.map((relation, index) => (
+              <div className="software-row" key={`${relation.from}-${relation.to}-${relation.kind}-${index}`}>
+                <strong title={`${relation.from} → ${relation.to}`}>{relation.from}</strong>
+                <span>{relation.kind} → {relation.to}</span>
+                {relation.confidence ? <span>{relation.confidence} observation</span> : null}
+              </div>
+            ))}
+            {!data.computer?.software.relations.length && <p className="empty-copy">No relationships have been observed yet.</p>}
+          </article>
         </div>
       </section>
 

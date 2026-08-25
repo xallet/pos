@@ -1,0 +1,81 @@
+package runtime
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
+)
+
+func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
+	type packageCase struct {
+		id   string
+		name string
+		role PackageRole
+		kind pluginprotocol.Kind
+	}
+	cases := []packageCase{
+		{id: "xallet.io/browser-observer", name: "xallet-package-browser-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/computer-observer", name: "xallet-package-computer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/display-observer", name: "xallet-package-display-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/filesystem-observer", name: "xallet-package-filesystem-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/filesystem-organizer", name: "xallet-package-filesystem-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/installer-manager", name: "xallet-package-installer-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/installer-observer", name: "xallet-package-installer-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/oci-observer", name: "xallet-package-oci-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/process-observer", name: "xallet-package-process-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/toolchain-observer", name: "xallet-package-toolchain-observer", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
+		{id: "xallet.io/virtualizer-observer", name: "xallet-package-virtualizer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindVirtualizer},
+	}
+	root := packageIPCWorkspaceForTest(t)
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(root, HostDesktop, store, nil)
+	manifests := make([]PluginManifest, 0, len(cases))
+	endpoints := make([]string, 0, len(cases))
+	for _, testCase := range cases {
+		binary := executablePackageForTest(t, testCase.name)
+		manifests = append(manifests, PluginManifest{
+			ID: testCase.id, Version: "0.1.0", Protocol: pluginprotocol.Version,
+			Roles: []PackageRole{testCase.role}, Kinds: []pluginprotocol.Kind{testCase.kind},
+			Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+			Capabilities: []string{"observe", "health"}, Executable: binary, Transport: "ipc",
+		})
+		endpoint, err := packageIPCEndpoint(root, testCase.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoints = append(endpoints, endpoint)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := supervisor.ConfigurePlugins(ctx, root, manifests); err != nil {
+		t.Fatalf("start stateless Package IPC composition: %v", err)
+	}
+	t.Cleanup(func() {
+		shutdownContext, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		if err := supervisor.Shutdown(shutdownContext); err != nil {
+			t.Errorf("stop stateless Package IPC composition: %v", err)
+		}
+	})
+	for index, testCase := range cases {
+		lifecycle, err := supervisor.CheckPluginHealth(ctx, testCase.id)
+		if err != nil || lifecycle.Status != PluginStatusReady || !lifecycle.Ready {
+			t.Fatalf("%s did not answer health over persistent IPC: state=%+v err=%v", testCase.id, lifecycle, err)
+		}
+		if _, err := os.Stat(endpoints[index]); err != nil {
+			t.Fatalf("%s IPC endpoint was not created: %v", testCase.id, err)
+		}
+	}
+	if err := supervisor.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown stateless Package IPC composition: %v", err)
+	}
+	for index, testCase := range cases {
+		if _, err := os.Stat(endpoints[index]); !os.IsNotExist(err) {
+			t.Fatalf("%s IPC endpoint survived shutdown: err=%v", testCase.id, err)
+		}
+	}
+}

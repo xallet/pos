@@ -270,20 +270,13 @@ func (c *ControlPlane) EntityRecoveryDescriptor() (EntityRecoveryDescriptor, err
 	if err != nil {
 		return EntityRecoveryDescriptor{}, err
 	}
-	profile, err := profileFrom(c.db, entity.ID)
+	records, err := c.profileRepository().GetProfileSetup(entity.ID)
 	if err != nil {
 		return EntityRecoveryDescriptor{}, err
 	}
-	setup, err := c.ProfileSetup()
-	if err != nil {
-		return EntityRecoveryDescriptor{}, err
+	if records.Seed == nil {
+		return EntityRecoveryDescriptor{}, errors.New("this Entity uses legacy recovery material; create a new deterministic Entity to use a recovery seed")
 	}
-	seed, err := entitySeedFrom(c.db, entity.ID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return EntityRecoveryDescriptor{}, errors.New("this Entity uses legacy recovery material; create a new deterministic Entity to use a recovery seed")
-		}
-		return EntityRecoveryDescriptor{}, err
-	}
-	return EntityRecoveryDescriptor{Schema: seed.Schema, EntityID: entity.ID, ProfileID: profile.ID, IdentityID: setup.Identity.ID, SeedFormat: seed.WordEncoding, Derivation: seed.Derivation, EntityPublicKey: seed.EntityPublicKey, OwnerPublicKey: seed.OwnerPublicKey, Fingerprint: seed.Fingerprint, CreatedAt: seed.CreatedAt}, nil
+	seed := records.Seed
+	return EntityRecoveryDescriptor{Schema: seed.Schema, EntityID: entity.ID, ProfileID: records.Profile.ID, IdentityID: records.Identity.ID, SeedFormat: seed.WordEncoding, Derivation: seed.Derivation, EntityPublicKey: seed.EntityPublicKey, OwnerPublicKey: seed.OwnerPublicKey, Fingerprint: seed.Fingerprint, CreatedAt: seed.CreatedAt}, nil
 }

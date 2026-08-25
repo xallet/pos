@@ -1,0 +1,16 @@
+# Xallet Interfaces
+
+Interface projects translate external clients and protocols into Xallet
+contract calls. HTTP, ACP, CLI, and future client-facing surfaces belong here.
+
+An Interface may depend on `backend/protocol` and approved client SDKs. It must
+not call a component's private implementation directly or access kernel state
+outside the kernel contract.
+
+- `http/` defines the HTTP Interface Package contract and route contribution
+  boundary. The runtime supplies an authentication-aware facade; it does not
+  expose its database or provider implementations to the interface.
+- `acp/` contains the ACP bridge, router, and event sink Interface Package.
+- `vncgateway/` contains the authenticated WebSocket byte gateway for private
+  VNC, RDP, and SPICE display streams. It owns transport framing only; viewer
+  clients retain protocol-aware rendering.

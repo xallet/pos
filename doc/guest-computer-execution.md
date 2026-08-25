@@ -6,14 +6,14 @@ reference for future virtualizer, networking, and placement work.
 ## Intent
 
 A parent **Computer** owns the lifecycle and delegated execution authority for
-the guest Computers created by its Virtualizer Manager. The guest is still an
+the guest Computers created by its virtualizer Organizer. The guest is still an
 independent Computer: it owns its operating system, its `xalletd`, and its OCI
 runtime. The parent sends Xallet commands to that executor; it does not expose
 or assume access to a guest Docker or Podman socket.
 
 ```text
 parent Computer
-  └─ Virtualizer Manager
+  └─ Virtualizer Organizer
        ├─ creates-computer → guest Computer
        └─ controls-computer → guest Computer
             └─ trusted guest xalletd Sync peer on a Guest Node
@@ -34,7 +34,7 @@ process access to guest-private state.
   trusted **Sync peer on a Guest Node** in the same Entity.
 - `ComputerGuest.HostNodeID` is empty until enrollment completes. It is never
   guessed from a VM address or process ID.
-- The parent records only the virtualizer Load, Manager, hypervisor, lifecycle
+- The parent records only the virtualizer Load, Organizer, hypervisor, lifecycle
   state, binding node ID, and observation time. It does not record guest disk
   paths, IP addresses, accounts, or OCI sockets.
 
@@ -153,7 +153,7 @@ Primary coverage:
 For any guest-runtime change, run:
 
 ```sh
-cd backend && go test ./internal/runtime ./xalletd
+cd backend && go test ./internal/runtime ./cmd/xalletd
 ```
 
 Before extending the feature, preserve these invariants:

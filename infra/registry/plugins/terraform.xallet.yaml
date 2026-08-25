@@ -3,8 +3,14 @@ name: Xallet Terraform Organizer
 version: 0.1.0
 protocol: xallet.plugin.v1
 provider: terraform
+roles:
+  - organizer
 kinds:
   - organizer
+surfaces:
+  - observation
+  - action
+  - reconciliation
 capabilities:
   - validate
   - plan
@@ -12,6 +18,7 @@ capabilities:
   - observe
   - remove
 executable: backend/bin/xallet-plugin-terraform
+transport: ipc
 permissions:
   - network
   - filesystem:project

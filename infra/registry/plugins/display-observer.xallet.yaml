@@ -1,0 +1,19 @@
+id: xallet.io/display-observer
+name: Xallet Display Observer Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - observation
+capabilities:
+  - observe
+  - health
+provides:
+  - computer.display
+transport: ipc
+executable: backend/bin/xallet-package-display-observer
+permissions:
+  - display:read

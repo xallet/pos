@@ -136,8 +136,8 @@ mechanisms:
 | Existing | Today | Becomes |
 | --- | --- | --- |
 | `ApplicationVolume` (`application_volume.go`) | OCI container volumes, status lifecycle, `/api/volumes` | the `oci` placement adapter of `Disk` |
-| `prepareVirtualMachineDisk` / `vmDiskFormat` | qcow2 for QEMU, raw for vz, `vm-disk.img` | the `vm` placement adapter (provision + format) |
-| `createVMSnapshot`/`listVMSnapshots`/`restoreVMSnapshot` | qemu-img snapshot of a VM disk | the snapshot capability on `vm`-backed disks |
+| `vmDiskFormat` and the virtualizer disk contract | qcow2 for QEMU, raw for vz, `vm-disk.img` | the `vm` placement adapter (provision + format) |
+| `xallet.virtualizer.v1` snapshot operations | qemu-img snapshot of a VM disk | the snapshot capability on `vm`-backed disks |
 | `VirtualMachineState.Disk` | per-workload VM disk persisted in state | disk attachment record on the VM workload |
 | provider storage accounts | entity/provider links exist at the account boundary | the `drive` account resource + mount adapter |
 
@@ -149,9 +149,9 @@ existing backends without behavior regressions.
 - [x] Retain `ApplicationVolume` and VM-disk behavior end to end in the current
       runtime (no regressions from VM work).
 - [x] Add a unified `Disk` record and API (`/api/disks`, `/api/disks/{id}`,
-      `/api/disks/{id}/snapshots`) with a `vm` placement adapter that reuses
-      the qemu-img provisioning and snapshot primitives; persisted in the store
-      with restart recovery.
+      `/api/disks/{id}/snapshots`) with a `vm` placement adapter that delegates
+      qemu-img provisioning and snapshot primitives to the selected virtualizer
+      Organizer Package; persisted in the store with restart recovery.
 - [x] Map `ApplicationVolume` and VM workloads' disks into `Disk` records as
       read-only views (existing `/api/volumes` and `/api/vm-snapshots` remain
       the operative endpoints for now); verified they reload after a daemon
@@ -163,13 +163,13 @@ and both continue to attach to their workloads after a daemon restart.
 ## D1: lifecycle and placement
 
 - [x] Provision, attach, detach, and resize/remove for the `vm` placement
-      (qcow2 via qemu-img; `qemu-img resize` grows a detached disk).
+      (the virtualizer Organizer Package owns qcow2 and qemu-img semantics).
 - [x] Attach/detach a managed disk to a VM workload so the guest boots the
       attached image instead of a fresh per-workload disk (refused while the
       workload runs).
 - [x] Provision `host` (directory) and `oci` (directory) placement disks with
       real backing at create time; usage reported via statfs (host/oci) and
-      qemu-img info (vm).
+      typed Package-owned disk info (vm).
 - [x] Attach adapters wire disks into running workloads: vm → guest boots the
       attached image; host → injected as `XALLET_DISK_<NAME>` process env; oci →
       bind volume at the attachment target plus the same env hint. Placement↔
@@ -196,8 +196,9 @@ workload.
 
 ## D3: usage, quota, encryption
 
-- [x] Reports of used vs available bytes per disk where the adapter can observe
-      them (`qemu-img info` for `vm`, filesystem `statfs` for `host`/`oci`),
+- [x] Reports of used vs available bytes per disk where the selected Package or
+      kernel filesystem can observe them (typed qemu-img info for `vm`,
+      filesystem `statfs` for `host`/`oci`),
       surfaced through `Disk.usageBytes`/`usageAvailable` and tested across
       host and volume lifecycle.
 - [ ] Hard quota enforcement at provision time and `projected-usage` warnings.

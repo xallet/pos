@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 type HostKind string
@@ -14,47 +16,40 @@ const (
 	HostMobile       HostKind = "mobile"
 )
 
-// NodeKind describes the place in an Entity's computer topology. A Host Node
-// is the Entity's primary computer; a Guest Node is connected to that Entity
-// through a Host or another Guest. Link peers are attached to a Node and do
-// not create another Node by themselves.
-type NodeKind string
+type NodeKind = packagekernel.NodeKind
+type PeerRole = packagekernel.PeerRole
+type NodePlacement = packagekernel.NodePlacement
+type NodeTrustLevel = packagekernel.NodeTrustLevel
+type NodeRecord = packagekernel.NodeRecord
+type NodeRecordInput = packagekernel.NodeRecordInput
+type NodePeer = packagekernel.NodePeer
+type NodeTopology = packagekernel.NodeTopology
+type ChannelEvent = packagekernel.ChannelEvent
+type ChannelEventInput = packagekernel.ChannelEventInput
+type RestartPolicy = packagekernel.RestartPolicy
+type ControlEventKind = packagekernel.ControlEventKind
+type ControlEvent = packagekernel.ControlEvent
+type SyncEventBatchInput = packagekernel.SyncEventBatchInput
+type SyncEventBatchResult = packagekernel.SyncEventBatchResult
 
 const (
-	NodeKindHost  NodeKind = "host"
-	NodeKindGuest NodeKind = "guest"
+	NodeKindHost        = packagekernel.NodeKindHost
+	NodeKindGuest       = packagekernel.NodeKindGuest
+	PeerRoleMain        = packagekernel.PeerRoleMain
+	PeerRoleSync        = packagekernel.PeerRoleSync
+	PeerRoleLink        = packagekernel.PeerRoleLink
+	NodePlacementDevice = packagekernel.NodePlacementDevice
+	NodePlacementRemote = packagekernel.NodePlacementRemote
+	NodeTrustUntrusted  = packagekernel.NodeTrustUntrusted
+	NodeTrustPaired     = packagekernel.NodeTrustPaired
+	NodeTrustTrusted    = packagekernel.NodeTrustTrusted
 )
 
-// PeerRole describes the function of one runtime participant beneath a Node.
-type PeerRole string
-
 const (
-	PeerRoleMain PeerRole = "main"
-	PeerRoleSync PeerRole = "sync"
-	PeerRoleLink PeerRole = "link"
-)
-
-type NodePlacement string
-
-const (
-	NodePlacementDevice NodePlacement = "device"
-	NodePlacementRemote NodePlacement = "remote"
-)
-
-type NodeTrustLevel string
-
-const (
-	NodeTrustUntrusted NodeTrustLevel = "untrusted"
-	NodeTrustPaired    NodeTrustLevel = "paired"
-	NodeTrustTrusted   NodeTrustLevel = "trusted"
-)
-
-type ControlEventKind string
-
-const (
-	ControlEventNodeRegistered          ControlEventKind = "NODE_REGISTERED"
-	ControlEventNodeSeen                ControlEventKind = "NODE_SEEN"
-	ControlEventBrowserContextAvailable ControlEventKind = "BROWSER_CONTEXT_AVAILABLE"
+	ControlEventNodeRegistered          = packagekernel.ControlEventNodeRegistered
+	ControlEventNodeSeen                = packagekernel.ControlEventNodeSeen
+	ControlEventBrowserContextAvailable = packagekernel.ControlEventBrowserContextAvailable
+	ControlEventWorkerEvent             = packagekernel.ControlEventWorkerEvent
 )
 
 type DriverKind string
@@ -125,14 +120,6 @@ type Secret struct {
 type HealthCheck struct {
 	URL     string `json:"url,omitempty"`
 	Command string `json:"command,omitempty"`
-}
-
-type RestartPolicy struct {
-	Mode               string `json:"mode,omitempty"`
-	MaxAttempts        int    `json:"maxAttempts,omitempty"`
-	BaseDelaySeconds   int    `json:"baseDelaySeconds,omitempty"`
-	MaxDelaySeconds    int    `json:"maxDelaySeconds,omitempty"`
-	UnhealthyThreshold int    `json:"unhealthyThreshold,omitempty"`
 }
 
 type Driver struct {
@@ -294,6 +281,7 @@ type Manifest struct {
 	ServiceID     string                  `json:"id"`
 	ApplicationID string                  `json:"applicationId,omitempty"`
 	ItemID        string                  `json:"itemId,omitempty"`
+	WorkerID      string                  `json:"workerId,omitempty"`
 	Name          string                  `json:"name"`
 	Version       string                  `json:"version"`
 	Summary       string                  `json:"summary"`
@@ -333,9 +321,11 @@ type HealthState struct {
 }
 
 type ReconcileState struct {
-	RestartAttempts int        `json:"restartAttempts"`
-	NextRestartAt   *time.Time `json:"nextRestartAt,omitempty"`
-	LastObservedAt  *time.Time `json:"lastObservedAt,omitempty"`
+	RestartAttempts  int        `json:"restartAttempts"`
+	NextRestartAt    *time.Time `json:"nextRestartAt,omitempty"`
+	LastObservedAt   *time.Time `json:"lastObservedAt,omitempty"`
+	Quarantined      bool       `json:"quarantined,omitempty"`
+	QuarantineReason string     `json:"quarantineReason,omitempty"`
 }
 
 type ProcessState struct {
@@ -354,72 +344,6 @@ type VirtualMachineState struct {
 	Disk       string        `json:"disk,omitempty"`
 }
 
-type ChannelEvent struct {
-	ID                string         `json:"id"`
-	ContentID         string         `json:"contentId,omitempty"`
-	PayloadCID        string         `json:"payloadCid,omitempty"`
-	AdapterID         string         `json:"adapterId"`
-	Provider          string         `json:"provider"`
-	ProviderAccountID string         `json:"providerAccountId,omitempty"`
-	ProviderEventID   string         `json:"providerEventId,omitempty"`
-	UpstreamKey       string         `json:"upstreamKey,omitempty"`
-	Identity          map[string]any `json:"identity,omitempty"`
-	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
-	AccountBindingID  string         `json:"accountBindingId,omitempty"`
-	ChannelID         string         `json:"channelId,omitempty"`
-	ChannelName       string         `json:"channelName,omitempty"`
-	SenderID          string         `json:"senderId,omitempty"`
-	SenderName        string         `json:"senderName,omitempty"`
-	EventType         string         `json:"eventType"`
-	Text              string         `json:"text,omitempty"`
-	Payload           map[string]any `json:"payload,omitempty"`
-	OccurredAt        time.Time      `json:"occurredAt,omitempty"`
-	ReceivedAt        time.Time      `json:"receivedAt"`
-}
-
-type ChannelEventInput struct {
-	ID                string         `json:"id,omitempty"`
-	AdapterID         string         `json:"adapterId,omitempty"`
-	Provider          string         `json:"provider"`
-	ProviderAccountID string         `json:"providerAccountId,omitempty"`
-	ProviderEventID   string         `json:"providerEventId,omitempty"`
-	UpstreamKey       string         `json:"upstreamKey,omitempty"`
-	Identity          map[string]any `json:"identity,omitempty"`
-	SourceNodeID      string         `json:"sourceNodeId,omitempty"`
-	AccountBindingID  string         `json:"accountBindingId,omitempty"`
-	ChannelID         string         `json:"channelId,omitempty"`
-	ChannelName       string         `json:"channelName,omitempty"`
-	SenderID          string         `json:"senderId,omitempty"`
-	SenderName        string         `json:"senderName,omitempty"`
-	EventType         string         `json:"eventType,omitempty"`
-	Text              string         `json:"text,omitempty"`
-	Payload           map[string]any `json:"payload,omitempty"`
-	OccurredAt        time.Time      `json:"occurredAt,omitempty"`
-	ReceivedAt        time.Time      `json:"receivedAt,omitempty"`
-}
-
-// NodeRecord is the private, durable peer registry row retained by routing and
-// replication internals. It is intentionally not returned from the Node HTTP
-// collection: clients receive NodeTopology, which owns explicit NodePeer
-// records. Keeping this wire row private lets peer IDs remain stable while the
-// product model remains Node-first.
-type NodeRecord struct {
-	NodeID       string         `json:"nodeId"`
-	EntityID     string         `json:"entityId"`
-	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
-	PeerRole     PeerRole       `json:"peerRole,omitempty"`
-	ParentNodeID string         `json:"parentNodeId,omitempty"`
-	Placement    NodePlacement  `json:"placement"`
-	Platform     string         `json:"platform"`
-	Capabilities []string       `json:"capabilities"`
-	PublicKey    string         `json:"publicKey,omitempty"`
-	TrustLevel   NodeTrustLevel `json:"trustLevel"`
-	LastSeen     time.Time      `json:"lastSeen"`
-	SyncCursor   string         `json:"syncCursor,omitempty"`
-	RegisteredAt time.Time      `json:"registeredAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-}
-
 // NodeDetail is the public view of a node. Host identity and its observed
 // Computer are deliberately adjacent: identity says who participates in the
 // entity, while Computer says what that host can safely operate right now.
@@ -427,42 +351,6 @@ type NodeRecord struct {
 type NodeDetail struct {
 	NodeRecord
 	Computer *Computer `json:"computer,omitempty"`
-}
-
-// NodePeer is one running participant attached to a Node. A Main peer owns
-// the local xalletd runtime, a Sync peer represents xalletd on a Guest Node,
-// and Link peers are clients such as the desktop app or browser extension.
-//
-// It intentionally separates the runtime identity from the Computer/Node
-// that contains it. Provider and routing internals still use their stable
-// peer IDs, while product clients operate on NodeTopology.
-type NodePeer struct {
-	PeerID       string         `json:"peerId"`
-	PeerRole     PeerRole       `json:"peerRole"`
-	Platform     string         `json:"platform,omitempty"`
-	Capabilities []string       `json:"capabilities,omitempty"`
-	PublicKey    string         `json:"publicKey,omitempty"`
-	TrustLevel   NodeTrustLevel `json:"trustLevel"`
-	LastSeen     time.Time      `json:"lastSeen"`
-	SyncCursor   string         `json:"syncCursor,omitempty"`
-	RegisteredAt time.Time      `json:"registeredAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-}
-
-// NodeTopology is the product-facing aggregate for one computer or remote
-// placement. A Node has one Main or Sync peer and may have many Link peers.
-// A Link peer never creates another Node merely by being registered.
-type NodeTopology struct {
-	NodeID       string         `json:"nodeId"`
-	EntityID     string         `json:"entityId"`
-	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
-	Placement    NodePlacement  `json:"placement"`
-	Platform     string         `json:"platform"`
-	TrustLevel   NodeTrustLevel `json:"trustLevel"`
-	LastSeen     time.Time      `json:"lastSeen"`
-	RegisteredAt time.Time      `json:"registeredAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-	Peers        []NodePeer     `json:"peers"`
 }
 
 type NodeTopologyDetail struct {
@@ -553,21 +441,6 @@ type ComputerLoadView struct {
 	Failover *LoadFailoverAssessment `json:"failover,omitempty"`
 }
 
-type NodeRecordInput struct {
-	NodeID       string         `json:"nodeId,omitempty"`
-	EntityID     string         `json:"entityId"`
-	NodeKind     NodeKind       `json:"nodeKind,omitempty"`
-	PeerRole     PeerRole       `json:"peerRole,omitempty"`
-	ParentNodeID string         `json:"parentNodeId,omitempty"`
-	Placement    NodePlacement  `json:"placement"`
-	Platform     string         `json:"platform"`
-	Capabilities []string       `json:"capabilities,omitempty"`
-	PublicKey    string         `json:"publicKey,omitempty"`
-	TrustLevel   NodeTrustLevel `json:"trustLevel,omitempty"`
-	LastSeen     time.Time      `json:"lastSeen,omitempty"`
-	SyncCursor   string         `json:"syncCursor,omitempty"`
-}
-
 type LocalNodeIdentity struct {
 	NodeID       string    `json:"nodeId"`
 	PublicKey    string    `json:"publicKey"`
@@ -608,29 +481,6 @@ type LocalNodeIdentityView struct {
 	NodeID    string    `json:"nodeId"`
 	PublicKey string    `json:"publicKey"`
 	CreatedAt time.Time `json:"createdAt"`
-}
-
-type ControlEvent struct {
-	ID            string           `json:"id"`
-	EntityID      string           `json:"entityId"`
-	NodeID        string           `json:"nodeId,omitempty"`
-	SourceNodeID  string           `json:"sourceNodeId,omitempty"`
-	SourceEventID string           `json:"sourceEventId,omitempty"`
-	Kind          ControlEventKind `json:"kind"`
-	Payload       map[string]any   `json:"payload,omitempty"`
-	OccurredAt    time.Time        `json:"occurredAt"`
-}
-
-type SyncEventBatchInput struct {
-	SourceNodeID string         `json:"sourceNodeId"`
-	Events       []ControlEvent `json:"events"`
-	Cursor       string         `json:"cursor,omitempty"`
-}
-
-type SyncEventBatchResult struct {
-	Ingested   []ControlEvent `json:"ingested"`
-	Duplicates []string       `json:"duplicates"`
-	NextCursor string         `json:"nextCursor,omitempty"`
 }
 
 type NodeDiscovery struct {

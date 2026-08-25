@@ -1,0 +1,136 @@
+// Package toolchainobserver is the standalone Builder Package that observes
+// language runtimes, interpreters, and compilers available on a Computer.
+//
+// It reports normalized Package facts over the public plugin protocol. The
+// host process never receives executable paths or provider command output.
+package toolchainobserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	"github.com/akive/xallet/backend/protocol/plugin"
+	"github.com/akive/xallet/backend/sdk/toolchainprobe"
+)
+
+const (
+	DefaultPluginID      = "xallet.io/toolchain-observer"
+	DefaultPluginVersion = "0.1.0"
+)
+
+// Candidate describes one toolchain family without exposing its local path.
+type Candidate = builderprotocol.Candidate
+
+// VersionRunner is the only execution seam needed by this Package. Tests can
+// provide a deterministic runner without changing the Package contract.
+type VersionRunner = toolchainprobe.VersionRunner
+type ExecVersionRunner = toolchainprobe.ExecVersionRunner
+
+type Config struct {
+	PluginID   string
+	Version    string
+	Candidates []Candidate
+	LookPath   func(string) (string, error)
+	Runner     VersionRunner
+}
+
+type Handler struct {
+	config Config
+}
+
+func NewHandler(config Config) Handler {
+	if strings.TrimSpace(config.PluginID) == "" {
+		config.PluginID = DefaultPluginID
+	}
+	if strings.TrimSpace(config.Version) == "" {
+		config.Version = DefaultPluginVersion
+	}
+	if len(config.Candidates) == 0 {
+		config.Candidates = DefaultCandidates()
+	}
+	if config.LookPath == nil {
+		config.LookPath = exec.LookPath
+	}
+	if config.Runner == nil {
+		config.Runner = ExecVersionRunner{}
+	}
+	return Handler{config: config}
+}
+
+func DefaultCandidates() []Candidate {
+	return toolchainprobe.DefaultCandidates()
+}
+
+func (h Handler) Handle(request pluginprotocol.Request) pluginprotocol.Response {
+	return h.HandleContext(context.Background(), request)
+}
+
+func (h Handler) HandleContext(ctx context.Context, request pluginprotocol.Request) pluginprotocol.Response {
+	if err := pluginprotocol.Validate(request); err != nil {
+		return pluginprotocol.ErrorResponse(request, err)
+	}
+	if request.Operation == pluginprotocol.OperationHandshake {
+		return pluginprotocol.NewHandshakeResponse(request, h.descriptor())
+	}
+	if !strings.EqualFold(strings.TrimSpace(request.Plugin), h.config.PluginID) {
+		return pluginprotocol.ErrorResponse(request, fmt.Errorf("Package %q cannot handle %q", h.config.PluginID, request.Plugin))
+	}
+	if request.Kind != "" && request.Kind != pluginprotocol.KindPackage {
+		return pluginprotocol.ErrorResponse(request, fmt.Errorf("toolchain observer supports Package observations, not %s", request.Kind))
+	}
+	switch request.Operation {
+	case pluginprotocol.OperationHealth:
+		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "healthy", Message: "toolchain observer is ready"})
+	case pluginprotocol.OperationObserve:
+		return pluginprotocol.NewResponse(request, h.observe(ctx, request))
+	default:
+		return pluginprotocol.ErrorResponse(request, fmt.Errorf("unsupported toolchain observer operation %q", request.Operation))
+	}
+}
+
+func (h Handler) descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: h.config.PluginID, Version: h.config.Version, Protocol: pluginprotocol.Version,
+		Roles: []string{"builder"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
+		Provides:     []string{"runtime.toolchain-observation", "build.toolchain-observation"},
+		Permissions:  []string{"process"},
+	}
+}
+
+func (h Handler) observe(ctx context.Context, request pluginprotocol.Request) pluginprotocol.Result {
+	candidates := append([]Candidate(nil), h.config.Candidates...)
+	if len(request.Intent) > 0 {
+		var input builderprotocol.Request
+		if err := json.Unmarshal(request.Intent, &input); err == nil && input.Validate() == nil {
+			candidates = append(candidates, input.Candidates...)
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeContext := ctx
+	var cancel context.CancelFunc
+	if request.Deadline.IsZero() {
+		probeContext, cancel = context.WithTimeout(probeContext, 2*time.Second)
+	} else {
+		probeContext, cancel = context.WithDeadline(probeContext, request.Deadline)
+	}
+	defer cancel()
+	packages := toolchainprobe.New(toolchainprobe.Config{
+		Candidates: candidates, LookPath: h.config.LookPath, Runner: h.config.Runner,
+	}).Observe(probeContext)
+	return pluginprotocol.Result{
+		Status:  "ready",
+		Message: fmt.Sprintf("observed %d Builder Packages", len(packages)),
+		Observation: &pluginprotocol.Observation{
+			ResourceCount: len(packages), ReadyCount: len(packages), Packages: packages,
+		},
+	}
+}

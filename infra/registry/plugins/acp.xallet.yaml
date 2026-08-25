@@ -3,8 +3,15 @@ name: Xallet ACP Interop Plugin
 version: 0.1.0
 protocol: xallet.plugin.v1
 provider: acp
+roles:
+  - worker
 kinds:
-  - manager
+  - interface
+surfaces:
+  - interface
+  - event-source
+  - event-consumer
+  - transport
 capabilities:
   - validate
   - plan
@@ -18,3 +25,8 @@ permissions:
   - network
   - secret:XALLET_ACP_EVENT_SINK_TOKEN
   - secret:XALLET_ACP_ROUTER_CONFIG
+secretRefs:
+  - name: XALLET_ACP_EVENT_SINK_TOKEN
+    capability: event-source
+  - name: XALLET_ACP_ROUTER_CONFIG
+    capability: transport

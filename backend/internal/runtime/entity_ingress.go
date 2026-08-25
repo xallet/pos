@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/google/uuid"
 )
 
@@ -50,9 +51,8 @@ func (c *ControlPlane) UpsertEntityIngress(input EntityIngressInput) (EntityIngr
 	}
 	now := c.now()
 	createdAt := now
-	var created string
-	if err := c.db.QueryRow(`SELECT created_at FROM entity_ingresses WHERE id=?`, input.ID).Scan(&created); err == nil {
-		createdAt = parseTime(created)
+	if existing, err := c.entityIngressRepository().GetEntityIngress(input.ID); err == nil {
+		createdAt = existing.CreatedAt
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return EntityIngress{}, err
 	}
@@ -76,63 +76,53 @@ func (c *ControlPlane) UpsertEntityIngress(input EntityIngressInput) (EntityIngr
 }
 
 func (c *ControlPlane) applyEntityIngress(value EntityIngress) error {
-	_, err := c.db.Exec(
-		`INSERT INTO entity_ingresses(id,entity_id,name,hostname,path_prefix,target_capability,tls_mode,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,hostname=excluded.hostname,path_prefix=excluded.path_prefix,target_capability=excluded.target_capability,tls_mode=excluded.tls_mode,enabled=excluded.enabled,updated_at=excluded.updated_at`,
-		value.ID, value.EntityID, value.Name, value.Hostname, value.PathPrefix,
-		value.TargetCapability, value.TLS, boolInt(value.Enabled),
-		timeText(value.CreatedAt), timeText(value.UpdatedAt),
-	)
-	return err
+	return c.entityIngressRepository().PutEntityIngress(packagekernel.EntityIngressRecord{
+		ID:               value.ID,
+		EntityID:         value.EntityID,
+		Name:             value.Name,
+		Hostname:         value.Hostname,
+		PathPrefix:       value.PathPrefix,
+		TargetCapability: value.TargetCapability,
+		TLS:              string(value.TLS),
+		Enabled:          value.Enabled,
+		CreatedAt:        value.CreatedAt,
+		UpdatedAt:        value.UpdatedAt,
+	})
 }
 
 func (c *ControlPlane) GetEntityIngress(id string) (EntityIngress, error) {
-	var value EntityIngress
-	var enabled int
-	var created, updated string
-	err := c.db.QueryRow(
-		`SELECT id,entity_id,name,hostname,path_prefix,target_capability,tls_mode,enabled,created_at,updated_at FROM entity_ingresses WHERE id=?`,
-		id,
-	).Scan(
-		&value.ID, &value.EntityID, &value.Name, &value.Hostname,
-		&value.PathPrefix, &value.TargetCapability, &value.TLS,
-		&enabled, &created, &updated,
-	)
+	record, err := c.entityIngressRepository().GetEntityIngress(id)
 	if err != nil {
-		return value, err
+		return EntityIngress{}, err
 	}
-	value.Enabled = enabled != 0
-	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
-	return value, nil
+	return entityIngressFromRecord(record), nil
 }
 
 func (c *ControlPlane) ListEntityIngresses() ([]EntityIngress, error) {
-	rows, err := c.db.Query(`SELECT id FROM entity_ingresses ORDER BY created_at,id`)
+	records, err := c.entityIngressRepository().ListEntityIngresses()
 	if err != nil {
 		return nil, err
 	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	values := []EntityIngress{}
-	for _, id := range ids {
-		value, err := c.GetEntityIngress(id)
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, value)
+	values := make([]EntityIngress, 0, len(records))
+	for _, record := range records {
+		values = append(values, entityIngressFromRecord(record))
 	}
 	return values, nil
+}
+
+func entityIngressFromRecord(record packagekernel.EntityIngressRecord) EntityIngress {
+	return EntityIngress{
+		ID:               record.ID,
+		EntityID:         record.EntityID,
+		Name:             record.Name,
+		Hostname:         record.Hostname,
+		PathPrefix:       record.PathPrefix,
+		TargetCapability: record.TargetCapability,
+		TLS:              EntityIngressTLSMode(record.TLS),
+		Enabled:          record.Enabled,
+		CreatedAt:        record.CreatedAt,
+		UpdatedAt:        record.UpdatedAt,
+	}
 }
 
 func (s *Server) handleEntityIngresses(w http.ResponseWriter, r *http.Request) {

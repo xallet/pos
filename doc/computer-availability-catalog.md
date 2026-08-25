@@ -26,9 +26,9 @@ Computer
   Manager-created isolation boundary, not a Package role.
 
 Engines and runtimes are observed through their Packages. For example, Docker
-is a Manager Package that creates Containers. A virtualizer is both an
-Organizer and Manager Package: it coordinates a virtual Computer and manages
-the execution boundary that makes it possible.
+is a Manager Package that creates Containers. A virtualizer is an Organizer
+Package: it coordinates a virtual Computer and delegates the native execution
+mechanics to the selected Organizer Package boundary.
 
 The current host inventory retains engine and virtualizer evidence internally
 for safe placement and reconciliation. The desktop and `/v1` Computer software

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 const (
@@ -100,18 +102,16 @@ func (c *ControlPlane) AcquireLoadLease(loadID string) (LoadLease, bool, error) 
 		UpdatedAt:    now,
 	}
 	actionKey := loadLeaseActionKey(loadID)
-	result, err := c.db.Exec(
-		`INSERT INTO execution_leases(action_key,account_link_id,holder_node_id,token,expires_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(action_key) DO UPDATE SET holder_node_id=excluded.holder_node_id,token=excluded.token,expires_at=excluded.expires_at,updated_at=excluded.updated_at WHERE execution_leases.expires_at<=? OR execution_leases.holder_node_id=excluded.holder_node_id`,
-		actionKey, "", value.HolderNodeID, value.Token,
-		timeText(value.ExpiresAt), timeText(value.UpdatedAt), timeText(now),
-	)
+	acquired, err := c.executionLeaseRepository().ClaimExecutionLease(packagekernel.ExecutionLease{ActionKey: actionKey, HolderNodeID: value.HolderNodeID, Token: value.Token, ExpiresAt: value.ExpiresAt, UpdatedAt: value.UpdatedAt}, now)
 	if err != nil {
 		return LoadLease{}, false, err
 	}
-	affected, _ := result.RowsAffected()
-	if affected == 0 {
-		current, getErr := c.GetLoadLease(loadID)
-		return current, false, getErr
+	if !acquired {
+		current, getErr := c.executionLeaseRepository().GetExecutionLease(actionKey)
+		if getErr != nil {
+			return LoadLease{}, false, getErr
+		}
+		return c.loadLeaseView(loadID, current), false, nil
 	}
 	c.recordReplicationValue("EXECUTION_LEASE_CLAIMED", actionKey, value.EntityID, map[string]any{
 		"accountLinkId": "",
@@ -123,22 +123,11 @@ func (c *ControlPlane) AcquireLoadLease(loadID string) (LoadLease, bool, error) 
 }
 
 func (c *ControlPlane) GetLoadLease(loadID string) (LoadLease, error) {
-	var value LoadLease
-	var expires, updated string
-	value.LoadID = loadID
-	err := c.db.QueryRow(
-		`SELECT holder_node_id,token,expires_at,updated_at FROM execution_leases WHERE action_key=?`,
-		loadLeaseActionKey(loadID),
-	).Scan(&value.HolderNodeID, &value.Token, &expires, &updated)
+	lease, err := c.executionLeaseRepository().GetExecutionLease(loadLeaseActionKey(loadID))
 	if err != nil {
-		return value, err
+		return LoadLease{LoadID: loadID}, err
 	}
-	value.ExpiresAt, value.UpdatedAt = parseTime(expires), parseTime(updated)
-	if placement, getErr := c.GetLoadPlacement(loadID); getErr == nil {
-		value.EntityID = placement.EntityID
-		value.PocketID = placement.PocketID
-	}
-	return value, nil
+	return c.loadLeaseView(loadID, lease), nil
 }
 
 func (c *ControlPlane) ReleaseLoadLease(loadID string) error {
@@ -146,12 +135,16 @@ func (c *ControlPlane) ReleaseLoadLease(loadID string) error {
 	if err != nil {
 		return err
 	}
-	now := c.now()
-	_, err = c.db.Exec(
-		`UPDATE execution_leases SET expires_at=?,updated_at=? WHERE action_key=? AND holder_node_id=?`,
-		timeText(now), timeText(now), loadLeaseActionKey(loadID), identity.NodeID,
-	)
-	return err
+	return c.executionLeaseRepository().ReleaseExecutionLease(loadLeaseActionKey(loadID), identity.NodeID, c.now())
+}
+
+func (c *ControlPlane) loadLeaseView(loadID string, lease packagekernel.ExecutionLease) LoadLease {
+	value := LoadLease{LoadID: loadID, HolderNodeID: lease.HolderNodeID, Token: lease.Token, ExpiresAt: lease.ExpiresAt, UpdatedAt: lease.UpdatedAt}
+	if placement, getErr := c.GetLoadPlacement(loadID); getErr == nil {
+		value.EntityID = placement.EntityID
+		value.PocketID = placement.PocketID
+	}
+	return value
 }
 
 func (c *ControlPlane) ValidateLoadFailover(placement LoadPlacement) error {
@@ -168,7 +161,7 @@ func (c *ControlPlane) ValidateLoadFailover(placement LoadPlacement) error {
 		// longer usable. Once its execution lease has expired, that is enough
 		// to allow the explicit failover action even if the host itself is
 		// still reachable and publishing observations.
-		if !inventoryHasReadyEngine(inventory, placement.EngineID) {
+		if !inventoryHasReadyPlacement(inventory, placement) {
 			return nil
 		}
 		if runtimeInventoryObservedFresh(inventory.ObservedAt, now) {
@@ -194,6 +187,14 @@ func inventoryHasReadyEngine(inventory HostRuntimeInventory, engineID EngineID) 
 		}
 	}
 	return false
+}
+
+func inventoryHasReadyPlacement(inventory HostRuntimeInventory, placement LoadPlacement) bool {
+	if placement.PackageID != "" {
+		pkg, reason := findWorkerPlacementPackage(inventory, &Driver{Kind: DriverProcess, Package: placement.PackageID})
+		return pkg.ID != "" && reason != ""
+	}
+	return inventoryHasReadyEngine(inventory, placement.EngineID)
 }
 
 func loadLeaseActionKey(loadID string) string {

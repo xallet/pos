@@ -3,14 +3,21 @@ name: Xallet Kubernetes Organizer
 version: 0.1.0
 protocol: xallet.plugin.v1
 provider: kubernetes
+roles:
+  - organizer
 kinds:
   - organizer
+surfaces:
+  - observation
+  - action
+  - reconciliation
 capabilities:
   - validate
   - apply
   - observe
   - remove
 executable: backend/bin/xallet-plugin-kubernetes
+transport: ipc
 permissions:
   - network
   - filesystem:kubeconfig

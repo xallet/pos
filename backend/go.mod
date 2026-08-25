@@ -3,6 +3,7 @@ module github.com/akive/xallet/backend
 go 1.25.0
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/Code-Hex/vz v1.0.0
 	github.com/go-webauthn/webauthn v0.17.4
 	github.com/google/uuid v1.6.0

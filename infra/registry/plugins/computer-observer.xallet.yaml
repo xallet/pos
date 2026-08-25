@@ -1,0 +1,19 @@
+id: xallet.io/computer-observer
+name: Xallet Computer Observer Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - observation
+capabilities:
+  - observe
+  - health
+provides:
+  - computer.environment
+transport: ipc
+executable: backend/bin/xallet-package-computer-observer
+permissions:
+  - computer:read

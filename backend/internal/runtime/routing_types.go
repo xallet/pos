@@ -1,448 +1,103 @@
 package runtime
 
 import (
-	"encoding/json"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
-type EntityStatus string
-type AccountLinkStatus string
-type AccountBindingStatus string
-type ApprovalPolicy string
-type DeliveryStatus string
-type OperationStatus string
-type ProfileIdentityKind string
-type ProfileIdentityRole string
+type EntityStatus = packagekernel.EntityStatus
+type AccountLinkStatus = packagekernel.AccountLinkStatus
+type AccountBindingStatus = packagekernel.AccountBindingStatus
+type ApprovalPolicy = packagekernel.ApprovalPolicy
+type DeliveryStatus = packagekernel.DeliveryStatus
+type OperationStatus = packagekernel.OperationStatus
+type ProfileIdentityKind = packagekernel.ProfileIdentityKind
+type ProfileIdentityRole = packagekernel.ProfileIdentityRole
+type Operation = packagekernel.Operation
+type Entity = packagekernel.Entity
+type EntityInput = packagekernel.EntityInput
+type Profile = packagekernel.Profile
+type ProfileIdentity = packagekernel.ProfileIdentity
+type ProfileIdentityMembership = packagekernel.ProfileIdentityMembership
+type ProfileInput = packagekernel.ProfileInput
+type ProfileIdentityInput = packagekernel.ProfileIdentityInput
+type EntitySecurityInput = packagekernel.EntitySecurityInput
+type EntitySecurity = packagekernel.EntitySecurity
+type EntityRecoverySeed = packagekernel.EntityRecoverySeed
+type EntityRecoveryDescriptor = packagekernel.EntityRecoveryDescriptor
+type EntityRecoveryBundle = packagekernel.EntityRecoveryBundle
+type EntityComputerRegistration = packagekernel.EntityComputerRegistration
+type ProfileSetupInput = packagekernel.ProfileSetupInput
+type ProfileSetup = packagekernel.ProfileSetup
+type AccountLink = packagekernel.AccountLink
+type AccountLinkInput = packagekernel.AccountLinkInput
+type AccountBinding = packagekernel.AccountBinding
+type AccountBindingInput = packagekernel.AccountBindingInput
+type NodeEndpoint = packagekernel.NodeEndpoint
+type NodeEndpointInput = packagekernel.NodeEndpointInput
+type Grant = packagekernel.Grant
+type GrantInput = packagekernel.GrantInput
+type ObservationGrant = packagekernel.ObservationGrant
+type ObservationGrantInput = packagekernel.ObservationGrantInput
+type ExternalRuntimeObservation = packagekernel.ExternalRuntimeObservation
 
 const (
-	EntityActive EntityStatus = "active"
-
-	ProfileIdentityPerson   ProfileIdentityKind = "person"
-	ProfileIdentityRecovery ProfileIdentityKind = "recovery"
-	ProfileIdentityDelegate ProfileIdentityKind = "delegate"
-	ProfileIdentityOwner    ProfileIdentityRole = "owner"
-	ProfileIdentityManager  ProfileIdentityRole = "manager"
-
-	AccountPending  AccountLinkStatus    = "pending"
-	AccountActive   AccountLinkStatus    = "active"
-	AccountDisabled AccountLinkStatus    = "disabled"
-	BindingOnline   AccountBindingStatus = "online"
-	BindingOffline  AccountBindingStatus = "offline"
-	BindingDegraded AccountBindingStatus = "degraded"
-	BindingDisabled AccountBindingStatus = "disabled"
-
-	ApprovalAutomatic ApprovalPolicy = "automatic"
-	ApprovalEveryTime ApprovalPolicy = "every-time"
-
-	DeliveryPendingApproval DeliveryStatus = "pending_approval"
-	DeliveryQueued          DeliveryStatus = "queued"
-	DeliveryWaitingTarget   DeliveryStatus = "waiting_target"
-	DeliveryDelivering      DeliveryStatus = "delivering"
-	DeliveryRetryWait       DeliveryStatus = "retry_wait"
-	DeliveryDelivered       DeliveryStatus = "delivered"
-	DeliveryFailed          DeliveryStatus = "failed"
-	DeliveryRejected        DeliveryStatus = "rejected"
-
-	OperationAccepted         OperationStatus = "accepted"
-	OperationRunning          OperationStatus = "running"
-	OperationCompleted        OperationStatus = "completed"
-	OperationBlocked          OperationStatus = "blocked"
-	OperationRequiresApproval OperationStatus = "requires_approval"
-	OperationFailed           OperationStatus = "failed"
-	OperationCancelled        OperationStatus = "cancelled"
+	packageRelationProvides = string(packageprotocol.RelationshipProvides)
+	packageRelationRequires = string(packageprotocol.RelationshipRequires)
+	packageRelationHosts    = string(packageprotocol.RelationshipHosts)
+	packageRelationCreates  = string(packageprotocol.RelationshipCreates)
+	packageRelationContains = string(packageprotocol.RelationshipContains)
+	packageRelationObserves = string(packageprotocol.RelationshipObserves)
+	packageRelationUses     = string(packageprotocol.RelationshipUses)
 )
 
-// Operation is the durable, user-visible result of a requested v1 action.
-// It intentionally stores a normalized outcome rather than provider-native
-// diagnostics, credentials, or local host paths.
-type Operation struct {
-	ID          string          `json:"id"`
-	EntityID    string          `json:"entityId"`
-	Kind        string          `json:"kind"`
-	Subject     string          `json:"subject"`
-	Status      OperationStatus `json:"status"`
-	Message     string          `json:"message,omitempty"`
-	Result      map[string]any  `json:"result,omitempty"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
-	CompletedAt *time.Time      `json:"completedAt,omitempty"`
-}
+const (
+	EntityActive              = packagekernel.EntityActive
+	ProfileIdentityPerson     = packagekernel.ProfileIdentityPerson
+	ProfileIdentityRecovery   = packagekernel.ProfileIdentityRecovery
+	ProfileIdentityDelegate   = packagekernel.ProfileIdentityDelegate
+	ProfileIdentityOwner      = packagekernel.ProfileIdentityOwner
+	ProfileIdentityManager    = packagekernel.ProfileIdentityManager
+	AccountPending            = packagekernel.AccountPending
+	AccountActive             = packagekernel.AccountActive
+	AccountDisabled           = packagekernel.AccountDisabled
+	BindingOnline             = packagekernel.BindingOnline
+	BindingOffline            = packagekernel.BindingOffline
+	BindingDegraded           = packagekernel.BindingDegraded
+	BindingDisabled           = packagekernel.BindingDisabled
+	ApprovalAutomatic         = packagekernel.ApprovalAutomatic
+	ApprovalEveryTime         = packagekernel.ApprovalEveryTime
+	DeliveryPendingApproval   = packagekernel.DeliveryPendingApproval
+	DeliveryQueued            = packagekernel.DeliveryQueued
+	DeliveryWaitingTarget     = packagekernel.DeliveryWaitingTarget
+	DeliveryDelivering        = packagekernel.DeliveryDelivering
+	DeliveryRetryWait         = packagekernel.DeliveryRetryWait
+	DeliveryDelivered         = packagekernel.DeliveryDelivered
+	DeliveryFailed            = packagekernel.DeliveryFailed
+	DeliveryRejected          = packagekernel.DeliveryRejected
+	OperationAccepted         = packagekernel.OperationAccepted
+	OperationRunning          = packagekernel.OperationRunning
+	OperationCompleted        = packagekernel.OperationCompleted
+	OperationBlocked          = packagekernel.OperationBlocked
+	OperationRequiresApproval = packagekernel.OperationRequiresApproval
+	OperationFailed           = packagekernel.OperationFailed
+	OperationCancelled        = packagekernel.OperationCancelled
+)
 
-type Entity struct {
-	ID                string       `json:"id"`
-	DisplayName       string       `json:"displayName"`
-	CoordinatorNodeID string       `json:"coordinatorNodeId,omitempty"`
-	Status            EntityStatus `json:"status"`
-	CreatedAt         time.Time    `json:"createdAt"`
-	UpdatedAt         time.Time    `json:"updatedAt"`
-}
-
-type EntityInput struct {
-	ID                string `json:"id"`
-	DisplayName       string `json:"displayName"`
-	CoordinatorNodeID string `json:"coordinatorNodeId,omitempty"`
-}
-
-// Profile is the person-facing subject whose digital life is monitored inside
-// an Entity. It deliberately does not represent a peer or a provider account.
-type Profile struct {
-	ID          string    `json:"id"`
-	EntityID    string    `json:"entityId"`
-	DisplayName string    `json:"displayName"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
-
-// ProfileIdentity is a managing principal, such as a person, recovery
-// principal, or delegate. It is distinct from LocalNodeIdentity, which is
-// exclusively a peer signing key.
-type ProfileIdentity struct {
-	ID        string              `json:"id"`
-	EntityID  string              `json:"entityId"`
-	Kind      ProfileIdentityKind `json:"kind"`
-	Label     string              `json:"label"`
-	Status    string              `json:"status"`
-	CreatedAt time.Time           `json:"createdAt"`
-	UpdatedAt time.Time           `json:"updatedAt"`
-}
-
-type ProfileIdentityMembership struct {
-	ProfileID  string              `json:"profileId"`
-	IdentityID string              `json:"identityId"`
-	Role       ProfileIdentityRole `json:"role"`
-	CreatedAt  time.Time           `json:"createdAt"`
-}
-
-type ProfileInput struct {
-	ID          string `json:"id,omitempty"`
-	DisplayName string `json:"displayName"`
-}
-
-type ProfileIdentityInput struct {
-	ID    string              `json:"id,omitempty"`
-	Kind  ProfileIdentityKind `json:"kind,omitempty"`
-	Label string              `json:"label,omitempty"`
-}
-
-// EntitySecurityInput supplies recovery material only while establishing an
-// Entity. Leaving RecoveryPhrase empty creates a new Xallet recovery phrase;
-// supplying one restores the deterministic Entity it owns. Neither field is
-// persisted or returned after setup.
-type EntitySecurityInput struct {
-	RecoveryPhrase     string `json:"recoveryPhrase,omitempty"`
-	RecoveryPassphrase string `json:"recoveryPassphrase,omitempty"`
-}
-
-// EntitySecurity exposes recovery readiness without exposing an Entity's
-// recovery phrase, passphrase, seed, or derived private keys.
-type EntitySecurity struct {
-	SeedConfigured          bool      `json:"seedConfigured"`
-	RecoveryKitAvailable    bool      `json:"recoveryKitAvailable"`
-	SeedFormat              string    `json:"seedFormat,omitempty"`
-	EntityFingerprint       string    `json:"entityFingerprint,omitempty"`
-	LegacyRecoveryAvailable bool      `json:"legacyRecoveryAvailable,omitempty"`
-	UpdatedAt               time.Time `json:"updatedAt,omitempty"`
-}
-
-// EntityRecoverySeed is returned once—when Xallet creates a new Entity—so the
-// client can make the user back it up. The phrase is never persisted by the
-// control plane and is never returned by ordinary reads.
-type EntityRecoverySeed struct {
-	Schema      string `json:"schema"`
-	Phrase      string `json:"phrase"`
-	WordCount   int    `json:"wordCount"`
-	Fingerprint string `json:"fingerprint"`
-}
-
-// EntityRecoveryDescriptor is a non-secret, portable companion to a recovery
-// phrase. It identifies the Xallet seed format and public Entity material; it
-// does not make recovery possible on its own.
-type EntityRecoveryDescriptor struct {
-	Schema          string    `json:"schema"`
-	EntityID        string    `json:"entityId"`
-	ProfileID       string    `json:"profileId"`
-	IdentityID      string    `json:"identityId"`
-	SeedFormat      string    `json:"seedFormat"`
-	Derivation      string    `json:"derivation"`
-	EntityPublicKey string    `json:"entityPublicKey"`
-	OwnerPublicKey  string    `json:"ownerPublicKey"`
-	Fingerprint     string    `json:"fingerprint"`
-	CreatedAt       time.Time `json:"createdAt"`
-}
-
-// EntityRecoveryBundle is an opaque, passphrase-encrypted portable file. A
-// client may offer it for download, but must not inspect or log its cipher text.
-type EntityRecoveryBundle struct {
-	Schema    string    `json:"schema"`
-	EntityID  string    `json:"entityId"`
-	CreatedAt time.Time `json:"createdAt"`
-	KDF       struct {
-		Algorithm  string `json:"algorithm"`
-		Iterations int    `json:"iterations"`
-		Salt       string `json:"salt"`
-	} `json:"kdf"`
-	Cipher struct {
-		Algorithm  string `json:"algorithm"`
-		Nonce      string `json:"nonce"`
-		Ciphertext string `json:"ciphertext"`
-	} `json:"cipher"`
-}
-
-// EntityComputerRegistration reports the immediate local Computer observation
-// that follows Entity establishment. A deferred result never rolls back the
-// Entity; the daemon will retry through its normal inventory monitor.
-type EntityComputerRegistration struct {
-	Status     string `json:"status,omitempty"`
-	ComputerID string `json:"computerId,omitempty"`
-	Message    string `json:"message,omitempty"`
-}
-
-type ProfileSetupInput struct {
-	Profile  ProfileInput         `json:"profile"`
-	Identity ProfileIdentityInput `json:"identity"`
-	Security EntitySecurityInput  `json:"security,omitempty"`
-}
-
-type ProfileSetup struct {
-	Entity               Entity                     `json:"entity"`
-	Profile              Profile                    `json:"profile"`
-	Identity             ProfileIdentity            `json:"identity"`
-	Role                 ProfileIdentityMembership  `json:"membership"`
-	Security             EntitySecurity             `json:"security"`
-	RecoverySeed         *EntityRecoverySeed        `json:"recoverySeed,omitempty"`
-	RecoveryDescriptor   *EntityRecoveryDescriptor  `json:"recoveryDescriptor,omitempty"`
-	RecoveryBundle       *EntityRecoveryBundle      `json:"recoveryBundle,omitempty"`
-	ComputerRegistration EntityComputerRegistration `json:"computerRegistration,omitempty"`
-}
-
-type AccountLink struct {
-	ID                string            `json:"id"`
-	EntityID          string            `json:"entityId"`
-	AdapterID         string            `json:"adapterId"`
-	Provider          string            `json:"provider"`
-	ProviderAccountID string            `json:"providerAccountId"`
-	Label             string            `json:"label"`
-	Status            AccountLinkStatus `json:"status"`
-	Metadata          map[string]any    `json:"metadata,omitempty"`
-	CreatedAt         time.Time         `json:"createdAt"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
-}
-
-type AccountLinkInput struct {
-	ID                string            `json:"id,omitempty"`
-	AdapterID         string            `json:"adapterId"`
-	Provider          string            `json:"provider"`
-	ProviderAccountID string            `json:"providerAccountId"`
-	Label             string            `json:"label"`
-	Status            AccountLinkStatus `json:"status,omitempty"`
-	Metadata          map[string]any    `json:"metadata,omitempty"`
-}
-
-type AccountBinding struct {
-	ID                string               `json:"id"`
-	EntityID          string               `json:"entityId"`
-	AccountLinkID     string               `json:"accountLinkId"`
-	NodeID            string               `json:"nodeId"`
-	AdapterID         string               `json:"adapterId"`
-	ProviderAccountID string               `json:"providerAccountId"`
-	SessionRef        string               `json:"sessionRef"`
-	Capabilities      []string             `json:"capabilities"`
-	Status            AccountBindingStatus `json:"status"`
-	Priority          int                  `json:"priority"`
-	Metadata          map[string]any       `json:"metadata,omitempty"`
-	LastSeen          time.Time            `json:"lastSeen"`
-	CreatedAt         time.Time            `json:"createdAt"`
-	UpdatedAt         time.Time            `json:"updatedAt"`
-}
-
-type AccountBindingInput struct {
-	ID                string               `json:"id,omitempty"`
-	NodeID            string               `json:"nodeId"`
-	AdapterID         string               `json:"adapterId"`
-	ProviderAccountID string               `json:"providerAccountId,omitempty"`
-	SessionRef        string               `json:"sessionRef,omitempty"`
-	Capabilities      []string             `json:"capabilities"`
-	Status            AccountBindingStatus `json:"status,omitempty"`
-	Priority          int                  `json:"priority,omitempty"`
-	Metadata          map[string]any       `json:"metadata,omitempty"`
-}
-
-type NodeEndpoint struct {
-	ID             string     `json:"id"`
-	NodeID         string     `json:"nodeId"`
-	Capability     string     `json:"capability"`
-	URL            string     `json:"url"`
-	Enabled        bool       `json:"enabled"`
-	LastStatusCode int        `json:"lastStatusCode,omitempty"`
-	LastError      string     `json:"lastError,omitempty"`
-	LastAttemptAt  *time.Time `json:"lastAttemptAt,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-}
-
-type NodeEndpointInput struct {
-	ID         string `json:"id,omitempty"`
-	Capability string `json:"capability"`
-	URL        string `json:"url"`
-	Enabled    *bool  `json:"enabled,omitempty"`
-}
-
-type Grant struct {
-	ID            string         `json:"id"`
-	EntityID      string         `json:"entityId"`
-	Name          string         `json:"name"`
-	AccountLinkID string         `json:"accountLinkId"`
-	EventTypes    []string       `json:"eventTypes"`
-	AllowedFields []string       `json:"allowedFields"`
-	Approval      ApprovalPolicy `json:"approval"`
-	Enabled       bool           `json:"enabled"`
-	CreatedAt     time.Time      `json:"createdAt"`
-	UpdatedAt     time.Time      `json:"updatedAt"`
-}
-
-type GrantInput struct {
-	ID            string         `json:"id,omitempty"`
-	Name          string         `json:"name"`
-	AccountLinkID string         `json:"accountLinkId"`
-	EventTypes    []string       `json:"eventTypes"`
-	AllowedFields []string       `json:"allowedFields"`
-	Approval      ApprovalPolicy `json:"approval"`
-	Enabled       *bool          `json:"enabled,omitempty"`
-}
-
-type Route struct {
-	ID               string        `json:"id"`
-	EntityID         string        `json:"entityId"`
-	Name             string        `json:"name"`
-	AccountLinkID    string        `json:"accountLinkId"`
-	EventType        string        `json:"eventType,omitempty"`
-	GrantID          string        `json:"grantId"`
-	TargetCapability string        `json:"targetCapability"`
-	TargetPlacement  NodePlacement `json:"targetPlacement,omitempty"`
-	PreferredNodeID  string        `json:"preferredNodeId,omitempty"`
-	Enabled          bool          `json:"enabled"`
-	CreatedAt        time.Time     `json:"createdAt"`
-	UpdatedAt        time.Time     `json:"updatedAt"`
-}
-
-type RouteInput struct {
-	ID               string        `json:"id,omitempty"`
-	Name             string        `json:"name"`
-	AccountLinkID    string        `json:"accountLinkId"`
-	EventType        string        `json:"eventType,omitempty"`
-	GrantID          string        `json:"grantId"`
-	TargetCapability string        `json:"targetCapability"`
-	TargetPlacement  NodePlacement `json:"targetPlacement,omitempty"`
-	PreferredNodeID  string        `json:"preferredNodeId,omitempty"`
-	Enabled          *bool         `json:"enabled,omitempty"`
-}
-
-type Delivery struct {
-	ID               string          `json:"id"`
-	EntityID         string          `json:"entityId"`
-	EventID          string          `json:"eventId"`
-	ContentID        string          `json:"contentId"`
-	RouteID          string          `json:"routeId"`
-	GrantID          string          `json:"grantId"`
-	TargetCapability string          `json:"targetCapability"`
-	SelectedNodeID   string          `json:"selectedNodeId,omitempty"`
-	EndpointID       string          `json:"endpointId,omitempty"`
-	Status           DeliveryStatus  `json:"status"`
-	Envelope         json.RawMessage `json:"envelope"`
-	IdempotencyKey   string          `json:"idempotencyKey"`
-	AttemptCount     int             `json:"attemptCount"`
-	NextAttemptAt    *time.Time      `json:"nextAttemptAt,omitempty"`
-	LastStatusCode   int             `json:"lastStatusCode,omitempty"`
-	LastError        string          `json:"lastError,omitempty"`
-	ApprovedAt       *time.Time      `json:"approvedAt,omitempty"`
-	RejectedAt       *time.Time      `json:"rejectedAt,omitempty"`
-	DeliveredAt      *time.Time      `json:"deliveredAt,omitempty"`
-	CreatedAt        time.Time       `json:"createdAt"`
-	UpdatedAt        time.Time       `json:"updatedAt"`
-}
-
-type AuditEntry struct {
-	ID         string         `json:"id"`
-	EntityID   string         `json:"entityId"`
-	Kind       string         `json:"kind"`
-	ResourceID string         `json:"resourceId,omitempty"`
-	Details    map[string]any `json:"details,omitempty"`
-	OccurredAt time.Time      `json:"occurredAt"`
-}
-
-type QuarantinedEvent struct {
-	Event      ChannelEvent `json:"event"`
-	Reason     string       `json:"reason"`
-	CreatedAt  time.Time    `json:"createdAt"`
-	ResolvedAt *time.Time   `json:"resolvedAt,omitempty"`
-}
-
-type CanonicalEvent struct {
-	ContentID        string         `json:"contentId"`
-	EntityID         string         `json:"entityId"`
-	AccountLinkID    string         `json:"accountLinkId"`
-	Identity         map[string]any `json:"identity"`
-	Event            ChannelEvent   `json:"event"`
-	IdentityStrength string         `json:"identityStrength"`
-	FirstObservedAt  time.Time      `json:"firstObservedAt"`
-}
-
-type EventObservation struct {
-	ID              string       `json:"id"`
-	ContentID       string       `json:"contentId"`
-	BindingID       string       `json:"bindingId,omitempty"`
-	NodeID          string       `json:"nodeId,omitempty"`
-	AdapterID       string       `json:"adapterId"`
-	ProviderEventID string       `json:"providerEventId,omitempty"`
-	PayloadCID      string       `json:"payloadCid"`
-	Event           ChannelEvent `json:"event"`
-	ObservedAt      time.Time    `json:"observedAt"`
-}
-
-type DeliveryEnvelope struct {
-	Version    string         `json:"version"`
-	DeliveryID string         `json:"deliveryId"`
-	EntityID   string         `json:"entityId"`
-	EventID    string         `json:"eventId"`
-	ContentID  string         `json:"contentId"`
-	RouteID    string         `json:"routeId"`
-	Capability string         `json:"capability"`
-	Payload    map[string]any `json:"payload"`
-	CreatedAt  time.Time      `json:"createdAt"`
-}
-
-type ReplicationEvent struct {
-	ID           string          `json:"id"`
-	Cursor       int64           `json:"cursor"`
-	OriginNodeID string          `json:"originNodeId"`
-	EntityID     string          `json:"entityId"`
-	Kind         string          `json:"kind"`
-	ResourceID   string          `json:"resourceId"`
-	Body         json.RawMessage `json:"body"`
-	OccurredAt   time.Time       `json:"occurredAt"`
-}
-
-type ReplicationBatchInput struct {
-	SourceNodeID string             `json:"sourceNodeId"`
-	Events       []ReplicationEvent `json:"events"`
-	Signature    string             `json:"signature"`
-}
-
-type ReplicationBatchResult struct {
-	Applied    []string `json:"applied"`
-	Duplicates []string `json:"duplicates"`
-	Ignored    []string `json:"ignored"`
-	NextCursor int64    `json:"nextCursor"`
-}
-
-type ReplicationPeerState struct {
-	NodeID     string     `json:"nodeId"`
-	PullCursor int64      `json:"pullCursor"`
-	PushCursor int64      `json:"pushCursor"`
-	LastError  string     `json:"lastError,omitempty"`
-	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
-}
+type AuditEntry = packagekernel.AuditEntry
+type Route = packagekernel.Route
+type RouteInput = packagekernel.RouteInput
+type Delivery = packagekernel.Delivery
+type QuarantinedEvent = packagekernel.QuarantinedEvent
+type CanonicalEvent = packagekernel.CanonicalEvent
+type EventObservation = packagekernel.EventObservation
+type DeliveryEnvelope = packagekernel.DeliveryEnvelope
+type ReplicationEvent = packagekernel.ReplicationEvent
+type ReplicationBatchInput = packagekernel.ReplicationBatchInput
+type ReplicationBatchResult = packagekernel.ReplicationBatchResult
+type ReplicationPeerState = packagekernel.ReplicationPeerState
 
 type HostRuntimeInventory struct {
 	Schema   string `json:"schema"`
@@ -619,76 +274,81 @@ const (
 )
 
 type HostRuntimePackage struct {
-	Schema       string        `json:"schema"`
-	ID           string        `json:"id"`
-	Name         string        `json:"name,omitempty"`
-	Roles        []PackageRole `json:"roles"`
-	SourceKind   string        `json:"sourceKind,omitempty"` // package, image, engine, virtualization, system
-	Version      string        `json:"version,omitempty"`
-	InstalledBy  string        `json:"installedBy,omitempty"`
-	RuntimeID    EngineID      `json:"runtimeId,omitempty"`
-	Capabilities []string      `json:"capabilities,omitempty"`
-	Ownership    string        `json:"ownership,omitempty"`
-	Status       string        `json:"status,omitempty"`
-	ObservedAt   time.Time     `json:"observedAt"`
+	Schema              string        `json:"schema"`
+	ID                  string        `json:"id"`
+	Name                string        `json:"name,omitempty"`
+	Roles               []PackageRole `json:"roles"`
+	SourceKind          string        `json:"sourceKind,omitempty"` // package, image, engine, virtualization, system
+	Version             string        `json:"version,omitempty"`
+	InstalledBy         string        `json:"installedBy,omitempty"`
+	RuntimeID           EngineID      `json:"runtimeId,omitempty"`
+	Capabilities        []string      `json:"capabilities,omitempty"`
+	Ownership           string        `json:"ownership,omitempty"`
+	Status              string        `json:"status,omitempty"`
+	ObservedByPackageID string        `json:"observedByPackageId"`
+	ObservedAt          time.Time     `json:"observedAt"`
 }
 
 // HostRuntimeWorker is a live instance of a Worker Package. It describes
 // active work, never installed software. Process names and executable paths
 // remain local and are not included in the entity graph.
 type HostRuntimeWorker struct {
-	Schema           string    `json:"schema"`
-	ID               string    `json:"id"`
-	PackageID        string    `json:"packageId"`
-	ContainerID      string    `json:"containerId,omitempty"`
-	ManagerPackageID string    `json:"managerPackageId,omitempty"`
-	PID              int       `json:"pid,omitempty"`
-	Status           string    `json:"status"`
-	Health           string    `json:"health,omitempty"`
-	Ownership        string    `json:"ownership"`
-	CPUPercent       float64   `json:"cpuPercent,omitempty"`
-	MemoryBytes      uint64    `json:"memoryBytes,omitempty"`
-	CPUObserved      bool      `json:"cpuObserved,omitempty"`
-	MemoryObserved   bool      `json:"memoryObserved,omitempty"`
-	ObservedAt       time.Time `json:"observedAt"`
+	Schema              string    `json:"schema"`
+	ID                  string    `json:"id"`
+	PackageID           string    `json:"packageId"`
+	ContainerID         string    `json:"containerId,omitempty"`
+	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
+	PID                 int       `json:"pid,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership"`
+	CPUPercent          float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes         uint64    `json:"memoryBytes,omitempty"`
+	CPUObserved         bool      `json:"cpuObserved,omitempty"`
+	MemoryObserved      bool      `json:"memoryObserved,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 // HostRuntimeContainer is an isolation boundary created and supervised by a
 // Manager Package. It is not a software role and may contain zero or more
 // Worker instances.
 type HostRuntimeContainer struct {
-	Schema           string    `json:"schema"`
-	ID               string    `json:"id"`
-	ManagerPackageID string    `json:"managerPackageId"`
-	RuntimeID        EngineID  `json:"runtimeId,omitempty"`
-	Status           string    `json:"status"`
-	Health           string    `json:"health,omitempty"`
-	Ownership        string    `json:"ownership"`
-	CPUPercent       float64   `json:"cpuPercent,omitempty"`
-	MemoryBytes      uint64    `json:"memoryBytes,omitempty"`
-	CPUObserved      bool      `json:"cpuObserved,omitempty"`
-	MemoryObserved   bool      `json:"memoryObserved,omitempty"`
-	ObservedAt       time.Time `json:"observedAt"`
+	Schema              string    `json:"schema"`
+	ID                  string    `json:"id"`
+	ManagerPackageID    string    `json:"managerPackageId"`
+	RuntimeID           EngineID  `json:"runtimeId,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership"`
+	CPUPercent          float64   `json:"cpuPercent,omitempty"`
+	MemoryBytes         uint64    `json:"memoryBytes,omitempty"`
+	CPUObserved         bool      `json:"cpuObserved,omitempty"`
+	MemoryObserved      bool      `json:"memoryObserved,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 type HostRuntimeRelation struct {
-	Schema     string    `json:"schema"`
-	From       string    `json:"from"`
-	To         string    `json:"to"`
-	Kind       string    `json:"kind"`
-	Evidence   []string  `json:"evidence,omitempty"`
-	Confidence string    `json:"confidence,omitempty"`
-	ObservedAt time.Time `json:"observedAt"`
+	Schema              string    `json:"schema"`
+	From                string    `json:"from"`
+	To                  string    `json:"to"`
+	Kind                string    `json:"kind"`
+	Evidence            []string  `json:"evidence,omitempty"`
+	Confidence          string    `json:"confidence,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 type HostRuntimeInstallation struct {
-	Schema     string    `json:"schema"`
-	ID         string    `json:"id"`
-	PackageID  string    `json:"packageId"`
-	Name       string    `json:"name"`
-	Version    string    `json:"version,omitempty"`
-	Status     string    `json:"status"`
-	ObservedAt time.Time `json:"observedAt"`
+	Schema              string    `json:"schema"`
+	ID                  string    `json:"id"`
+	PackageID           string    `json:"packageId"`
+	Name                string    `json:"name"`
+	Version             string    `json:"version,omitempty"`
+	Status              string    `json:"status"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 func packageHasRole(pkg HostRuntimePackage, role PackageRole) bool {
@@ -738,6 +398,7 @@ type LoadPlacement struct {
 	EntityID        string              `json:"entityId"`
 	TargetNodeID    string              `json:"targetNodeId"`
 	GuestComputerID string              `json:"guestComputerId,omitempty"`
+	PackageID       string              `json:"packageId,omitempty"`
 	EngineID        EngineID            `json:"engineId"`
 	Revision        int                 `json:"revision"`
 	Status          LoadPlacementStatus `json:"status"`
@@ -801,6 +462,7 @@ type LoadPlacementMoveResult struct {
 // IDs, paths, or raw probe output.
 type LoadPlacementCandidate struct {
 	ComputerNodeID string   `json:"computerNodeId"`
+	PackageID      string   `json:"packageId,omitempty"`
 	EngineID       EngineID `json:"engineId,omitempty"`
 	Eligible       bool     `json:"eligible"`
 	Reason         string   `json:"reason"`
@@ -810,11 +472,12 @@ type LoadPlacementCandidate struct {
 // durable placement state. It makes "why is this Load blocked?" answerable
 // from the same Computer inventory the planner will use.
 type LoadPlacementAssessment struct {
-	LoadID        string                   `json:"loadId"`
-	Candidates    []LoadPlacementCandidate `json:"candidates"`
-	Selected      *LoadPlacementCandidate  `json:"selected,omitempty"`
-	CheckedAt     time.Time                `json:"checkedAt"`
-	BlockedReason string                   `json:"blockedReason,omitempty"`
+	LoadID        string                        `json:"loadId"`
+	Candidates    []LoadPlacementCandidate      `json:"candidates"`
+	Selected      *LoadPlacementCandidate       `json:"selected,omitempty"`
+	Resolution    packagekernel.ResolutionTrail `json:"resolution,omitempty"`
+	CheckedAt     time.Time                     `json:"checkedAt"`
+	BlockedReason string                        `json:"blockedReason,omitempty"`
 }
 
 type LoadReplicaMember struct {
@@ -861,65 +524,20 @@ type EntityIngressInput struct {
 	Enabled          *bool                `json:"enabled,omitempty"`
 }
 
-type LoadGrant struct {
-	ID           string         `json:"id"`
-	EntityID     string         `json:"entityId"`
-	Name         string         `json:"name"`
-	ServiceID    string         `json:"serviceId"`
-	LoadID       string         `json:"loadId,omitempty"`
-	PocketID     string         `json:"pocketId,omitempty"`
-	TargetNodeID string         `json:"targetNodeId,omitempty"`
-	Actions      []string       `json:"actions"`
-	Approval     ApprovalPolicy `json:"approval"`
-	Enabled      bool           `json:"enabled"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-}
-
-type LoadGrantInput struct {
-	ID           string         `json:"id,omitempty"`
-	Name         string         `json:"name"`
-	ServiceID    string         `json:"serviceId"`
-	LoadID       string         `json:"loadId,omitempty"`
-	PocketID     string         `json:"pocketId,omitempty"`
-	TargetNodeID string         `json:"targetNodeId,omitempty"`
-	Actions      []string       `json:"actions"`
-	Approval     ApprovalPolicy `json:"approval"`
-	Enabled      *bool          `json:"enabled,omitempty"`
-}
-
-// Pocket grants are the canonical names. Load grant names remain as
-// compatibility aliases for existing clients and persisted control-plane
-// records.
-type PocketGrant = LoadGrant
-type PocketGrantInput = LoadGrantInput
-
-type LoadApprovalStatus string
+type LoadGrant = packagekernel.LoadGrant
+type LoadGrantInput = packagekernel.LoadGrantInput
+type PocketGrant = packagekernel.PocketGrant
+type PocketGrantInput = packagekernel.PocketGrantInput
+type LoadApprovalStatus = packagekernel.LoadApprovalStatus
 
 const (
-	LoadApprovalPending  LoadApprovalStatus = "pending"
-	LoadApprovalApproved LoadApprovalStatus = "approved"
-	LoadApprovalRejected LoadApprovalStatus = "rejected"
+	LoadApprovalPending  = packagekernel.LoadApprovalPending
+	LoadApprovalApproved = packagekernel.LoadApprovalApproved
+	LoadApprovalRejected = packagekernel.LoadApprovalRejected
 )
 
-type LoadApproval struct {
-	ID                string             `json:"id"`
-	EntityID          string             `json:"entityId"`
-	GrantID           string             `json:"grantId"`
-	LoadID            string             `json:"loadId"`
-	PocketID          string             `json:"pocketId,omitempty"`
-	ServiceID         string             `json:"serviceId"`
-	TargetNodeID      string             `json:"targetNodeId"`
-	PlacementRevision int                `json:"placementRevision"`
-	Action            string             `json:"action"`
-	Status            LoadApprovalStatus `json:"status"`
-	RequestedByNodeID string             `json:"requestedByNodeId"`
-	ApprovedByNodeID  string             `json:"approvedByNodeId,omitempty"`
-	CreatedAt         time.Time          `json:"createdAt"`
-	UpdatedAt         time.Time          `json:"updatedAt"`
-}
-
-type PocketApproval = LoadApproval
+type LoadApproval = packagekernel.LoadApproval
+type PocketApproval = packagekernel.PocketApproval
 
 type LoadObservation struct {
 	LoadID            string               `json:"loadId"`
@@ -950,43 +568,15 @@ type LoadLease struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
-// RouteLease is the entity-visible reservation for a Pocket route. The
-// selected host owns the provider listener and renews this record while the
-// route is live; peers use it to distinguish a current endpoint publication
-// from a stale route observation.
-type RouteLeaseStatus string
+type RouteLeaseStatus = packagekernel.RouteLeaseStatus
 
 const (
-	RouteLeaseActive   RouteLeaseStatus = "active"
-	RouteLeaseReleased RouteLeaseStatus = "released"
-	RouteLeaseExpired  RouteLeaseStatus = "expired"
+	RouteLeaseActive   = packagekernel.RouteLeaseActive
+	RouteLeaseReleased = packagekernel.RouteLeaseReleased
+	RouteLeaseExpired  = packagekernel.RouteLeaseExpired
 )
 
-type RouteLease struct {
-	ID           string `json:"id"`
-	EntityID     string `json:"entityId"`
-	PocketID     string `json:"pocketId"`
-	RouteKey     string `json:"routeKey"`
-	SourceNodeID string `json:"sourceNodeId"`
-	TargetNodeID string `json:"targetNodeId"`
-	Network      string `json:"network,omitempty"`
-	FromService  string `json:"fromService"`
-	ToService    string `json:"toService"`
-	Endpoint     string `json:"endpoint"`
-	// Hostname is the portable XNI service name (for example api.pocket.xt).
-	// It is route intent, not a Computer address; the serving Computer and
-	// gateway port remain separate lease fields.
-	Hostname     string           `json:"hostname,omitempty"`
-	Protocol     string           `json:"protocol"`
-	Visibility   string           `json:"visibility,omitempty"`
-	GatewayPort  int              `json:"gatewayPort,omitempty"`
-	BackendPorts []int            `json:"backendPorts,omitempty"`
-	Revision     int              `json:"revision"`
-	Status       RouteLeaseStatus `json:"status"`
-	ExpiresAt    time.Time        `json:"expiresAt"`
-	CreatedAt    time.Time        `json:"createdAt"`
-	UpdatedAt    time.Time        `json:"updatedAt"`
-}
+type RouteLease = packagekernel.RouteLease
 
 type RemoteLoadCommandInput struct {
 	SourceNodeID      string `json:"sourceNodeId"`
@@ -1012,22 +602,7 @@ type RemoteLoadCommandInput struct {
 	Signature      string        `json:"signature"`
 }
 
-type RemoteLoadCommandRecord struct {
-	ID                string     `json:"id"`
-	SourceNodeID      string     `json:"sourceNodeId"`
-	TargetNodeID      string     `json:"targetNodeId"`
-	LoadID            string     `json:"loadId"`
-	PocketID          string     `json:"pocketId,omitempty"`
-	GuestComputerID   string     `json:"guestComputerId,omitempty"`
-	ServiceID         string     `json:"serviceId"`
-	EngineID          EngineID   `json:"engineId"`
-	PlacementRevision int        `json:"placementRevision"`
-	DesiredStatus     LoadStatus `json:"desiredStatus"`
-	ApprovalID        string     `json:"approvalId,omitempty"`
-	IdempotencyKey    string     `json:"idempotencyKey"`
-	Status            string     `json:"status"`
-	AcceptedAt        time.Time  `json:"acceptedAt"`
-}
+type RemoteLoadCommandRecord = packagekernel.RemoteLoadCommandRecord
 
 type RemoteLoadLogInput struct {
 	SourceNodeID      string `json:"sourceNodeId"`
@@ -1046,4 +621,31 @@ type RemoteLoadLogResult struct {
 	NodeID     string    `json:"nodeId"`
 	Logs       []string  `json:"logs"`
 	ObservedAt time.Time `json:"observedAt"`
+}
+
+// WorkerHandoffCommandInput is the signed host-to-host envelope. The
+// protocol request is neutral; PocketIntent is the portable declaration used
+// to materialize the target's local Load and is never interpreted as an
+// executable command by the transport.
+type WorkerHandoffCommandInput struct {
+	HandoffID    string                               `json:"handoffId"`
+	SourceLoadID string                               `json:"sourceLoadId"`
+	Request      packageprotocol.WorkerHandoffRequest `json:"request"`
+	PocketScoped bool                                 `json:"pocketScoped,omitempty"`
+	PocketIntent *PocketIntent                        `json:"pocketIntent,omitempty"`
+	Approval     *LoadApproval                        `json:"approval,omitempty"`
+	Checkpoint   *packageprotocol.WorkerCheckpoint    `json:"checkpoint,omitempty"`
+	Signature    string                               `json:"signature"`
+}
+
+type WorkerHandoffActivationInput struct {
+	HandoffID    string `json:"handoffId"`
+	SourceNodeID string `json:"sourceNodeId"`
+	Signature    string `json:"signature"`
+}
+
+type WorkerHandoffCancelInput struct {
+	HandoffID    string `json:"handoffId"`
+	SourceNodeID string `json:"sourceNodeId"`
+	Signature    string `json:"signature"`
 }

@@ -30,9 +30,15 @@ xallet-plugin-acp router      authenticated HTTP router for local ACP agents
 
 The plugin manifest is
 [`infra/registry/plugins/acp.xallet.yaml`](../infra/registry/plugins/acp.xallet.yaml).
-It advertises `kind=manager`: ACP manages interaction transports and agent
-processes, but does not own a Pocket Item's browser, container, virtualizer,
-display, storage, or network.
+It advertises `kind=interface`. `interface` is a protocol boundary kind, not a
+fifth Package role. ACP's Package role is `worker` because it performs active
+agent-session work; it does not own a Pocket Item's browser, container,
+virtualizer, display, storage, or network.
+
+Its declared plugin surfaces are `interface`, `event-source`,
+`event-consumer`, and `transport`. These describe the boundaries it exposes;
+they do not grant ACP ownership of Xallet's durable sessions, approvals, or
+audit records.
 
 ## Router configuration
 

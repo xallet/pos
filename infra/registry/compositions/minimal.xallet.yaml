@@ -1,0 +1,4 @@
+apiVersion: xallet.io/v1
+kind: RuntimeComposition
+id: minimal
+packages: []

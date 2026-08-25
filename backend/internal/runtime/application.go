@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 	"github.com/google/uuid"
 )
 
@@ -198,15 +200,16 @@ type PlannedPocket struct {
 }
 
 type PlannedItem struct {
-	ItemID       string            `json:"itemId"`
-	PocketID     string            `json:"pocketId"`
-	Replicas     int               `json:"replicas"`
-	EngineID     EngineID          `json:"engineId"`
-	Reason       string            `json:"reason"`
-	Image        string            `json:"image"`
-	Platform     string            `json:"platform,omitempty"`
-	Capabilities []string          `json:"capabilities"`
-	Endpoints    []PlannedEndpoint `json:"endpoints"`
+	ItemID       string                        `json:"itemId"`
+	PocketID     string                        `json:"pocketId"`
+	Replicas     int                           `json:"replicas"`
+	EngineID     EngineID                      `json:"engineId"`
+	Reason       string                        `json:"reason"`
+	Image        string                        `json:"image"`
+	Platform     string                        `json:"platform,omitempty"`
+	Capabilities []string                      `json:"capabilities"`
+	Endpoints    []PlannedEndpoint             `json:"endpoints"`
+	Resolution   packagekernel.ResolutionTrail `json:"resolution,omitempty"`
 }
 
 type PlannedEndpoint struct {
@@ -247,16 +250,43 @@ const (
 
 type PocketPlanner struct{}
 
+// PocketEngineCandidate is the observed execution foundation offered to the
+// kernel for a Pocket Item. EngineInventory contains provider facts used for
+// eligibility filtering; Resolution contains only the safe Package/Node
+// projection that the kernel is allowed to select.
+type PocketEngineCandidate struct {
+	Inventory  EngineInventory
+	Resolution packagekernel.ResolutionCandidate
+}
+
 func (PocketPlanner) Plan(spec PocketSpec, inventories []EngineInventory) (PocketPlan, error) {
+	candidates := make([]PocketEngineCandidate, 0, len(inventories))
+	for _, inventory := range inventories {
+		candidates = append(candidates, pocketEngineCandidate(inventory, ""))
+	}
+	return (PocketPlanner{}).PlanWithCandidates(spec, candidates)
+}
+
+// PlanWithCandidates keeps runtime-specific eligibility checks in the
+// runtime, then delegates the final Package/Node capability choice to the
+// neutral kernel resolver. The returned PocketPlan is derived state; the
+// portable PocketSpec remains free of the selected Computer.
+func (PocketPlanner) PlanWithCandidates(spec PocketSpec, candidates []PocketEngineCandidate) (PocketPlan, error) {
 	if err := validatePocketSpec(spec); err != nil {
 		return PocketPlan{}, err
 	}
 
-	available := make(map[EngineID]EngineInventory)
-	for _, inventory := range inventories {
-		if inventory.Available {
-			available[inventory.EngineID] = cloneEngineInventory(inventory)
+	available := make(map[EngineID]EngineInventory, len(candidates))
+	byEngine := make(map[EngineID]PocketEngineCandidate, len(candidates))
+	for _, candidate := range candidates {
+		if !candidate.Inventory.Available {
+			continue
 		}
+		inventory := cloneEngineInventory(candidate.Inventory)
+		available[inventory.EngineID] = inventory
+		candidate.Inventory = inventory
+		candidate.Resolution = normalizePocketResolutionCandidate(candidate.Resolution, inventory)
+		byEngine[inventory.EngineID] = candidate
 	}
 	if len(available) == 0 {
 		return PocketPlan{}, errors.New("no container engines are available")
@@ -284,9 +314,43 @@ func (PocketPlanner) Plan(spec PocketSpec, inventories []EngineInventory) (Pocke
 				placementService.Extension.Engine.Require = append(placementService.Extension.Engine.Require, "volume.lifecycle")
 			}
 		}
-		inventory, reason, err := selectEngine(placementService, available)
+		eligible, err := eligibleEngineCandidates(placementService, available)
 		if err != nil {
 			return PocketPlan{}, fmt.Errorf("service %s: %w", serviceID, err)
+		}
+		ordered, reason := orderEngineCandidates(placementService.Extension.Engine, eligible)
+		if placementService.Extension.Engine.Pin != "" {
+			reason = "engine pinned by application"
+		}
+		resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0, len(ordered))
+		byResolution := make(map[string]EngineInventory, len(ordered))
+		for index, inventory := range ordered {
+			candidate, found := byEngine[inventory.EngineID]
+			if !found {
+				return PocketPlan{}, fmt.Errorf("service %s: engine %s has no Package candidate", serviceID, inventory.EngineID)
+			}
+			resolvedCandidate := candidate.Resolution
+			resolvedCandidate.Priority = len(ordered) - index
+			resolutionCandidates = append(resolutionCandidates, resolvedCandidate)
+			byResolution[loadPlacementResolutionKey(resolvedCandidate.PackageID, resolvedCandidate.NodeID)] = inventory
+		}
+		request := packagekernel.CapabilityResolutionRequest{
+			ID: "pocket:" + spec.Name + ":" + serviceID, Capability: "container.create",
+		}
+		if placementService.Extension.Engine.Pin != "" {
+			pinned := byEngine[placementService.Extension.Engine.Pin]
+			request.PackageID = pinned.Resolution.PackageID
+		}
+		resolution, err := packagekernel.ResolveCapability(request, resolutionCandidates)
+		if err != nil {
+			return PocketPlan{}, fmt.Errorf("service %s: resolve container.create: %w", serviceID, err)
+		}
+		if resolution.Status != packagekernel.ResolutionResolved {
+			return PocketPlan{}, fmt.Errorf("service %s: kernel could not resolve container.create", serviceID)
+		}
+		inventory, found := byResolution[loadPlacementResolutionKey(resolution.SelectedPackageID, resolution.SelectedNodeID)]
+		if !found {
+			return PocketPlan{}, fmt.Errorf("service %s: kernel selected an unknown Package candidate", serviceID)
 		}
 		endpoints := plannedEndpoints(serviceID, domain, service.Extension.Endpoints)
 		planned = append(planned, PlannedItem{
@@ -298,6 +362,7 @@ func (PocketPlanner) Plan(spec PocketSpec, inventories []EngineInventory) (Pocke
 			Platform:     service.Platform,
 			Capabilities: append([]string(nil), service.Extension.Engine.Require...),
 			Endpoints:    endpoints,
+			Resolution:   resolution,
 		})
 	}
 	pockets, err := planPocketGroups(spec, planned)
@@ -341,6 +406,90 @@ func (PocketPlanner) Plan(spec PocketSpec, inventories []EngineInventory) (Pocke
 	}
 	plan.Fingerprint = fingerprint
 	return plan, nil
+}
+
+func pocketEngineCandidate(inventory EngineInventory, nodeID string) PocketEngineCandidate {
+	packageID := ociPackageID(inventory.EngineID)
+	capabilities := append([]string{"container.create", "oci.containers", "runtime.oci." + string(inventory.EngineID)}, inventory.Capabilities...)
+	return PocketEngineCandidate{
+		Inventory: inventory,
+		Resolution: packagekernel.ResolutionCandidate{
+			PackageID: packageID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleManager, packageprotocol.RoleBuilder},
+			NodeID: nodeID, ManagerPackageID: packageID, BuilderPackageID: packageID,
+			Capabilities: uniqueSortedStrings(capabilities), Status: "available", Health: enginePlacementHealth(inventory), Trust: "local",
+		},
+	}
+}
+
+func pocketEngineCandidatesFromRuntime(inventories []EngineInventory, nodeID string, packages []HostRuntimePackage) []PocketEngineCandidate {
+	packageByEngine := make(map[EngineID]HostRuntimePackage, len(packages))
+	for _, pkg := range packages {
+		if pkg.RuntimeID == "" {
+			continue
+		}
+		if _, exists := packageByEngine[pkg.RuntimeID]; !exists {
+			packageByEngine[pkg.RuntimeID] = pkg
+		}
+	}
+	candidates := make([]PocketEngineCandidate, 0, len(inventories))
+	for _, inventory := range inventories {
+		candidate := pocketEngineCandidate(inventory, nodeID)
+		if observed, found := packageByEngine[inventory.EngineID]; found {
+			resolution := candidate.Resolution
+			resolution.PackageRoles = packageProtocolRoles(observed.Roles)
+			if len(resolution.PackageRoles) == 0 {
+				resolution.PackageRoles = []packageprotocol.Role{packageprotocol.RoleManager, packageprotocol.RoleBuilder}
+			}
+			resolution.Capabilities = uniqueSortedStrings(append(resolution.Capabilities, observed.Capabilities...))
+			if strings.TrimSpace(observed.Status) != "" {
+				resolution.Status = observed.Status
+			}
+			if strings.TrimSpace(observed.Ownership) != "" {
+				resolution.Trust = observed.Ownership
+			}
+			candidate.Resolution = resolution
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates
+}
+
+func packageProtocolRoles(roles []PackageRole) []packageprotocol.Role {
+	converted := make([]packageprotocol.Role, 0, len(roles))
+	for _, role := range roles {
+		switch role {
+		case PackageRoleOrganizer:
+			converted = append(converted, packageprotocol.RoleOrganizer)
+		case PackageRoleManager:
+			converted = append(converted, packageprotocol.RoleManager)
+		case PackageRoleBuilder:
+			converted = append(converted, packageprotocol.RoleBuilder)
+		case PackageRoleWorker:
+			converted = append(converted, packageprotocol.RoleWorker)
+		}
+	}
+	return converted
+}
+
+func normalizePocketResolutionCandidate(candidate packagekernel.ResolutionCandidate, inventory EngineInventory) packagekernel.ResolutionCandidate {
+	if strings.TrimSpace(candidate.PackageID) == "" {
+		candidate = pocketEngineCandidate(inventory, candidate.NodeID).Resolution
+	}
+	if strings.TrimSpace(candidate.ManagerPackageID) == "" || strings.HasPrefix(candidate.ManagerPackageID, "package:oci/") {
+		candidate.ManagerPackageID = candidate.PackageID
+	}
+	if strings.TrimSpace(candidate.BuilderPackageID) == "" || strings.HasPrefix(candidate.BuilderPackageID, "package:oci/") {
+		candidate.BuilderPackageID = candidate.PackageID
+	}
+	capabilities := append([]string{"container.create", "oci.containers", "runtime.oci." + string(inventory.EngineID)}, inventory.Capabilities...)
+	candidate.Capabilities = uniqueSortedStrings(append(capabilities, candidate.Capabilities...))
+	if strings.TrimSpace(candidate.Status) == "" {
+		candidate.Status = "available"
+	}
+	if strings.TrimSpace(candidate.Health) == "" {
+		candidate.Health = enginePlacementHealth(inventory)
+	}
+	return candidate
 }
 
 func planPocketGroups(spec PocketSpec, planned []PlannedItem) ([]PlannedPocket, error) {
@@ -758,6 +907,83 @@ func effectiveReplicas(service PocketItem) int {
 
 func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (EngineInventory, string, error) {
 	placement := service.Extension.Engine
+	candidates, err := eligibleEngineCandidates(service, available)
+	if err != nil {
+		return EngineInventory{}, "", err
+	}
+	ordered, reason := orderEngineCandidates(placement, candidates)
+	if placement.Pin != "" {
+		reason = "engine pinned by application"
+	}
+	return ordered[0], reason, nil
+}
+
+func eligibleEngineCandidates(service PocketItem, available map[EngineID]EngineInventory) ([]EngineInventory, error) {
+	placement := service.Extension.Engine
+	requirements, err := engineRequirements(service)
+	if err != nil {
+		return nil, err
+	}
+
+	if placement.Pin != "" {
+		inventory, ok := available[placement.Pin]
+		if !ok {
+			return nil, fmt.Errorf("pinned engine %s is unavailable", placement.Pin)
+		}
+		if !engineReadyForPlacement(inventory) {
+			return nil, fmt.Errorf(
+				"pinned engine %s is %s",
+				placement.Pin,
+				enginePlacementHealth(inventory),
+			)
+		}
+		if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
+			return nil, fmt.Errorf(
+				"pinned engine %s is missing capabilities: %s",
+				placement.Pin,
+				strings.Join(missing, ", "),
+			)
+		}
+		return []EngineInventory{inventory}, nil
+	}
+
+	candidates := make([]EngineInventory, 0, len(available))
+	for _, inventory := range available {
+		if engineReadyForPlacement(inventory) && len(missingCapabilities(inventory, requirements)) == 0 {
+			candidates = append(candidates, inventory)
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates, nil
+	}
+
+	reasons := make([]string, 0, len(available))
+	ids := make([]EngineID, 0, len(available))
+	for id := range available {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		inventory := available[id]
+		if !engineReadyForPlacement(inventory) {
+			reasons = append(reasons, "engine "+string(id)+" is "+enginePlacementHealth(inventory))
+			continue
+		}
+		if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
+			reasons = append(reasons, "engine "+string(id)+" is missing capabilities: "+strings.Join(missing, ", "))
+		}
+	}
+	if len(reasons) > 0 {
+		return nil, fmt.Errorf("no healthy available engine satisfies the workload: %s", strings.Join(reasons, "; "))
+	}
+	return nil, fmt.Errorf(
+		"no healthy available engine satisfies capabilities: %s",
+		strings.Join(requirements, ", "),
+	)
+}
+
+func engineRequirements(service PocketItem) ([]string, error) {
+	placement := service.Extension.Engine
 	requirements := append([]string(nil), placement.Require...)
 	if service.Resources.CPUs != "" || service.Resources.Memory != "" || service.Resources.PIDsLimit > 0 {
 		requirements = append(requirements, "resource.limits")
@@ -783,72 +1009,27 @@ func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (E
 	if service.Platform != "" {
 		platformRequirement, err := platformCapability(service.Platform)
 		if err != nil {
-			return EngineInventory{}, "", err
+			return nil, err
 		}
 		requirements = append(requirements, platformRequirement)
 	}
+	return requirements, nil
+}
 
-	if placement.Pin != "" {
-		inventory, ok := available[placement.Pin]
-		if !ok {
-			return EngineInventory{}, "", fmt.Errorf("pinned engine %s is unavailable", placement.Pin)
-		}
-		if !engineReadyForPlacement(inventory) {
-			return EngineInventory{}, "", fmt.Errorf(
-				"pinned engine %s is %s",
-				placement.Pin,
-				enginePlacementHealth(inventory),
-			)
-		}
-		if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
-			return EngineInventory{}, "", fmt.Errorf(
-				"pinned engine %s is missing capabilities: %s",
-				placement.Pin,
-				strings.Join(missing, ", "),
-			)
-		}
-		return inventory, "engine pinned by application", nil
-	}
-
-	candidates := make([]EngineInventory, 0, len(available))
-	for _, inventory := range available {
-		if engineReadyForPlacement(inventory) && len(missingCapabilities(inventory, requirements)) == 0 {
-			candidates = append(candidates, inventory)
-		}
-	}
-	if len(candidates) == 0 {
-		reasons := make([]string, 0, len(available))
-		ids := make([]EngineID, 0, len(available))
-		for id := range available {
-			ids = append(ids, id)
-		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-		for _, id := range ids {
-			inventory := available[id]
-			if !engineReadyForPlacement(inventory) {
-				reasons = append(reasons, "engine "+string(id)+" is "+enginePlacementHealth(inventory))
-				continue
-			}
-			if missing := missingCapabilities(inventory, requirements); len(missing) > 0 {
-				reasons = append(reasons, "engine "+string(id)+" is missing capabilities: "+strings.Join(missing, ", "))
-			}
-		}
-		if len(reasons) > 0 {
-			return EngineInventory{}, "", fmt.Errorf("no healthy available engine satisfies the workload: %s", strings.Join(reasons, "; "))
-		}
-		return EngineInventory{}, "", fmt.Errorf(
-			"no healthy available engine satisfies capabilities: %s",
-			strings.Join(requirements, ", "),
-		)
-	}
-
+func orderEngineCandidates(placement EnginePlacement, candidates []EngineInventory) ([]EngineInventory, string) {
 	byID := make(map[EngineID]EngineInventory, len(candidates))
 	for _, candidate := range candidates {
 		byID[candidate.EngineID] = candidate
 	}
 	for _, preferred := range placement.Prefer {
 		if candidate, ok := byID[preferred]; ok && !containsEngine(placement.Avoid, preferred) {
-			return candidate, "first available preferred engine", nil
+			ordered := []EngineInventory{candidate}
+			for _, other := range candidates {
+				if other.EngineID != preferred {
+					ordered = append(ordered, other)
+				}
+			}
+			return ordered, "first available preferred engine"
 		}
 	}
 
@@ -864,7 +1045,7 @@ func selectEngine(service PocketItem, available map[EngineID]EngineInventory) (E
 	if containsEngine(placement.Avoid, candidates[0].EngineID) {
 		reason = "avoided engine selected because no compatible alternative is available"
 	}
-	return candidates[0], reason, nil
+	return candidates, reason
 }
 
 // engineReadyForPlacement distinguishes a discoverable runtime from one that

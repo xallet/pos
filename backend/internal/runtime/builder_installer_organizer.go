@@ -9,15 +9,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	installerprotocol "github.com/akive/xallet/backend/protocol/installer"
+	"github.com/akive/xallet/backend/sdk/installerprobe"
 )
 
 const builderInstallerOrganizerID = "xallet.builder-installer"
 
-type builderInstallRecipe struct {
-	Manager string `json:"manager"`
-	Package string `json:"package"`
-	Binary  string `json:"binary"`
-}
+type builderInstallRecipe = installerprotocol.BuilderRecipe
 
 type builderInstallDefinition struct {
 	Capability string                 `json:"capability"`
@@ -31,25 +30,11 @@ type builderInstallPlan struct {
 	Recipe      *builderInstallRecipe    `json:"recipe,omitempty"`
 }
 
-// builtinBuilderInstallDefinitions is the trusted built-in catalogue for the
-// development runtime. It intentionally contains typed manager/package pairs.
-// Registry scripted-load services are preferred:
-// they allow a publisher to supply explicit platform variants without letting a
+// The built-in development catalogue lives in the public Installer Probe SDK
+// and is queried through the same BuilderRecipeProvider seam as an Installer
+// Manager Package. Registry scripted-load services remain preferred: they
+// allow a publisher to supply explicit platform variants without letting a
 // Pocket inject arbitrary host commands.
-var builtinBuilderInstallDefinitions = []builderInstallDefinition{
-	{Capability: "runtime.python", Recipes: []builderInstallRecipe{{"homebrew", "python@3.12", "python3"}, {"apt", "python3", "python3"}, {"winget", "Python.Python.3.12", "python"}}},
-	{Capability: "runtime.php", Recipes: []builderInstallRecipe{{"homebrew", "php", "php"}, {"apt", "php-cli", "php"}, {"winget", "PHP.PHP", "php"}}},
-	{Capability: "runtime.perl", Recipes: []builderInstallRecipe{{"homebrew", "perl", "perl"}, {"apt", "perl", "perl"}}},
-	{Capability: "runtime.node", Recipes: []builderInstallRecipe{{"homebrew", "node", "node"}, {"apt", "nodejs", "node"}, {"winget", "OpenJS.NodeJS", "node"}}},
-	{Capability: "runtime.ruby", Recipes: []builderInstallRecipe{{"homebrew", "ruby", "ruby"}, {"apt", "ruby", "ruby"}}},
-	{Capability: "runtime.java", Recipes: []builderInstallRecipe{{"homebrew", "openjdk", "java"}, {"apt", "default-jre", "java"}, {"winget", "EclipseAdoptium.Temurin.21.JRE", "java"}}},
-	{Capability: "runtime.go", Recipes: []builderInstallRecipe{{"homebrew", "go", "go"}, {"apt", "golang-go", "go"}, {"winget", "GoLang.Go", "go"}}},
-	{Capability: "build.go", Recipes: []builderInstallRecipe{{"homebrew", "go", "go"}, {"apt", "golang-go", "go"}, {"winget", "GoLang.Go", "go"}}},
-	{Capability: "build.c", Recipes: []builderInstallRecipe{{"homebrew", "gcc", "gcc"}, {"apt", "build-essential", "gcc"}}},
-	{Capability: "build.cpp", Recipes: []builderInstallRecipe{{"homebrew", "gcc", "g++"}, {"apt", "build-essential", "g++"}}},
-	{Capability: "runtime.rust", Recipes: []builderInstallRecipe{{"homebrew", "rust", "rustc"}, {"apt", "rustc", "rustc"}}},
-	{Capability: "build.rust", Recipes: []builderInstallRecipe{{"homebrew", "rust", "rustc"}, {"apt", "rustc", "rustc"}}},
-}
 
 func isBuilderInstallerOrganizer(item PocketItem) bool {
 	return strings.TrimSpace(item.Source) == builderInstallerOrganizerID ||
@@ -114,7 +99,7 @@ func (s *Supervisor) reconcilePocketBuilderInstaller(ctx context.Context, pocket
 		_, err = s.store.SetPocketItemOrganizerState(pocket.PocketID, item.ID, state)
 		return err
 	}
-	plan, planErr := s.planBuilderInstall(control, requirements)
+	plan, planErr := s.planBuilderInstall(ctx, control, requirements)
 	if planErr != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusBlocked, planErr.Error())
 	}
@@ -137,20 +122,8 @@ func (s *Supervisor) reconcilePocketBuilderInstaller(ctx context.Context, pocket
 			return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "install "+step.Requirement.Capability+": "+err.Error())
 		}
 	}
-	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engines.ProbeAll(ctx)); err != nil {
+	if _, err := control.PublishLocalRuntimeInventoryContext(ctx, s.engineInventory(ctx)); err != nil {
 		return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "refresh Computer inventory after installation: "+err.Error())
-	}
-	for _, step := range plan {
-		if step.Driver == nil || strings.TrimSpace(step.Driver.Binary) == "" {
-			continue
-		}
-		service, found := s.store.catalog.GetByServiceID(step.ServiceID)
-		if !found {
-			continue
-		}
-		if err := control.RecordVerifiedServicePackage(ctx, service.ServiceID, service.Capabilities, step.Driver.Binary); err != nil {
-			return s.setPocketOrganizerItemFailure(pocket, item.ID, StatusFailed, "verify service builder package "+step.Requirement.Capability+": "+err.Error())
-		}
 	}
 	resolved, err = control.BuilderRequirementsRuntime(requirements)
 	if err != nil || resolved.Status != "ready" {
@@ -168,7 +141,7 @@ func (s *Supervisor) reconcilePocketBuilderInstaller(ctx context.Context, pocket
 	return err
 }
 
-func (s *Supervisor) planBuilderInstall(control *ControlPlane, requirements []PocketBuilderRequirement) ([]builderInstallPlan, error) {
+func (s *Supervisor) planBuilderInstall(ctx context.Context, control *ControlPlane, requirements []PocketBuilderRequirement) ([]builderInstallPlan, error) {
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
 		return nil, err
@@ -196,14 +169,19 @@ func (s *Supervisor) planBuilderInstall(control *ControlPlane, requirements []Po
 			}
 			continue
 		}
-		definition, found := builderInstallDefinitionFor(requirement.Capability)
-		if !found {
-			return nil, fmt.Errorf("no trusted installation recipe for %s", requirement.Capability)
+		adapter := s.packageAdapterSnapshotLocked()
+		provider, ok := adapter.(BuilderRecipeProvider)
+		if !ok {
+			return nil, fmt.Errorf("selected Installer Manager Package cannot provide Builder recipes")
+		}
+		recipes, recipeErr := provider.BuilderRecipes(ctx, requirement.Capability)
+		if recipeErr != nil {
+			return nil, recipeErr
 		}
 		var recipe *builderInstallRecipe
-		for index := range definition.Recipes {
-			if installers[definition.Recipes[index].Manager] {
-				recipe = &definition.Recipes[index]
+		for index := range recipes {
+			if installers[recipes[index].Manager] {
+				recipe = &recipes[index]
 				break
 			}
 		}
@@ -262,7 +240,7 @@ func (s *Supervisor) executeBuilderInstallPlan(ctx context.Context, step builder
 		if err != nil {
 			return err
 		}
-		state, err := ReconcileLoadPlan(ctx, plan, builderInstallerTaskAdapter{packages: s.packageAdapter})
+		state, err := ReconcileLoadPlan(ctx, plan, builderInstallerTaskAdapter{packages: s.packageAdapter, script: s.scriptTaskAdapter(), permission: s.OpenDisplayPermission})
 		if err != nil {
 			return err
 		}
@@ -274,10 +252,7 @@ func (s *Supervisor) executeBuilderInstallPlan(ctx context.Context, step builder
 	if step.Recipe == nil {
 		return errors.New("install plan has no service or recipe")
 	}
-	adapter := s.packageAdapter
-	if adapter == nil {
-		adapter = HostPackageAdapter{}
-	}
+	adapter := s.packageAdapterSnapshotLocked()
 	return adapter.Install(ctx, step.Recipe.Manager, PocketPackage{Name: step.Recipe.Package, Binary: step.Recipe.Binary})
 }
 
@@ -310,21 +285,29 @@ func scriptedBuilderInstallPlan(serviceID string, driver Driver) (LoadPlan, erro
 }
 
 type builderInstallerTaskAdapter struct {
-	packages PackageAdapter
+	packages   PackageAdapter
+	script     LoadTaskAdapter
+	permission func(context.Context, string) (string, error)
 }
 
 func (a builderInstallerTaskAdapter) Execute(ctx context.Context, task LoadTask) (LoadTaskResult, error) {
 	if task.Action == LoadTaskShellScript {
+		if a.script != nil {
+			return a.script.Execute(ctx, task)
+		}
 		return (ScriptLoadTaskAdapter{}).Execute(ctx, task)
 	}
-	return (hostLoadTaskAdapter{Package: a.packages}).Execute(ctx, task)
+	packages := a.packages
+	if packages == nil {
+		packages = UnavailablePackageAdapter{}
+	}
+	return (hostLoadTaskAdapter{Package: packages, Permission: a.permission}).Execute(ctx, task)
 }
 
 func builderInstallDefinitionFor(capability string) (builderInstallDefinition, bool) {
-	for _, definition := range builtinBuilderInstallDefinitions {
-		if definition.Capability == capability {
-			return definition, true
-		}
+	recipes := installerprobe.BuilderRecipesFor(capability)
+	if len(recipes) > 0 {
+		return builderInstallDefinition{Capability: capability, Recipes: recipes}, true
 	}
 	return builderInstallDefinition{}, false
 }

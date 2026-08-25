@@ -132,10 +132,9 @@ func (s *Supervisor) CreateDiskFromDrive(ctx context.Context, name, driveID stri
 	return cloneDisk(record), nil
 }
 
-// DriveDiskMountCommand synthesizes the operator-facing mount command for a
-// drive-backed disk so it can be surfaced without Xallet owning FUSE daemons.
-// Providers go through a generic rclone-style driver and may be overridden per
-// provider in later milestones.
+// DriveDiskMountCommand is a development-only operator projection of the
+// generic fallback command. In a composed runtime, the Drive Mounter Organizer
+// Package owns mount process construction and lifecycle through xallet.drive.v1.
 func (s *Supervisor) DriveDiskMountCommand(diskID string) (string, error) {
 	disk, err := s.store.GetDisk(diskID)
 	if err != nil {

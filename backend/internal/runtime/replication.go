@@ -16,7 +16,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
+
+func (c *ControlPlane) replicationRepository() packagekernel.ReplicationStore {
+	if c.replicationStore != nil {
+		return c.replicationStore
+	}
+	return &sqliteReplicationStore{db: c.db}
+}
 
 func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload map[string]any) {
 	var resourceID string
@@ -28,7 +37,7 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 		value, err = c.GetEntity()
 	case "ACCOUNT_LINK_UPDATED":
 		resourceID = stringValue(payload["accountLinkId"])
-		value, err = scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE id=?`, resourceID))
+		value, err = c.identityRepository().GetAccountLink(resourceID)
 	case "ACCOUNT_BINDING_UPDATED":
 		if binding, ok := payload["binding"].(AccountBinding); ok {
 			resourceID = binding.ID
@@ -42,7 +51,7 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 		}
 	case "NODE_ENDPOINT_UPDATED":
 		resourceID = stringValue(payload["endpointId"])
-		value, err = scanEndpoint(c.db.QueryRow(`SELECT id,node_id,capability,url,enabled,last_status_code,last_error,last_attempt_at,created_at,updated_at FROM node_endpoints WHERE id=?`, resourceID))
+		value, err = c.nodeEndpointRepository().GetNodeEndpoint(resourceID)
 	case "HOST_RUNTIME_INVENTORY_UPDATED":
 		resourceID = stringValue(payload["nodeId"])
 		value, err = c.GetHostRuntimeInventory(resourceID)
@@ -67,10 +76,10 @@ func (c *ControlPlane) recordReplicationSnapshot(kind, entityID string, payload 
 		value, err = c.GetLoadApproval(resourceID)
 	case "GRANT_UPDATED":
 		resourceID = stringValue(payload["grantId"])
-		value, err = scanGrant(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants WHERE id=?`, resourceID))
+		value, err = c.authorizationRepository().GetGrant(resourceID)
 	case "ROUTE_UPDATED":
 		resourceID = stringValue(payload["routeId"])
-		value, err = scanRoute(c.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at FROM routes WHERE id=?`, resourceID))
+		value, err = c.authorizationRepository().GetRoute(resourceID)
 	case "DELIVERY_STATUS_CHANGED":
 		resourceID = stringValue(payload["deliveryId"])
 		value, err = c.GetDelivery(resourceID)
@@ -100,51 +109,19 @@ func (c *ControlPlane) recordReplicationValue(kind, resourceID, entityID string,
 	}
 	now := c.now()
 	id := routingID("rep")
-	_, _ = c.db.Exec(`INSERT OR IGNORE INTO replication_events(id,origin_node_id,entity_id,kind,resource_id,body,occurred_at) VALUES(?,?,?,?,?,?,?)`, id, identity.NodeID, entityID, kind, resourceID, body, timeText(now))
-	_, _ = c.db.Exec(`INSERT INTO resource_versions(kind,resource_id,occurred_at,origin_node_id) VALUES(?,?,?,?) ON CONFLICT(kind,resource_id) DO UPDATE SET occurred_at=excluded.occurred_at,origin_node_id=excluded.origin_node_id`, kind, resourceID, timeText(now), identity.NodeID)
+	_, _ = c.replicationRepository().AppendReplicationEvent(ReplicationEvent{
+		ID: id, OriginNodeID: identity.NodeID, EntityID: entityID, Kind: kind,
+		ResourceID: resourceID, Body: body, OccurredAt: now,
+	})
+	_ = c.replicationRepository().PutResourceVersion(kind, resourceID, packagekernel.ReplicationVersion{OccurredAt: now, OriginNodeID: identity.NodeID})
 }
 
 func (c *ControlPlane) ListReplicationEvents(after int64, limit int) ([]ReplicationEvent, int64, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	rows, err := c.db.Query(`SELECT seq,id,origin_node_id,entity_id,kind,resource_id,body,occurred_at FROM replication_events WHERE seq>? ORDER BY seq LIMIT ?`, after, limit)
-	if err != nil {
-		return nil, after, err
-	}
-	defer rows.Close()
-	out := []ReplicationEvent{}
-	next := after
-	for rows.Next() {
-		var value ReplicationEvent
-		var occurred string
-		if err = rows.Scan(&value.Cursor, &value.ID, &value.OriginNodeID, &value.EntityID, &value.Kind, &value.ResourceID, &value.Body, &occurred); err != nil {
-			return nil, next, err
-		}
-		value.OccurredAt = parseTime(occurred)
-		next = value.Cursor
-		out = append(out, value)
-	}
-	return out, next, rows.Err()
+	return c.replicationRepository().ListReplicationEvents(after, limit)
 }
 
 func (c *ControlPlane) ListReplicationPeers() ([]ReplicationPeerState, error) {
-	rows, err := c.db.Query(`SELECT node_id,pull_cursor,push_cursor,last_error,last_sync_at FROM replication_peers ORDER BY node_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ReplicationPeerState{}
-	for rows.Next() {
-		var value ReplicationPeerState
-		var lastSync sql.NullString
-		if err = rows.Scan(&value.NodeID, &value.PullCursor, &value.PushCursor, &value.LastError, &lastSync); err != nil {
-			return nil, err
-		}
-		value.LastSyncAt = parseNullableTime(lastSync)
-		out = append(out, value)
-	}
-	return out, rows.Err()
+	return c.replicationRepository().ListReplicationPeers()
 }
 
 func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (ReplicationBatchResult, error) {
@@ -176,12 +153,11 @@ func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (Replicati
 		if event.EntityID != entityID {
 			return result, errors.New("replication event belongs to another entity")
 		}
-		insert, insertErr := c.db.Exec(`INSERT OR IGNORE INTO replication_events(id,origin_node_id,entity_id,kind,resource_id,body,occurred_at) VALUES(?,?,?,?,?,?,?)`, event.ID, event.OriginNodeID, event.EntityID, event.Kind, event.ResourceID, event.Body, timeText(event.OccurredAt))
+		inserted, insertErr := c.replicationRepository().AppendReplicationEvent(event)
 		if insertErr != nil {
 			return result, insertErr
 		}
-		affected, _ := insert.RowsAffected()
-		if affected == 0 {
+		if !inserted {
 			result.Duplicates = append(result.Duplicates, event.ID)
 			continue
 		}
@@ -196,13 +172,16 @@ func (c *ControlPlane) IngestReplication(input ReplicationBatchInput) (Replicati
 		if err = c.applyReplicationEvent(event); err != nil {
 			return result, fmt.Errorf("apply replication event %s: %w", event.ID, err)
 		}
-		_, err = c.db.Exec(`INSERT INTO resource_versions(kind,resource_id,occurred_at,origin_node_id) VALUES(?,?,?,?) ON CONFLICT(kind,resource_id) DO UPDATE SET occurred_at=excluded.occurred_at,origin_node_id=excluded.origin_node_id`, event.Kind, event.ResourceID, timeText(event.OccurredAt), event.OriginNodeID)
+		err = c.replicationRepository().PutResourceVersion(event.Kind, event.ResourceID, packagekernel.ReplicationVersion{OccurredAt: event.OccurredAt, OriginNodeID: event.OriginNodeID})
 		if err != nil {
 			return result, err
 		}
 		result.Applied = append(result.Applied, event.ID)
 	}
-	_ = c.db.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM replication_events`).Scan(&result.NextCursor)
+	result.NextCursor, err = c.replicationRepository().NextReplicationCursor()
+	if err != nil {
+		return result, err
+	}
 	c.Wake()
 	return result, nil
 }
@@ -290,16 +269,11 @@ func isSynchronizingPeer(peer NodeRecord) bool {
 func isLinkPeer(peer NodeRecord) bool { return peer.PeerRole == PeerRoleLink }
 
 func (c *ControlPlane) replicationWins(event ReplicationEvent) (bool, error) {
-	var occurred, origin string
-	err := c.db.QueryRow(`SELECT occurred_at,origin_node_id FROM resource_versions WHERE kind=? AND resource_id=?`, event.Kind, event.ResourceID).Scan(&occurred, &origin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
+	current, err := c.replicationRepository().GetResourceVersion(event.Kind, event.ResourceID)
 	if err != nil {
 		return false, err
 	}
-	incoming := timeText(event.OccurredAt)
-	return incoming > occurred || (incoming == occurred && event.OriginNodeID > origin), nil
+	return packagekernel.ReplicationEventWins(event, current), nil
 }
 
 // replicationEventWins adds resource-specific ordering where a timestamp is
@@ -337,7 +311,7 @@ func (c *ControlPlane) loadObservationReplicationWins(event ReplicationEvent) (b
 		return false, err
 	}
 	if incoming.PlacementRevision != current.PlacementRevision {
-		return incoming.PlacementRevision > current.PlacementRevision, nil
+		return packagekernel.ReplicationRevisionWins(incoming.PlacementRevision, &current.PlacementRevision), nil
 	}
 	return c.replicationWins(event)
 }
@@ -358,7 +332,7 @@ func (c *ControlPlane) loadPlacementReplicationWins(event ReplicationEvent) (boo
 		return false, err
 	}
 	if incoming.Revision != current.Revision {
-		return incoming.Revision > current.Revision, nil
+		return packagekernel.ReplicationRevisionWins(incoming.Revision, &current.Revision), nil
 	}
 	// A placement revision is immutable. An identical replay is harmless, but
 	// a same-revision conflict must not be resolved by arbitrary wall-clock
@@ -382,7 +356,7 @@ func (c *ControlPlane) routeLeaseReplicationWins(event ReplicationEvent) (bool, 
 		return false, err
 	}
 	if incoming.Revision != current.Revision {
-		return incoming.Revision > current.Revision, nil
+		return packagekernel.ReplicationRevisionWins(incoming.Revision, &current.Revision), nil
 	}
 	if incoming.PocketID != current.PocketID || incoming.RouteKey != current.RouteKey ||
 		incoming.SourceNodeID != current.SourceNodeID || incoming.TargetNodeID != current.TargetNodeID {
@@ -398,14 +372,14 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,coordinator_node_id=excluded.coordinator_node_id,status=excluded.status,updated_at=excluded.updated_at`, value.ID, value.DisplayName, value.CoordinatorNodeID, value.Status, timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.identityRepository().PutEntity(value)
 		return err
 	case "ACCOUNT_LINK_UPDATED":
 		var value AccountLink
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO account_links(id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,status=excluded.status,metadata=excluded.metadata,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.AdapterID, value.Provider, value.ProviderAccountID, value.Label, value.Status, jsonText(value.Metadata), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.identityRepository().PutAccountLink(value)
 		if err == nil && value.Status == AccountActive {
 			c.reprocessQuarantine(value)
 		}
@@ -415,9 +389,9 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO account_bindings(id,entity_id,account_link_id,node_id,adapter_id,provider_account_id,session_ref,capabilities,status,priority,metadata,last_seen,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id,adapter_id=excluded.adapter_id,provider_account_id=excluded.provider_account_id,session_ref=excluded.session_ref,capabilities=excluded.capabilities,status=excluded.status,priority=excluded.priority,metadata=excluded.metadata,last_seen=excluded.last_seen,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.AccountLinkID, value.NodeID, value.AdapterID, value.ProviderAccountID, value.SessionRef, jsonText(value.Capabilities), value.Status, value.Priority, jsonText(value.Metadata), timeText(value.LastSeen), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.identityRepository().PutAccountBinding(value)
 		if err == nil {
-			if account, accountErr := scanAccount(c.db.QueryRow(`SELECT id,entity_id,adapter_id,provider,provider_account_id,label,status,metadata,created_at,updated_at FROM account_links WHERE id=?`, value.AccountLinkID)); accountErr == nil {
+			if account, accountErr := c.identityRepository().GetAccountLink(value.AccountLinkID); accountErr == nil {
 				c.reprocessQuarantine(account)
 			}
 		}
@@ -449,8 +423,7 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO node_endpoints(id,node_id,capability,url,enabled,last_status_code,last_error,last_attempt_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET capability=excluded.capability,url=excluded.url,enabled=excluded.enabled,last_status_code=excluded.last_status_code,last_error=excluded.last_error,last_attempt_at=excluded.last_attempt_at,updated_at=excluded.updated_at`, value.ID, value.NodeID, value.Capability, value.URL, boolInt(value.Enabled), value.LastStatusCode, value.LastError, nullableTimeText(value.LastAttemptAt), timeText(value.CreatedAt), timeText(value.UpdatedAt))
-		return err
+		return c.nodeEndpointRepository().PutNodeEndpoint(value)
 	case "HOST_RUNTIME_INVENTORY_UPDATED":
 		var value HostRuntimeInventory
 		if err := json.Unmarshal(event.Body, &value); err != nil {
@@ -523,22 +496,21 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO grants(id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,account_link_id=excluded.account_link_id,event_types=excluded.event_types,allowed_fields=excluded.allowed_fields,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.AccountLinkID, jsonText(value.EventTypes), jsonText(value.AllowedFields), value.Approval, boolInt(value.Enabled), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.authorizationRepository().PutGrant(value)
 		return err
 	case "ROUTE_UPDATED":
 		var value Route
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO routes(id,entity_id,name,account_link_id,event_type,grant_id,target_capability,target_placement,preferred_node_id,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,event_type=excluded.event_type,grant_id=excluded.grant_id,target_capability=excluded.target_capability,target_placement=excluded.target_placement,preferred_node_id=excluded.preferred_node_id,enabled=excluded.enabled,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.AccountLinkID, value.EventType, value.GrantID, value.TargetCapability, value.TargetPlacement, value.PreferredNodeID, boolInt(value.Enabled), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+		_, err := c.authorizationRepository().PutRoute(value)
 		return err
 	case "DELIVERY_STATUS_CHANGED":
 		var value Delivery
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO deliveries(id,entity_id,event_id,content_id,route_id,grant_id,target_capability,selected_node_id,endpoint_id,status,envelope,idempotency_key,attempt_count,next_attempt_at,last_status_code,last_error,approved_at,rejected_at,delivered_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET selected_node_id=excluded.selected_node_id,endpoint_id=excluded.endpoint_id,status=excluded.status,attempt_count=excluded.attempt_count,next_attempt_at=excluded.next_attempt_at,last_status_code=excluded.last_status_code,last_error=excluded.last_error,approved_at=excluded.approved_at,rejected_at=excluded.rejected_at,delivered_at=excluded.delivered_at,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.EventID, value.ContentID, value.RouteID, value.GrantID, value.TargetCapability, value.SelectedNodeID, value.EndpointID, value.Status, value.Envelope, value.IdempotencyKey, value.AttemptCount, nullableTimeText(value.NextAttemptAt), value.LastStatusCode, value.LastError, nullableTimeText(value.ApprovedAt), nullableTimeText(value.RejectedAt), nullableTimeText(value.DeliveredAt), timeText(value.CreatedAt), timeText(value.UpdatedAt))
-		return err
+		return c.deliveryRepository().UpsertDelivery(value)
 	case "CHANNEL_EVENT":
 		var value ChannelEvent
 		if err := json.Unmarshal(event.Body, &value); err != nil {
@@ -550,8 +522,11 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.db.Exec(`INSERT INTO execution_leases(action_key,account_link_id,holder_node_id,token,expires_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(action_key) DO UPDATE SET holder_node_id=excluded.holder_node_id,token=excluded.token,expires_at=excluded.expires_at,updated_at=excluded.updated_at`, event.ResourceID, stringValue(value["accountLinkId"]), stringValue(value["holderNodeId"]), stringValue(value["token"]), stringValue(value["expiresAt"]), timeText(event.OccurredAt))
-		return err
+		expiresAt, err := time.Parse(time.RFC3339Nano, stringValue(value["expiresAt"]))
+		if err != nil {
+			return err
+		}
+		return c.executionLeaseRepository().PutExecutionLease(packagekernel.ExecutionLease{ActionKey: event.ResourceID, AccountLinkID: stringValue(value["accountLinkId"]), HolderNodeID: stringValue(value["holderNodeId"]), Token: stringValue(value["token"]), ExpiresAt: expiresAt, UpdatedAt: event.OccurredAt})
 	default:
 		return nil
 	}
@@ -609,15 +584,11 @@ func (c *ControlPlane) syncReplicationPeers(ctx context.Context) error {
 }
 
 func (c *ControlPlane) syncReplicationPeer(ctx context.Context, node NodeRecord, endpoint NodeEndpoint) error {
-	var pullCursor, pushCursor int64
-	err := c.db.QueryRow(`SELECT pull_cursor,push_cursor FROM replication_peers WHERE node_id=?`, node.NodeID).Scan(&pullCursor, &pushCursor)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = c.db.Exec(`INSERT INTO replication_peers(node_id) VALUES(?)`, node.NodeID)
-		pullCursor, pushCursor = 0, 0
-	}
+	peer, err := c.replicationRepository().EnsureReplicationPeer(node.NodeID)
 	if err != nil {
 		return err
 	}
+	pullCursor, pushCursor := peer.PullCursor, peer.PushCursor
 	baseURL, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return err
@@ -685,14 +656,19 @@ func (c *ControlPlane) syncReplicationPeer(ctx context.Context, node NodeRecord,
 		}
 		pushCursor = next
 	}
-	_, err = c.db.Exec(`INSERT INTO replication_peers(node_id,pull_cursor,push_cursor,last_error,last_sync_at) VALUES(?,?,?,'',?) ON CONFLICT(node_id) DO UPDATE SET pull_cursor=excluded.pull_cursor,push_cursor=excluded.push_cursor,last_error='',last_sync_at=excluded.last_sync_at`, node.NodeID, pullCursor, pushCursor, timeText(c.now()))
-	return err
+	peer.PullCursor = pullCursor
+	peer.PushCursor = pushCursor
+	peer.LastError = ""
+	now := c.now()
+	peer.LastSyncAt = &now
+	return c.replicationRepository().SaveReplicationPeer(peer)
 }
 
 func (c *ControlPlane) updateReplicationPeer(nodeID, message string, succeeded bool) {
-	var lastSync any
+	var lastSync *time.Time
 	if succeeded {
-		lastSync = timeText(c.now())
+		now := c.now()
+		lastSync = &now
 	}
-	_, _ = c.db.Exec(`INSERT INTO replication_peers(node_id,last_error,last_sync_at) VALUES(?,?,?) ON CONFLICT(node_id) DO UPDATE SET last_error=excluded.last_error,last_sync_at=COALESCE(excluded.last_sync_at,replication_peers.last_sync_at)`, nodeID, message, lastSync)
+	_ = c.replicationRepository().UpdateReplicationPeerError(nodeID, message, lastSync)
 }

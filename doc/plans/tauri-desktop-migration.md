@@ -23,7 +23,7 @@ npm --workspace @xallet/desktop-application run dev
 ```
 
 Tauri requires a stable Rust toolchain. Before development or production
-frontend builds, `npm run daemon:build` compiles `backend/xalletd` into the
+frontend builds, `npm run daemon:build` compiles `backend/cmd/xalletd` into the
 ignored `app/bin/` directory. The Rust shell starts that deterministic
 binary when port 8090 is not already serving a runtime, and writes startup
 output to `.xallet/xalletd-desktop.log`. The Rust shell first verifies the
@@ -42,7 +42,7 @@ or reports on the runtime; it does not own the daemon.
 
 ## Packaging
 
-Release packaging should build `backend/xalletd` for the same target triple as
+Release packaging should build `backend/cmd/xalletd` for the same target triple as
 the Tauri bundle and place it beside the desktop executable as `xalletd`
 (`xalletd.exe` on Windows). The Rust shell first honors `XALLET_DAEMON`, then
 looks for that sibling binary, and only uses `go run` in a source checkout.

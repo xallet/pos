@@ -1,0 +1,423 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	"github.com/akive/xallet/backend/protocol/plugin"
+)
+
+type recordingBuilderPackage struct{}
+
+func (recordingBuilderPackage) ID() string { return "xallet.io/toolchain-observer" }
+
+func (recordingBuilderPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: recordingBuilderPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"builder"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve},
+	}
+}
+
+func (recordingBuilderPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingBuilderPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingBuilderPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{{
+			ID: "package:toolchain/go", Name: "Go", Kind: "toolchain", Version: "go1.24.0",
+			Status: "ready", Health: "healthy", Ready: true, Capabilities: []string{"build.go"},
+		}},
+	}}, nil
+}
+
+type recordingBrowserManagerPackage struct{}
+
+func (recordingBrowserManagerPackage) ID() string { return "xallet.io/browser-observer" }
+
+func (recordingBrowserManagerPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: recordingBrowserManagerPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"manager"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve},
+	}
+}
+
+func (recordingBrowserManagerPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingBrowserManagerPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingBrowserManagerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{{
+			ID: "package:manager/browser/chrome", Name: "Chrome", Kind: "browser",
+			Status: "available", Health: "available", Ready: true, Capabilities: []string{"browser.runtime"},
+		}},
+	}}, nil
+}
+
+type recordingInstallerManagerPackage struct{}
+
+func (recordingInstallerManagerPackage) ID() string { return "xallet.io/installer-observer" }
+
+func (recordingInstallerManagerPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: recordingInstallerManagerPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"manager"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve},
+	}
+}
+
+func (recordingInstallerManagerPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingInstallerManagerPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingInstallerManagerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{{
+			ID: "package:manager/homebrew", Name: "Homebrew", Kind: "installer", Version: "Homebrew 4.4.0",
+			Status: "available", Health: "available", Ready: true, Capabilities: []string{"package.install", "package.list"},
+		}},
+		Installations: []pluginprotocol.InstallationObservation{{
+			ID: "package:homebrew/jq", PackageID: "package:manager/homebrew", Name: "jq", Version: "1.7.1", Status: "installed",
+		}},
+		Relations: []pluginprotocol.PackageRelationObservation{{
+			From: "package:manager/homebrew", To: "package:homebrew/jq", Kind: "provides", Evidence: []string{"manager.list"}, Confidence: "high",
+		}},
+	}}, nil
+}
+
+type recordingOCIPackage struct{}
+
+func (recordingOCIPackage) ID() string { return "xallet.io/oci-observer" }
+
+func (recordingOCIPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: recordingOCIPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"manager", "builder"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve},
+	}
+}
+
+func (recordingOCIPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingOCIPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingOCIPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{{
+			ID: "package:oci/docker", Name: "Docker", Kind: "container-manager", SourceKind: "engine", RuntimeID: "docker",
+			Roles: []string{"manager", "builder"}, Version: "27.0", Status: "available", Health: "available", Ready: true,
+			Capabilities: []string{"oci.containers", "runtime.oci"},
+		}},
+	}}, nil
+}
+
+type recordingVirtualizerPackage struct{}
+
+func (recordingVirtualizerPackage) ID() string { return "xallet.io/virtualizer-observer" }
+
+func (recordingVirtualizerPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: recordingVirtualizerPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindVirtualizer},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve},
+	}
+}
+
+func (recordingVirtualizerPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingVirtualizerPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (recordingVirtualizerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{{
+			ID: "package:virtualization/qemu", Name: "QEMU", Kind: "virtualizer", SourceKind: "virtualization",
+			Roles: []string{"organizer"}, Version: "9.0", Status: "available", Health: "available", Ready: true,
+			Capabilities: []string{"computer.guest.create"},
+		}},
+	}}, nil
+}
+
+func TestRuntimeInventoryPrefersStandaloneBuilderPackage(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-builder", DisplayName: "Builder"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(recordingBuilderPackage{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found HostRuntimePackage
+	for _, value := range inventory.Packages {
+		if value.ID == "package:toolchain/go" {
+			found = value
+			break
+		}
+	}
+	if found.Version != "go1.24.0" || found.Name != "Go" || found.SourceKind != "toolchain" || found.ObservedAt.IsZero() {
+		t.Fatalf("standalone Builder Package was not authoritative: %+v", found)
+	}
+	if found.ObservedAt.Before(time.Now().UTC().Add(-time.Minute)) {
+		t.Fatalf("unexpected observation timestamp: %s", found.ObservedAt)
+	}
+}
+
+type recordingCandidateBuilderPackage struct {
+	invocation PluginInvocation
+}
+
+func (p *recordingCandidateBuilderPackage) ID() string { return "xallet.io/toolchain-observer" }
+
+func (p *recordingCandidateBuilderPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{ID: p.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version}
+}
+
+func (p *recordingCandidateBuilderPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (p *recordingCandidateBuilderPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (p *recordingCandidateBuilderPackage) Invoke(_ context.Context, invocation PluginInvocation) (pluginprotocol.Result, error) {
+	p.invocation = invocation
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{Packages: []pluginprotocol.PackageObservation{{
+		ID: "package:service/acme", Name: "Acme", Kind: "service", Status: "ready", Health: "healthy", Ready: true,
+		Capabilities: []string{"runtime.acme"},
+	}}}}, nil
+}
+
+func TestBuilderPackageReceivesTypedServiceCandidates(t *testing.T) {
+	catalog := NewCatalog([]Manifest{{
+		ID: "acme-load", ServiceID: "acme", Name: "Acme", Capabilities: []string{"runtime.acme"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverScriptedLoad, Binary: "acme"}}},
+	}})
+	store, err := NewPersistentStore(HostDesktop, catalog, filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	candidates := store.ControlPlane().builderServiceCandidates()
+	if len(candidates) != 1 || candidates[0].PackageID != "package:service/acme" || candidates[0].Commands[0] != "acme" {
+		t.Fatalf("unexpected service Builder candidates: %+v", candidates)
+	}
+	packageValue := &recordingCandidateBuilderPackage{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(packageValue)
+	if _, err := supervisor.ObserveBuilderPackages(context.Background(), time.Now().UTC(), candidates); err != nil {
+		t.Fatal(err)
+	}
+	var request builderprotocol.Request
+	if err := json.Unmarshal(packageValue.invocation.Intent, &request); err != nil {
+		t.Fatal(err)
+	}
+	if err := request.Validate(); err != nil || len(request.Candidates) != 1 || request.Candidates[0].PackageID != "package:service/acme" {
+		t.Fatalf("unexpected typed Builder request: %+v err=%v", request, err)
+	}
+}
+
+func TestConfiguredCompositionDoesNotUseInProcessBuilderFallback(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-minimal", DisplayName: "Minimal"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server.SetRuntimeComposition(RuntimeComposition{Configured: true, ID: "minimal"}, nil)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range inventory.Packages {
+		if value.ID == "package:toolchain/go" {
+			t.Fatalf("configured composition unexpectedly used in-process Builder fallback: %+v", value)
+		}
+	}
+}
+
+func TestConfiguredCompositionDoesNotDirectlyProbeServiceBuilderCandidates(t *testing.T) {
+	catalog := NewCatalog([]Manifest{{
+		ID: "acme-load", ServiceID: "acme", Name: "Acme", Capabilities: []string{"runtime.acme"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{Kind: DriverScriptedLoad, Binary: "definitely-not-installed-acme"}}},
+	}})
+	store, err := NewPersistentStore(HostDesktop, catalog, filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-service-builder", DisplayName: "Service Builder"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	server := NewServer(HostDesktop, catalog, store, supervisor)
+	server.SetRuntimeComposition(RuntimeComposition{Configured: true, ID: "minimal"}, nil)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range inventory.Packages {
+		if value.ID == "package:service/acme" {
+			t.Fatalf("configured composition directly probed a service Builder candidate: %+v", value)
+		}
+	}
+}
+
+func TestRuntimeInventoryUsesStandaloneBrowserManagerPackage(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-browser", DisplayName: "Browser"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(recordingBrowserManagerPackage{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range inventory.Packages {
+		if value.ID == "package:manager/browser/chrome" {
+			if value.Name != "Chrome" || value.Roles[0] != PackageRoleManager || value.SourceKind != "browser" {
+				t.Fatalf("unexpected standalone browser Manager record: %+v", value)
+			}
+			return
+		}
+	}
+	t.Fatal("standalone browser Manager Package observation was not included")
+}
+
+func TestRuntimeInventoryUsesStandaloneInstallerManagerPackage(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-installer", DisplayName: "Installer"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(recordingInstallerManagerPackage{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRuntimePackage(inventory.Packages, "package:manager/homebrew", PackageRoleManager) {
+		t.Fatalf("standalone installer Manager Package was not included: %+v", inventory.Packages)
+	}
+	if len(inventory.Installations) != 1 || inventory.Installations[0].ID != "package:homebrew/jq" || inventory.Installations[0].PackageID != "package:manager/homebrew" {
+		t.Fatalf("standalone installer observations were not mapped: %+v", inventory.Installations)
+	}
+	foundRelation := false
+	for _, relation := range inventory.Relations {
+		if relation.From == "package:manager/homebrew" && relation.To == "package:homebrew/jq" && relation.Kind == "provides" {
+			foundRelation = true
+			break
+		}
+	}
+	if !foundRelation {
+		t.Fatalf("standalone installer relationship was not mapped: %+v", inventory.Relations)
+	}
+}
+
+func TestRuntimeInventoryUsesStandaloneOCIManagerPackage(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-oci", DisplayName: "OCI"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(recordingOCIPackage{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found HostRuntimePackage
+	for _, value := range inventory.Packages {
+		if value.ID == "package:oci/docker" {
+			found = value
+			break
+		}
+	}
+	if found.RuntimeID != EngineDocker || !packageHasRole(found, PackageRoleManager) || !packageHasRole(found, PackageRoleBuilder) || found.SourceKind != "engine" {
+		t.Fatalf("standalone OCI Manager Package was not mapped: %+v", found)
+	}
+}
+
+func TestRuntimeInventoryUsesStandaloneVirtualizerOrganizerPackage(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-virtualizer", DisplayName: "Virtualizer"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(recordingVirtualizerPackage{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found HostRuntimePackage
+	for _, value := range inventory.Packages {
+		if value.ID == "package:virtualization/qemu" {
+			found = value
+			break
+		}
+	}
+	if found.SourceKind != "virtualization" || !packageHasRole(found, PackageRoleOrganizer) || packageHasRole(found, PackageRoleManager) {
+		t.Fatalf("standalone virtualizer Organizer Package was not mapped: %+v", found)
+	}
+}

@@ -16,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/akive/xallet/backend/internal/pluginprotocol"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	"github.com/akive/xallet/backend/protocol/plugin"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,17 +35,82 @@ type PluginArtifact struct {
 	Executable string `json:"executable,omitempty"`
 }
 
+type PackageTrust string
+
+const (
+	PackageTrustLocal     PackageTrust = "local"
+	PackageTrustTrusted   PackageTrust = "trusted"
+	PackageTrustUntrusted PackageTrust = "untrusted"
+)
+
 type PluginManifest struct {
-	ID           string                `json:"id"`
-	Name         string                `json:"name,omitempty"`
-	Version      string                `json:"version"`
-	Protocol     string                `json:"protocol"`
-	Provider     string                `json:"provider,omitempty"`
-	Kinds        []pluginprotocol.Kind `json:"kinds"`
-	Capabilities []string              `json:"capabilities"`
-	Executable   string                `json:"executable,omitempty"`
-	Artifacts    []PluginArtifact      `json:"artifacts,omitempty"`
-	Permissions  []string              `json:"permissions,omitempty"`
+	ID                string                                `json:"id"`
+	Name              string                                `json:"name,omitempty"`
+	Version           string                                `json:"version"`
+	Publisher         string                                `json:"publisher,omitempty"`
+	Protocol          string                                `json:"protocol"`
+	Provider          string                                `json:"provider,omitempty"`
+	Roles             []PackageRole                         `json:"roles"`
+	Kinds             []pluginprotocol.Kind                 `json:"kinds"`
+	Surfaces          []pluginprotocol.Surface              `json:"surfaces,omitempty" yaml:"surfaces,omitempty"`
+	Capabilities      []string                              `json:"capabilities"`
+	Provides          []string                              `json:"provides,omitempty"`
+	Requires          []PackageRequirement                  `json:"requires,omitempty"`
+	Conflicts         []PackageRequirement                  `json:"conflicts,omitempty"`
+	Trust             PackageTrust                          `json:"trust,omitempty"`
+	Signature         *PluginManifestSignature              `json:"signature,omitempty"`
+	SignatureVerified bool                                  `json:"-" yaml:"-"`
+	Relationships     []packageprotocol.PackageRelationship `json:"relationships,omitempty" yaml:"relationships,omitempty"`
+	SecretRefs        []packageprotocol.SecretReference     `json:"secretRefs,omitempty" yaml:"secretRefs,omitempty"`
+	Platforms         []string                              `json:"platforms,omitempty"`
+	Executable        string                                `json:"executable,omitempty"`
+	Transport         string                                `json:"transport,omitempty"`
+	Artifacts         []PluginArtifact                      `json:"artifacts,omitempty"`
+	Permissions       []string                              `json:"permissions,omitempty"`
+}
+
+func (manifest PluginManifest) EffectiveTrust() PackageTrust {
+	trust := PackageTrust(strings.ToLower(strings.TrimSpace(string(manifest.Trust))))
+	if trust == "" {
+		return PackageTrustLocal
+	}
+	return trust
+}
+
+// EffectiveRoles lets older development manifests that only declared plugin
+// kinds still participate in the Package graph. New manifests should declare
+// roles explicitly; kinds describe the plugin operation surface.
+func (manifest PluginManifest) EffectiveRoles() []PackageRole {
+	if len(manifest.Roles) > 0 {
+		return append([]PackageRole(nil), manifest.Roles...)
+	}
+	roles := make([]PackageRole, 0, len(manifest.Kinds))
+	for _, kind := range manifest.Kinds {
+		var role PackageRole
+		switch kind {
+		case pluginprotocol.KindOrganizer, pluginprotocol.KindVirtualizer:
+			role = PackageRoleOrganizer
+		case pluginprotocol.KindManager, pluginprotocol.KindContainer:
+			role = PackageRoleManager
+		case pluginprotocol.KindWorker:
+			role = PackageRoleWorker
+		case pluginprotocol.KindPackage:
+			role = PackageRoleBuilder
+		}
+		if role != "" && !packageRolePresent(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	return roles
+}
+
+func packageRolePresent(values []PackageRole, wanted PackageRole) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 type PluginRegistrySource interface {
@@ -150,6 +216,55 @@ func validatePluginManifest(manifest PluginManifest) error {
 	}
 	if len(manifest.Capabilities) == 0 {
 		return fmt.Errorf("plugin %s requires at least one capability", manifest.ID)
+	}
+	for _, role := range manifest.Roles {
+		switch role {
+		case PackageRoleOrganizer, PackageRoleManager, PackageRoleBuilder, PackageRoleWorker:
+		default:
+			return fmt.Errorf("plugin %s has unsupported Package role %q", manifest.ID, role)
+		}
+	}
+	seenSurfaces := make(map[pluginprotocol.Surface]struct{}, len(manifest.Surfaces))
+	for _, surface := range manifest.Surfaces {
+		if err := pluginprotocol.ValidateSurface(surface); err != nil {
+			return fmt.Errorf("plugin %s: %w", manifest.ID, err)
+		}
+		if _, exists := seenSurfaces[surface]; exists {
+			return fmt.Errorf("plugin %s declares surface %q more than once", manifest.ID, surface)
+		}
+		seenSurfaces[surface] = struct{}{}
+	}
+	for _, requirement := range manifest.Requires {
+		if strings.TrimSpace(requirement.PackageID) == "" && strings.TrimSpace(requirement.Capability) == "" && requirement.Role == "" {
+			return fmt.Errorf("plugin %s has an empty Package requirement", manifest.ID)
+		}
+	}
+	for _, conflict := range manifest.Conflicts {
+		if strings.TrimSpace(conflict.PackageID) == "" && strings.TrimSpace(conflict.Capability) == "" && conflict.Role == "" {
+			return fmt.Errorf("plugin %s has an empty Package conflict", manifest.ID)
+		}
+	}
+	switch manifest.EffectiveTrust() {
+	case PackageTrustLocal, PackageTrustTrusted, PackageTrustUntrusted:
+	default:
+		return fmt.Errorf("plugin %s has unsupported trust level %q", manifest.ID, manifest.Trust)
+	}
+	if err := packageprotocol.ValidateSecretReferences(manifest.SecretRefs); err != nil {
+		return fmt.Errorf("plugin %s: %w", manifest.ID, err)
+	}
+	if err := validatePluginManifestSignature(manifest); err != nil {
+		return fmt.Errorf("plugin %s: %w", manifest.ID, err)
+	}
+	seenRelationships := make(map[string]struct{}, len(manifest.Relationships))
+	for _, relationship := range manifest.Relationships {
+		if err := relationship.Validate(); err != nil {
+			return fmt.Errorf("plugin %s: %w", manifest.ID, err)
+		}
+		key := string(relationship.Kind) + "\x00" + strings.TrimSpace(relationship.Target)
+		if _, exists := seenRelationships[key]; exists {
+			return fmt.Errorf("plugin %s declares Package relationship %q to %q more than once", manifest.ID, relationship.Kind, relationship.Target)
+		}
+		seenRelationships[key] = struct{}{}
 	}
 	return nil
 }

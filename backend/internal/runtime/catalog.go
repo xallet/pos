@@ -19,6 +19,7 @@ type Catalog struct {
 	registryEntries []RegistryManifest
 	pluginEntries   []PluginManifest
 	registrySource  string
+	pluginTrust     RegistryTrustPolicy
 }
 
 func NewCatalog(loads []Manifest) Catalog {

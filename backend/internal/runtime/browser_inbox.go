@@ -2,58 +2,26 @@ package runtime
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	browserprotocol "github.com/akive/xallet/backend/protocol/browser"
 	"github.com/google/uuid"
 )
 
 const browserInboxCommandTTL = time.Minute
 
-type BrowserInboxCommand struct {
-	ID         string          `json:"id"`
-	LoadID     string          `json:"loadId"`
-	ContextID  string          `json:"contextId"`
-	Capability string          `json:"capability"`
-	Payload    json.RawMessage `json:"payload"`
-	ExpiresAt  time.Time       `json:"expiresAt"`
-}
-
-type BrowserInboxPollInput struct {
-	NodeID     string    `json:"nodeId"`
-	ContextID  string    `json:"contextId"`
-	OccurredAt time.Time `json:"occurredAt"`
-	Signature  string    `json:"signature"`
-}
-
-type BrowserInboxResultInput struct {
-	NodeID     string    `json:"nodeId"`
-	ContextID  string    `json:"contextId"`
-	CommandID  string    `json:"commandId"`
-	Success    bool      `json:"success"`
-	ResultJSON string    `json:"resultJson"`
-	OccurredAt time.Time `json:"occurredAt"`
-	Signature  string    `json:"signature"`
-}
+type BrowserInboxCommand = browserprotocol.InboxCommand
+type BrowserInboxPollInput = browserprotocol.InboxPollRequest
+type BrowserInboxResultInput = browserprotocol.InboxResultRequest
 
 func (c *ControlPlane) QueueBrowserInboxCommand(pocketID, itemID, capability string, payload any) (BrowserInboxCommand, error) {
 	capability = strings.TrimSpace(capability)
-	if !strings.HasPrefix(capability, "browser.") {
-		return BrowserInboxCommand{}, errors.New("browser command capability must begin with browser.")
-	}
-	payloadMap, ok := payload.(map[string]any)
-	if !ok {
-		return BrowserInboxCommand{}, errors.New("browser command payload must be an object")
-	}
-	commandName, _ := payloadMap["command"].(string)
-	if browserUseCommandCapability(commandName) != capability {
-		return BrowserInboxCommand{}, errors.New("browser command does not match the requested capability")
+	encoded, err := browserprotocol.ValidateCommand(capability, payload)
+	if err != nil {
+		return BrowserInboxCommand{}, err
 	}
 	binding, found, err := c.GetBrowserBinding(pocketID, itemID)
 	if err != nil || !found {
@@ -83,14 +51,9 @@ func (c *ControlPlane) QueueBrowserInboxCommand(pocketID, itemID, capability str
 	if !ok || state.Status != StatusRunning || state.DesiredStatus != StatusRunning {
 		return BrowserInboxCommand{}, errors.New("browser proxy Load is not active")
 	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return BrowserInboxCommand{}, err
-	}
 	now := c.now()
 	command := BrowserInboxCommand{ID: uuid.NewString(), LoadID: loadID, ContextID: binding.ContextID, Capability: capability, Payload: encoded, ExpiresAt: now.Add(browserInboxCommandTTL)}
-	_, err = c.db.Exec(`INSERT INTO browser_inbox_commands(id,pocket_id,item_id,load_id,context_id,link_node_id,capability,payload,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, command.ID, pocketID, itemID, command.LoadID, command.ContextID, binding.LinkNodeID, command.Capability, string(command.Payload), "queued", timeText(command.ExpiresAt), timeText(now), timeText(now))
-	if err != nil {
+	if err := c.browserInboxRepository().PutBrowserInboxCommand(packagekernel.BrowserInboxCommandRecord{ID: command.ID, PocketID: pocketID, ItemID: itemID, LoadID: command.LoadID, ContextID: command.ContextID, LinkNodeID: binding.LinkNodeID, Capability: command.Capability, Payload: append([]byte(nil), command.Payload...), Status: "queued", ExpiresAt: command.ExpiresAt, CreatedAt: now, UpdatedAt: now}); err != nil {
 		return BrowserInboxCommand{}, err
 	}
 	entity, _ := c.GetEntity()
@@ -103,29 +66,16 @@ func (c *ControlPlane) PollBrowserInbox(input BrowserInboxPollInput) ([]BrowserI
 		return nil, err
 	}
 	now := c.now()
-	_, _ = c.db.Exec(`UPDATE browser_inbox_commands SET status='expired',updated_at=? WHERE status IN ('queued','delivered') AND expires_at<?`, timeText(now), timeText(now))
-	rows, err := c.db.Query(`SELECT id,load_id,capability,payload,expires_at FROM browser_inbox_commands WHERE link_node_id=? AND context_id=? AND status='queued' AND expires_at>=? ORDER BY created_at`, input.NodeID, input.ContextID, timeText(now))
+	if err := c.browserInboxRepository().ExpireBrowserInboxCommands(now); err != nil {
+		return nil, err
+	}
+	commands, err := c.browserInboxRepository().ClaimBrowserInboxCommands(input.NodeID, input.ContextID, now)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	values := []BrowserInboxCommand{}
-	for rows.Next() {
-		var command BrowserInboxCommand
-		var payload, expires string
-		if err := rows.Scan(&command.ID, &command.LoadID, &command.Capability, &payload, &expires); err != nil {
-			return nil, err
-		}
-		command.ContextID = input.ContextID
-		command.Payload = json.RawMessage(payload)
-		command.ExpiresAt = parseTime(expires)
-		values = append(values, command)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, command := range values {
-		_, _ = c.db.Exec(`UPDATE browser_inbox_commands SET status='delivered',updated_at=? WHERE id=? AND status='queued'`, timeText(now), command.ID)
+	for _, record := range commands {
+		values = append(values, BrowserInboxCommand{ID: record.ID, LoadID: record.LoadID, ContextID: record.ContextID, Capability: record.Capability, Payload: append([]byte(nil), record.Payload...), ExpiresAt: record.ExpiresAt})
 	}
 	return values, nil
 }
@@ -134,11 +84,11 @@ func (c *ControlPlane) CompleteBrowserInboxCommand(input BrowserInboxResultInput
 	if err := c.verifyBrowserInboxResult(input); err != nil {
 		return err
 	}
-	var pocketID, itemID, loadID, contextID, linkNodeID, capability, status string
-	err := c.db.QueryRow(`SELECT pocket_id,item_id,load_id,context_id,link_node_id,capability,status FROM browser_inbox_commands WHERE id=?`, input.CommandID).Scan(&pocketID, &itemID, &loadID, &contextID, &linkNodeID, &capability, &status)
+	record, err := c.browserInboxRepository().GetBrowserInboxCommand(input.CommandID)
 	if err != nil {
 		return err
 	}
+	pocketID, itemID, loadID, contextID, linkNodeID, capability, status := record.PocketID, record.ItemID, record.LoadID, record.ContextID, record.LinkNodeID, record.Capability, record.Status
 	if input.NodeID != linkNodeID || input.ContextID != contextID {
 		return errors.New("browser inbox result does not match the bound context")
 	}
@@ -161,8 +111,8 @@ func (c *ControlPlane) CompleteBrowserInboxCommand(input BrowserInboxResultInput
 	if !input.Success {
 		outcome = "failed"
 	}
-	_, err = c.db.Exec(`UPDATE browser_inbox_commands SET status=?,result=?,completed_at=?,updated_at=? WHERE id=?`, outcome, input.ResultJSON, timeText(now), timeText(now), input.CommandID)
-	if err != nil {
+	record.Status, record.Result, record.CompletedAt, record.UpdatedAt = outcome, input.ResultJSON, &now, now
+	if err := c.browserInboxRepository().UpdateBrowserInboxCommand(record); err != nil {
 		return err
 	}
 	entity, _ := c.GetEntity()
@@ -193,11 +143,11 @@ func (c *ControlPlane) verifyBrowserInboxResult(input BrowserInboxResultInput) e
 }
 
 func verifyBrowserInboxSignature(node NodeRecord, signature, payload string) error {
-	publicKey, err := decodeBrowserInboxBase64(node.PublicKey)
+	publicKey, err := browserprotocol.DecodeBase64(node.PublicKey)
 	if err != nil || len(publicKey) != ed25519.PublicKeySize {
 		return errors.New("browser inbox source has no valid public key")
 	}
-	signed, err := decodeBrowserInboxBase64(signature)
+	signed, err := browserprotocol.DecodeBase64(signature)
 	if err != nil || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(payload), signed) {
 		return errors.New("invalid browser inbox signature")
 	}
@@ -205,17 +155,13 @@ func verifyBrowserInboxSignature(node NodeRecord, signature, payload string) err
 }
 
 func browserInboxPollSigningPayload(input BrowserInboxPollInput) string {
-	return strings.Join([]string{"xallet-browser-inbox-poll-v1", input.NodeID, input.ContextID, timeText(input.OccurredAt)}, "\n")
+	return browserprotocol.PollSigningPayload(input)
 }
 func browserInboxResultSigningPayload(input BrowserInboxResultInput) string {
-	digest := sha256.Sum256([]byte(input.ResultJSON))
-	return strings.Join([]string{"xallet-browser-inbox-result-v1", input.NodeID, input.ContextID, input.CommandID, fmt.Sprintf("%t", input.Success), hex.EncodeToString(digest[:]), timeText(input.OccurredAt)}, "\n")
+	return browserprotocol.ResultSigningPayload(input)
 }
 func decodeBrowserInboxBase64(value string) ([]byte, error) {
-	if decoded, err := base64.RawStdEncoding.DecodeString(value); err == nil {
-		return decoded, nil
-	}
-	return base64.RawURLEncoding.DecodeString(value)
+	return browserprotocol.DecodeBase64(value)
 }
 func absDuration(value time.Duration) time.Duration {
 	if value < 0 {
@@ -225,16 +171,5 @@ func absDuration(value time.Duration) time.Duration {
 }
 
 func browserUseCommandCapability(command string) string {
-	switch strings.TrimSpace(command) {
-	case "open_url", "get_active_tab":
-		return "browser.tabs"
-	case "observe_page", "click", "type", "extract_text":
-		return "browser.dom"
-	case "run_script":
-		return "browser.scripting"
-	case "screenshot":
-		return "browser.screenshot"
-	default:
-		return ""
-	}
+	return browserprotocol.CapabilityForCommand(command)
 }

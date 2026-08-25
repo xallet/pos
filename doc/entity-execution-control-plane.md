@@ -41,7 +41,7 @@ Node placement and capability routing
         ↓
 Live Loads
         ↓
-Manager / package / virtualizer / container provider
+Composed Organizer / Manager / Builder / Worker Packages
         ↓
 Provider account session and authorized action
 ```
@@ -49,7 +49,7 @@ Provider account session and authorized action
 ## Packages, Workers, and Containers
 
 Every observed software unit is a Package with one or more Organizer, Manager,
-Builder, and Worker roles. A virtualizer is an Organizer and Manager Package;
+Builder, and Worker roles. A virtualizer is an Organizer Package;
 a browser or installer is a Manager Package; Node.js and Python are Builder
 Packages. A Worker is the live instance of a Worker Package.
 

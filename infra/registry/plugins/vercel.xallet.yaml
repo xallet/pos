@@ -3,13 +3,23 @@ name: Xallet Vercel Plugin
 version: 0.1.0
 protocol: xallet.plugin.v1
 provider: vercel
+roles:
+  - organizer
 kinds:
   - organizer
+surfaces:
+  - observation
+  - action
+  - reconciliation
 capabilities:
   - apply
   - observe
   - remove
 executable: backend/bin/xallet-plugin-vercel
+transport: ipc
 permissions:
   - network
   - secret:VERCEL_TOKEN
+secretRefs:
+  - name: VERCEL_TOKEN
+    capability: action

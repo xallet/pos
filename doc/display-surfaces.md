@@ -283,11 +283,11 @@ The default Wayland surface is `xallet.display-surface.wayland.oci`; private
 audio, when requested, resolves `xallet.display-audio.oci`. The request may
 pin any of these selections with `surfaceLoad`, `audioLoad`, or `gatewayLoad`.
 
-### Native managers, virtualizers, and organizers
+### Native displays, virtualizers, and organizers
 
-An interactive host display is observed as the `manager:display-native` host
-Manager when the node inventory reports `runtime.display.native`. It is not a
-service Item or Load: the native adapter uses that Manager capability when a
+An interactive host display is observed as the `package:organizer/display-native`
+Organizer Package when the node inventory reports `runtime.display.native`. It
+is not a service Item or Load: the native Organizer capability is used when a
 caller opens a `host-native` surface.
 
 A complete guest desktop is a Virtualizer Item. The registry starter

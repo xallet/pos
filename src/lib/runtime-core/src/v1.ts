@@ -46,6 +46,36 @@ export type XalletV1Capability = {
   updatedAt: string;
 };
 
+export type XalletV1ResolutionStep = {
+  kind: 'capability' | 'package' | 'node' | 'manager' | 'builder' | 'container' | 'worker';
+  id: string;
+  role?: string;
+  status?: string;
+  outcome: 'requested' | 'selected' | 'observed' | 'rejected' | 'unavailable';
+  message: string;
+};
+
+export type XalletV1CapabilityResolution = {
+  status: 'resolved' | 'blocked' | 'unavailable' | string;
+  selectedPackageId?: string;
+  selectedNodeId?: string;
+  steps: XalletV1ResolutionStep[];
+};
+
+export type XalletV1CapabilityExplanation = {
+  capability: XalletV1Capability;
+  reasons: Array<{
+    type: string;
+    message: string;
+    packageId?: string;
+    computerId?: string;
+    role?: string;
+    status?: string;
+    capability?: string;
+  }>;
+  resolution: XalletV1CapabilityResolution;
+};
+
 export type XalletV1Activity = {
   id: string;
   kind: string;

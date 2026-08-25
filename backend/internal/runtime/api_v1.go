@@ -9,6 +9,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
+	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
 //go:embed openapi_v1.json
@@ -66,6 +69,38 @@ type V1Capability struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+type V1CapabilityReason struct {
+	Type       string `json:"type"`
+	Message    string `json:"message"`
+	PackageID  string `json:"packageId,omitempty"`
+	ComputerID string `json:"computerId,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Capability string `json:"capability,omitempty"`
+}
+
+type V1ResolutionStep struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Role    string `json:"role,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Outcome string `json:"outcome"`
+	Message string `json:"message"`
+}
+
+type V1CapabilityResolution struct {
+	Status            string             `json:"status"`
+	SelectedPackageID string             `json:"selectedPackageId,omitempty"`
+	SelectedNodeID    string             `json:"selectedNodeId,omitempty"`
+	Steps             []V1ResolutionStep `json:"steps"`
+}
+
+type V1CapabilityExplanation struct {
+	Capability V1Capability           `json:"capability"`
+	Reasons    []V1CapabilityReason   `json:"reasons"`
+	Resolution V1CapabilityResolution `json:"resolution"`
+}
+
 // V1ComputerSoftware is the safe, product-level view of software Xallet
 // observed on a Computer. Every software unit is a Package; role-bearing
 // Packages can be installed evidence, execution environments, or active work
@@ -75,41 +110,92 @@ type V1ComputerSoftware struct {
 	Workers       []V1SoftwareWorker    `json:"workers"`
 	Containers    []V1SoftwareContainer `json:"containers"`
 	Installations []V1Installation      `json:"installations"`
+	Relations     []V1SoftwareRelation  `json:"relations"`
 }
 
 type V1SoftwarePackage struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Roles        []PackageRole `json:"roles"`
-	SourceKind   string        `json:"sourceKind,omitempty"`
-	Version      string        `json:"version,omitempty"`
-	Capabilities []string      `json:"capabilities,omitempty"`
-	Status       string        `json:"status,omitempty"`
-	Provides     []string      `json:"provides,omitempty"`
+	ID                  string        `json:"id"`
+	Name                string        `json:"name"`
+	Roles               []PackageRole `json:"roles"`
+	SourceKind          string        `json:"sourceKind,omitempty"`
+	Version             string        `json:"version,omitempty"`
+	InstalledBy         string        `json:"installedBy,omitempty"`
+	RuntimeID           string        `json:"runtimeId,omitempty"`
+	Capabilities        []string      `json:"capabilities,omitempty"`
+	Status              string        `json:"status,omitempty"`
+	Ownership           string        `json:"ownership,omitempty"`
+	Provides            []string      `json:"provides,omitempty"`
+	ObservedByPackageID string        `json:"observedByPackageId"`
+	ObservedAt          time.Time     `json:"observedAt"`
 }
 
 type V1Installation struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Version   string   `json:"version,omitempty"`
-	Status    string   `json:"status"`
-	PackageID string   `json:"packageId"`
-	Provides  []string `json:"provides,omitempty"`
+	ID                  string    `json:"id"`
+	Name                string    `json:"name"`
+	Version             string    `json:"version,omitempty"`
+	Status              string    `json:"status"`
+	PackageID           string    `json:"packageId"`
+	Provides            []string  `json:"provides,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 type V1SoftwareWorker struct {
-	ID          string `json:"id"`
-	PackageID   string `json:"packageId"`
-	ContainerID string `json:"containerId,omitempty"`
-	Status      string `json:"status"`
-	Health      string `json:"health,omitempty"`
+	ID                  string    `json:"id"`
+	PackageID           string    `json:"packageId"`
+	ContainerID         string    `json:"containerId,omitempty"`
+	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 type V1SoftwareContainer struct {
-	ID               string `json:"id"`
-	ManagerPackageID string `json:"managerPackageId"`
-	Status           string `json:"status"`
-	Health           string `json:"health,omitempty"`
+	ID                  string    `json:"id"`
+	ManagerPackageID    string    `json:"managerPackageId"`
+	RuntimeID           string    `json:"runtimeId,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+type V1SoftwareRelation struct {
+	From                string    `json:"from"`
+	To                  string    `json:"to"`
+	Kind                string    `json:"kind"`
+	Evidence            []string  `json:"evidence,omitempty"`
+	Confidence          string    `json:"confidence,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+// V1CompositionView is the safe public projection of the active Package
+// composition. It deliberately omits executable paths, artifact URLs,
+// permissions, secret references, and other host-local manifest details.
+type V1CompositionView struct {
+	APIVersion           string                        `json:"apiVersion,omitempty"`
+	Kind                 string                        `json:"kind,omitempty"`
+	ID                   string                        `json:"id,omitempty"`
+	Configured           bool                          `json:"configured"`
+	Packages             []CompositionPackageReference `json:"packages,omitempty"`
+	RequiredCapabilities []string                      `json:"requiredCapabilities,omitempty"`
+	ActivePackages       []V1CompositionPackage        `json:"activePackages"`
+}
+
+type V1CompositionPackage struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name,omitempty"`
+	Version      string        `json:"version"`
+	Trust        PackageTrust  `json:"trust"`
+	Roles        []PackageRole `json:"roles"`
+	Kinds        []string      `json:"kinds"`
+	Surfaces     []string      `json:"surfaces,omitempty"`
+	Capabilities []string      `json:"capabilities,omitempty"`
+	Provides     []string      `json:"provides,omitempty"`
 }
 
 type V1ComputerDetail struct {
@@ -179,7 +265,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 	if path == "" {
 		v1Write(w, map[string]any{
-			"api": "xallet-api-v1", "resources": []string{"entity", "connections", "pockets", "loads", "permissions", "computers", "capabilities", "activity", "operations"},
+			"api": "xallet-api-v1", "resources": []string{"entity", "connections", "pockets", "loads", "worker-handoffs", "permissions", "computers", "composition", "capabilities", "activity", "operations"},
 		}, http.StatusOK)
 		return
 	}
@@ -198,10 +284,14 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Pockets(w, r, parts)
 	case "loads":
 		s.handleV1Loads(w, r, parts)
+	case "worker-handoffs":
+		s.handleV1WorkerHandoffs(w, r, parts)
 	case "permissions":
 		s.handleV1Permissions(w, r, parts)
 	case "computers":
 		s.handleV1Computers(w, r, parts)
+	case "composition":
+		s.handleV1Composition(w, r, parts)
 	case "capabilities":
 		s.handleV1Capabilities(w, r, parts)
 	case "activity":
@@ -689,6 +779,101 @@ func (s *Server) handleV1Loads(w http.ResponseWriter, r *http.Request, parts []s
 	v1Write(w, newLoadView(pocketID, item, load, state), http.StatusOK)
 }
 
+func (s *Server) handleV1WorkerHandoffs(w http.ResponseWriter, r *http.Request, parts []string) {
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			v1MethodNotAllowed(w)
+			return
+		}
+		values, err := control.ListWorkerHandoffs(100)
+		if err != nil {
+			v1ControlError(w, err)
+			return
+		}
+		visible := make([]packageprotocol.WorkerHandoffRecord, 0, len(values))
+		for _, value := range values {
+			if s.workerHandoffVisible(control, value) {
+				visible = append(visible, value)
+			}
+		}
+		v1Collection(w, visible)
+		return
+	}
+	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
+		s.handleV1WorkerHandoffAction(w, r, control, parts[1])
+		return
+	}
+	if len(parts) != 2 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	record, err := control.GetWorkerHandoff(parts[1])
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	if !s.workerHandoffVisible(control, record) {
+		v1Error(w, http.StatusNotFound, "not_found", "Worker handoff not found", nil)
+		return
+	}
+	v1Write(w, record, http.StatusOK)
+}
+
+func (s *Server) handleV1WorkerHandoffAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, handoffID string) {
+	var request v1ActionInput
+	if !v1Decode(w, r, &request) {
+		return
+	}
+	if request.Action != "cancel" && request.Action != "resume" {
+		v1Error(w, http.StatusBadRequest, "unsupported_action", "Worker handoff actions are cancel or resume", nil)
+		return
+	}
+	record, err := control.GetWorkerHandoff(handoffID)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	if !s.workerHandoffVisible(control, record) {
+		v1Error(w, http.StatusNotFound, "not_found", "Worker handoff not found", nil)
+		return
+	}
+	var updated packageprotocol.WorkerHandoffRecord
+	switch request.Action {
+	case "cancel":
+		if record.Stage != packageprotocol.WorkerHandoffRequested && record.Stage != packageprotocol.WorkerHandoffPrepared {
+			v1Error(w, http.StatusConflict, "handoff_not_cancellable", "Only a requested or prepared Worker handoff can be cancelled", map[string]any{"stage": record.Stage, "retryable": record.Retryable})
+			return
+		}
+		updated, err = s.cancelWorkerHandoff(r.Context(), control, record)
+	case "resume":
+		if record.Stage != packageprotocol.WorkerHandoffSourceStopped {
+			v1Error(w, http.StatusConflict, "handoff_not_resumable", "Only a source-stopped Worker handoff can be resumed", map[string]any{"stage": record.Stage, "retryable": record.Retryable})
+			return
+		}
+		updated, err = s.resumeWorkerHandoff(r.Context(), control, record)
+	}
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	v1Write(w, updated, http.StatusOK)
+}
+
+func (s *Server) workerHandoffVisible(control *ControlPlane, record packageprotocol.WorkerHandoffRecord) bool {
+	entity, err := control.GetEntity()
+	if err != nil {
+		return false
+	}
+	source, sourceFound := s.store.GetNode(record.SourceNodeID)
+	target, targetFound := s.store.GetNode(record.TargetNodeID)
+	return sourceFound && targetFound && source.EntityID == entity.ID && target.EntityID == entity.ID
+}
+
 func (s *Server) handleV1LoadAction(w http.ResponseWriter, r *http.Request, load Manifest) {
 	var request v1ActionInput
 	if !v1Decode(w, r, &request) {
@@ -892,7 +1077,7 @@ func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts
 		if entry.NodeID == parts[1] {
 			inventory, inventoryErr := control.GetHostRuntimeInventory(entry.NodeID)
 			if inventoryErr != nil {
-				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Packages: []V1SoftwarePackage{}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}}}, http.StatusOK)
+				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Packages: []V1SoftwarePackage{}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}, Relations: []V1SoftwareRelation{}}}, http.StatusOK)
 				return
 			}
 			v1Write(w, v1ComputerDetail(entry, inventory), http.StatusOK)
@@ -908,6 +1093,7 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		Workers:       make([]V1SoftwareWorker, 0, len(inventory.Workers)),
 		Containers:    make([]V1SoftwareContainer, 0, len(inventory.Containers)),
 		Installations: make([]V1Installation, 0, len(inventory.Installations)),
+		Relations:     make([]V1SoftwareRelation, 0, len(inventory.Relations)),
 	}
 	provides := map[string][]string{}
 	for _, relation := range inventory.Relations {
@@ -918,26 +1104,69 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 	for _, pkg := range inventory.Installations {
 		software.Installations = append(software.Installations, V1Installation{
 			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, PackageID: pkg.PackageID,
-			Provides: append([]string(nil), provides[pkg.ID]...),
+			Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
 		})
 	}
 	for _, pkg := range inventory.Packages {
 		software.Packages = append(software.Packages, V1SoftwarePackage{
 			ID: pkg.ID, Name: pkg.Name, Roles: append([]PackageRole(nil), pkg.Roles...), SourceKind: pkg.SourceKind, Version: pkg.Version,
-			Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Provides: append([]string(nil), provides[pkg.ID]...),
+			InstalledBy: pkg.InstalledBy, RuntimeID: string(pkg.RuntimeID), Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status,
+			Ownership: pkg.Ownership, Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
 		})
 	}
 	for _, worker := range inventory.Workers {
-		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, ContainerID: worker.ContainerID, Status: worker.Status, Health: worker.Health})
+		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
 	}
 	for _, container := range inventory.Containers {
-		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, Status: container.Status, Health: container.Health})
+		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt})
+	}
+	for _, relation := range inventory.Relations {
+		software.Relations = append(software.Relations, V1SoftwareRelation{From: relation.From, To: relation.To, Kind: relation.Kind, Evidence: append([]string(nil), relation.Evidence...), Confidence: relation.Confidence, ObservedByPackageID: relation.ObservedByPackageID, ObservedAt: relation.ObservedAt})
 	}
 	sort.Slice(software.Installations, func(i, j int) bool { return software.Installations[i].ID < software.Installations[j].ID })
 	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
 	sort.Slice(software.Workers, func(i, j int) bool { return software.Workers[i].ID < software.Workers[j].ID })
 	sort.Slice(software.Containers, func(i, j int) bool { return software.Containers[i].ID < software.Containers[j].ID })
+	sort.Slice(software.Relations, func(i, j int) bool {
+		if software.Relations[i].From != software.Relations[j].From {
+			return software.Relations[i].From < software.Relations[j].From
+		}
+		if software.Relations[i].To != software.Relations[j].To {
+			return software.Relations[i].To < software.Relations[j].To
+		}
+		return software.Relations[i].Kind < software.Relations[j].Kind
+	})
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
+}
+
+func (s *Server) handleV1Composition(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) != 1 || r.Method != http.MethodGet {
+		v1MethodNotAllowed(w)
+		return
+	}
+	activeEntries := s.activePluginManifests()
+	active := make([]V1CompositionPackage, 0, len(activeEntries))
+	for _, manifest := range activeEntries {
+		kinds := make([]string, 0, len(manifest.Kinds))
+		for _, kind := range manifest.Kinds {
+			kinds = append(kinds, string(kind))
+		}
+		surfaces := make([]string, 0, len(manifest.Surfaces))
+		for _, surface := range manifest.Surfaces {
+			surfaces = append(surfaces, string(surface))
+		}
+		active = append(active, V1CompositionPackage{
+			ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Trust: manifest.EffectiveTrust(),
+			Roles: manifest.EffectiveRoles(), Kinds: kinds, Surfaces: surfaces,
+			Capabilities: append([]string(nil), manifest.Capabilities...), Provides: append([]string(nil), manifest.Provides...),
+		})
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+	v1Write(w, V1CompositionView{
+		APIVersion: s.composition.APIVersion, Kind: s.composition.Kind, ID: s.composition.ID,
+		Configured: s.composition.Configured, Packages: append([]CompositionPackageReference(nil), s.composition.Packages...),
+		RequiredCapabilities: append([]string(nil), s.composition.RequiredCapabilities...), ActivePackages: active,
+	}, http.StatusOK)
 }
 
 func isProductSoftwarePackage(pkg HostRuntimePackage) bool {
@@ -965,7 +1194,7 @@ func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, 
 	}
 	go func() {
 		_, _ = control.UpdateOperation(op.ID, OperationRunning, "refreshing Computer inventory", nil)
-		err := s.publishRuntimeInventory(context.Background(), s.engines.ProbeAll(context.Background()))
+		err := s.publishRuntimeInventory(context.Background(), s.supervisor.ProbeEngineInventory(context.Background()))
 		if err != nil {
 			_, _ = control.UpdateOperation(op.ID, OperationFailed, err.Error(), nil)
 			return
@@ -976,6 +1205,10 @@ func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) == 2 && parts[1] == "explain" && r.Method == http.MethodGet {
+		s.handleV1CapabilityExplanation(w, r)
+		return
+	}
 	if len(parts) != 1 || r.Method != http.MethodGet {
 		v1MethodNotAllowed(w)
 		return
@@ -985,33 +1218,215 @@ func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, pa
 		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
 		return
 	}
-	inventories, err := control.ListHostRuntimeInventories()
+	values, _, err := s.publicV1Capabilities(control)
 	if err != nil {
 		v1ControlError(w, err)
 		return
 	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
+	v1Collection(w, values)
+}
+
+func (s *Server) handleV1CapabilityExplanation(w http.ResponseWriter, r *http.Request) {
+	requestedID := strings.TrimSpace(r.URL.Query().Get("id"))
+	if requestedID == "" {
+		v1Error(w, http.StatusBadRequest, "missing_id", "capability id is required", nil)
+		return
+	}
+	control, ok := s.routing()
+	if !ok {
+		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
+		return
+	}
+	values, reasons, err := s.publicV1Capabilities(control)
+	if err != nil {
+		v1ControlError(w, err)
+		return
+	}
+	for _, value := range values {
+		if value.ID == requestedID {
+			trail, trailErr := s.resolveV1Capability(control, value)
+			if trailErr != nil {
+				v1ControlError(w, trailErr)
+				return
+			}
+			v1Write(w, V1CapabilityExplanation{Capability: value, Reasons: reasons[value.ID], Resolution: v1CapabilityResolutionFromKernel(trail)}, http.StatusOK)
+			return
+		}
+	}
+	v1Error(w, http.StatusNotFound, "not_found", "capability was not found", map[string]any{"id": requestedID})
+}
+
+func (s *Server) publicV1Capabilities(control *ControlPlane) ([]V1Capability, map[string][]V1CapabilityReason, error) {
+	inventories, err := control.ListHostRuntimeInventories()
+	if err != nil {
+		return nil, nil, err
+	}
 	values := []V1Capability{}
-	for _, plugin := range s.catalog.PluginEntries() {
-		values = append(values, v1CapabilityFromPlugin(plugin))
+	reasons := map[string][]V1CapabilityReason{}
+	for _, manifest := range s.activePluginManifests() {
+		value := v1CapabilityFromPlugin(manifest)
+		values = append(values, value)
+		for _, role := range manifest.EffectiveRoles() {
+			reasons[value.ID] = append(reasons[value.ID], V1CapabilityReason{
+				Type: "composition", Message: "Package is selected by the active composition", PackageID: manifest.ID,
+				Role: string(role), Status: value.Status,
+			})
+		}
 	}
 	for _, inventory := range inventories {
 		for _, pkg := range inventory.Packages {
 			if packageHasRole(pkg, PackageRoleOrganizer) && pkg.SourceKind == "virtualization" {
-				values = append(values, v1CapabilityFromVirtualizerPackage(pkg, inventory.NodeID))
+				value := v1CapabilityFromVirtualizerPackage(pkg, inventory.NodeID)
+				values = append(values, value)
+				reasons[value.ID] = append(reasons[value.ID], V1CapabilityReason{
+					Type: "observation", Message: capabilityObservationReason(value.Status, "Organizer Package was observed on this Computer"), PackageID: pkg.ID,
+					ComputerID: inventory.NodeID, Role: string(PackageRoleOrganizer), Status: value.Status,
+				})
 			}
 		}
 		for _, engine := range inventory.Engines {
-			values = append(values, v1CapabilityFromEngine(engine, inventory.NodeID))
+			value := v1CapabilityFromEngine(engine, inventory.NodeID)
+			values = append(values, value)
+			reasons[value.ID] = append(reasons[value.ID], V1CapabilityReason{
+				Type: "observation", Message: capabilityObservationReason(value.Status, "Container runtime was observed on this Computer"), ComputerID: inventory.NodeID,
+				Status: value.Status,
+			})
 		}
 		for _, pkg := range inventory.Packages {
 			if !isProductSoftwarePackage(pkg) {
 				continue
 			}
-			values = append(values, v1CapabilityFromPackage(pkg, inventory.NodeID))
+			value := v1CapabilityFromPackage(pkg, inventory.NodeID)
+			values = append(values, value)
+			reasons[value.ID] = append(reasons[value.ID], V1CapabilityReason{
+				Type: "observation", Message: capabilityObservationReason(value.Status, "Package was observed on this Computer"), PackageID: pkg.ID,
+				ComputerID: inventory.NodeID, Status: value.Status,
+			})
 		}
 	}
-	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
-	v1Collection(w, values)
+	return values, reasons, nil
+}
+
+func (s *Server) resolveV1Capability(control *ControlPlane, value V1Capability) (packagekernel.ResolutionTrail, error) {
+	if control == nil {
+		return packagekernel.ResolutionTrail{}, errors.New("xallet control plane is unavailable")
+	}
+	candidates := []packagekernel.ResolutionCandidate{}
+	for _, manifest := range s.activePluginManifests() {
+		if value.ID != "plugin:"+manifest.ID {
+			continue
+		}
+		roles := make([]packageprotocol.Role, 0, len(manifest.EffectiveRoles()))
+		for _, role := range manifest.EffectiveRoles() {
+			roles = append(roles, packageprotocol.Role(role))
+		}
+		candidates = append(candidates, packagekernel.ResolutionCandidate{
+			PackageID: manifest.ID, PackageRoles: roles,
+			Capabilities: uniqueSortedStrings(append(append([]string(nil), manifest.Capabilities...), value.ID)), Status: "available",
+		})
+	}
+	inventories, err := control.ListHostRuntimeInventories()
+	if err != nil {
+		return packagekernel.ResolutionTrail{}, err
+	}
+	for _, inventory := range inventories {
+		for _, pkg := range inventory.Packages {
+			if !v1CapabilityMatchesPackage(value.ID, pkg, inventory.NodeID) {
+				continue
+			}
+			managerID, builderID, containerID, workerID := resolutionPackageChain(inventory, pkg)
+			candidates = append(candidates, packagekernel.ResolutionCandidate{
+				PackageID: pkg.ID, PackageRoles: packageRoles(pkg), NodeID: inventory.NodeID,
+				ManagerPackageID: managerID, BuilderPackageID: builderID, ContainerID: containerID, WorkerID: workerID,
+				Capabilities: uniqueSortedStrings(append(append([]string(nil), pkg.Capabilities...), value.ID)), Status: pkg.Status,
+				Trust: observedPackageTrust(pkg),
+			})
+		}
+	}
+	return packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
+		ID: value.ID, Capability: value.ID, NodeID: value.ComputerID,
+	}, candidates)
+}
+
+func v1CapabilityMatchesPackage(capabilityID string, pkg HostRuntimePackage, nodeID string) bool {
+	for _, prefix := range []string{"package:", "organizer:"} {
+		if !strings.HasPrefix(capabilityID, prefix) {
+			continue
+		}
+		packageID, capabilityNode, ok := splitScopedCapabilityID(capabilityID, prefix)
+		return ok && packageID == pkg.ID && capabilityNode == nodeID
+	}
+	if strings.HasPrefix(capabilityID, "runtime:") {
+		engineID, capabilityNode, ok := splitScopedCapabilityID(capabilityID, "runtime:")
+		return ok && capabilityNode == nodeID && string(pkg.RuntimeID) == engineID
+	}
+	return false
+}
+
+func splitScopedCapabilityID(value, prefix string) (string, string, bool) {
+	raw := strings.TrimPrefix(value, prefix)
+	separator := strings.LastIndex(raw, ":")
+	if separator <= 0 || separator == len(raw)-1 {
+		return "", "", false
+	}
+	return raw[:separator], raw[separator+1:], true
+}
+
+func packageRoles(pkg HostRuntimePackage) []packageprotocol.Role {
+	roles := make([]packageprotocol.Role, 0, len(pkg.Roles))
+	for _, role := range pkg.Roles {
+		roles = append(roles, packageprotocol.Role(role))
+	}
+	return roles
+}
+
+func observedPackageTrust(pkg HostRuntimePackage) string {
+	if strings.EqualFold(strings.TrimSpace(pkg.Ownership), "untrusted") {
+		return "untrusted"
+	}
+	return ""
+}
+
+func resolutionPackageChain(inventory HostRuntimeInventory, pkg HostRuntimePackage) (managerID, builderID, containerID, workerID string) {
+	if packageHasRole(pkg, PackageRoleManager) {
+		managerID = pkg.ID
+	}
+	if packageHasRole(pkg, PackageRoleBuilder) {
+		builderID = pkg.ID
+	}
+	managerID = firstNonEmpty(managerID, pkg.InstalledBy)
+	for _, worker := range inventory.Workers {
+		if worker.PackageID != pkg.ID {
+			continue
+		}
+		workerID = worker.ID
+		containerID = worker.ContainerID
+		managerID = firstNonEmpty(managerID, worker.ManagerPackageID)
+		break
+	}
+	for _, relation := range inventory.Relations {
+		if relation.Kind == packageRelationHosts && relation.To == pkg.ID {
+			builderID = firstNonEmpty(builderID, relation.From)
+		}
+	}
+	if builderID != "" && managerID == "" {
+		for _, relation := range inventory.Relations {
+			if relation.Kind == packageRelationHosts && relation.To == builderID {
+				managerID = relation.From
+				break
+			}
+		}
+	}
+	return managerID, builderID, containerID, workerID
+}
+
+func v1CapabilityResolutionFromKernel(trail packagekernel.ResolutionTrail) V1CapabilityResolution {
+	steps := make([]V1ResolutionStep, 0, len(trail.Steps))
+	for _, step := range trail.Steps {
+		steps = append(steps, V1ResolutionStep{Kind: string(step.Kind), ID: step.ID, Role: string(step.Role), Status: step.Status, Outcome: step.Outcome, Message: step.Message})
+	}
+	return V1CapabilityResolution{Status: string(trail.Status), SelectedPackageID: trail.SelectedPackageID, SelectedNodeID: trail.SelectedNodeID, Steps: steps}
 }
 
 func (s *Server) handleV1Activity(w http.ResponseWriter, r *http.Request, parts []string) {
@@ -1063,10 +1478,11 @@ func v1CapabilityFromPlugin(plugin PluginManifest) V1Capability {
 }
 
 func v1CapabilityFromVirtualizerPackage(pkg HostRuntimePackage, computerID string) V1Capability {
+	status := capabilityStatus(pkg.Status, "available")
 	return V1Capability{
 		ID: "organizer:" + pkg.ID + ":" + computerID, Kind: "organizer", Name: pkg.Name,
-		Status: "available", Title: pkg.Name + " is available",
-		Summary:    "This local Organizer can create and manage isolated Computers for a Pocket.",
+		Status: status, Title: pkg.Name + " is available",
+		Summary:    capabilityStatusSummary(status, "This local Organizer can create and manage isolated Computers for a Pocket."),
 		NextAction: "create_pocket", ComputerID: computerID,
 		Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt,
 	}
@@ -1089,7 +1505,42 @@ func v1CapabilityFromPackage(pkg HostRuntimePackage, computerID string) V1Capabi
 	} else if containsStringValue(pkg.Capabilities, "oci.containers") {
 		title, summary = "Container runtime available", "Xallet can use this runtime for container Pockets."
 	}
-	return V1Capability{ID: "package:" + pkg.ID + ":" + computerID, Kind: "package", Name: pkg.Name, Status: "ready", Title: title, Summary: summary, NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt}
+	status := capabilityStatus(pkg.Status, "ready")
+	return V1Capability{ID: "package:" + pkg.ID + ":" + computerID, Kind: "package", Name: pkg.Name, Status: status, Title: title, Summary: capabilityStatusSummary(status, summary), NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt}
+}
+
+func capabilityStatus(value, fallback string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func capabilityStatusSummary(status, readySummary string) string {
+	switch status {
+	case "blocked":
+		return "This Package was observed but is currently blocked."
+	case "approval-required", "approval_required":
+		return "This Package was observed but needs approval before it can be used."
+	case "failed", "unavailable":
+		return "This Package was observed but is not currently available."
+	default:
+		return readySummary
+	}
+}
+
+func capabilityObservationReason(status, readyReason string) string {
+	switch status {
+	case "blocked":
+		return "Package was observed on this Computer but is blocked"
+	case "approval-required", "approval_required":
+		return "Package was observed on this Computer but requires approval"
+	case "failed", "unavailable":
+		return "Package was observed on this Computer but is unavailable"
+	default:
+		return readyReason
+	}
 }
 
 func v1ActivityFromAudit(entry AuditEntry) V1Activity {
@@ -1398,7 +1849,7 @@ func v1ControlError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrControlPlaneNotConfigured):
 		v1Error(w, http.StatusNotFound, "profile_not_configured", "create a Profile before using this resource", nil)
-	case errors.Is(err, ErrOperationNotFound), errors.Is(err, ErrRoutingResourceNotFound):
+	case errors.Is(err, ErrOperationNotFound), errors.Is(err, ErrRoutingResourceNotFound), errors.Is(err, ErrWorkerHandoffNotFound):
 		v1Error(w, http.StatusNotFound, "not_found", "resource not found", nil)
 	default:
 		v1Error(w, http.StatusBadRequest, "invalid_request", err.Error(), nil)

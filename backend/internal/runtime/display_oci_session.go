@@ -963,13 +963,6 @@ func (s *Server) startOCIDisplaySession(
 	if spec.ProviderPort > 0 {
 		providerPort = spec.ProviderPort
 	}
-	providerToken := os.Getenv(provider.CredentialEnvironment)
-	if providerToken == "" {
-		return OCIDisplaySession{}, fmt.Errorf(
-			"display provider token environment %s is not set",
-			provider.CredentialEnvironment,
-		)
-	}
 	if spec.Surface.Placement == display.SurfaceOCIX11 &&
 		os.Getenv(spec.GatewayTokenEnvironment) == "" {
 		return OCIDisplaySession{}, fmt.Errorf(
@@ -980,10 +973,7 @@ func (s *Server) startOCIDisplaySession(
 	if err := s.authorizeDisplayAudio(spec); err != nil {
 		return OCIDisplaySession{}, fmt.Errorf("authorize display audio: %w", err)
 	}
-	inventories := s.engines.List()
-	if len(inventories) == 0 {
-		inventories = s.engines.ProbeAll(ctx)
-	}
+	inventories := s.supervisor.engineInventory(ctx)
 	pocket, err := buildOCIDisplaySessionPocket(spec, provider, target, services)
 	if err != nil {
 		return OCIDisplaySession{}, err
@@ -1002,7 +992,7 @@ func (s *Server) startOCIDisplaySession(
 			}
 		}
 	}
-	plan, err := s.planner.Plan(pocket, inventories)
+	plan, err := s.supervisor.planPocket(ctx, pocket)
 	if err != nil {
 		return OCIDisplaySession{}, err
 	}
@@ -1044,12 +1034,19 @@ func (s *Server) startOCIDisplaySession(
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
 		return OCIDisplaySession{}, fmt.Errorf("wait for display engine provider: %w", err)
 	}
-	interaction, err := connectOCIDisplaySessionEngine(
-		providerCtx,
-		spec,
-		session.ProviderBaseURL,
-		providerToken,
+	interaction := DisplayEngineInstance{}
+	interactionProvider, err := s.supervisor.interactionEngineProvider(
+		session.ProviderBaseURL, provider.CredentialEnvironment, s.displayProviderHTTPClient,
 	)
+	if err == nil {
+		var interactionValue DisplayEngineInstance
+		interactionValue, err = interactionProvider.Connect(providerCtx, DisplayEngineConnectRequest{
+			InstanceID: displayInteractionInstanceID(spec.ID), Engine: spec.Engine, Target: spec.Target,
+		})
+		if err == nil {
+			interaction = interactionValue
+		}
+	}
 	if err != nil {
 		_ = s.stopOCIDisplaySession(context.Background(), spec.ID)
 		return OCIDisplaySession{}, fmt.Errorf("connect interaction engine: %w", err)
@@ -1111,13 +1108,9 @@ func (s *Server) disconnectOCIDisplaySession(ctx context.Context, record PocketR
 	if runtimeSpec == nil {
 		return nil
 	}
-	token := os.Getenv(runtimeSpec.ProviderTokenEnvironment)
-	if token == "" {
-		return fmt.Errorf("display provider token environment %s is not set", runtimeSpec.ProviderTokenEnvironment)
-	}
-	client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
-		BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
-	})
+	client, err := s.supervisor.interactionEngineProvider(
+		runtimeSpec.ProviderBaseURL, runtimeSpec.ProviderTokenEnvironment, s.displayProviderHTTPClient,
+	)
 	if err != nil {
 		return err
 	}
@@ -1181,22 +1174,17 @@ func (s *Server) observeOCIDisplaySession(ctx context.Context, id string) (OCIDi
 	}
 	var interaction *DisplayEngineInstance
 	providerObservationError := ""
-	if token := os.Getenv(runtimeSpec.ProviderTokenEnvironment); token != "" {
-		client, clientErr := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
-			BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
-		})
-		if clientErr == nil {
-			if value, instanceErr := client.Instance(ctx, runtimeSpec.InteractionInstanceID); instanceErr == nil {
-				interaction = &value
-				session.Interaction = interaction
-			} else {
-				providerObservationError = instanceErr.Error()
-			}
+	if client, clientErr := s.supervisor.interactionEngineProvider(
+		runtimeSpec.ProviderBaseURL, runtimeSpec.ProviderTokenEnvironment, s.displayProviderHTTPClient,
+	); clientErr == nil {
+		if value, instanceErr := client.Instance(ctx, runtimeSpec.InteractionInstanceID); instanceErr == nil {
+			interaction = &value
+			session.Interaction = interaction
 		} else {
-			providerObservationError = clientErr.Error()
+			providerObservationError = instanceErr.Error()
 		}
 	} else {
-		providerObservationError = "provider token environment is not set"
+		providerObservationError = clientErr.Error()
 	}
 	session.Observations = displaySessionObservations(record, interaction, time.Now().UTC())
 	if providerObservationError != "" {
@@ -1583,10 +1571,9 @@ func (s *Server) ReconcileOCIDisplaySessions(ctx context.Context) []error {
 				continue
 			}
 		}
-		token := os.Getenv(runtimeSpec.ProviderTokenEnvironment)
-		client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
-			BaseURL: runtimeSpec.ProviderBaseURL, Token: token, HTTPClient: s.displayProviderHTTPClient,
-		})
+		client, err := s.supervisor.interactionEngineProvider(
+			runtimeSpec.ProviderBaseURL, runtimeSpec.ProviderTokenEnvironment, s.displayProviderHTTPClient,
+		)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("reconcile display session %s provider: %w", runtimeSpec.Spec.ID, err))
 			continue
@@ -1621,28 +1608,6 @@ func (s *Server) ReconcileOCIDisplaySessions(ctx context.Context) []error {
 		}
 	}
 	return failures
-}
-
-func connectOCIDisplaySessionEngine(
-	ctx context.Context,
-	spec OCIDisplaySessionSpec,
-	providerBaseURL string,
-	providerToken string,
-) (DisplayEngineInstance, error) {
-	spec = spec.withDefaults()
-	client, err := NewDisplayEngineProviderClient(DisplayEngineProviderClientConfig{
-		BaseURL: providerBaseURL,
-		Token:   providerToken,
-	})
-	if err != nil {
-		return DisplayEngineInstance{}, err
-	}
-	request := DisplayEngineConnectRequest{
-		InstanceID: displayInteractionInstanceID(spec.ID),
-		Engine:     spec.Engine,
-		Target:     spec.Target,
-	}
-	return client.Connect(ctx, request)
 }
 
 func displayInteractionInstanceID(sessionID string) string {

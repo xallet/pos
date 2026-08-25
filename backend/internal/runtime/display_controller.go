@@ -7,9 +7,19 @@ import (
 	"strings"
 
 	"github.com/akive/xallet/backend/internal/display"
-	"github.com/akive/xallet/backend/internal/display/cdp"
-	"github.com/akive/xallet/backend/internal/display/webscene"
 )
+
+// WebviewFallbackFactory is registered by the daemon entrypoint only for the
+// unconfigured development fallback. The runtime itself knows only the
+// display target and the Webview contract; composed operation uses the
+// selected Webview Organizer Package through webview_package_adapter.go.
+type WebviewFallbackFactory func(context.Context, string, string, json.RawMessage) (display.Controller, error)
+
+var webviewFallbackFactory WebviewFallbackFactory
+
+func SetWebviewFallbackFactory(factory WebviewFallbackFactory) {
+	webviewFallbackFactory = factory
+}
 
 func AttachWebSceneController(
 	ctx context.Context,
@@ -23,7 +33,10 @@ func AttachWebSceneController(
 			target.Kind,
 		)
 	}
-	return webscene.AttachWithOptions(ctx, endpoint.URL, rawOptions)
+	if webviewFallbackFactory == nil {
+		return nil, fmt.Errorf("Webview Organizer Package is not selected")
+	}
+	return webviewFallbackFactory(ctx, "webscene", endpoint.URL, rawOptions)
 }
 
 // AttachCDPController connects Xallet's display controller to a CDP endpoint
@@ -34,19 +47,25 @@ func AttachCDPController(
 	target DisplayInteractionTarget,
 	rawOptions json.RawMessage,
 ) (display.Controller, error) {
-	options, err := cdp.DecodeOptions(rawOptions)
-	if err != nil {
-		return nil, err
+	var options struct {
+		Address string `json:"address"`
 	}
-	if strings.TrimSpace(options.Address) == "" {
-		endpoint, ok := target.Endpoint("cdp")
-		if !ok {
-			return nil, fmt.Errorf(
-				"display target %q does not advertise a CDP endpoint",
-				target.Kind,
-			)
-		}
-		options.Address = endpoint.URL
+	if len(rawOptions) > 0 {
+		_ = json.Unmarshal(rawOptions, &options)
 	}
-	return cdp.Attach(ctx, options)
+	endpoint, ok := target.Endpoint("cdp")
+	if !ok && strings.TrimSpace(options.Address) == "" {
+		return nil, fmt.Errorf(
+			"display target %q does not advertise a CDP endpoint",
+			target.Kind,
+		)
+	}
+	address := ""
+	if ok {
+		address = endpoint.URL
+	}
+	if webviewFallbackFactory == nil {
+		return nil, fmt.Errorf("Webview Organizer Package is not selected")
+	}
+	return webviewFallbackFactory(ctx, "cdp", address, rawOptions)
 }

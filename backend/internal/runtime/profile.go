@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, error) {
@@ -23,14 +25,8 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	if input.Identity.Label == "" {
 		input.Identity.Label = input.Profile.DisplayName
 	}
-	tx, err := c.db.Begin()
-	if err != nil {
-		return ProfileSetup{}, err
-	}
-	defer tx.Rollback()
 	nowAt := c.now()
-	now := timeText(nowAt)
-	entity, err := entityFrom(tx)
+	entity, err := c.GetEntity()
 	entityCreated := false
 	var seedMaterial *entitySeedMaterial
 	if errors.Is(err, ErrControlPlaneNotConfigured) {
@@ -40,13 +36,12 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 			return ProfileSetup{}, seedErr
 		}
 		seedMaterial = &material
-		entity = Entity{ID: material.entityID, DisplayName: input.Profile.DisplayName, Status: EntityActive}
+		entity = Entity{ID: material.entityID, DisplayName: input.Profile.DisplayName, Status: EntityActive, CreatedAt: nowAt, UpdatedAt: nowAt}
 		input.Profile.ID, input.Identity.ID = material.profileID, material.identityID
-		if _, err = tx.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, entity.ID, entity.DisplayName, "", entity.Status, now, now); err != nil {
-			return ProfileSetup{}, err
-		}
 	} else if err != nil {
 		return ProfileSetup{}, err
+	} else if strings.TrimSpace(input.Security.RecoveryPhrase) != "" || input.Security.RecoveryPassphrase != "" {
+		return ProfileSetup{}, errors.New("this Entity is already established; recovery material cannot replace it")
 	}
 	if input.Profile.ID == "" {
 		input.Profile.ID = routingID("profile")
@@ -54,27 +49,19 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 	if input.Identity.ID == "" {
 		input.Identity.ID = routingID("identity")
 	}
-	if _, err = tx.Exec(`INSERT INTO profiles(id,entity_id,display_name,status,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET display_name=excluded.display_name,updated_at=excluded.updated_at`, input.Profile.ID, entity.ID, input.Profile.DisplayName, "active", now, now); err != nil {
-		return ProfileSetup{}, err
+	profile := Profile{ID: input.Profile.ID, EntityID: entity.ID, DisplayName: input.Profile.DisplayName, Status: "active", CreatedAt: nowAt, UpdatedAt: nowAt}
+	identity := ProfileIdentity{ID: input.Identity.ID, EntityID: entity.ID, Kind: input.Identity.Kind, Label: input.Identity.Label, Status: "active", CreatedAt: nowAt, UpdatedAt: nowAt}
+	records := packagekernel.ProfileRecordSet{
+		CreateEntity: entityCreated,
+		Entity:       entity,
+		Profile:      profile,
+		Identity:     identity,
+		Membership:   ProfileIdentityMembership{ProfileID: profile.ID, IdentityID: identity.ID, Role: ProfileIdentityOwner, CreatedAt: nowAt},
 	}
-	profile, err := profileFrom(tx, entity.ID)
-	if err != nil {
-		return ProfileSetup{}, err
+	if seedMaterial != nil {
+		records.Seed = &packagekernel.EntitySeedRecord{EntityID: entity.ID, Schema: entitySeedSchema, WordEncoding: entitySeedWordEncoding, WordCount: entitySeedWordCount, Derivation: entitySeedDerivation, EntityPublicKey: seedMaterial.entityPublicKey, OwnerPublicKey: seedMaterial.ownerPublicKey, Fingerprint: seedMaterial.fingerprint, CreatedAt: nowAt, UpdatedAt: nowAt}
 	}
-	if _, err = tx.Exec(`INSERT INTO profile_identities(id,entity_id,kind,label,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,label=excluded.label,status=excluded.status,updated_at=excluded.updated_at`, input.Identity.ID, entity.ID, input.Identity.Kind, input.Identity.Label, "active", now, now); err != nil {
-		return ProfileSetup{}, err
-	}
-	if _, err = tx.Exec(`INSERT INTO profile_identity_memberships(profile_id,identity_id,role,created_at) VALUES(?,?,?,?) ON CONFLICT(profile_id,identity_id) DO UPDATE SET role=excluded.role`, profile.ID, input.Identity.ID, ProfileIdentityOwner, now); err != nil {
-		return ProfileSetup{}, err
-	}
-	if entityCreated {
-		if err := storeEntitySeed(tx, entity.ID, *seedMaterial, nowAt); err != nil {
-			return ProfileSetup{}, err
-		}
-	} else if strings.TrimSpace(input.Security.RecoveryPhrase) != "" || input.Security.RecoveryPassphrase != "" {
-		return ProfileSetup{}, errors.New("this Entity is already established; recovery material cannot replace it")
-	}
-	if err = tx.Commit(); err != nil {
+	if err = c.profileRepository().PutProfileSetup(records); err != nil {
 		return ProfileSetup{}, err
 	}
 	setup, err := c.ProfileSetup()
@@ -101,27 +88,18 @@ func (c *ControlPlane) ProfileSetup() (ProfileSetup, error) {
 	if err != nil {
 		return ProfileSetup{}, err
 	}
-	profile, err := profileFrom(c.db, entity.ID)
-	if err != nil {
-		return ProfileSetup{}, err
-	}
-	var identity ProfileIdentity
-	var membership ProfileIdentityMembership
-	var created, updated, membershipCreated string
-	err = c.db.QueryRow(`SELECT i.id,i.entity_id,i.kind,i.label,i.status,i.created_at,i.updated_at,m.profile_id,m.role,m.created_at FROM profile_identity_memberships m JOIN profile_identities i ON i.id=m.identity_id WHERE m.profile_id=? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,i.created_at LIMIT 1`, profile.ID).Scan(&identity.ID, &identity.EntityID, &identity.Kind, &identity.Label, &identity.Status, &created, &updated, &membership.ProfileID, &membership.Role, &membershipCreated)
+	records, err := c.profileRepository().GetProfileSetup(entity.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProfileSetup{}, ErrControlPlaneNotConfigured
 	}
 	if err != nil {
 		return ProfileSetup{}, err
 	}
-	identity.CreatedAt, identity.UpdatedAt = parseTime(created), parseTime(updated)
-	membership.IdentityID, membership.CreatedAt = identity.ID, parseTime(membershipCreated)
 	security, err := c.EntitySecurity()
 	if err != nil {
 		return ProfileSetup{}, err
 	}
-	return ProfileSetup{Entity: entity, Profile: profile, Identity: identity, Role: membership, Security: security}, nil
+	return ProfileSetup{Entity: records.Entity, Profile: records.Profile, Identity: records.Identity, Role: records.Membership, Security: security}, nil
 }
 
 type profileQuerier interface{ QueryRow(string, ...any) *sql.Row }

@@ -1,0 +1,21 @@
+id: xallet.io/filesystem-organizer
+name: Xallet Filesystem Organizer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - action
+  - observation
+capabilities:
+  - apply
+  - remove
+  - health
+provides:
+  - filesystem.volume
+executable: backend/bin/xallet-package-filesystem-organizer
+transport: ipc
+permissions:
+  - filesystem:write

@@ -44,16 +44,16 @@ produce verified Packages or Containers.
    representation internally during this phase, but have the public Computer
    view derive from one graph.
 2. Give every Manager a stable ID, type, product identity, availability, and
-   privacy-safe version/capability metadata. Virtualizer Managers also declare
+   privacy-safe version/capability metadata. Virtualizer Organizers also declare
    guest creation, lifecycle, and delegated execution capability.
 3. Add relationship records: `provides` (Manager → Package), `creates` (Manager
    → Container), `uses` (Container → OCI Package), and `creates-computer`
-   (Virtualizer Manager → guest Computer), plus `controls-computer` for the
+   (Virtualizer Organizer → guest Computer), plus `controls-computer` for the
    parent-owned guest execution relationship.
 4. Convert Docker, Podman, Apple Container, and containerd discovery into OCI
    runtime Packages with stable runtime IDs. Keep engine-specific adapter
    details internal to XRI.
-5. Represent Docker Desktop, OrbStack, and WSL as Virtualizer Managers when
+5. Represent Docker Desktop, OrbStack, and WSL as virtualizer Organizers when
    they provide a guest environment. A product may expose both virtualizer and
    OCI runtime-Package facets, linked by product identity rather than duplicated
    as unrelated software.
@@ -132,11 +132,11 @@ Xallet selects an eligible local Manager and verifies the Package afterward.
    `item.runtime.container`. A missing engine or Package leaves the
    Item and any existing Load `blocked`; it does not start a replacement or
    restart loop.
-4. For virtualized execution, select a Virtualizer Manager, create/observe a
+4. For virtualized execution, select a virtualizer Organizer, create/observe a
    guest Computer, then resolve the guest's OCI runtime Package normally.
    **Implemented as the guest-Computer foundation:** Xallet observes QEMU,
    Apple Virtualization, Lima, UTM, OrbStack, or WSL where available as
-   Virtualizer Managers and records a running VM as a privacy-safe guest
+   virtualizer Organizers and records a running VM as a privacy-safe guest
    Computer with a `creates-computer` relationship. A guest becomes usable for
    OCI resolution only after it is explicitly bound to its own trusted
    `xalletd` host node; Xallet then resolves that guest node's published OCI
@@ -183,7 +183,7 @@ Docker Desktop on macOS, or a guest Computer without changing the Pocket YAML.
    resolution, virtualizer-to-guest relationships, provisioning approval,
    privacy redaction, and container runtime-Package ownership.
 4. Run `npm --workspace @xallet/runtime-core run compile` and
-   `cd backend && go test ./internal/runtime ./xalletd` for each phase. Run a
+   `cd backend && go test ./internal/runtime ./cmd/xalletd` for each phase. Run a
    real managed OCI Pocket through Docker and Podman when both are available.
 
 ## Non-goals

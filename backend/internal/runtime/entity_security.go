@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	packagekernel "github.com/akive/xallet/backend/kernel"
 )
 
 const (
@@ -30,17 +32,7 @@ type entityRecoveryPayload struct {
 	CreatedAt      time.Time `json:"createdAt"`
 }
 
-type entitySecurityRecord struct {
-	EntityID             string
-	PassphraseSalt       []byte
-	PassphraseVerifier   []byte
-	RecoverySecretHash   []byte
-	RecoverySecretCipher []byte
-	RecoverySecretNonce  []byte
-	Iterations           int
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-}
+type entitySecurityRecord = packagekernel.EntitySecurityRecord
 
 func normalizeEntityPassphrase(value string) (string, error) {
 	if len(value) < entityPassphraseMinBytes {
@@ -67,49 +59,19 @@ func randomSecurityBytes(size int) ([]byte, error) {
 	return value, nil
 }
 
-func (c *ControlPlane) establishEntitySecurity(tx *sql.Tx, entity Entity, profile Profile, passphrase string, createdAt time.Time) (EntitySecurity, *EntityRecoveryBundle, error) {
-	passphrase, err := normalizeEntityPassphrase(passphrase)
-	if err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	salt, err := randomSecurityBytes(16)
-	if err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	key, err := deriveEntityPassphraseKey(passphrase, salt, entityPBKDF2Iterations)
-	if err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	defer clearSecurityBytes(key)
-	recoverySecret, err := randomSecurityBytes(32)
-	if err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	defer clearSecurityBytes(recoverySecret)
-	recoverySecretHash := sha256.Sum256(recoverySecret)
-	if err := storeEntitySecurity(tx, entity.ID, key, salt, entityPBKDF2Iterations, recoverySecret, recoverySecretHash[:], createdAt); err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	bundle, err := encryptEntityRecoveryBundle(entity, profile, recoverySecret, passphrase, salt, entityPBKDF2Iterations, createdAt)
-	if err != nil {
-		return EntitySecurity{}, nil, err
-	}
-	return EntitySecurity{LegacyRecoveryAvailable: true, UpdatedAt: createdAt}, &bundle, nil
-}
-
 func (c *ControlPlane) EntitySecurity() (EntitySecurity, error) {
 	entity, err := c.GetEntity()
 	if err != nil {
 		return EntitySecurity{}, err
 	}
-	seed, err := entitySeedFrom(c.db, entity.ID)
+	seed, err := c.profileRepository().GetEntitySeed(entity.ID)
 	if err == nil {
 		return EntitySecurity{SeedConfigured: true, RecoveryKitAvailable: true, SeedFormat: seed.WordEncoding, EntityFingerprint: seed.Fingerprint, UpdatedAt: seed.UpdatedAt}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return EntitySecurity{}, err
 	}
-	value, err := entitySecurityFrom(c.db, entity.ID)
+	value, err := c.profileRepository().GetEntitySecurity(entity.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EntitySecurity{}, nil
 	}
@@ -128,18 +90,18 @@ func (c *ControlPlane) ExportEntityRecoveryBundle(passphrase string) (EntityReco
 	if err != nil {
 		return EntityRecoveryBundle{}, err
 	}
-	profile, err := profileFrom(c.db, entity.ID)
+	profile, err := c.profileRepository().GetProfile(entity.ID)
 	if err != nil {
 		return EntityRecoveryBundle{}, err
 	}
-	record, err := entitySecurityFrom(c.db, entity.ID)
+	record, err := c.profileRepository().GetEntitySecurity(entity.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return EntityRecoveryBundle{}, errors.New("Entity passphrase has not been configured")
 		}
 		return EntityRecoveryBundle{}, err
 	}
-	key, err := deriveEntityPassphraseKey(passphrase, record.PassphraseSalt, record.Iterations)
+	key, err := deriveEntityPassphraseKey(passphrase, record.PassphraseSalt, record.KDFIterations)
 	if err != nil {
 		return EntityRecoveryBundle{}, err
 	}
@@ -152,7 +114,7 @@ func (c *ControlPlane) ExportEntityRecoveryBundle(passphrase string) (EntityReco
 		return EntityRecoveryBundle{}, err
 	}
 	defer clearSecurityBytes(recoverySecret)
-	return encryptEntityRecoveryBundle(entity, profile, recoverySecret, passphrase, record.PassphraseSalt, record.Iterations, c.now())
+	return encryptEntityRecoveryBundle(entity, profile, recoverySecret, passphrase, record.PassphraseSalt, record.KDFIterations, c.now())
 }
 
 // ImportEntityRecoveryBundle restores an Entity into an empty local control
@@ -186,34 +148,27 @@ func (c *ControlPlane) ImportEntityRecoveryBundle(bundle EntityRecoveryBundle, p
 		return ProfileSetup{}, err
 	}
 	defer clearSecurityBytes(key)
+	recoverySecretCipher, recoverySecretNonce, err := encryptRecoverySecret(key, payload.Entity.ID, recoverySecret)
+	if err != nil {
+		return ProfileSetup{}, err
+	}
 	now := c.now()
 	identityLabel = strings.TrimSpace(identityLabel)
 	if identityLabel == "" {
 		identityLabel = "Recovered owner"
 	}
 	identity := ProfileIdentity{ID: routingID("identity"), EntityID: payload.Entity.ID, Kind: ProfileIdentityPerson, Label: identityLabel, Status: "active", CreatedAt: now, UpdatedAt: now}
-	tx, err := c.db.Begin()
-	if err != nil {
-		return ProfileSetup{}, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO entities(id,display_name,coordinator_node_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, payload.Entity.ID, payload.Entity.DisplayName, "", EntityActive, timeText(payload.Entity.CreatedAt), timeText(now)); err != nil {
-		return ProfileSetup{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO profiles(id,entity_id,display_name,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, payload.Profile.ID, payload.Entity.ID, payload.Profile.DisplayName, "active", timeText(payload.Profile.CreatedAt), timeText(now)); err != nil {
-		return ProfileSetup{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO profile_identities(id,entity_id,kind,label,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, identity.ID, identity.EntityID, identity.Kind, identity.Label, identity.Status, timeText(now), timeText(now)); err != nil {
-		return ProfileSetup{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO profile_identity_memberships(profile_id,identity_id,role,created_at) VALUES(?,?,?,?)`, payload.Profile.ID, identity.ID, ProfileIdentityOwner, timeText(now)); err != nil {
-		return ProfileSetup{}, err
-	}
 	recoveryHash := sha256.Sum256(recoverySecret)
-	if err := storeEntitySecurity(tx, payload.Entity.ID, key, salt, iterations, recoverySecret, recoveryHash[:], now); err != nil {
-		return ProfileSetup{}, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := c.profileRepository().PutProfileSetup(packagekernel.ProfileRecordSet{
+		CreateEntity: true,
+		Entity:       Entity{ID: payload.Entity.ID, DisplayName: payload.Entity.DisplayName, Status: EntityActive, CreatedAt: payload.Entity.CreatedAt, UpdatedAt: now},
+		Profile:      Profile{ID: payload.Profile.ID, EntityID: payload.Entity.ID, DisplayName: payload.Profile.DisplayName, Status: "active", CreatedAt: payload.Profile.CreatedAt, UpdatedAt: now},
+		Identity:     identity,
+		Membership:   ProfileIdentityMembership{ProfileID: payload.Profile.ID, IdentityID: identity.ID, Role: ProfileIdentityOwner, CreatedAt: now},
+		Security: &packagekernel.EntitySecurityRecord{
+			EntityID: payload.Entity.ID, PassphraseSalt: salt, PassphraseVerifier: entityPassphraseVerifier(key), RecoverySecretHash: recoveryHash[:], RecoverySecretCipher: recoverySecretCipher, RecoverySecretNonce: recoverySecretNonce, KDFIterations: iterations, CreatedAt: now, UpdatedAt: now,
+		},
+	}); err != nil {
 		return ProfileSetup{}, err
 	}
 	setup, err := c.ProfileSetup()
@@ -291,26 +246,6 @@ func encryptEntityRecoveryBundle(entity Entity, profile Profile, recoverySecret 
 	bundle.KDF.Algorithm, bundle.KDF.Iterations, bundle.KDF.Salt = "pbkdf2-sha256", iterations, base64.RawURLEncoding.EncodeToString(salt)
 	bundle.Cipher.Algorithm, bundle.Cipher.Nonce, bundle.Cipher.Ciphertext = "aes-256-gcm", base64.RawURLEncoding.EncodeToString(nonce), base64.RawURLEncoding.EncodeToString(ciphertext)
 	return bundle, nil
-}
-
-func storeEntitySecurity(tx *sql.Tx, entityID string, key, salt []byte, iterations int, recoverySecret, recoverySecretHash []byte, createdAt time.Time) error {
-	recoverySecretCipher, recoverySecretNonce, err := encryptRecoverySecret(key, entityID, recoverySecret)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO entity_security(entity_id,passphrase_salt,passphrase_verifier,recovery_secret_hash,recovery_secret_cipher,recovery_secret_nonce,kdf_iterations,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, entityID, salt, entityPassphraseVerifier(key), recoverySecretHash, recoverySecretCipher, recoverySecretNonce, iterations, timeText(createdAt), timeText(createdAt))
-	return err
-}
-
-func entitySecurityFrom(db profileQuerier, entityID string) (entitySecurityRecord, error) {
-	var value entitySecurityRecord
-	var createdAt, updatedAt string
-	err := db.QueryRow(`SELECT entity_id,passphrase_salt,passphrase_verifier,recovery_secret_hash,recovery_secret_cipher,recovery_secret_nonce,kdf_iterations,created_at,updated_at FROM entity_security WHERE entity_id=?`, entityID).Scan(&value.EntityID, &value.PassphraseSalt, &value.PassphraseVerifier, &value.RecoverySecretHash, &value.RecoverySecretCipher, &value.RecoverySecretNonce, &value.Iterations, &createdAt, &updatedAt)
-	if err != nil {
-		return entitySecurityRecord{}, err
-	}
-	value.CreatedAt, value.UpdatedAt = parseTime(createdAt), parseTime(updatedAt)
-	return value, nil
 }
 
 func clearSecurityBytes(value []byte) {
