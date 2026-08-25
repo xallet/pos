@@ -252,7 +252,7 @@ func resolveOCIFeature(ref DevContainerFeatureRef) ([]FeatureScript, error) {
 	return nil, fmt.Errorf("OCI feature %s requires feature registry implementation (Phase 2)", ref.Source)
 }
 
-func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevContainerFeatureRef, engines *ContainerEngineRegistry, runner Runner, cacheDir string) ([]FeatureScript, error) {
+func resolveOCIFeatureWithManager(ctx context.Context, featureID string, ref DevContainerFeatureRef, engines *ContainerEngineRegistry, cacheDir string) ([]FeatureScript, error) {
 	source := ref.Source
 	if source == "" {
 		source = featureID
@@ -273,12 +273,6 @@ func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevC
 		return nil, fmt.Errorf("no container engine available for OCI feature %s", image)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "xallet-feature-")
-	if err != nil {
-		return nil, fmt.Errorf("create feature workdir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
 	if err := engine.Pull(ctx, image, ""); err != nil {
 		return nil, fmt.Errorf("pull feature image %s: %w", image, err)
 	}
@@ -297,17 +291,21 @@ func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevC
 		return nil, fmt.Errorf("start feature container %s: %w", image, err)
 	}
 
-	featureJSON, err := runner.Run(ctx, tmpDir, nil, "docker", "cp", instance.ID+":/devcontainer-feature.json", "-")
+	operator, ok := engine.(ContainerOperator)
+	if !ok {
+		return nil, fmt.Errorf("OCI engine %s does not support Container file reads for feature %s", engine.ID(), image)
+	}
+	featureJSON, err := operator.Exec(ctx, instance, []string{"cat", "/devcontainer-feature.json"})
 	if err != nil {
 		return nil, fmt.Errorf("extract devcontainer-feature.json from %s: %w", image, err)
 	}
 
-	installSh, err := runner.Run(ctx, tmpDir, nil, "docker", "cp", instance.ID+":/install.sh", "-")
+	installSh, err := operator.Exec(ctx, instance, []string{"cat", "/install.sh"})
 	if err != nil {
 		return nil, fmt.Errorf("extract install.sh from %s: %w", image, err)
 	}
 
-	feature, err := parseFeatureJSON(featureJSON)
+	feature, err := parseFeatureJSON([]byte(featureJSON))
 	if err != nil {
 		return nil, fmt.Errorf("parse feature metadata for %s: %w", image, err)
 	}
@@ -319,7 +317,7 @@ func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevC
 
 	for _, dep := range feature.DependsOn {
 		depRef := DevContainerFeatureRef{Source: dep, Version: feature.DependsOnVersion[dep]}
-		depScripts, err := resolveOCIFeatureWithRunner(ctx, dep, depRef, engines, runner, cacheDir)
+		depScripts, err := resolveOCIFeatureWithManager(ctx, dep, depRef, engines, cacheDir)
 		if err != nil {
 			return nil, fmt.Errorf("resolve dependency %s of %s: %w", dep, featureID, err)
 		}
@@ -327,9 +325,9 @@ func resolveOCIFeatureWithRunner(ctx context.Context, featureID string, ref DevC
 	}
 
 	if err := os.MkdirAll(cachePath, 0o755); err == nil {
-		_ = os.WriteFile(filepath.Join(cachePath, "devcontainer-feature.json"), featureJSON, 0o644)
+		_ = os.WriteFile(filepath.Join(cachePath, "devcontainer-feature.json"), []byte(featureJSON), 0o644)
 		if len(installSh) > 0 {
-			_ = os.WriteFile(filepath.Join(cachePath, "install.sh"), installSh, 0o755)
+			_ = os.WriteFile(filepath.Join(cachePath, "install.sh"), []byte(installSh), 0o755)
 		}
 	}
 
@@ -470,9 +468,10 @@ func devcontainerVolumesEqual(left, right []VolumeSpec) bool {
 }
 
 // ResolveDevContainerPocketSpecWithRunner resolves a devcontainer driver
-// into an xallet PocketSpec. When engines/runner are provided, OCI
+// into an xallet PocketSpec. When a Container Manager is provided, OCI
 // devcontainer features (ghcr.io/devcontainers/features/*) are pulled and
-// executed; without them only local .devcontainer/ features are resolved.
+// inspected through that Manager; the runner only supplies the local cache
+// root. Without a Manager, only local .devcontainer/ features are resolved.
 func ResolveDevContainerPocketSpecWithRunner(load Manifest, driver *Driver, engines *ContainerEngineRegistry, runner Runner) (PocketSpec, error) {
 	if driver == nil || driver.DevContainer == nil {
 		return PocketSpec{}, errors.New("devcontainer spec is nil")
@@ -615,8 +614,8 @@ func ResolveDevContainerPocketSpecWithRunner(load Manifest, driver *Driver, engi
 	for featureID, ref := range dc.Features {
 		var scripts []FeatureScript
 		var err error
-		if engines != nil && runner != nil {
-			scripts, err = resolveOCIFeatureWithRunner(context.TODO(), featureID, ref, engines, runner, cacheDir)
+		if engines != nil {
+			scripts, err = resolveOCIFeatureWithManager(context.TODO(), featureID, ref, engines, cacheDir)
 		} else {
 			scripts, err = resolveFeatureScripts(featureID, ref)
 		}

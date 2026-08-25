@@ -614,7 +614,9 @@ only through the versioned IPC/RPC contract.
   providers remain. OCI command mechanics are shared through the public
   `backend/sdk/ociruntime` adapter and the executable OCI Manager is accepted
   over persistent IPC for handshake, health, endpoint ownership, and shutdown;
-  physical Container-engine execution remains environment-dependent.
+  devcontainer OCI feature metadata and install scripts are read through the
+  selected Manager's typed Container operator rather than a host `docker cp`
+  command; physical Container-engine execution remains environment-dependent.
 - [ ] Move all interpreters, compilers, runtimes, and execution engines into
   Builder Packages. The initial toolchain observer extraction is complete;
   service-declared Builder candidates now use `xallet.builder.v1`; additional

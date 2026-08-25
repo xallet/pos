@@ -1,11 +1,82 @@
 package runtime
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type devcontainerFeatureEngine struct {
+	id          EngineID
+	featureJSON string
+	installSh   string
+	execCalls   [][]string
+}
+
+func (e *devcontainerFeatureEngine) ID() EngineID { return e.id }
+
+func (e *devcontainerFeatureEngine) Pull(context.Context, string, string) error { return nil }
+
+func (e *devcontainerFeatureEngine) Build(context.Context, string, ImageBuildSpec, string) error {
+	return nil
+}
+
+func (e *devcontainerFeatureEngine) Create(context.Context, InstanceSpec) (EngineInstance, error) {
+	return EngineInstance{ID: "feature-instance", EngineID: e.id}, nil
+}
+
+func (e *devcontainerFeatureEngine) Start(context.Context, EngineInstance) error { return nil }
+
+func (e *devcontainerFeatureEngine) Stop(context.Context, EngineInstance, int) error { return nil }
+
+func (e *devcontainerFeatureEngine) Remove(context.Context, EngineInstance) error { return nil }
+
+func (e *devcontainerFeatureEngine) Logs(context.Context, EngineInstance, int) (string, error) {
+	return "", nil
+}
+
+func (e *devcontainerFeatureEngine) Inspect(context.Context, EngineInstance) (EngineInstanceState, error) {
+	return EngineInstanceState{Exists: true, Running: true}, nil
+}
+
+func (e *devcontainerFeatureEngine) Exec(_ context.Context, _ EngineInstance, command []string) (string, error) {
+	e.execCalls = append(e.execCalls, append([]string(nil), command...))
+	switch strings.Join(command, " ") {
+	case "cat /devcontainer-feature.json":
+		return e.featureJSON, nil
+	case "cat /install.sh":
+		return e.installSh, nil
+	default:
+		return "", errors.New("unexpected feature command")
+	}
+}
+
+func (e *devcontainerFeatureEngine) Stats(context.Context, EngineInstance) (map[string]string, error) {
+	return nil, nil
+}
+
+func (e *devcontainerFeatureEngine) Events(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (e *devcontainerFeatureEngine) PruneImages(context.Context) (string, error) { return "", nil }
+
+func (e *devcontainerFeatureEngine) PruneVolumes(context.Context) (string, error) { return "", nil }
+
+type devcontainerHostRunner struct {
+	root  string
+	calls int
+}
+
+func (r *devcontainerHostRunner) Root() string { return r.root }
+
+func (r *devcontainerHostRunner) Run(context.Context, string, map[string]string, string, ...string) ([]byte, error) {
+	r.calls++
+	return nil, errors.New("host runner must not extract OCI feature files")
+}
 
 func TestResolveDevContainerApplicationSpec(t *testing.T) {
 	tests := []struct {
@@ -254,6 +325,46 @@ func TestResolveDevContainerApplicationSpecWithRunnerFallback(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "local feature nonexistent-feature-does-not-exist not found") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestResolveOCIDevContainerFeatureUsesSelectedContainerManager(t *testing.T) {
+	engine := &devcontainerFeatureEngine{
+		id:          EnginePodman,
+		featureJSON: `{"id":"feature","version":"1.0.0"}`,
+		installSh:   "echo install",
+	}
+	engines := NewContainerEngineRegistry(engine)
+	runner := &devcontainerHostRunner{root: t.TempDir()}
+	load := Manifest{ID: "feature-load", ServiceID: "svc"}
+	driver := &Driver{
+		Kind: DriverDevContainer,
+		DevContainer: &DevContainerSpec{
+			Image: "example/devcontainer:latest",
+			Features: map[string]DevContainerFeatureRef{
+				"ghcr.io/example/feature": {Version: "1"},
+			},
+		},
+	}
+
+	spec, err := ResolveDevContainerPocketSpecWithRunner(load, driver, engines, runner)
+	if err != nil {
+		t.Fatalf("resolve OCI devcontainer feature: %v", err)
+	}
+	if runner.calls != 0 {
+		t.Fatalf("OCI feature extraction crossed the host runner %d time(s)", runner.calls)
+	}
+	wantCommands := [][]string{{"cat", "/devcontainer-feature.json"}, {"cat", "/install.sh"}}
+	if len(engine.execCalls) != len(wantCommands) {
+		t.Fatalf("Container Manager Exec calls = %#v, want %#v", engine.execCalls, wantCommands)
+	}
+	for index := range wantCommands {
+		if strings.Join(engine.execCalls[index], " ") != strings.Join(wantCommands[index], " ") {
+			t.Fatalf("Container Manager Exec call %d = %#v, want %#v", index, engine.execCalls[index], wantCommands[index])
+		}
+	}
+	if commands := spec.Items["main"].PostStartCommands; len(commands) != 1 || commands[0] != "echo install" {
+		t.Fatalf("resolved feature install command = %#v", commands)
 	}
 }
 

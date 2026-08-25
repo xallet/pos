@@ -677,7 +677,7 @@ Supervisor.Start()
   ├─► resolveManagedPocketSpec()         ← resolve manifest → PocketSpec
   │     ├─► OCI driver        → ociPocketSpec()
   │     ├─► DevContainer driver → ResolveDevContainerPocketSpecWithRunner()
-  │     │     └─► resolve OCI features (pull + extract install.sh)
+  │     │     └─► resolve OCI features through selected Manager (pull + Exec file reads)
   │     └─► Process driver    → process spec
   │
   ├─► Inject disk volumes + env
