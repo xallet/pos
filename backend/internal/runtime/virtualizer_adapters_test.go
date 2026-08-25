@@ -152,3 +152,27 @@ func TestSupervisorPrefersConfiguredVirtualizerComponent(t *testing.T) {
 		t.Fatalf("expected external component removal, state=%+v removes=%d err=%v", state, component.removes, err)
 	}
 }
+
+func TestExplicitCompositionDoesNotRediscoverRemovedVirtualizerComponent(t *testing.T) {
+	load := Manifest{
+		ID: "removed-component-load", ServiceID: "telegram-webhook-bot",
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverDeployCommand, Provider: "cloudflare", Project: "demo-worker",
+		}}},
+	}
+	store := NewStore(HostDesktop, NewCatalog([]Manifest{load}))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &recordingRunner{})
+	component := &recordingVirtualizerComponent{}
+	supervisor.SetVirtualizerComponent(component)
+	supervisor.activePluginManifests = map[string]PluginManifest{}
+	supervisor.SetCompositionConfigured(true)
+	supervisor.SetVirtualizerPackageFallback(false)
+
+	state, err := supervisor.Start(context.Background(), load)
+	if err == nil || state.Status != StatusUnsupported {
+		t.Fatalf("removed virtualizer component was rediscovered: state=%+v err=%v", state, err)
+	}
+	if component.deploys != 0 {
+		t.Fatalf("removed virtualizer component was invoked %d time(s)", component.deploys)
+	}
+}

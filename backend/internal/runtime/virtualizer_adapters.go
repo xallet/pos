@@ -112,12 +112,56 @@ func (s *Supervisor) virtualizerComponent(driver *Driver) (VirtualizerComponent,
 	if driver == nil || s.plugins == nil {
 		return nil, false
 	}
-	if componentID := strings.TrimSpace(driver.Component); componentID != "" {
+	componentID := strings.TrimSpace(driver.Component)
+	provider := strings.TrimSpace(driver.Provider)
+
+	// An explicit composition is authoritative. The plugin registry retains
+	// stopped instances so their lifecycle state and diagnostics remain
+	// observable; do not let that retained instance become an execution path
+	// after its manifest has been removed from the active composition.
+	s.reconcileMu.Lock()
+	configured := s.compositionConfigured
+	active := make(map[string]PluginManifest, len(s.activePluginManifests))
+	for id, manifest := range s.activePluginManifests {
+		active[id] = manifest
+	}
+	s.reconcileMu.Unlock()
+	if configured {
+		selected := PluginManifest{}
+		found := false
+		for _, manifest := range active {
+			if !packageRolePresent(manifest.EffectiveRoles(), PackageRoleOrganizer) {
+				continue
+			}
+			if componentID != "" && strings.EqualFold(strings.TrimSpace(manifest.ID), componentID) {
+				selected, found = manifest, true
+				break
+			}
+			if componentID == "" && provider != "" && strings.EqualFold(strings.TrimSpace(manifest.Provider), provider) {
+				selected, found = manifest, true
+				break
+			}
+		}
+		if !found {
+			return nil, false
+		}
+		component, ok := s.plugins.GetVersion(selected.ID, driver.PluginVersion)
+		if !ok {
+			return nil, false
+		}
+		virtualizer, ok := component.(VirtualizerComponent)
+		return virtualizer, ok
+	}
+
+	if componentID != "" {
 		if component, ok := s.plugins.GetVersion(componentID, driver.PluginVersion); ok {
-			return component, true
+			virtualizer, ok := component.(VirtualizerComponent)
+			return virtualizer, ok
 		}
 	}
-	return s.plugins.GetVersion(driver.Provider, driver.PluginVersion)
+	component, ok := s.plugins.GetVersion(provider, driver.PluginVersion)
+	virtualizer, virtualizerOK := component.(VirtualizerComponent)
+	return virtualizer, ok && virtualizerOK
 }
 
 func (s *Supervisor) runVirtualizerCommand(ctx context.Context, load Manifest, driver *Driver, command VirtualizerCommand, action string) (State, error) {
