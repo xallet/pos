@@ -29,6 +29,7 @@ type Descriptor struct {
 type Facade interface {
 	V1Handler() http.Handler
 	LegacyRoutes() []Route
+	DisplayRoutes() []Route
 }
 
 type v1Plugin struct{}
@@ -59,4 +60,22 @@ func (legacyPlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.LegacyRoutes()
+}
+
+type displayPlugin struct{}
+
+// NewDisplayPlugin creates the independently selectable display-control
+// Interface Package. Its routes still cross the host facade, so the display
+// interface receives no kernel database or provider implementation directly.
+func NewDisplayPlugin() Plugin { return displayPlugin{} }
+
+func (displayPlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-display", Version: "1.0.0", Prefix: "/api/display"}
+}
+
+func (displayPlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.DisplayRoutes()
 }

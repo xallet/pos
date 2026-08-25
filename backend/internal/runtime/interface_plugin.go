@@ -16,6 +16,9 @@ type InterfaceFacade = httpinterface.Facade
 
 func NewV1InterfacePlugin() InterfacePlugin { return httpinterface.NewV1Plugin() }
 func NewLegacyAPIPlugin() InterfacePlugin   { return httpinterface.NewLegacyPlugin() }
+func NewDisplayInterfacePlugin() InterfacePlugin {
+	return httpinterface.NewDisplayPlugin()
+}
 
 type serverInterfaceFacade struct{ server *Server }
 
@@ -87,6 +90,12 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
 		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
 		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
+	}
+}
+
+func (f serverInterfaceFacade) DisplayRoutes() []InterfaceRoute {
+	s := f.server
+	return []InterfaceRoute{
 		{Pattern: "/api/display/surfaces", Handler: http.HandlerFunc(s.handleDisplaySurfaces)},
 		{Pattern: "/api/display/capabilities", Handler: http.HandlerFunc(s.handleDisplayCapabilities)},
 		{Pattern: "/api/display/surfaces/", Handler: http.HandlerFunc(s.handleDisplaySurface)},

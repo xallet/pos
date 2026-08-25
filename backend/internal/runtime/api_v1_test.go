@@ -18,7 +18,7 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 
 	descriptors := server.InterfacePlugins()
-	if len(descriptors) != 2 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" {
+	if len(descriptors) != 3 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" || descriptors[2].ID != "xallet-api-display" {
 		t.Fatalf("unexpected default interfaces: %#v", descriptors)
 	}
 
@@ -39,6 +39,14 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	publicOnly.ServeHTTP(v1, httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil))
 	if v1.Code != http.StatusOK {
 		t.Fatalf("v1 API should remain mounted: %d %s", v1.Code, v1.Body.String())
+	}
+
+	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin())
+	withoutDisplay := server.Routes()
+	display := httptest.NewRecorder()
+	withoutDisplay.ServeHTTP(display, httptest.NewRequest(http.MethodGet, "/api/display/capabilities", nil))
+	if display.Code != http.StatusNotFound {
+		t.Fatalf("display interface should be independently omittable: %d %s", display.Code, display.Body.String())
 	}
 }
 

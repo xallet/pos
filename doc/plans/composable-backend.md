@@ -915,6 +915,9 @@ Managers and Builders without changing its portable declaration.
   their installed Link Packages. Browser commands are derived from the shared
   Link capability descriptor, and mobile pairing advertises its shared Link
   capability set.
+- [x] Make display-control HTTP routes independently selectable as an
+  Interface Package. The display route group crosses the public HTTP facade
+  and can be omitted without mounting the legacy `/api/display/*` surface.
 - [ ] Keep interface-specific APIs outside the kernel data model. The VNC
   gateway has been extracted to `backend/interfaces`; remaining public API
   cleanup is still tracked.
