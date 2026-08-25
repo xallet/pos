@@ -141,11 +141,14 @@ the Builder Package.
 Process Worker Loads use the same admission rule when their service declares a
 portable `runtime.*` or `build.*` capability. xalletd resolves each declared
 Builder requirement before invoking the Worker Package and leaves the Load
-blocked when the required Builder Package is unavailable. The Computer graph
-also records a Builder `hosts` relationship to the Worker Package; the live
-Worker remains created by its Worker Package. Distributed Worker placement
-performs the same Builder preflight on each candidate Computer, so a Worker is
-not assigned to a trusted Node that cannot satisfy its declared runtime.
+blocked when the required Builder Package is unavailable. The selected
+Builder Package ID is included in the kernel resolution trail and in the
+Worker IPC/RPC request as `builderPackageId`; the Worker Package remains the
+active Worker and provider-native executable details stay inside the Builder
+or Worker boundary. The Computer graph also records a Builder `hosts`
+relationship to the Worker Package. Distributed Worker placement performs the
+same Builder preflight on each candidate Computer, so a Worker is not assigned
+to a trusted Node that cannot satisfy its declared runtime.
 
 ## Shell Organizer Package
 

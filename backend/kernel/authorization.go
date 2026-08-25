@@ -37,6 +37,7 @@ func BuildAuthorizationContext(request protocol.AuthorizationRequest, decision p
 		NodeID:            request.NodeID,
 		TargetNodeID:      request.TargetNodeID,
 		WorkerID:          request.WorkerID,
+		BuilderPackageID:  request.BuilderPackageID,
 		ContainerID:       request.ContainerID,
 		PocketID:          request.PocketID,
 		ItemID:            request.ItemID,

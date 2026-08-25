@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -145,6 +146,52 @@ func TestPersistentProcessPluginUsesLocalIPCTransport(t *testing.T) {
 	}
 	if err := <-serveDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProcessPluginForwardsSelectedBuilderIdentity(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses a Unix socket endpoint")
+	}
+	endpoint := filepath.Join("/tmp", "xallet-builder-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".sock")
+	server, err := transportipc.NewPluginServer(endpoint, func(_ context.Context, request pluginprotocol.Request) pluginprotocol.Response {
+		if request.Operation == pluginprotocol.OperationHandshake {
+			return pluginprotocol.NewHandshakeResponse(request, pluginprotocol.Descriptor{
+				ID: "builder-worker", Version: "0.1.0", Protocol: pluginprotocol.Version,
+				Kinds:        []pluginprotocol.Kind{pluginprotocol.KindWorker},
+				Capabilities: []string{string(pluginprotocol.CapabilityApply)},
+				Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction},
+			})
+		}
+		if request.BuilderPackageID != "package:toolchain/python" {
+			return pluginprotocol.ErrorResponse(request, fmt.Errorf("unexpected Builder Package %q", request.BuilderPackageID))
+		}
+		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "completed"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve(context.Background()) }()
+	defer func() {
+		_ = server.Close()
+		_ = <-serveDone
+	}()
+
+	persistent := NewPersistentProcessPluginWithDescriptor("builder-worker", "unused", nil, nil, t.TempDir(), endpoint, pluginprotocol.Descriptor{
+		ID: "builder-worker", Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Kinds:        []pluginprotocol.Kind{pluginprotocol.KindWorker},
+		Capabilities: []string{string(pluginprotocol.CapabilityApply)},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction},
+	})
+	result, err := persistent.Invoke(context.Background(), PluginInvocation{
+		Operation: pluginprotocol.OperationApply, Kind: pluginprotocol.KindWorker,
+		PackageID: "builder-worker", NodeID: "node:local", WorkerID: "worker:builder",
+		BuilderPackageID: "package:toolchain/python", Load: Manifest{ID: "load:builder-worker"}, Driver: &Driver{},
+	})
+	if err != nil || result.Status != "completed" {
+		t.Fatalf("selected Builder identity did not cross persistent IPC: result=%+v err=%v", result, err)
 	}
 }
 

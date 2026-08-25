@@ -30,6 +30,7 @@ type AuthorizationRequest struct {
 	NodeID            string   `json:"nodeId,omitempty"`
 	TargetNodeID      string   `json:"targetNodeId,omitempty"`
 	WorkerID          string   `json:"workerId,omitempty"`
+	BuilderPackageID  string   `json:"builderPackageId,omitempty"`
 	ContainerID       string   `json:"containerId,omitempty"`
 	PocketID          string   `json:"pocketId,omitempty"`
 	ItemID            string   `json:"itemId,omitempty"`
@@ -62,6 +63,7 @@ type AuthorizationContext struct {
 	NodeID            string                `json:"nodeId,omitempty"`
 	TargetNodeID      string                `json:"targetNodeId,omitempty"`
 	WorkerID          string                `json:"workerId,omitempty"`
+	BuilderPackageID  string                `json:"builderPackageId,omitempty"`
 	ContainerID       string                `json:"containerId,omitempty"`
 	PocketID          string                `json:"pocketId,omitempty"`
 	ItemID            string                `json:"itemId,omitempty"`

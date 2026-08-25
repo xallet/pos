@@ -51,18 +51,18 @@ func TestPublicPluginContractCarriesScopedExecutionIdentity(t *testing.T) {
 	request := Request{
 		Protocol: Version, RequestID: "apply-1", Operation: OperationApply,
 		Surface: SurfaceAction, Plugin: "xallet.worker.site", PackageID: "package:worker/site",
-		NodeID: "node:local", WorkerID: "worker:site", ContainerID: "container:site",
+		NodeID: "node:local", WorkerID: "worker:site", BuilderPackageID: "package:builder/python", ContainerID: "container:site",
 		ApprovalID: "approval:1", CapabilityContext: []string{"network.public"},
 		Authorization: &packageprotocol.AuthorizationContext{
 			Protocol: packageprotocol.AuthorizationProtocolVersion, Decision: packageprotocol.AuthorizationApproved,
 			Action: "apply", Capability: "worker.apply", PackageID: "package:worker/site",
-			NodeID: "node:local", WorkerID: "worker:site", ContainerID: "container:site", ApprovalID: "approval:1",
+			NodeID: "node:local", WorkerID: "worker:site", BuilderPackageID: "package:builder/python", ContainerID: "container:site", ApprovalID: "approval:1",
 		},
 	}
 	if err := Validate(request); err != nil {
 		t.Fatal(err)
 	}
-	if request.PackageID == "" || request.NodeID == "" || request.WorkerID == "" || request.ContainerID == "" || request.ApprovalID == "" {
+	if request.PackageID == "" || request.NodeID == "" || request.WorkerID == "" || request.BuilderPackageID == "" || request.ContainerID == "" || request.ApprovalID == "" {
 		t.Fatalf("scoped execution identity is incomplete: %+v", request)
 	}
 	if request.Authorization == nil || !request.Authorization.AllowsAction() {

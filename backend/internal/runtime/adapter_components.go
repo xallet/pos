@@ -41,6 +41,7 @@ type PluginInvocation struct {
 	PackageID         string
 	NodeID            string
 	WorkerID          string
+	BuilderPackageID  string
 	ContainerID       string
 	ApprovalID        string
 	CapabilityContext []string
@@ -277,6 +278,7 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 		PackageID:         firstNonEmpty(invocation.PackageID, c.ID()),
 		NodeID:            invocation.NodeID,
 		WorkerID:          invocation.WorkerID,
+		BuilderPackageID:  invocation.BuilderPackageID,
 		ContainerID:       invocation.ContainerID,
 		ApprovalID:        invocation.ApprovalID,
 		CapabilityContext: append([]string(nil), invocation.CapabilityContext...),

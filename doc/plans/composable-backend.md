@@ -625,8 +625,10 @@ only through the versioned IPC/RPC contract.
   Builder Packages. The initial toolchain observer extraction is complete;
   service-declared Builder candidates now use `xallet.builder.v1`; Worker
   execution now admits declared `runtime.*` and `build.*` requirements against
-  observed Builder Packages and projects Builder→Worker `hosts` relationships;
-  additional Builder capabilities still need their own Packages.
+  observed Builder Packages, binds the selected `builderPackageId` into the
+  Worker kernel resolution and IPC/RPC request, and projects Builder→Worker
+  `hosts` relationships; additional Builder capabilities still need their own
+  Packages.
 - [x] Represent active application/service/automation work as Worker Packages
   and live Worker instances. Managed process and Container projections already
   produce live Worker instances; the approved local-script Worker action now

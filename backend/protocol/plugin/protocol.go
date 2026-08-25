@@ -109,14 +109,17 @@ type Descriptor struct {
 // the Package process environment or secret manager and never cross this
 // wire.
 type Request struct {
-	Protocol          string                                `json:"protocol"`
-	RequestID         string                                `json:"requestId"`
-	Operation         string                                `json:"operation"`
-	Surface           Surface                               `json:"surface,omitempty"`
-	Plugin            string                                `json:"plugin,omitempty"`
-	PackageID         string                                `json:"packageId,omitempty"`
-	NodeID            string                                `json:"nodeId,omitempty"`
-	WorkerID          string                                `json:"workerId,omitempty"`
+	Protocol  string  `json:"protocol"`
+	RequestID string  `json:"requestId"`
+	Operation string  `json:"operation"`
+	Surface   Surface `json:"surface,omitempty"`
+	Plugin    string  `json:"plugin,omitempty"`
+	PackageID string  `json:"packageId,omitempty"`
+	NodeID    string  `json:"nodeId,omitempty"`
+	WorkerID  string  `json:"workerId,omitempty"`
+	// BuilderPackageID identifies the exact Builder Package selected by the
+	// kernel for this Worker action. It is distinct from the Worker Package.
+	BuilderPackageID  string                                `json:"builderPackageId,omitempty"`
 	ContainerID       string                                `json:"containerId,omitempty"`
 	ApprovalID        string                                `json:"approvalId,omitempty"`
 	CapabilityContext []string                              `json:"capabilityContext,omitempty"`
@@ -491,6 +494,9 @@ func Validate(request Request) error {
 		}
 		if request.Authorization.WorkerID != "" && request.Authorization.WorkerID != request.WorkerID {
 			return fmt.Errorf("plugin authorization Worker id does not match request")
+		}
+		if request.Authorization.BuilderPackageID != request.BuilderPackageID {
+			return fmt.Errorf("plugin authorization Builder Package id does not match request")
 		}
 		if request.Authorization.ContainerID != "" && request.Authorization.ContainerID != request.ContainerID {
 			return fmt.Errorf("plugin authorization Container id does not match request")

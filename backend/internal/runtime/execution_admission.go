@@ -92,7 +92,7 @@ func admitPackageInvocation(invocation PluginInvocation, pkg Plugin, role packag
 		packagekernel.ExecutionAdmissionRequest{
 			ID: requestID, Capability: capability, Action: operation,
 			PackageID: packageID, NodeID: invocation.NodeID,
-			WorkerID: invocation.WorkerID, ContainerID: invocation.ContainerID,
+			WorkerID: invocation.WorkerID, BuilderPackageID: invocation.BuilderPackageID, ContainerID: invocation.ContainerID,
 			PocketID: invocation.PocketID, ItemID: firstNonEmpty(invocation.ItemID, invocation.Load.ItemID),
 			ApprovalID: invocation.ApprovalID, CapabilityContext: append([]string(nil), invocation.CapabilityContext...),
 		},

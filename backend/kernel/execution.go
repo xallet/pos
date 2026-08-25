@@ -19,6 +19,7 @@ type ExecutionAdmissionRequest struct {
 	NodeID            string
 	TargetNodeID      string
 	WorkerID          string
+	BuilderPackageID  string
 	ContainerID       string
 	PocketID          string
 	ItemID            string
@@ -51,6 +52,7 @@ func AdmitExecution(
 	request.NodeID = strings.TrimSpace(request.NodeID)
 	request.TargetNodeID = strings.TrimSpace(request.TargetNodeID)
 	request.WorkerID = strings.TrimSpace(request.WorkerID)
+	request.BuilderPackageID = strings.TrimSpace(request.BuilderPackageID)
 	request.ContainerID = strings.TrimSpace(request.ContainerID)
 	request.PocketID = strings.TrimSpace(request.PocketID)
 	request.ItemID = strings.TrimSpace(request.ItemID)
@@ -74,6 +76,19 @@ func AdmitExecution(
 	if trail.Status != ResolutionResolved {
 		return admission, nil
 	}
+	selectedBuilderPackageID := ""
+	for _, step := range trail.Steps {
+		if step.Kind == ResolutionStepBuilder && step.Outcome == "observed" {
+			selectedBuilderPackageID = step.ID
+			break
+		}
+	}
+	if request.BuilderPackageID != "" && request.BuilderPackageID != selectedBuilderPackageID {
+		return ExecutionAdmission{}, fmt.Errorf("requested Builder Package %q does not match resolved Builder Package %q", request.BuilderPackageID, selectedBuilderPackageID)
+	}
+	if request.BuilderPackageID == "" {
+		request.BuilderPackageID = selectedBuilderPackageID
+	}
 
 	packageID := trail.SelectedPackageID
 	nodeID := trail.SelectedNodeID
@@ -86,6 +101,7 @@ func AdmitExecution(
 		NodeID:            nodeID,
 		TargetNodeID:      request.TargetNodeID,
 		WorkerID:          request.WorkerID,
+		BuilderPackageID:  request.BuilderPackageID,
 		ContainerID:       request.ContainerID,
 		PocketID:          request.PocketID,
 		ItemID:            request.ItemID,

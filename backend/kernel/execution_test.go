@@ -14,7 +14,7 @@ func TestAdmitExecutionBindsResolvedPackageAndNode(t *testing.T) {
 		},
 		[]ResolutionCandidate{{
 			PackageID: "package:worker", NodeID: "node:main", Status: "available", Health: "healthy",
-			Trust: "trusted", Capabilities: []string{"worker.apply"}, WorkerID: "worker-1",
+			Trust: "trusted", Capabilities: []string{"worker.apply"}, BuilderPackageID: "package:builder/python", WorkerID: "worker-1",
 		}},
 		protocol.AuthorizationDecisionRecord{Decision: protocol.AuthorizationApproved, Reason: "approved"},
 	)
@@ -24,8 +24,25 @@ func TestAdmitExecutionBindsResolvedPackageAndNode(t *testing.T) {
 	if !admission.Allowed || admission.Resolution.Status != ResolutionResolved {
 		t.Fatalf("unexpected admission: %+v", admission)
 	}
-	if admission.Authorization.PackageID != "package:worker" || admission.Authorization.NodeID != "node:main" || admission.Authorization.WorkerID != "worker-1" {
+	if admission.Authorization.PackageID != "package:worker" || admission.Authorization.NodeID != "node:main" || admission.Authorization.WorkerID != "worker-1" || admission.Authorization.BuilderPackageID != "package:builder/python" {
 		t.Fatalf("authorization was not bound to the selected graph objects: %+v", admission.Authorization)
+	}
+}
+
+func TestAdmitExecutionRejectsMismatchedBuilderSelection(t *testing.T) {
+	_, err := AdmitExecution(
+		ExecutionAdmissionRequest{
+			ID: "load-1:apply", Capability: "worker.apply", Action: "apply",
+			PackageID: "package:worker", NodeID: "node:main", BuilderPackageID: "package:builder/node",
+		},
+		[]ResolutionCandidate{{
+			PackageID: "package:worker", NodeID: "node:main", Status: "available", Health: "healthy",
+			Capabilities: []string{"worker.apply"}, BuilderPackageID: "package:builder/python",
+		}},
+		protocol.AuthorizationDecisionRecord{Decision: protocol.AuthorizationApproved},
+	)
+	if err == nil {
+		t.Fatal("expected mismatched Builder selection to be rejected")
 	}
 }
 

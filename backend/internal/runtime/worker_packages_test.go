@@ -127,6 +127,72 @@ func TestWorkerPackageBlocksWhenDeclaredBuilderIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestWorkerPackageCarriesSelectedBuilderAcrossAdmission(t *testing.T) {
+	const builderID = "package:builder/worker-test"
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{{
+		ServiceID: "builder-worker", Capabilities: []string{"runtime.worker-builder-test"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverProcess, Package: "xallet.io/script-runner", PluginVersion: "0.1.0",
+		}}},
+	}}), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-builder-worker", DisplayName: "Builder Worker"}); err != nil {
+		t.Fatal(err)
+	}
+	pocket, err := store.UpsertPocket(PocketInput{ID: "abababab-abab-4aba-8aba-abababababaf", Items: []PocketItemInput{{
+		ID: "builder-worker", Kind: PocketItemWorker, Source: "builder-worker", Approval: "approval-builder-worker", DesiredStatus: string(StatusRunning),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	load, found := store.GetRuntimeManifest(pocket.Items[0].LoadIDs[0])
+	if !found {
+		t.Fatal("Builder Worker Load was not materialized")
+	}
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	inventory.Packages = append(inventory.Packages, HostRuntimePackage{
+		Schema: "xallet.runtime.package.v1", ID: builderID, Name: "Python",
+		Roles: []PackageRole{PackageRoleBuilder}, SourceKind: "toolchain", Version: "3.12.4",
+		Capabilities: []string{"runtime.worker-builder-test"}, Ownership: "observed", Status: "available", ObservedAt: now,
+	})
+	inventory.NodeID = identity.NodeID
+	inventory.ObservedAt = now
+	inventory.Computer.Health.InventoryFresh = true
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatal(err)
+	}
+
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	worker := &recordingWorkerPackage{}
+	supervisor.SetPlugin(worker)
+	state, err := supervisor.Start(context.Background(), load)
+	if err != nil {
+		t.Fatalf("start Worker with an available Builder: state=%+v err=%v", state, err)
+	}
+	if len(worker.invocations) != 1 {
+		t.Fatalf("expected one Worker invocation, got %d", len(worker.invocations))
+	}
+	invocation := worker.invocations[0]
+	if invocation.BuilderPackageID != builderID {
+		t.Fatalf("Worker invocation did not carry selected Builder Package: %+v", invocation)
+	}
+	if invocation.Authorization == nil || invocation.Authorization.PackageID != "xallet.io/script-runner" || invocation.Authorization.BuilderPackageID != builderID {
+		t.Fatalf("Worker authorization was not retained: %+v", invocation.Authorization)
+	}
+}
+
 func TestExplicitCompositionDoesNotInvokeRemovedWorkerPackage(t *testing.T) {
 	load := Manifest{
 		ID: "removed-worker-load", ServiceID: "worker-service", WorkerID: "worker:removed",

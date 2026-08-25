@@ -129,29 +129,40 @@ func (s *Supervisor) startWorkerPackageWithAuthorization(
 }
 
 func (s *Supervisor) ensureWorkerBuilderRequirements(load Manifest) error {
+	_, err := s.workerBuilderPackageID(load)
+	return err
+}
+
+// workerBuilderPackageID resolves the exact Builder Package that satisfies a
+// Worker Load. Admission must carry this identity forward; checking that some
+// Builder exists is not enough for a composable Worker boundary.
+func (s *Supervisor) workerBuilderPackageID(load Manifest) (string, error) {
 	requirements, err := builderRequirementsForCapabilities(load.Capabilities)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
+		return "", fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
 	}
 	if len(requirements) == 0 || s == nil || s.store == nil {
-		return nil
+		return "", nil
 	}
 	control := s.store.ControlPlane()
 	if control == nil {
-		return nil
+		return "", nil
 	}
 	state, err := control.BuilderRequirementsRuntime(requirements)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
+		return "", fmt.Errorf("%w: %v", ErrWorkerBuilderUnavailable, err)
 	}
 	if state.Status != "ready" {
 		message := strings.TrimSpace(state.Message)
 		if message == "" {
 			message = "required Builder Package is unavailable"
 		}
-		return fmt.Errorf("%w: %s", ErrWorkerBuilderUnavailable, message)
+		return "", fmt.Errorf("%w: %s", ErrWorkerBuilderUnavailable, message)
 	}
-	return nil
+	if state.Selected == nil || strings.TrimSpace(state.Selected.PackageID) == "" {
+		return "", fmt.Errorf("%w: Builder resolution returned no selected Package", ErrWorkerBuilderUnavailable)
+	}
+	return state.Selected.PackageID, nil
 }
 
 func (s *Supervisor) stopWorkerPackage(ctx context.Context, load Manifest, driver *Driver) (State, error) {
@@ -202,6 +213,10 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	if !containsPluginKind(worker.Descriptor().Kinds, pluginprotocol.KindWorker) {
 		return pluginprotocol.Result{}, errors.New("selected Package is not a Worker Package")
 	}
+	builderPackageID, builderErr := s.workerBuilderPackageID(load)
+	if builderErr != nil && operation != pluginprotocol.OperationRemove {
+		return pluginprotocol.Result{}, builderErr
+	}
 	pocketID, item, _ := s.store.loadPocketContext(load.ID)
 	approvalID := strings.TrimSpace(item.Approval)
 	identity, identityErr := s.store.LocalIdentity()
@@ -219,7 +234,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		RequestID: authorizationRequestID,
 		Action:    operation, Capability: workerCapability,
 		PackageID: driver.Package, NodeID: identity.NodeID,
-		WorkerID: workerID,
+		WorkerID: workerID, BuilderPackageID: builderPackageID,
 		PocketID: pocketID, ItemID: load.ItemID, ApprovalID: approvalID,
 		CapabilityContext: append([]string(nil), load.Capabilities...),
 	}
@@ -246,7 +261,8 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		if authorizationOverride.Action != authorizationRequest.Action ||
 			authorizationOverride.Capability != authorizationRequest.Capability ||
 			authorizationOverride.PackageID != authorizationRequest.PackageID ||
-			(authorizationOverride.NodeID != "" && authorizationOverride.NodeID != authorizationRequest.NodeID) {
+			(authorizationOverride.NodeID != "" && authorizationOverride.NodeID != authorizationRequest.NodeID) ||
+			(authorizationOverride.BuilderPackageID != "" && authorizationOverride.BuilderPackageID != authorizationRequest.BuilderPackageID) {
 			return pluginprotocol.Result{}, errors.New("Worker authorization does not match the resolved Package action")
 		}
 		approvalID = strings.TrimSpace(authorizationOverride.ApprovalID)
@@ -260,7 +276,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 			ExpiresAt:  authorizationOverride.ExpiresAt,
 		}
 	}
-	resolutionCandidate := workerResolutionCandidate(worker, driver.Package, identity.NodeID, operation)
+	resolutionCandidate := workerResolutionCandidate(worker, driver.Package, identity.NodeID, operation, builderPackageID)
 	// An explicit composition is represented in the Computer Package graph.
 	// When the selected Worker is present there, use that graph record as the
 	// kernel candidate so invocation cannot silently drift from the observed
@@ -272,7 +288,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 				if !strings.EqualFold(strings.TrimSpace(observed.ID), strings.TrimSpace(driver.Package)) || observed.SourceKind != "composition" {
 					continue
 				}
-				resolutionCandidate = workerGraphResolutionCandidate(observed, identity.NodeID)
+				resolutionCandidate = workerGraphResolutionCandidate(observed, identity.NodeID, builderPackageID)
 				break
 			}
 		}
@@ -281,7 +297,8 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		packagekernel.ExecutionAdmissionRequest{
 			ID: authorizationRequestID, Capability: workerCapability, Action: operation,
 			PackageID: driver.Package, NodeID: identity.NodeID, WorkerID: workerID,
-			PocketID: pocketID, ItemID: load.ItemID, ApprovalID: approvalID,
+			BuilderPackageID: builderPackageID,
+			PocketID:         pocketID, ItemID: load.ItemID, ApprovalID: approvalID,
 			CapabilityContext: append([]string(nil), load.Capabilities...),
 		},
 		[]packagekernel.ResolutionCandidate{resolutionCandidate},
@@ -302,7 +319,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	result, invokeErr := invoker.Invoke(ctx, PluginInvocation{
 		Operation: operation, Kind: pluginprotocol.KindWorker, Load: load, Driver: driver,
 		PocketID: pocketID, ItemID: load.ItemID, PackageID: driver.Package, NodeID: authorization.NodeID,
-		WorkerID: authorization.WorkerID, ApprovalID: approvalID,
+		WorkerID: authorization.WorkerID, BuilderPackageID: authorization.BuilderPackageID, ApprovalID: approvalID,
 		CapabilityContext: append([]string(nil), authorization.CapabilityContext...), Authorization: &authorization,
 		Checkpoint: checkpoint,
 	})
@@ -310,11 +327,13 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	return result, invokeErr
 }
 
-func workerResolutionCandidate(worker Plugin, packageID, nodeID, operation string) packagekernel.ResolutionCandidate {
-	return packageResolutionCandidate(worker, packageID, nodeID, operation, packageprotocol.RoleWorker)
+func workerResolutionCandidate(worker Plugin, packageID, nodeID, operation, builderPackageID string) packagekernel.ResolutionCandidate {
+	candidate := packageResolutionCandidate(worker, packageID, nodeID, operation, packageprotocol.RoleWorker)
+	candidate.BuilderPackageID = builderPackageID
+	return candidate
 }
 
-func workerGraphResolutionCandidate(pkg HostRuntimePackage, nodeID string) packagekernel.ResolutionCandidate {
+func workerGraphResolutionCandidate(pkg HostRuntimePackage, nodeID, builderPackageID string) packagekernel.ResolutionCandidate {
 	roles := make([]packageprotocol.Role, 0, len(pkg.Roles))
 	for _, role := range pkg.Roles {
 		roles = append(roles, packageprotocol.Role(role))
@@ -325,8 +344,9 @@ func workerGraphResolutionCandidate(pkg HostRuntimePackage, nodeID string) packa
 	}
 	return packagekernel.ResolutionCandidate{
 		PackageID: pkg.ID, PackageRoles: roles, NodeID: nodeID,
-		Capabilities: append([]string(nil), pkg.Capabilities...),
-		Status:       status, Health: "healthy", Trust: "local",
+		BuilderPackageID: builderPackageID,
+		Capabilities:     append([]string(nil), pkg.Capabilities...),
+		Status:           status, Health: "healthy", Trust: "local",
 	}
 }
 
