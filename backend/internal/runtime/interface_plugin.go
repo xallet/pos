@@ -19,6 +19,7 @@ func NewLegacyAPIPlugin() InterfacePlugin   { return httpinterface.NewLegacyPlug
 func NewDisplayInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewDisplayPlugin()
 }
+func NewLinkInterfacePlugin() InterfacePlugin { return httpinterface.NewLinkPlugin() }
 
 type serverInterfaceFacade struct{ server *Server }
 
@@ -68,8 +69,6 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/pairing/tokens", Handler: http.HandlerFunc(s.handlePairingTokens)},
 		{Pattern: "/api/pairing/claim", Handler: http.HandlerFunc(s.handlePairingClaim)},
 		{Pattern: "/api/sync/events", Handler: http.HandlerFunc(s.handleSyncEvents)},
-		{Pattern: "/api/browser/inbox/poll", Handler: http.HandlerFunc(s.handleBrowserInboxPoll)},
-		{Pattern: "/api/browser/inbox/results", Handler: http.HandlerFunc(s.handleBrowserInboxResult)},
 		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
 		{Pattern: "/api/loads/", Handler: http.HandlerFunc(s.handleLoad)},
@@ -104,5 +103,13 @@ func (f serverInterfaceFacade) DisplayRoutes() []InterfaceRoute {
 		{Pattern: "/api/display/viewers/", Handler: http.HandlerFunc(s.handleDisplayViewer)},
 		{Pattern: "/api/display/sessions", Handler: http.HandlerFunc(s.handleOCIDisplaySessions)},
 		{Pattern: "/api/display/sessions/", Handler: http.HandlerFunc(s.handleOCIDisplaySession)},
+	}
+}
+
+func (f serverInterfaceFacade) LinkRoutes() []InterfaceRoute {
+	s := f.server
+	return []InterfaceRoute{
+		{Pattern: "/api/browser/inbox/poll", Handler: http.HandlerFunc(s.handleBrowserInboxPoll)},
+		{Pattern: "/api/browser/inbox/results", Handler: http.HandlerFunc(s.handleBrowserInboxResult)},
 	}
 }

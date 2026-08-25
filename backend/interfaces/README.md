@@ -10,8 +10,10 @@ outside the kernel contract.
 - `http/` defines the HTTP Interface Package contract and route contribution
   boundary. The runtime supplies an authentication-aware facade; it does not
   expose its database or provider implementations to the interface. The V1,
-  legacy, and display-control route groups are independently selectable HTTP
-  Interface Packages.
+  legacy, display-control, and Link route groups are independently selectable
+  HTTP Interface Packages. The Link group carries browser/mobile inbox
+  transport routes while durable inbox state and routing remain behind the
+  runtime facade.
 - `acp/` contains the ACP bridge, router, and event sink Interface Package.
 - `vncgateway/` contains the authenticated WebSocket byte gateway for private
   VNC, RDP, and SPICE display streams. It owns transport framing only; viewer

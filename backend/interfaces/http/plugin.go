@@ -30,6 +30,7 @@ type Facade interface {
 	V1Handler() http.Handler
 	LegacyRoutes() []Route
 	DisplayRoutes() []Route
+	LinkRoutes() []Route
 }
 
 type v1Plugin struct{}
@@ -78,4 +79,22 @@ func (displayPlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.DisplayRoutes()
+}
+
+type linkPlugin struct{}
+
+// NewLinkPlugin creates the independently selectable browser/mobile Link
+// Interface Package. Link routes still cross the host facade, so the
+// interface receives no kernel database or provider implementation directly.
+func NewLinkPlugin() Plugin { return linkPlugin{} }
+
+func (linkPlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-link", Version: "1.0.0", Prefix: "/api/browser"}
+}
+
+func (linkPlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.LinkRoutes()
 }

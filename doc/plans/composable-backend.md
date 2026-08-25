@@ -918,6 +918,9 @@ Managers and Builders without changing its portable declaration.
 - [x] Make display-control HTTP routes independently selectable as an
   Interface Package. The display route group crosses the public HTTP facade
   and can be omitted without mounting the legacy `/api/display/*` surface.
+- [x] Make browser/mobile Link inbox routes independently selectable as an
+  Interface Package. The Link route group crosses the public HTTP facade and
+  can be omitted without mounting `/api/browser/inbox/*`.
 - [ ] Keep interface-specific APIs outside the kernel data model. The VNC
   gateway has been extracted to `backend/interfaces`; remaining public API
   cleanup is still tracked.

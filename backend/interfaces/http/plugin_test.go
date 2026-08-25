@@ -14,6 +14,9 @@ func (testFacade) LegacyRoutes() []Route {
 func (testFacade) DisplayRoutes() []Route {
 	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
 }
+func (testFacade) LinkRoutes() []Route {
+	return []Route{{Pattern: "/api/browser/test", Handler: http.NotFoundHandler()}}
+}
 
 func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	v1 := NewV1Plugin()
@@ -36,5 +39,12 @@ func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	}
 	if routes := display.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/display/test" {
 		t.Fatalf("unexpected display routes: %+v", routes)
+	}
+	link := NewLinkPlugin()
+	if descriptor := link.Descriptor(); descriptor.ID != "xallet-api-link" || descriptor.Prefix != "/api/browser" {
+		t.Fatalf("unexpected Link descriptor: %+v", descriptor)
+	}
+	if routes := link.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/browser/test" {
+		t.Fatalf("unexpected Link routes: %+v", routes)
 	}
 }
