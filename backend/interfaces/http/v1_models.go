@@ -186,3 +186,19 @@ type V1Activity struct {
 	Message    string    `json:"message,omitempty"`
 	OccurredAt time.Time `json:"occurredAt"`
 }
+
+// V1Operation is the public projection of a user-visible request lifecycle.
+// Provider diagnostics and host-local state must remain behind the runtime
+// boundary; Result contains only the normalized operation result.
+type V1Operation struct {
+	ID          string         `json:"id"`
+	EntityID    string         `json:"entityId"`
+	Kind        string         `json:"kind"`
+	Subject     string         `json:"subject"`
+	Status      string         `json:"status"`
+	Message     string         `json:"message,omitempty"`
+	Result      map[string]any `json:"result,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+	CompletedAt *time.Time     `json:"completedAt,omitempty"`
+}

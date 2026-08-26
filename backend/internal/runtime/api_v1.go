@@ -53,6 +53,7 @@ type V1CompositionView = httpinterface.V1CompositionView
 type V1CompositionPackageReference = httpinterface.V1CompositionPackageReference
 type V1CompositionPackage = httpinterface.V1CompositionPackage
 type V1Activity = httpinterface.V1Activity
+type V1Operation = httpinterface.V1Operation
 
 type v1ActionInput struct {
 	Action string          `json:"action"`
@@ -130,8 +131,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Permissions(w, r, parts)
 	case "computers":
 		s.handleV1Computers(w, r, parts)
-	case "operations":
-		s.handleV1Operations(w, r, parts)
 	default:
 		v1Error(w, http.StatusNotFound, "not_found", "v1 resource not found", nil)
 	}
@@ -1262,24 +1261,6 @@ func capabilityObservationReason(status, readyReason string) string {
 	default:
 		return readyReason
 	}
-}
-
-func (s *Server) handleV1Operations(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) != 2 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	value, err := control.GetOperation(parts[1])
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	v1Write(w, value, http.StatusOK)
 }
 
 func (s *Server) v1Connections(control *ControlPlane) ([]V1Connection, error) {

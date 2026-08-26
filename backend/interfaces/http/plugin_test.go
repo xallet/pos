@@ -170,3 +170,22 @@ func TestV1HandlerOwnsCapabilityRoutes(t *testing.T) {
 		t.Fatalf("capability explanation route: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type operationFacade struct{ testFacade }
+
+func (operationFacade) V1Operation(id string) (V1Operation, bool, error) {
+	if id != "operation:one" {
+		return V1Operation{}, false, nil
+	}
+	return V1Operation{ID: id, Kind: "pocket.start", Status: "completed"}, true, nil
+}
+
+func TestV1HandlerOwnsOperationRoute(t *testing.T) {
+	routes := NewV1Plugin().Routes(operationFacade{})
+	request := httptest.NewRequest(http.MethodGet, "/v1/operations/operation:one", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"operation:one"`) {
+		t.Fatalf("operation route: %d %s", response.Code, response.Body.String())
+	}
+}

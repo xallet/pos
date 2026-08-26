@@ -26,6 +26,12 @@ type V1CapabilitySource interface {
 	V1CapabilityExplanation(string) (V1CapabilityExplanation, bool, error)
 }
 
+// V1OperationSource is the narrow host projection used by the HTTP Interface
+// Package for reading a user-visible operation.
+type V1OperationSource interface {
+	V1Operation(string) (V1Operation, bool, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -51,6 +57,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	composition, _ := facade.(V1CompositionSource)
 	activity, _ := facade.(V1ActivitySource)
 	capabilities, _ := facade.(V1CapabilitySource)
+	operations, _ := facade.(V1OperationSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -108,6 +115,26 @@ func NewV1Handler(facade Facade) http.Handler {
 			}
 			writeV1Response(w, value, http.StatusOK)
 			return
+		}
+		if strings.HasPrefix(path, "operations/") && operations != nil {
+			id := strings.TrimPrefix(path, "operations/")
+			if id != "" && !strings.Contains(id, "/") {
+				if r.Method != http.MethodGet {
+					writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+					return
+				}
+				value, found, err := operations.V1Operation(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "operation is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "operation was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
 		}
 		fallback.ServeHTTP(w, r)
 	})
