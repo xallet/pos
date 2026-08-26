@@ -22,6 +22,7 @@ func TestRepositoryCompositionsResolveIndependentPackages(t *testing.T) {
 	}{
 		{name: "minimal", wantEmpty: true},
 		{name: "desktop", wantPackages: []string{"xallet.io/browser-observer", "xallet.io/display-organizer", "xallet.io/oci-manager"}},
+		{name: "development", wantPackages: []string{"xallet.io/npm-manager"}},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			compositionPath := filepath.Join(root, "infra", "registry", "compositions", profile.name+".xallet.yaml")
@@ -62,7 +63,7 @@ func TestRepositoryCompositionsCanActivateWithoutBundledExecutables(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, profile := range []string{"minimal", "desktop"} {
+	for _, profile := range []string{"minimal", "desktop", "development"} {
 		t.Run(profile, func(t *testing.T) {
 			compositionPath := filepath.Join(root, "infra", "registry", "compositions", profile+".xallet.yaml")
 			t.Setenv("XALLET_COMPOSITION", compositionPath)

@@ -404,6 +404,9 @@ runtime routes that manager's typed requests to the scoped Package and uses an
 unscoped `package.install.action` Package only as the general fallback. This
 allows package-manager implementations to be composed independently without
 coupling them to xalletd; the naming convention is part of `xallet.installer.v1`.
+The development registry includes `xallet.io/npm-manager` as the first
+standalone scoped implementation; it reuses the public installer SDK while
+advertising only `package.install.action.npm`.
 
 The kernel's Builder prerequisite flow selects this Package when the active
 composition provides `package.install.action`. If it is not selected, the

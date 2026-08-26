@@ -109,11 +109,21 @@ func TestHandlerDescriptorAndOperationSurface(t *testing.T) {
 	}
 }
 
+func TestScopedHandlerRejectsOtherManager(t *testing.T) {
+	handler := NewHandler(Config{PluginID: "xallet.io/npm-manager", Manager: "npm"})
+	input := installerprotocol.NewRequest("install-foreign", installerprotocol.OperationInstall)
+	input.Manager, input.Package = "homebrew", "jq"
+	response := invokeRequest(handler, pluginprotocol.OperationApply, input)
+	if response.OK {
+		t.Fatalf("scoped npm Manager accepted a homebrew request: %+v", response)
+	}
+}
+
 func invokeRequest(handler Handler, operation string, input installerprotocol.Request) pluginprotocol.Response {
 	payload, _ := json.Marshal(input)
 	return handler.Handle(pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: input.RequestID + ":plugin", Operation: operation,
-		Plugin: DefaultPluginID, Kind: pluginprotocol.KindManager, Intent: payload,
+		Plugin: handler.config.PluginID, Kind: pluginprotocol.KindManager, Intent: payload,
 	})
 }
 

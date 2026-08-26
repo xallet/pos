@@ -27,6 +27,7 @@ type ExecCommandRunner = installerprobe.ExecCommandRunner
 type Config struct {
 	PluginID string
 	Version  string
+	Manager  string
 	LookPath func(string) (string, error)
 	Runner   CommandRunner
 }
@@ -42,6 +43,7 @@ func NewHandler(config Config) Handler {
 	if strings.TrimSpace(config.Version) == "" {
 		config.Version = DefaultPluginVersion
 	}
+	config.Manager = strings.ToLower(strings.TrimSpace(config.Manager))
 	if config.LookPath == nil {
 		config.LookPath = exec.LookPath
 	}
@@ -81,6 +83,12 @@ func (h Handler) HandleContext(ctx context.Context, request pluginprotocol.Reque
 	if err := input.Validate(); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
+	if manager := h.config.Manager; manager != "" {
+		if input.Manager != "" && !strings.EqualFold(strings.TrimSpace(input.Manager), manager) {
+			return pluginprotocol.ErrorResponse(request, fmt.Errorf("scoped installer Manager %q cannot handle %q", manager, input.Manager))
+		}
+		input.Manager = manager
+	}
 	if input.RequestID == "" {
 		input.RequestID = requestID(request)
 	}
@@ -95,12 +103,16 @@ func (h Handler) HandleContext(ctx context.Context, request pluginprotocol.Reque
 }
 
 func (h Handler) descriptor() pluginprotocol.Descriptor {
+	provides := []string{"package.install.action", "package.remove.action", "package.update.action", "package.list", "package.builder.catalog"}
+	if h.config.Manager != "" {
+		provides = []string{installerprotocol.ScopedInstallActionCapability(h.config.Manager)}
+	}
 	return pluginprotocol.Descriptor{
 		ID: h.config.PluginID, Version: h.config.Version, Protocol: pluginprotocol.Version,
 		Roles: []string{"manager"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction, pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityRemove, pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"package.install.action", "package.remove.action", "package.update.action", "package.list", "package.builder.catalog"},
+		Provides:     provides,
 		Permissions:  []string{"process"},
 	}
 }
@@ -144,7 +156,7 @@ func (h Handler) execute(parent context.Context, request pluginprotocol.Request,
 		base.Installations = installations
 		return base, err
 	case installerprotocol.OperationCatalog:
-		base.Recipes = installerprobe.BuilderRecipesFor(input.Capability)
+		base.Recipes = h.builderRecipes(input.Capability)
 		if len(base.Recipes) == 0 {
 			return base, fmt.Errorf("no trusted installation recipe for %s", input.Capability)
 		}
@@ -152,6 +164,20 @@ func (h Handler) execute(parent context.Context, request pluginprotocol.Request,
 	default:
 		return base, fmt.Errorf("unsupported installer operation %q", input.Operation)
 	}
+}
+
+func (h Handler) builderRecipes(capability string) []installerprotocol.BuilderRecipe {
+	recipes := installerprobe.BuilderRecipesFor(capability)
+	if h.config.Manager == "" {
+		return recipes
+	}
+	filtered := make([]installerprotocol.BuilderRecipe, 0, len(recipes))
+	for _, recipe := range recipes {
+		if strings.EqualFold(strings.TrimSpace(recipe.Manager), h.config.Manager) {
+			filtered = append(filtered, recipe)
+		}
+	}
+	return filtered
 }
 
 func (h Handler) actions() installerprobe.Actions {
