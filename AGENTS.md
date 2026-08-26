@@ -85,7 +85,7 @@
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.
 - Keep adapters replaceable. Adapter code should capture provider events or expose provider capabilities, then hand normalized requests to Xallet.
 - Keep backend scope tight: `backend/internal/runtime` is the active backend core. Add new backend packages only when they support the gateway control plane directly.
-- Standalone Package projects under `backend/cmd/xallet-plugin-*` and
+- Standalone Package projects under `backend/cmd/xallet-package-*` and
   `backend/components/` may import public `backend/protocol` and
   `backend/transport` contracts plus explicitly documented public SDKs. They
   must not import `backend/internal/*`, `backend/kernel`, another component's

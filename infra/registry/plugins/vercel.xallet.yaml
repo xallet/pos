@@ -15,7 +15,7 @@ capabilities:
   - apply
   - observe
   - remove
-executable: backend/bin/xallet-plugin-vercel
+executable: backend/bin/xallet-package-vercel
 transport: ipc
 permissions:
   - network

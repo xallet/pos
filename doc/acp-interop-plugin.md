@@ -20,12 +20,12 @@ session and task ownership remains with Xallet.
 
 ## One plugin, three modes
 
-The single `xallet-plugin-acp` artifact has three modes:
+The single `xallet-package-acp` artifact has three modes:
 
 ```text
-xallet-plugin-acp             xallet.plugin.v1 handshake/lifecycle process
-xallet-plugin-acp bridge      long-lived ACP stdio bridge
-xallet-plugin-acp router      authenticated HTTP router for local ACP agents
+xallet-package-acp             xallet.plugin.v1 handshake/lifecycle process
+xallet-package-acp bridge      long-lived ACP stdio bridge
+xallet-package-acp router      authenticated HTTP router for local ACP agents
 ```
 
 The plugin manifest is
@@ -45,7 +45,7 @@ audit records.
 The router accepts the existing agent configuration format. Start it with:
 
 ```sh
-xallet-plugin-acp router --config router.config.json
+xallet-package-acp router --config router.config.json
 ```
 
 `XALLET_ACP_ROUTER_CONFIG` supplies the default config path. The router's
@@ -57,7 +57,7 @@ Xallet plugin protocol wire.
 Start a stdio bridge with:
 
 ```sh
-xallet-plugin-acp bridge
+xallet-package-acp bridge
 ```
 
 The existing `XALLET_ACP_EVENT_SINK_*`, source-node, workspace, purpose, and

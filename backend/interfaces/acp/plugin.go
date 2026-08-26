@@ -1,5 +1,5 @@
 // Package acp owns ACP's Xallet Package boundary. The command under
-// backend/cmd/xallet-plugin-acp only selects a process mode and wires streams;
+// backend/cmd/xallet-package-acp only selects a process mode and wires streams;
 // descriptor, protocol validation, and ACP lifecycle handling live here.
 package acp
 

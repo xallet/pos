@@ -124,7 +124,7 @@ provider lifecycle operations:
 ```text
 xalletd: Pocket intent, Load identity, provider operation
         ↓  xallet.plugin.v1 handshake + request
-xallet-plugin-cloudflare / xallet-plugin-vercel
+xallet-package-cloudflare / xallet-package-vercel
         ↓  provider CLI or API, using inherited credentials
 provider deployment
         ↑  normalized result and provider output

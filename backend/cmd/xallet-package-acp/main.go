@@ -1,4 +1,4 @@
-// xallet-plugin-acp packages ACP's long-lived stdio bridge and HTTP router as
+// xallet-package-acp packages ACP's long-lived stdio bridge and HTTP router as
 // one replaceable Xallet interop plugin. The default mode speaks the versioned
 // Xallet plugin protocol; helper modes own only ACP transport mechanics.
 package main
@@ -39,12 +39,12 @@ func main() {
 		err = fmt.Errorf("unknown ACP plugin mode %q (use plugin, bridge, or router)", mode)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "xallet-plugin-acp:", err)
+		fmt.Fprintln(os.Stderr, "xallet-package-acp:", err)
 		os.Exit(1)
 	}
 }
 func runBridge() error {
-	logger := log.New(os.Stderr, "xallet-plugin-acp bridge: ", log.LstdFlags|log.Lmsgprefix)
+	logger := log.New(os.Stderr, "xallet-package-acp bridge: ", log.LstdFlags|log.Lmsgprefix)
 	client := sink.NewClient(sink.Config{
 		EventSinkURL:       os.Getenv("XALLET_ACP_EVENT_SINK_URL"),
 		EventSinkToken:     os.Getenv("XALLET_ACP_EVENT_SINK_TOKEN"),
@@ -79,10 +79,10 @@ func runRouter(args []string) error {
 	go func() {
 		<-ctx.Done()
 		if shutdownErr := server.Shutdown(); shutdownErr != nil && !errors.Is(shutdownErr, context.Canceled) {
-			log.Printf("xallet-plugin-acp router shutdown: %v", shutdownErr)
+			log.Printf("xallet-package-acp router shutdown: %v", shutdownErr)
 		}
 	}()
-	log.Printf("xallet-plugin-acp router listening on %s", config.Listen)
+	log.Printf("xallet-package-acp router listening on %s", config.Listen)
 	return server.ListenAndServe()
 }
 

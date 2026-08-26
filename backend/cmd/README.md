@@ -64,9 +64,9 @@ owns Docker, Podman, and Apple Container lifecycle mechanics and typed engine
 inventory probes through `xallet.oci.v1`, served over persistent local Package
 IPC when selected by the registry.
 
-The provider entrypoints `xallet-plugin-cloudflare`,
-`xallet-plugin-kubernetes`, `xallet-plugin-terraform`, and
-`xallet-plugin-vercel` are thin launchers for the scoped Organizer Packages
+The provider entrypoints `xallet-package-cloudflare`,
+`xallet-package-kubernetes`, `xallet-package-terraform`, and
+`xallet-package-vercel` are thin launchers for the scoped Organizer Packages
 under `backend/components/organizers/`. They serve persistent local IPC when
 selected by the registry, while their provider command mappings do not live in
 `cmd`.
@@ -74,7 +74,7 @@ selected by the registry, while their provider command mappings do not live in
 ## Building Package entrypoints
 
 From the repository root, `npm run build:packages` builds every discovered
-`xallet-package-*` and `xallet-plugin-*` entrypoint into `backend/bin/`, which
+`xallet-package-*` entrypoint into `backend/bin/`, which
 is the path used by the registry manifests. Use `--only` for one Package or
 `--platform`/`--arch` for a cross-platform build, for example:
 

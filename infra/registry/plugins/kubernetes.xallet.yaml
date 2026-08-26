@@ -16,7 +16,7 @@ capabilities:
   - apply
   - observe
   - remove
-executable: backend/bin/xallet-plugin-kubernetes
+executable: backend/bin/xallet-package-kubernetes
 transport: ipc
 permissions:
   - network

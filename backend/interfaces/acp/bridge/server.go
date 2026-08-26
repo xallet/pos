@@ -192,7 +192,7 @@ func (s *Server) initialize(id any) responseMessage {
 		Result: map[string]any{
 			"protocolVersion": "0.1",
 			"serverInfo": map[string]any{
-				"name":    "xallet-plugin-acp",
+				"name":    "xallet-package-acp",
 				"version": "0.1.0",
 			},
 			"capabilities": map[string]any{
@@ -487,7 +487,7 @@ func (s *Server) emit(ctx context.Context, eventType string, session *sessionRec
 		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Source: sink.ActivitySource{
 			System:    "xallet",
-			Bridge:    "xallet-plugin-acp",
+			Bridge:    "xallet-package-acp",
 			NodeID:    config.SourceNodeID,
 			ClientID:  stringValue(raw["clientId"]),
 			SubjectID: stringValue(raw["subjectId"]),

@@ -129,7 +129,7 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 		}
 		command := strings.TrimPrefix(executablePath, executablePrefix)
 		command = strings.TrimSuffix(command, ".exe")
-		if command == "" || strings.Contains(command, "/") || (!strings.HasPrefix(command, "xallet-package-") && !strings.HasPrefix(command, "xallet-plugin-")) {
+		if command == "" || strings.Contains(command, "/") || !strings.HasPrefix(command, "xallet-package-") {
 			violations = append(violations, fmt.Sprintf("%s: executable %q is not a registry Package command", display, executable))
 			continue
 		}
@@ -210,7 +210,7 @@ func registryPackageCommands(backendRoot string) ([]string, error) {
 		if !entry.IsDir() || entry.Name() == "xallet-package-boundary-check" {
 			continue
 		}
-		if !strings.HasPrefix(entry.Name(), "xallet-package-") && !strings.HasPrefix(entry.Name(), "xallet-plugin-") {
+		if !strings.HasPrefix(entry.Name(), "xallet-package-") {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(commandsRoot, entry.Name(), "main.go")); err == nil {
@@ -339,11 +339,11 @@ func checkCommandBoundaries(backendRoot string) ([]string, error) {
 
 func packageRoots(backendRoot string) ([]string, error) {
 	roots := []string{}
-	pluginRoots, err := filepath.Glob(filepath.Join(backendRoot, "cmd", "xallet-plugin-*"))
+	commandRoots, err := filepath.Glob(filepath.Join(backendRoot, "cmd", "xallet-package-*"))
 	if err != nil {
 		return nil, err
 	}
-	roots = append(roots, pluginRoots...)
+	roots = append(roots, commandRoots...)
 	componentsRoot := filepath.Join(backendRoot, "components")
 	entries, err := os.ReadDir(componentsRoot)
 	if err != nil {

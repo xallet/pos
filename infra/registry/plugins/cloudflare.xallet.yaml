@@ -15,7 +15,7 @@ capabilities:
   - apply
   - observe
   - remove
-executable: backend/bin/xallet-plugin-cloudflare
+executable: backend/bin/xallet-package-cloudflare
 transport: ipc
 permissions:
   - network

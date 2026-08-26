@@ -10,7 +10,7 @@ import (
 func TestCheckPackageBoundariesRejectsPrivateKernelAndDatabaseImports(t *testing.T) {
 	root := t.TempDir()
 	backendRoot := filepath.Join(root, "backend")
-	if err := os.MkdirAll(filepath.Join(backendRoot, "cmd", "xallet-plugin-test"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(backendRoot, "cmd", "xallet-package-test"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(backendRoot, "components", "workers"), 0o755); err != nil {
@@ -19,7 +19,7 @@ func TestCheckPackageBoundariesRejectsPrivateKernelAndDatabaseImports(t *testing
 	if err := os.WriteFile(filepath.Join(backendRoot, "go.mod"), []byte("module github.com/akive/xallet/backend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pluginFile := filepath.Join(backendRoot, "cmd", "xallet-plugin-test", "main.go")
+	pluginFile := filepath.Join(backendRoot, "cmd", "xallet-package-test", "main.go")
 	contents := "package main\nimport (\n _ \"github.com/akive/xallet/backend/kernel\"\n _ \"database/sql\"\n)\n"
 	if err := os.WriteFile(pluginFile, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)

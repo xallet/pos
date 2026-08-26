@@ -19,7 +19,7 @@ capabilities:
   - observe
   - remove
   - health
-executable: backend/bin/xallet-plugin-acp
+executable: backend/bin/xallet-package-acp
 permissions:
   - process
   - network

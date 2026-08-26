@@ -17,7 +17,7 @@ capabilities:
   - apply
   - observe
   - remove
-executable: backend/bin/xallet-plugin-terraform
+executable: backend/bin/xallet-package-terraform
 transport: ipc
 permissions:
   - network

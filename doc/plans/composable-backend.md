@@ -510,7 +510,7 @@ Directory rules:
   `backend/sdk/computerprobe` SDK; the Computer Observer Organizer Package and
   xalletd's unconfigured fallback consume aggregate facts without interface
   names, addresses, host paths, or process details.
-- [x] `npm run build:packages` produces all 26 registry Package entrypoints at
+- [x] `npm run build:packages` produces all 62 registry Package entrypoints at
   the executable paths declared by their manifests, including cross-platform
   target selection.
 - [x] Supervisor shutdown stops lifecycle-managed Package processes and lets
@@ -613,7 +613,7 @@ only through the versioned IPC/RPC contract.
 
 - [x] Make the HTTP API an Interface Package attached to the kernel.
 - [x] Make ACP an Interface Package. Its protocol handler and descriptor live
-  under `backend/interfaces/acp`; `backend/cmd/xallet-plugin-acp` only selects
+  under `backend/interfaces/acp`; `backend/cmd/xallet-package-acp` only selects
   plugin, bridge, or router startup. The `interface` invocation kind is a
   boundary kind, while ACP remains a Worker Package rather than being
   mislabeled as a Manager.
@@ -1049,7 +1049,7 @@ it.
   enforces their import boundaries.
 - [x] Build all registry Package entrypoints independently into the manifest
   paths with `npm run build:packages`; the cross-platform helper discovers
-  `xallet-package-*` and `xallet-plugin-*` commands without starting them.
+  `xallet-package-*` commands without starting them.
 - [x] Enforce registry Package artifact alignment with
   `xallet-package-boundary-check`: every plugin manifest maps to one command,
   one scoped implementation, and a tested implementation directory, and no
