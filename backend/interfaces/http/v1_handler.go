@@ -95,6 +95,18 @@ type V1WorkerHandoffActionSource interface {
 	V1WorkerHandoffAction(context.Context, string, V1ActionInput) (V1WorkerHandoff, error)
 }
 
+// V1ComputerSource is the public Computer monitor and detail projection
+// surface.
+type V1ComputerSource interface {
+	V1Computers() ([]V1ComputerMonitorEntry, error)
+	V1Computer(string) (V1ComputerDetail, bool, error)
+}
+
+// V1ComputerActionSource owns explicit Computer refresh commands.
+type V1ComputerActionSource interface {
+	V1ComputerAction(string, V1ActionInput) (V1Operation, error)
+}
+
 // V1PermissionSource is the public permission policy CRUD surface. Approval
 // actions use a distinct asynchronous contract and are not included here.
 type V1PermissionSource interface {
@@ -148,6 +160,8 @@ func NewV1Handler(facade Facade) http.Handler {
 	loadActions, _ := facade.(V1LoadActionSource)
 	workerHandoffs, _ := facade.(V1WorkerHandoffSource)
 	workerHandoffActions, _ := facade.(V1WorkerHandoffActionSource)
+	computers, _ := facade.(V1ComputerSource)
+	computerActions, _ := facade.(V1ComputerActionSource)
 	permissions, _ := facade.(V1PermissionSource)
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -430,6 +444,47 @@ func NewV1Handler(facade Facade) http.Handler {
 				}
 				if !found {
 					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Worker handoff was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if path == "computers" && computers != nil && r.Method == http.MethodGet {
+			values, err := computers.V1Computers()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Computers are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if strings.HasPrefix(path, "computers/") && strings.HasSuffix(path, "/actions") && computerActions != nil && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "computers/"), "/actions")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ActionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := computerActions.V1ComputerAction(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusAccepted)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "computers/") && computers != nil && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "computers/")
+			if id != "" && !strings.Contains(id, "/") {
+				value, found, err := computers.V1Computer(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Computer is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Computer was not found")
 					return
 				}
 				writeV1Response(w, value, http.StatusOK)

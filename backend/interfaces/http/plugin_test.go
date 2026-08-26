@@ -395,6 +395,40 @@ func TestV1HandlerOwnsWorkerHandoffRoutes(t *testing.T) {
 	}
 }
 
+type computerFacade struct{ testFacade }
+
+func (computerFacade) V1Computers() ([]V1ComputerMonitorEntry, error) {
+	return []V1ComputerMonitorEntry{{NodeID: "computer:one", Platform: "desktop", TrustLevel: "trusted"}}, nil
+}
+
+func (computerFacade) V1Computer(id string) (V1ComputerDetail, bool, error) {
+	if id != "computer:one" {
+		return V1ComputerDetail{}, false, nil
+	}
+	return V1ComputerDetail{V1ComputerMonitorEntry: V1ComputerMonitorEntry{NodeID: id, Platform: "desktop"}, Software: V1ComputerSoftware{}}, true, nil
+}
+
+func (computerFacade) V1ComputerAction(id string, input V1ActionInput) (V1Operation, error) {
+	return V1Operation{ID: "operation:" + id, Kind: "computer." + input.Action, Status: "accepted"}, nil
+}
+
+func TestV1HandlerOwnsComputerRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(computerFacade{})
+	request := httptest.NewRequest(http.MethodGet, "/v1/computers", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"computer:one"`) {
+		t.Fatalf("computer list: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodPost, "/v1/computers/computer:one/actions", strings.NewReader(`{"action":"refresh"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"computer.refresh"`) {
+		t.Fatalf("computer action: %d %s", response.Code, response.Body.String())
+	}
+}
+
 type permissionFacade struct{ testFacade }
 
 func (permissionFacade) V1Permissions() ([]V1Permission, error) {

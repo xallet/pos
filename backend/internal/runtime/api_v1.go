@@ -31,11 +31,6 @@ type v1ErrorEnvelope struct {
 	} `json:"error"`
 }
 
-type V1ComputerDetail struct {
-	ComputerMonitorEntry
-	Software V1ComputerSoftware `json:"software"`
-}
-
 type V1Connection = httpinterface.V1Connection
 type V1Permission = httpinterface.V1Permission
 type V1Capability = httpinterface.V1Capability
@@ -44,6 +39,7 @@ type V1ResolutionStep = httpinterface.V1ResolutionStep
 type V1CapabilityResolution = httpinterface.V1CapabilityResolution
 type V1CapabilityExplanation = httpinterface.V1CapabilityExplanation
 type V1ComputerSoftware = httpinterface.V1ComputerSoftware
+type V1ComputerDetail = httpinterface.V1ComputerDetail
 type V1SoftwarePackage = httpinterface.V1SoftwarePackage
 type V1Installation = httpinterface.V1Installation
 type V1SoftwareWorker = httpinterface.V1SoftwareWorker
@@ -112,8 +108,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Connections(w, r, parts)
 	case "permissions":
 		s.handleV1Permissions(w, r, parts)
-	case "computers":
-		s.handleV1Computers(w, r, parts)
 	default:
 		v1Error(w, http.StatusNotFound, "not_found", "v1 resource not found", nil)
 	}
@@ -436,132 +430,8 @@ func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, par
 	v1MethodNotAllowed(w)
 }
 
-func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts []string) {
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	entries, err := control.ListComputerMonitorEntries()
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	if len(parts) == 1 {
-		if r.Method != http.MethodGet {
-			v1MethodNotAllowed(w)
-			return
-		}
-		v1Collection(w, entries)
-		return
-	}
-	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
-		s.handleV1ComputerAction(w, r, control, parts[1])
-		return
-	}
-	if len(parts) != 2 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	for _, entry := range entries {
-		if entry.NodeID == parts[1] {
-			inventory, inventoryErr := control.GetHostRuntimeInventory(entry.NodeID)
-			if inventoryErr != nil {
-				v1Write(w, V1ComputerDetail{ComputerMonitorEntry: entry, Software: V1ComputerSoftware{Packages: []V1SoftwarePackage{}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}, Relations: []V1SoftwareRelation{}}}, http.StatusOK)
-				return
-			}
-			v1Write(w, v1ComputerDetail(entry, inventory), http.StatusOK)
-			return
-		}
-	}
-	v1Error(w, http.StatusNotFound, "not_found", "computer not found", nil)
-}
-
-func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) V1ComputerDetail {
-	software := V1ComputerSoftware{
-		Packages:      make([]V1SoftwarePackage, 0, len(inventory.Packages)),
-		Workers:       make([]V1SoftwareWorker, 0, len(inventory.Workers)),
-		Containers:    make([]V1SoftwareContainer, 0, len(inventory.Containers)),
-		Installations: make([]V1Installation, 0, len(inventory.Installations)),
-		Relations:     make([]V1SoftwareRelation, 0, len(inventory.Relations)),
-	}
-	provides := map[string][]string{}
-	for _, relation := range inventory.Relations {
-		if relation.Kind == "provides" {
-			provides[relation.From] = append(provides[relation.From], relation.To)
-		}
-	}
-	for _, pkg := range inventory.Installations {
-		software.Installations = append(software.Installations, V1Installation{
-			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, PackageID: pkg.PackageID,
-			Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
-		})
-	}
-	for _, pkg := range inventory.Packages {
-		software.Packages = append(software.Packages, V1SoftwarePackage{
-			ID: pkg.ID, Name: pkg.Name, Roles: packageRoleStrings(pkg.Roles), SourceKind: pkg.SourceKind, Version: pkg.Version,
-			InstalledBy: pkg.InstalledBy, RuntimeID: string(pkg.RuntimeID), Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status,
-			Ownership: pkg.Ownership, Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
-		})
-	}
-	for _, worker := range inventory.Workers {
-		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
-	}
-	for _, container := range inventory.Containers {
-		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt})
-	}
-	for _, relation := range inventory.Relations {
-		software.Relations = append(software.Relations, V1SoftwareRelation{From: relation.From, To: relation.To, Kind: relation.Kind, Evidence: append([]string(nil), relation.Evidence...), Confidence: relation.Confidence, ObservedByPackageID: relation.ObservedByPackageID, ObservedAt: relation.ObservedAt})
-	}
-	sort.Slice(software.Installations, func(i, j int) bool { return software.Installations[i].ID < software.Installations[j].ID })
-	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
-	sort.Slice(software.Workers, func(i, j int) bool { return software.Workers[i].ID < software.Workers[j].ID })
-	sort.Slice(software.Containers, func(i, j int) bool { return software.Containers[i].ID < software.Containers[j].ID })
-	sort.Slice(software.Relations, func(i, j int) bool {
-		if software.Relations[i].From != software.Relations[j].From {
-			return software.Relations[i].From < software.Relations[j].From
-		}
-		if software.Relations[i].To != software.Relations[j].To {
-			return software.Relations[i].To < software.Relations[j].To
-		}
-		return software.Relations[i].Kind < software.Relations[j].Kind
-	})
-	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
-}
-
 func isProductSoftwarePackage(pkg HostRuntimePackage) bool {
 	return len(pkg.Roles) > 0
-}
-
-func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, computerID string) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	if request.Action != "refresh" {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "computer actions are refresh", nil)
-		return
-	}
-	identity, err := s.store.LocalIdentity()
-	if err != nil || identity.NodeID != computerID {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "only the local Computer can refresh itself", nil)
-		return
-	}
-	op, err := control.CreateOperation("computer.refresh", "computer:"+computerID)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	go func() {
-		_, _ = control.UpdateOperation(op.ID, OperationRunning, "refreshing Computer inventory", nil)
-		err := s.publishRuntimeInventory(context.Background(), s.supervisor.ProbeEngineInventory(context.Background()))
-		if err != nil {
-			_, _ = control.UpdateOperation(op.ID, OperationFailed, err.Error(), nil)
-			return
-		}
-		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "Computer inventory refreshed", nil)
-	}()
-	v1Write(w, op, http.StatusAccepted)
 }
 
 func (s *Server) publicV1Capabilities(control *ControlPlane) ([]V1Capability, map[string][]V1CapabilityReason, error) {

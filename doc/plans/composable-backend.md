@@ -354,9 +354,10 @@ Directory rules:
   It now also owns `/v1` metadata, `/v1/openapi.json`, `/v1/connections`
   mutations, and `/v1/permissions` CRUD.
   Runtime supplies only public composition, activity, capability, operation,
-  connection and permission projections plus pairing action results; remaining
-  V1 Pocket, Load, and Worker Handoff routes now use the same public facade
-  boundary; remaining V1 routes still cross the temporary handler seam.
+  connection and permission projections plus pairing action results; V1
+  Pocket, Load, Worker Handoff, and Computer routes now use the same public
+  facade boundary. Entity/Profile routes still cross the temporary handler
+  seam.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
   `backend/interfaces/acp`; its `cmd` project is launcher wiring only.
 - [x] SQLite schema evolution is scoped to the PHP

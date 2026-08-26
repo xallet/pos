@@ -21,8 +21,9 @@ outside the kernel contract.
   the `/v1` metadata and `/v1/openapi.json` entry routes, `/v1/connections`
   and `/v1/permissions` CRUD routes, `/v1/pockets` and `/v1/loads` resource
   and action routes, and asks the host facade only for public projections and
-  action results, including Worker Handoff records and actions; remaining V1
-  routes are delegated through the temporary V1 handler seam.
+  action results, including Worker Handoff records and actions plus Computer
+  monitoring and refresh; remaining V1 routes are delegated through the
+  temporary V1 handler seam.
   The registry group exposes composition and Package lifecycle metadata through
   the facade. The Entity control-plane group exposes identity, node
   membership, account, routing, event, pairing, ingress, and replication

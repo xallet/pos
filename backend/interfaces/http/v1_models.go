@@ -161,6 +161,80 @@ type V1WorkerHandoff struct {
 	UpdatedAt      time.Time           `json:"updatedAt"`
 }
 
+// V1ComputerHealth is the privacy-safe health summary of a Computer. It
+// contains no process arguments, addresses, native IDs, or user data.
+type V1ComputerHealth struct {
+	Status                          string    `json:"status"`
+	InventoryFresh                  bool      `json:"inventoryFresh"`
+	AvailableRuntimeCount           int       `json:"availableRuntimeCount,omitempty"`
+	ReadyRuntimeCount               int       `json:"readyRuntimeCount,omitempty"`
+	PlacementReady                  bool      `json:"placementReady"`
+	PlacementReasons                []string  `json:"placementReasons,omitempty"`
+	ObservedContainerCount          int       `json:"observedContainerCount,omitempty"`
+	ManagedContainerCount           int       `json:"managedContainerCount,omitempty"`
+	ExternalContainerCount          int       `json:"externalContainerCount,omitempty"`
+	ManagedNetworkCount             int       `json:"managedNetworkCount,omitempty"`
+	ExternalNetworkCount            int       `json:"externalNetworkCount,omitempty"`
+	ManagedVolumeCount              int       `json:"managedVolumeCount,omitempty"`
+	ExternalVolumeCount             int       `json:"externalVolumeCount,omitempty"`
+	UnhealthyContainerCount         int       `json:"unhealthyContainerCount,omitempty"`
+	ExternalUnhealthyContainerCount int       `json:"externalUnhealthyContainerCount,omitempty"`
+	ManagedCPUPercent               float64   `json:"managedCpuPercent,omitempty"`
+	ManagedMemoryBytes              uint64    `json:"managedMemoryBytes,omitempty"`
+	ManagedCPUMetricsObserved       bool      `json:"managedCpuMetricsObserved,omitempty"`
+	ManagedMemoryMetricsObserved    bool      `json:"managedMemoryMetricsObserved,omitempty"`
+	ExternalCPUPercent              float64   `json:"externalCpuPercent,omitempty"`
+	ExternalMemoryBytes             uint64    `json:"externalMemoryBytes,omitempty"`
+	ExternalCPUMetricsObserved      bool      `json:"externalCpuMetricsObserved,omitempty"`
+	ExternalMemoryMetricsObserved   bool      `json:"externalMemoryMetricsObserved,omitempty"`
+	ResourcePressureKnown           bool      `json:"resourcePressureKnown"`
+	ResourcePressureReason          string    `json:"resourcePressureReason,omitempty"`
+	Reasons                         []string  `json:"reasons,omitempty"`
+	ObservedAt                      time.Time `json:"observedAt,omitempty"`
+}
+
+type V1ComputerLoadSummary struct {
+	ObservedLoadCount         int `json:"observedLoadCount,omitempty"`
+	CurrentPlacementLoadCount int `json:"currentPlacementLoadCount,omitempty"`
+	UnplannedLoadCount        int `json:"unplannedLoadCount,omitempty"`
+	HistoricalLoadCount       int `json:"historicalLoadCount,omitempty"`
+	FreshLoadCount            int `json:"freshLoadCount,omitempty"`
+	StaleLoadCount            int `json:"staleLoadCount,omitempty"`
+	DesiredRunningCount       int `json:"desiredRunningCount,omitempty"`
+	RunningCount              int `json:"runningCount,omitempty"`
+	StartingCount             int `json:"startingCount,omitempty"`
+	BlockedCount              int `json:"blockedCount,omitempty"`
+	FailedCount               int `json:"failedCount,omitempty"`
+	UnhealthyCount            int `json:"unhealthyCount,omitempty"`
+}
+
+// V1ComputerMonitorEntry is the compact operator view of one host Computer.
+// A Computer without fresh inventory remains visible with unknown health.
+type V1ComputerMonitorEntry struct {
+	NodeID                       string                `json:"nodeId"`
+	Platform                     string                `json:"platform,omitempty"`
+	Placement                    string                `json:"placement"`
+	TrustLevel                   string                `json:"trustLevel"`
+	LastSeen                     time.Time             `json:"lastSeen,omitempty"`
+	ObservedAt                   time.Time             `json:"observedAt,omitempty"`
+	Health                       V1ComputerHealth      `json:"health"`
+	Loads                        V1ComputerLoadSummary `json:"loads"`
+	PackageCount                 int                   `json:"packageCount,omitempty"`
+	ManagerPackageCount          int                   `json:"managerPackageCount,omitempty"`
+	BuilderPackageCount          int                   `json:"builderPackageCount,omitempty"`
+	BrowserContextCount          int                   `json:"browserContextCount,omitempty"`
+	AvailableBrowserContextCount int                   `json:"availableBrowserContextCount,omitempty"`
+	GuestComputerCount           int                   `json:"guestComputerCount,omitempty"`
+	RunningGuestComputerCount    int                   `json:"runningGuestComputerCount,omitempty"`
+}
+
+// V1ComputerDetail combines the monitor entry with the observed Package,
+// Worker, Container, and relationship graph for a single Computer.
+type V1ComputerDetail struct {
+	V1ComputerMonitorEntry
+	Software V1ComputerSoftware `json:"software"`
+}
+
 // V1PairingToken is the public projection returned when a Computer pairing
 // action starts. Peer roles are strings so this model remains independent of
 // kernel topology enums.
