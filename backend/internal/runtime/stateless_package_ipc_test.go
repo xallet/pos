@@ -27,6 +27,7 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/cargo-manager", name: "xallet-package-cargo-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/homebrew-manager", name: "xallet-package-homebrew-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/npm-manager", name: "xallet-package-npm-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/node-builder", name: "xallet-package-node-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/pip-manager", name: "xallet-package-pip-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/installer-observer", name: "xallet-package-installer-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/oci-observer", name: "xallet-package-oci-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},

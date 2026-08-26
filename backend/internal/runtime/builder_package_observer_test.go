@@ -308,9 +308,13 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	python := recordingScopedBuilderPackage{
 		id: "xallet.io/python-builder", capability: builderprotocol.ScopedObservationCapability("python"), packageID: "package:toolchain/python",
 	}
+	node := recordingScopedBuilderPackage{
+		id: "xallet.io/node-builder", capability: builderprotocol.ScopedObservationCapability("node"), packageID: "package:toolchain/node",
+	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetPlugin(toolchain)
 	supervisor.SetPlugin(python)
+	supervisor.SetPlugin(node)
 	supervisor.packageSelectionMu.Lock()
 	supervisor.activePluginManifests = map[string]PluginManifest{
 		strings.ToLower(toolchain.id): {
@@ -321,6 +325,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 			ID: python.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
 			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{python.capability},
 		},
+		strings.ToLower(node.id): {
+			ID: node.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{node.capability},
+		},
 	}
 	supervisor.compositionConfigured = true
 	supervisor.packageSelectionMu.Unlock()
@@ -329,10 +337,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packages) != 2 || packages[0].ID != "package:toolchain/go" || packages[1].ID != "package:toolchain/python" {
+	if len(packages) != 3 || packages[0].ID != "package:toolchain/go" || packages[1].ID != "package:toolchain/node" || packages[2].ID != "package:toolchain/python" {
 		t.Fatalf("expected observations from both Builder Packages: %+v", packages)
 	}
-	if packages[0].ObservedByPackageID != toolchain.id || packages[1].ObservedByPackageID != python.id {
+	if packages[0].ObservedByPackageID != toolchain.id || packages[1].ObservedByPackageID != node.id || packages[2].ObservedByPackageID != python.id {
 		t.Fatalf("unexpected observation provenance: %+v", packages)
 	}
 }
