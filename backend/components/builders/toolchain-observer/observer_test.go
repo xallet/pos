@@ -66,8 +66,8 @@ func TestHandlerDescriptorAndHealth(t *testing.T) {
 
 func TestHandlerWithoutCandidatesDoesNotBundleToolchainFamilies(t *testing.T) {
 	handler := NewHandler(Config{
-		LookPath: func(string) (string, error) { return "", errors.New("not found") },
-		Runner:   fakeRunner{},
+		LookPath: func(string) (string, error) { return "/private/tool", nil },
+		Runner:   fakeRunner{output: []byte("tool 1.0.0")},
 	})
 	response := handler.Handle(pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "observe-empty-1", Operation: pluginprotocol.OperationObserve,

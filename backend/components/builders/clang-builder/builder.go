@@ -4,8 +4,8 @@ package clangbuilder
 import (
 	"strings"
 
-	toolchainobserver "github.com/akive/xallet/backend/components/builders/toolchain-observer"
 	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	builderpackage "github.com/akive/xallet/backend/sdk/builderpackage"
 )
 
 const (
@@ -13,8 +13,8 @@ const (
 	DefaultPluginVersion = "0.1.0"
 )
 
-type Config = toolchainobserver.Config
-type Handler = toolchainobserver.Handler
+type Config = builderpackage.Config
+type Handler = builderpackage.Handler
 
 func NewHandler(config Config) Handler {
 	if strings.TrimSpace(config.PluginID) == "" {
@@ -29,5 +29,5 @@ func NewHandler(config Config) Handler {
 		Capabilities: []string{"build.c", "build.cpp", "build.objective-c"},
 	}}
 	config.Provides = []string{builderprotocol.ScopedObservationCapability("clang")}
-	return toolchainobserver.NewHandler(config)
+	return builderpackage.NewHandler(config)
 }

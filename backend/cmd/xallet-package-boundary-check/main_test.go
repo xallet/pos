@@ -106,6 +106,58 @@ func TestCheckPackageBoundariesRejectsPublicSDKPackageImport(t *testing.T) {
 	}
 }
 
+func TestCheckPackageBoundariesRejectsForeignComponentImport(t *testing.T) {
+	root := t.TempDir()
+	backendRoot := filepath.Join(root, "backend")
+	pythonRoot := filepath.Join(backendRoot, "components", "builders", "python-builder")
+	toolchainRoot := filepath.Join(backendRoot, "components", "builders", "toolchain-observer")
+	if err := os.MkdirAll(pythonRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(toolchainRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backendRoot, "go.mod"), []byte("module github.com/akive/xallet/backend\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	contents := "package python\nimport _ \"github.com/akive/xallet/backend/components/builders/toolchain-observer\"\n"
+	if err := os.WriteFile(filepath.Join(pythonRoot, "builder.go"), []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	violations, err := checkPackageBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(violations, "\n")
+	if !strings.Contains(joined, "another component's implementation path") {
+		t.Fatalf("expected foreign component boundary violation, got %v", violations)
+	}
+}
+
+func TestForeignComponentImportsAreRejected(t *testing.T) {
+	const backendRoot = "/repo/backend"
+	tests := []struct {
+		name    string
+		path    string
+		root    string
+		foreign bool
+	}{
+		{name: "same component", path: modulePrefix + "components/builders/python-builder", root: "/repo/backend/components/builders/python-builder", foreign: false},
+		{name: "same component subpackage", path: modulePrefix + "components/organizers/webview-organizer/cdp", root: "/repo/backend/components/organizers/webview-organizer", foreign: false},
+		{name: "sibling component", path: modulePrefix + "components/builders/toolchain-observer", root: "/repo/backend/components/builders/python-builder", foreign: true},
+		{name: "public SDK", path: modulePrefix + "sdk/builderpackage", root: "/repo/backend/components/builders/python-builder", foreign: false},
+		{name: "command facade", path: modulePrefix + "cmd/xallet-package-python-builder", root: "/repo/backend/components/builders/python-builder", foreign: false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := isForeignComponentImport(testCase.path, testCase.root, backendRoot)
+			if got != testCase.foreign {
+				t.Fatalf("isForeignComponentImport(%q) = %t, want %t", testCase.path, got, testCase.foreign)
+			}
+		})
+	}
+}
+
 func TestCheckPackageArtifactsAcceptsManifestCommandImplementationAndTests(t *testing.T) {
 	root := t.TempDir()
 	writeArtifactFixture(t, root, true)

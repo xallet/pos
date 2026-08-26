@@ -34,7 +34,18 @@ type Probe struct {
 }
 
 func New(config Config) Probe {
-	if len(config.Candidates) == 0 {
+	return newProbe(config, true)
+}
+
+// NewWithCandidates constructs a probe using exactly the candidates supplied
+// by the caller. It is used by scoped Builder Packages so an empty declaration
+// cannot silently bundle every default toolchain family.
+func NewWithCandidates(config Config) Probe {
+	return newProbe(config, false)
+}
+
+func newProbe(config Config, useDefaults bool) Probe {
+	if useDefaults && len(config.Candidates) == 0 {
 		config.Candidates = DefaultCandidates()
 	}
 	if config.LookPath == nil {

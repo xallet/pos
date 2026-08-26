@@ -47,6 +47,20 @@ Package; the SDK only supplies the shared protocol and process mechanics. Its
 `HandleContext` entrypoint preserves Package transport cancellation and
 request deadlines when an Organizer command runs behind persistent IPC.
 
+## Builder Package SDK
+
+`builderpackage` contains the shared versioned protocol handler used by the
+generic and scoped Builder Packages. Each component supplies its own Package
+identity, candidate set, and scoped capability; no Builder Package imports
+another Builder Package's implementation.
+
+## Installer Package SDK
+
+`installerpackage` contains the shared versioned protocol handler used by the
+generic and scoped installer Manager Packages. Each component supplies its own
+Package identity and native manager scope while sharing only this SDK and the
+public `installerprobe` mechanics.
+
 `filesystemprobe` contains the small platform-specific disk-usage probe used
 by the Filesystem Observer Organizer and its explicitly unconfigured
 development fallback. It returns only aggregate usage and availability.

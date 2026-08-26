@@ -115,6 +115,11 @@ boundary check enforces this for provider Package directories; the database-
 migrator Worker is limited to schema evolution and is not a runtime state
 store.
 
+Each Package component owns its provider-specific implementation. Reusable
+protocol handlers belong in a public SDK, so one Package never imports another
+Package's implementation directory; communication between the Package and
+xalletd remains on the versioned IPC/RPC contract.
+
 When xalletd projects an observation into the Computer graph, each Package,
 Worker, Container, installation, and relationship carries its
 `observedByPackageId` and `observedAt`. The inventory envelope carries the

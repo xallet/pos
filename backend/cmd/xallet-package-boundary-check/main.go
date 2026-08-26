@@ -349,20 +349,19 @@ func packageRoots(backendRoot string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read components directory: %w", err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "workers" {
+	for _, category := range entries {
+		if !category.IsDir() {
 			continue
 		}
-		roots = append(roots, filepath.Join(componentsRoot, entry.Name()))
-	}
-	workersRoot := filepath.Join(componentsRoot, "workers")
-	workerEntries, err := os.ReadDir(workersRoot)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read workers directory: %w", err)
-	}
-	for _, entry := range workerEntries {
-		if entry.IsDir() && entry.Name() != "database-migrator" {
-			roots = append(roots, filepath.Join(workersRoot, entry.Name()))
+		categoryRoot := filepath.Join(componentsRoot, category.Name())
+		packages, err := os.ReadDir(categoryRoot)
+		if err != nil {
+			return nil, fmt.Errorf("read component category %s: %w", category.Name(), err)
+		}
+		for _, component := range packages {
+			if component.IsDir() && !(category.Name() == "workers" && component.Name() == "database-migrator") {
+				roots = append(roots, filepath.Join(categoryRoot, component.Name()))
+			}
 		}
 	}
 	sort.Strings(roots)
@@ -396,8 +395,8 @@ func checkPackageRoot(root, backendRoot string) ([]string, error) {
 				if isForbiddenDatabaseImport(importPath) {
 					violations = append(violations, fmt.Sprintf("%s: Package imports direct database dependency %q; use the state/observation protocol", displayPath(path, backendRoot), importPath))
 				}
-				if isPrivateComponentImport(importPath) {
-					violations = append(violations, fmt.Sprintf("%s: Package imports another component's private path %q", displayPath(path, backendRoot), importPath))
+				if isForeignComponentImport(importPath, root, backendRoot) {
+					violations = append(violations, fmt.Sprintf("%s: Package imports another component's implementation path %q; promote shared code to a public SDK", displayPath(path, backendRoot), importPath))
 				}
 			}
 		}
@@ -465,12 +464,19 @@ func bytesContainForbiddenDatabaseImport(payload string) bool {
 	return false
 }
 
-func isPrivateComponentImport(importPath string) bool {
+func isForeignComponentImport(importPath, packageRoot, backendRoot string) bool {
 	if !strings.HasPrefix(importPath, modulePrefix+"components/") {
 		return false
 	}
-	remainder := strings.TrimPrefix(importPath, modulePrefix+"components/")
-	return strings.Contains(remainder, "/internal/")
+	relative, err := filepath.Rel(backendRoot, packageRoot)
+	if err != nil {
+		return false
+	}
+	if !strings.HasPrefix(filepath.ToSlash(relative), "components/") {
+		return false
+	}
+	ownRoot := modulePrefix + filepath.ToSlash(relative)
+	return importPath != ownRoot && !strings.HasPrefix(importPath, ownRoot+"/")
 }
 
 func isPrivateComponentImplementationImport(importPath string) bool {

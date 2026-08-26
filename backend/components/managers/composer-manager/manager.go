@@ -4,7 +4,7 @@ package composermanager
 import (
 	"strings"
 
-	installermanager "github.com/akive/xallet/backend/components/managers/installer-manager"
+	installerpackage "github.com/akive/xallet/backend/sdk/installerpackage"
 )
 
 const (
@@ -12,8 +12,8 @@ const (
 	DefaultPluginVersion = "0.1.0"
 )
 
-type Config = installermanager.Config
-type Handler = installermanager.Handler
+type Config = installerpackage.Config
+type Handler = installerpackage.Handler
 
 func NewHandler(config Config) Handler {
 	if strings.TrimSpace(config.PluginID) == "" {
@@ -23,5 +23,5 @@ func NewHandler(config Config) Handler {
 		config.Version = DefaultPluginVersion
 	}
 	config.Manager = "composer"
-	return installermanager.NewHandler(config)
+	return installerpackage.NewHandler(config)
 }

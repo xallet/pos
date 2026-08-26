@@ -130,8 +130,10 @@ Directory rules:
 - [x] `protocol` owns wire DTOs, schemas, versioning, and error contracts.
 - [x] `transport` owns framing, connection, authentication, timeout, and
   stream lifecycle.
-- [ ] `components` own provider mechanics and Package-specific observation or
-  actions.
+- [x] `components` own provider mechanics and Package-specific observation or
+  actions. Each direct component directory is checked as an independent
+  Package scope; shared protocol handlers are promoted to public SDKs instead
+  of being imported from a sibling component.
 - [x] `interfaces` translate external HTTP, ACP, WebSocket display, CLI, or
   client requests into protocol calls; the standalone VNC/RDP/SPICE gateway
   now lives under `backend/interfaces/vncgateway` rather than a private
@@ -145,6 +147,11 @@ Directory rules:
   on another Package's private implementation directory.
 - [x] Shared code is promoted into `protocol`, `transport`, or a deliberately
   named public SDK; it is not shared by copying or reaching through internals.
+
+- [x] Builder and installer Manager Package protocol handlers live in the
+  public `backend/sdk/builderpackage` and `backend/sdk/installerpackage` SDKs.
+  Generic and scoped Package components now depend on those SDKs directly,
+  while the boundary checker rejects cross-component implementation imports.
 
 ## Implemented in the current slice
 
