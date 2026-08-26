@@ -928,6 +928,10 @@ Managers and Builders without changing its portable declaration.
   Interface Package. Identity, node membership, account, routing, event,
   pairing, ingress, and replication routes cross the public HTTP facade and
   can be omitted without mounting those `/api/*` surfaces.
+- [x] Make runtime/workload HTTP routes independently selectable as an
+  Interface Package. Inventory, placement, Pocket, Load, Worker handoff, and
+  engine routes cross the public HTTP facade and can be omitted without
+  mounting those `/api/*` surfaces.
 - [ ] Keep interface-specific APIs outside the kernel data model. The VNC
   gateway has been extracted to `backend/interfaces`; remaining public API
   cleanup is still tracked.

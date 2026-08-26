@@ -17,6 +17,9 @@ func (testFacade) RegistryRoutes() []Route {
 func (testFacade) ControlPlaneRoutes() []Route {
 	return []Route{{Pattern: "/api/entity/test", Handler: http.NotFoundHandler()}}
 }
+func (testFacade) RuntimeRoutes() []Route {
+	return []Route{{Pattern: "/api/loads/test", Handler: http.NotFoundHandler()}}
+}
 func (testFacade) DisplayRoutes() []Route {
 	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
 }
@@ -52,6 +55,13 @@ func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	}
 	if routes := controlPlane.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/entity/test" {
 		t.Fatalf("unexpected control-plane routes: %+v", routes)
+	}
+	runtime := NewRuntimePlugin()
+	if descriptor := runtime.Descriptor(); descriptor.ID != "xallet-api-runtime" || descriptor.Prefix != "/api" {
+		t.Fatalf("unexpected runtime descriptor: %+v", descriptor)
+	}
+	if routes := runtime.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/loads/test" {
+		t.Fatalf("unexpected runtime routes: %+v", routes)
 	}
 	display := NewDisplayPlugin()
 	if descriptor := display.Descriptor(); descriptor.ID != "xallet-api-display" || descriptor.Prefix != "/api/display" {

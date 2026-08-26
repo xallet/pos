@@ -31,6 +31,7 @@ type Facade interface {
 	LegacyRoutes() []Route
 	RegistryRoutes() []Route
 	ControlPlaneRoutes() []Route
+	RuntimeRoutes() []Route
 	DisplayRoutes() []Route
 	LinkRoutes() []Route
 }
@@ -100,6 +101,25 @@ func (controlPlanePlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.ControlPlaneRoutes()
+}
+
+type runtimePlugin struct{}
+
+// NewRuntimePlugin creates the independently selectable runtime and workload
+// Interface Package. It crosses the host facade for inventory, placement,
+// Pocket, Load, Worker handoff, and engine operations without direct access
+// to runtime state or provider implementations.
+func NewRuntimePlugin() Plugin { return runtimePlugin{} }
+
+func (runtimePlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-runtime", Version: "1.0.0", Prefix: "/api"}
+}
+
+func (runtimePlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.RuntimeRoutes()
 }
 
 type displayPlugin struct{}
