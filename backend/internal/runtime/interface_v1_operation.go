@@ -20,11 +20,15 @@ func (f serverInterfaceFacade) V1Operation(id string) (httpinterface.V1Operation
 	if err != nil {
 		return httpinterface.V1Operation{}, false, err
 	}
+	return v1OperationFromRuntime(value), true, nil
+}
+
+func v1OperationFromRuntime(value Operation) httpinterface.V1Operation {
 	return httpinterface.V1Operation{
 		ID: value.ID, EntityID: value.EntityID, Kind: value.Kind, Subject: value.Subject,
 		Status: string(value.Status), Message: value.Message, Result: cloneV1OperationResult(value.Result),
 		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, CompletedAt: value.CompletedAt,
-	}, true, nil
+	}
 }
 
 func cloneV1OperationResult(value map[string]any) map[string]any {

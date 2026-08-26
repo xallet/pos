@@ -1,6 +1,9 @@
 package httpinterface
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // These are public HTTP projections, not kernel records. They intentionally
 // use wire-level strings for roles and trust so the Interface Package does not
@@ -55,6 +58,14 @@ type V1PermissionInput struct {
 	Actions       []string `json:"actions,omitempty"`
 	Approval      string   `json:"approval,omitempty"`
 	Enabled       *bool    `json:"enabled,omitempty"`
+}
+
+// V1ActionInput is the public envelope for an asynchronous interface action.
+// The nested input remains opaque to this generic action contract and is
+// interpreted only by the selected host capability.
+type V1ActionInput struct {
+	Action string          `json:"action"`
+	Input  json.RawMessage `json:"input,omitempty"`
 }
 
 type V1Capability struct {

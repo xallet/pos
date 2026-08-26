@@ -56,6 +56,12 @@ type V1PermissionSource interface {
 	V1UpdatePermission(string, V1PermissionInput) (V1Permission, bool, error)
 }
 
+// V1PermissionActionSource is the asynchronous permission-decision command
+// surface. It returns the durable operation accepted by the host.
+type V1PermissionActionSource interface {
+	V1PermissionAction(string, V1ActionInput) (V1Operation, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -85,6 +91,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	connections, _ := facade.(V1ConnectionSource)
 	connectionMutations, _ := facade.(V1ConnectionMutationSource)
 	permissions, _ := facade.(V1PermissionSource)
+	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -273,6 +280,22 @@ func NewV1Handler(facade Facade) http.Handler {
 					return
 				}
 				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "permissions/") && strings.HasSuffix(path, "/actions") && permissionActions != nil && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "permissions/"), "/actions")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ActionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := permissionActions.V1PermissionAction(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusAccepted)
 				return
 			}
 		}

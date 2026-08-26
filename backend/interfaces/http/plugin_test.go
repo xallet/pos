@@ -1,6 +1,7 @@
 package httpinterface
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -302,5 +303,25 @@ func TestV1HandlerOwnsPermissionCRUDRoutes(t *testing.T) {
 	routes[0].Handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"Write messages"`) {
 		t.Fatalf("update permission route: %d %s", response.Code, response.Body.String())
+	}
+}
+
+type permissionActionFacade struct{ testFacade }
+
+func (permissionActionFacade) V1PermissionAction(id string, input V1ActionInput) (V1Operation, error) {
+	if id != "approval:one" || input.Action != "approve" {
+		return V1Operation{}, fmt.Errorf("unsupported permission action")
+	}
+	return V1Operation{ID: "operation:approval", Kind: "permission.approve", Status: "accepted"}, nil
+}
+
+func TestV1HandlerOwnsPermissionActionRoute(t *testing.T) {
+	routes := NewV1Plugin().Routes(permissionActionFacade{})
+	request := httptest.NewRequest(http.MethodPost, "/v1/permissions/approval:one/actions", strings.NewReader(`{"action":"approve"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"operation:approval"`) {
+		t.Fatalf("permission action route: %d %s", response.Code, response.Body.String())
 	}
 }

@@ -738,8 +738,8 @@ func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, par
 		v1MethodNotAllowed(w)
 		return
 	}
-	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
-		s.handleV1PermissionAction(w, r, control, parts[1])
+	if len(parts) == 3 && parts[2] == "actions" {
+		v1MethodNotAllowed(w)
 		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodPatch {
@@ -756,33 +756,6 @@ func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	v1MethodNotAllowed(w)
-}
-
-func (s *Server) handleV1PermissionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, id string) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	if request.Action != "approve" && request.Action != "reject" {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "permission actions are approve or reject", nil)
-		return
-	}
-	approvalID := strings.TrimPrefix(id, "approval:")
-	op, err := control.CreateOperation("permission."+request.Action, "permission:"+id)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	go func() {
-		_, _ = control.UpdateOperation(op.ID, OperationRunning, "recording permission decision", nil)
-		value, decideErr := control.DecidePocketApproval(approvalID, request.Action == "approve")
-		if decideErr != nil {
-			_, _ = control.UpdateOperation(op.ID, OperationFailed, decideErr.Error(), nil)
-			return
-		}
-		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "permission decision recorded", map[string]any{"permission": v1PermissionFromApproval(value)})
-	}()
-	v1Write(w, op, http.StatusAccepted)
 }
 
 func (s *Server) handleV1Computers(w http.ResponseWriter, r *http.Request, parts []string) {
