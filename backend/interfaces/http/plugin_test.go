@@ -125,6 +125,24 @@ func TestV1HandlerOwnsCompositionRoute(t *testing.T) {
 	}
 }
 
+func TestV1HandlerOwnsEntryRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(testFacade{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"xallet-api-v1"`) {
+		t.Fatalf("V1 root route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/vnd.oai.openapi+json;version=3.1" || !strings.Contains(response.Body.String(), `"openapi"`) {
+		t.Fatalf("V1 OpenAPI route: %d %s", response.Code, response.Body.String())
+	}
+}
+
 type activityFacade struct{ testFacade }
 
 func (activityFacade) V1Activity() ([]V1Activity, error) {

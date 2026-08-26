@@ -73,6 +73,8 @@ type v1InterfaceErrorEnvelope struct {
 	} `json:"error"`
 }
 
+var v1Resources = []string{"entity", "connections", "pockets", "loads", "worker-handoffs", "permissions", "computers", "composition", "capabilities", "activity", "operations"}
+
 // NewV1Handler owns the HTTP-specific dispatch that has been extracted from
 // the runtime. Unmigrated V1 routes are delegated to the host's legacy V1
 // handler until each route receives its own public facade method.
@@ -94,6 +96,23 @@ func NewV1Handler(facade Facade) http.Handler {
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
+		if path == "" {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			writeV1Response(w, map[string]any{"api": "xallet-api-v1", "resources": append([]string(nil), v1Resources...)}, http.StatusOK)
+			return
+		}
+		if path == "openapi.json" {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
+			_, _ = w.Write(OpenAPIV1())
+			return
+		}
 		if path == "composition" && composition != nil {
 			if r.Method != http.MethodGet {
 				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")

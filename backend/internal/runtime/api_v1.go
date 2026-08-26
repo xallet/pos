@@ -104,17 +104,6 @@ type v1PermissionInput struct {
 
 func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
-	if path == "" {
-		v1Write(w, map[string]any{
-			"api": "xallet-api-v1", "resources": []string{"entity", "connections", "pockets", "loads", "worker-handoffs", "permissions", "computers", "composition", "capabilities", "activity", "operations"},
-		}, http.StatusOK)
-		return
-	}
-	if path == "openapi.json" && r.Method == http.MethodGet {
-		w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
-		_, _ = w.Write(httpinterface.OpenAPIV1())
-		return
-	}
 	parts := strings.Split(path, "/")
 	switch parts[0] {
 	case "entity":

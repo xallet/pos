@@ -351,7 +351,8 @@ Directory rules:
   response envelope, `/v1/activity` with its collection envelope, and the
   `/v1/capabilities`, `/v1/capabilities/explain`, and
   `/v1/operations/{id}` routes, plus read-only `/v1/connections` routes.
-  It now also owns `/v1/connections` mutations and `/v1/permissions` CRUD.
+  It now also owns `/v1` metadata, `/v1/openapi.json`, `/v1/connections`
+  mutations, and `/v1/permissions` CRUD.
   Runtime supplies only public composition, activity, capability, operation,
   connection, and permission projections; pairing actions and remaining V1
   routes still cross the temporary handler seam.
