@@ -20,6 +20,9 @@ func (testFacade) ControlPlaneRoutes() []Route {
 func (testFacade) RuntimeRoutes() []Route {
 	return []Route{{Pattern: "/api/loads/test", Handler: http.NotFoundHandler()}}
 }
+func (testFacade) StorageRoutes() []Route {
+	return []Route{{Pattern: "/api/volumes/test", Handler: http.NotFoundHandler()}}
+}
 func (testFacade) DisplayRoutes() []Route {
 	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
 }
@@ -62,6 +65,13 @@ func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	}
 	if routes := runtime.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/loads/test" {
 		t.Fatalf("unexpected runtime routes: %+v", routes)
+	}
+	storage := NewStoragePlugin()
+	if descriptor := storage.Descriptor(); descriptor.ID != "xallet-api-storage" || descriptor.Prefix != "/api" {
+		t.Fatalf("unexpected storage descriptor: %+v", descriptor)
+	}
+	if routes := storage.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/volumes/test" {
+		t.Fatalf("unexpected storage routes: %+v", routes)
 	}
 	display := NewDisplayPlugin()
 	if descriptor := display.Descriptor(); descriptor.ID != "xallet-api-display" || descriptor.Prefix != "/api/display" {

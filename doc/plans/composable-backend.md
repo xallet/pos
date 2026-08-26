@@ -932,6 +932,10 @@ Managers and Builders without changing its portable declaration.
   Interface Package. Inventory, placement, Pocket, Load, Worker handoff, and
   engine routes cross the public HTTP facade and can be omitted without
   mounting those `/api/*` surfaces.
+- [x] Make storage HTTP routes independently selectable as an Interface
+  Package. Managed volume, virtual disk, and provider drive routes cross the
+  public HTTP facade and can be omitted without mounting those `/api/*`
+  surfaces.
 - [ ] Keep interface-specific APIs outside the kernel data model. The VNC
   gateway has been extracted to `backend/interfaces`; remaining public API
   cleanup is still tracked.

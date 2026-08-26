@@ -18,7 +18,7 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 
 	descriptors := server.InterfacePlugins()
-	if len(descriptors) != 7 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" || descriptors[2].ID != "xallet-api-registry" || descriptors[3].ID != "xallet-api-control" || descriptors[4].ID != "xallet-api-runtime" || descriptors[5].ID != "xallet-api-display" || descriptors[6].ID != "xallet-api-link" {
+	if len(descriptors) != 8 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" || descriptors[2].ID != "xallet-api-registry" || descriptors[3].ID != "xallet-api-control" || descriptors[4].ID != "xallet-api-runtime" || descriptors[5].ID != "xallet-api-storage" || descriptors[6].ID != "xallet-api-display" || descriptors[7].ID != "xallet-api-link" {
 		t.Fatalf("unexpected default interfaces: %#v", descriptors)
 	}
 
@@ -79,6 +79,14 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	withoutRuntime.ServeHTTP(runtime, httptest.NewRequest(http.MethodGet, "/api/loads", nil))
 	if runtime.Code != http.StatusNotFound {
 		t.Fatalf("runtime interface should be independently omittable: %d %s", runtime.Code, runtime.Body.String())
+	}
+
+	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin())
+	withoutStorage := server.Routes()
+	storage := httptest.NewRecorder()
+	withoutStorage.ServeHTTP(storage, httptest.NewRequest(http.MethodGet, "/api/volumes", nil))
+	if storage.Code != http.StatusNotFound {
+		t.Fatalf("storage interface should be independently omittable: %d %s", storage.Code, storage.Body.String())
 	}
 }
 

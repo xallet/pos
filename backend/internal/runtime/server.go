@@ -106,7 +106,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		signalingQueues:          map[string][]display.WebRTCSignalingMessage{},
 		displayRate:              map[string]displayRateWindow{},
 		displayRecordings:        map[string]displayRecordingRecord{},
-		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()},
+		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()},
 		activePluginEntries:      catalog.PluginEntries(),
 		passkeyRPID:              "localhost",
 		passkeyOrigins:           []string{"http://localhost:8090"},

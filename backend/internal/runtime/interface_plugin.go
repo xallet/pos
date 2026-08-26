@@ -25,6 +25,9 @@ func NewControlPlaneInterfacePlugin() InterfacePlugin {
 func NewRuntimeInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewRuntimePlugin()
 }
+func NewStorageInterfacePlugin() InterfacePlugin {
+	return httpinterface.NewStoragePlugin()
+}
 func NewDisplayInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewDisplayPlugin()
 }
@@ -42,12 +45,6 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/discovery", Handler: http.HandlerFunc(s.handleDiscovery)},
 		{Pattern: "/api/hosts", Handler: http.HandlerFunc(s.handleHosts)},
 		{Pattern: "/api/catalog", Handler: http.HandlerFunc(s.handleCatalog)},
-		{Pattern: "/api/volumes", Handler: http.HandlerFunc(s.handleVolumes)},
-		{Pattern: "/api/volumes/", Handler: http.HandlerFunc(s.handleVolume)},
-		{Pattern: "/api/disks", Handler: http.HandlerFunc(s.handleDisks)},
-		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
-		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
-		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
 	}
 }
 
@@ -73,6 +70,18 @@ func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 		{Pattern: "/api/engines", Handler: http.HandlerFunc(s.handleEngines)},
 		{Pattern: "/api/engines/", Handler: http.HandlerFunc(s.handleEngineOperation)},
 		{Pattern: "/api/engines/probe", Handler: http.HandlerFunc(s.handleEngineProbe)},
+	}
+}
+
+func (f serverInterfaceFacade) StorageRoutes() []InterfaceRoute {
+	s := f.server
+	return []InterfaceRoute{
+		{Pattern: "/api/volumes", Handler: http.HandlerFunc(s.handleVolumes)},
+		{Pattern: "/api/volumes/", Handler: http.HandlerFunc(s.handleVolume)},
+		{Pattern: "/api/disks", Handler: http.HandlerFunc(s.handleDisks)},
+		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
+		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
+		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
 	}
 }
 

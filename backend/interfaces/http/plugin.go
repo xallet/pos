@@ -32,6 +32,7 @@ type Facade interface {
 	RegistryRoutes() []Route
 	ControlPlaneRoutes() []Route
 	RuntimeRoutes() []Route
+	StorageRoutes() []Route
 	DisplayRoutes() []Route
 	LinkRoutes() []Route
 }
@@ -120,6 +121,24 @@ func (runtimePlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.RuntimeRoutes()
+}
+
+type storagePlugin struct{}
+
+// NewStoragePlugin creates the independently selectable storage Interface
+// Package. It crosses the host facade for managed volumes, virtual disks, and
+// provider drives without direct access to storage engines or kernel state.
+func NewStoragePlugin() Plugin { return storagePlugin{} }
+
+func (storagePlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-storage", Version: "1.0.0", Prefix: "/api"}
+}
+
+func (storagePlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.StorageRoutes()
 }
 
 type displayPlugin struct{}
