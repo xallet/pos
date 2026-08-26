@@ -16,6 +16,19 @@ type V1Connection struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// V1ConnectionInput is the public request shape for creating or updating an
+// account connection. Status and metadata stay wire-level values so the
+// Interface Package does not depend on kernel enums.
+type V1ConnectionInput struct {
+	Kind              string         `json:"kind"`
+	AdapterID         string         `json:"adapterId,omitempty"`
+	Provider          string         `json:"provider,omitempty"`
+	ProviderAccountID string         `json:"providerAccountId,omitempty"`
+	Name              string         `json:"name,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	Metadata          map[string]any `json:"metadata,omitempty"`
+}
+
 type V1Permission struct {
 	ID        string    `json:"id"`
 	Kind      string    `json:"kind"`

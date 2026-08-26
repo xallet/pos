@@ -220,3 +220,36 @@ func TestV1HandlerOwnsConnectionReadRoutes(t *testing.T) {
 		t.Fatalf("connection route: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type connectionMutationFacade struct{ testFacade }
+
+func (connectionMutationFacade) V1CreateConnection(input V1ConnectionInput) (V1Connection, error) {
+	return V1Connection{ID: "account:created", Kind: input.Kind, Name: input.Name, Status: input.Status}, nil
+}
+
+func (connectionMutationFacade) V1UpdateConnection(id string, input V1ConnectionInput) (V1Connection, bool, error) {
+	if id != "account:one" {
+		return V1Connection{}, false, nil
+	}
+	return V1Connection{ID: id, Kind: "account", Name: input.Name}, true, nil
+}
+
+func TestV1HandlerOwnsConnectionMutationRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(connectionMutationFacade{})
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/connections", strings.NewReader(`{"kind":"account","name":"Personal"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"account:created"`) {
+		t.Fatalf("create connection route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPatch, "/v1/connections/account:one", strings.NewReader(`{"name":"Private"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"Private"`) {
+		t.Fatalf("update connection route: %d %s", response.Code, response.Body.String())
+	}
+}

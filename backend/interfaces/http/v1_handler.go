@@ -39,6 +39,14 @@ type V1ConnectionSource interface {
 	V1Connection(string) (V1Connection, bool, error)
 }
 
+// V1ConnectionMutationSource is the narrow host command surface for account
+// connection mutations. Pairing actions use a separate contract and remain
+// delegated until extracted.
+type V1ConnectionMutationSource interface {
+	V1CreateConnection(V1ConnectionInput) (V1Connection, error)
+	V1UpdateConnection(string, V1ConnectionInput) (V1Connection, bool, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -66,6 +74,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	capabilities, _ := facade.(V1CapabilitySource)
 	operations, _ := facade.(V1OperationSource)
 	connections, _ := facade.(V1ConnectionSource)
+	connectionMutations, _ := facade.(V1ConnectionMutationSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -153,12 +162,45 @@ func NewV1Handler(facade Facade) http.Handler {
 			writeV1Collection(w, values)
 			return
 		}
+		if path == "connections" && connectionMutations != nil && r.Method == http.MethodPost {
+			var input V1ConnectionInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := connectionMutations.V1CreateConnection(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_connection", err.Error())
+				return
+			}
+			writeV1Response(w, value, http.StatusCreated)
+			return
+		}
 		if strings.HasPrefix(path, "connections/") && connections != nil && r.Method == http.MethodGet {
 			id := strings.TrimPrefix(path, "connections/")
 			if id != "" && !strings.Contains(id, "/") {
 				value, found, err := connections.V1Connection(id)
 				if err != nil {
 					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "connection is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "connection was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "connections/") && connectionMutations != nil && r.Method == http.MethodPatch {
+			id := strings.TrimPrefix(path, "connections/")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ConnectionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, found, err := connectionMutations.V1UpdateConnection(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_connection", err.Error())
 					return
 				}
 				if !found {
@@ -187,6 +229,16 @@ type v1CollectionEnvelope struct {
 func writeV1Collection(w http.ResponseWriter, values any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v1CollectionEnvelope{Data: values})
+}
+
+func decodeV1Request(w http.ResponseWriter, r *http.Request, value any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		writeV1InterfaceError(w, http.StatusBadRequest, "invalid_request", "invalid request: "+err.Error())
+		return false
+	}
+	return true
 }
 
 func writeV1InterfaceError(w http.ResponseWriter, status int, code, message string) {

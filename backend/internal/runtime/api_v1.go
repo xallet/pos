@@ -346,25 +346,7 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodPost:
-			var input v1ConnectionInput
-			if !v1Decode(w, r, &input) {
-				return
-			}
-			if input.Kind != "account" {
-				v1Error(w, http.StatusBadRequest, "invalid_connection", "create an account connection or use a pairing action for a device", nil)
-				return
-			}
-			account, err := control.UpsertAccount(AccountLinkInput{AdapterID: input.AdapterID, Provider: input.Provider, ProviderAccountID: input.ProviderAccountID, Label: input.Name, Status: input.Status, Metadata: input.Metadata})
-			if err != nil {
-				v1ControlError(w, err)
-				return
-			}
-			v1Write(w, v1ConnectionFromAccount(account), http.StatusCreated)
-		default:
-			v1MethodNotAllowed(w)
-		}
+		v1MethodNotAllowed(w)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "actions" && r.Method == http.MethodPost {
@@ -375,45 +357,12 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		v1Error(w, http.StatusNotFound, "not_found", "connection not found", nil)
 		return
 	}
-	connection, err := s.v1Connection(control, parts[1])
+	_, err := s.v1Connection(control, parts[1])
 	if err != nil {
 		v1ControlError(w, err)
 		return
 	}
-	switch r.Method {
-	case http.MethodPatch:
-		if connection.Kind != "account" {
-			v1Error(w, http.StatusMethodNotAllowed, "not_supported", "device connections are changed through pairing and trust actions", nil)
-			return
-		}
-		var input v1ConnectionInput
-		if !v1Decode(w, r, &input) {
-			return
-		}
-		accountID := strings.TrimPrefix(connection.ID, "account:")
-		account, err := s.v1Account(control, accountID)
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		if input.Name != "" {
-			account.Label = input.Name
-		}
-		if input.Status != "" {
-			account.Status = input.Status
-		}
-		if input.Metadata != nil {
-			account.Metadata = input.Metadata
-		}
-		account, err = control.PatchAccount(accountID, AccountLinkInput{AdapterID: account.AdapterID, Provider: account.Provider, ProviderAccountID: account.ProviderAccountID, Label: account.Label, Status: account.Status, Metadata: account.Metadata})
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		v1Write(w, v1ConnectionFromAccount(account), http.StatusOK)
-	default:
-		v1MethodNotAllowed(w)
-	}
+	v1MethodNotAllowed(w)
 }
 
 func (s *Server) handleV1ConnectionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane) {
