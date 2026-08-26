@@ -84,14 +84,19 @@ browser Manager or toolchain Builder when both observations independently
 agree.
 
 Builder observation providers are composable. The generic toolchain observer
-may cover common candidates, while specialized Builder Packages can own
+accepts explicitly configured candidates, while specialized Builder Packages
+own
 scoped capabilities such as `builder.observe.python`, `builder.observe.node`,
 `builder.observe.go`, `builder.observe.rust`, and `builder.observe.java`.
 `builder.observe.php`, `builder.observe.bun`, `builder.observe.deno`,
 `builder.observe.perl`, `builder.observe.ruby`, `builder.observe.lua`,
 `builder.observe.dotnet`, and `builder.observe.kotlin`.
+`builder.observe.gcc`, `builder.observe.clang`, `builder.observe.swift`, and
+`builder.observe.zig`.
 xalletd invokes all selected observation providers and merges their normalized
-facts; each fact retains the Builder Package ID that observed it.
+facts; each fact retains the Builder Package ID that observed it. Family default
+candidate sets remain available only to the unconfigured xalletd development
+fallback and are not bundled into the generic Package.
 
 **Events** record what a Worker or its environment did. **Capabilities**
 record what a Package or Worker can safely access or perform. Neither changes

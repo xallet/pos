@@ -125,23 +125,25 @@ not authorized.
 
 Package observations use `Observation.Packages`. Each entry carries only the
 stable Package ID, display name, software kind, source kind, role, version,
-health/readiness, and capabilities. The `xallet.io/toolchain-observer` Builder
-Package uses this shape for local interpreter, runtime, and compiler discovery;
-the Installer Manager observation uses it for operating-system installers and
-language package-manager Managers.
+health/readiness, and capabilities. Builder Packages use this shape for local
+interpreter, runtime, and compiler discovery; the Installer Manager observation
+uses it for operating-system installers and language package-manager Managers.
 The optional `xallet.builder.v1` intent can also carry declared service
 candidates. The Builder Package owns lookup and version probing for those
 candidates, so xalletd does not execute service binaries during inventory or
 post-install verification.
 
 Builder observation is additive rather than single-provider selection. A
-generic observer may provide `runtime.toolchain-observation`, while a
-specialized Builder Package declares a scoped capability such as
+generic observer may provide `runtime.toolchain-observation` for explicitly
+configured candidates, while a specialized Builder Package declares a scoped
+capability such as
 `builder.observe.python`. xalletd invokes every selected Builder Package that
 advertises one of these observation capabilities and merges their normalized
 Package facts, preserving the observing Package ID as provenance. This lets a
-composition add Python, Node, or compiler-specific observers independently
-without rebuilding a bundled toolchain observer.
+composition add Python, Node, or compiler-specific observers independently.
+Family defaults live in those scoped Packages instead of being bundled into the
+generic observer. The unconfigured xalletd development fallback may use the
+SDK's common candidate set, but that fallback is not a selected composition.
 
 Pocket Builder uses apply the same boundary. xalletd filters observed Builder
 Packages by declared capability and version, then resolves the selected Builder

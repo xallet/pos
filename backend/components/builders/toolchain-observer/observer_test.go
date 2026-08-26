@@ -64,6 +64,23 @@ func TestHandlerDescriptorAndHealth(t *testing.T) {
 	}
 }
 
+func TestHandlerWithoutCandidatesDoesNotBundleToolchainFamilies(t *testing.T) {
+	handler := NewHandler(Config{
+		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+		Runner:   fakeRunner{},
+	})
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "observe-empty-1", Operation: pluginprotocol.OperationObserve,
+		Plugin: DefaultPluginID, Kind: pluginprotocol.KindPackage,
+	})
+	if !response.OK || response.Result == nil || response.Result.Observation == nil {
+		t.Fatalf("expected empty observation response: %+v", response)
+	}
+	if len(response.Result.Observation.Packages) != 0 {
+		t.Fatalf("generic observer unexpectedly bundled toolchain families: %+v", response.Result.Observation.Packages)
+	}
+}
+
 func TestHandlerObservesServiceCandidateFromTypedIntent(t *testing.T) {
 	handler := NewHandler(Config{
 		Candidates: nil,

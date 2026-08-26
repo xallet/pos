@@ -346,9 +346,9 @@ Directory rules:
   `backend/components/workers/database-migrator` Worker and invoked by
   `xalletd` through `xallet.database.v1` JSON-lines IPC.
 - [x] The first standalone Builder Package,
-  `xallet.io/toolchain-observer`, observes local interpreters, runtimes, and
-  compilers and returns normalized Package observations through the public
-  plugin protocol.
+  `xallet.io/toolchain-observer`, accepts explicitly configured local
+  interpreter, runtime, and compiler candidates and returns normalized Package
+  observations through the public plugin protocol.
 - [x] Builder observation is now additive across selected Packages. The
   `builder.observe.<family>` scope convention is established and the first
   specialized `xallet.io/python-builder`, `xallet.io/node-builder`,
@@ -356,9 +356,12 @@ Directory rules:
   `xallet.io/php-builder`, `xallet.io/bun-builder`, and
   `xallet.io/deno-builder`, `xallet.io/perl-builder`, `xallet.io/ruby-builder`,
   `xallet.io/lua-builder`, `xallet.io/dotnet-builder`, and
-  `xallet.io/kotlin-builder` Packages own Python, Node.js, Go, Rust, Java, PHP,
-  Bun, Deno, Perl, Ruby, Lua, .NET, and Kotlin observations; xalletd merges
-  generic and scoped Builder facts while retaining observation provenance.
+  `xallet.io/kotlin-builder`, `xallet.io/gcc-builder`,
+  `xallet.io/clang-builder`, `xallet.io/swift-builder`, and
+  `xallet.io/zig-builder` Packages own Python, Node.js, Go, Rust, Java, PHP,
+  Bun, Deno, Perl, Ruby, Lua, .NET, Kotlin, GCC, Clang, Swift, and Zig
+  observations; xalletd merges generic and scoped Builder facts while
+  retaining observation provenance.
 - [x] The first standalone Manager Package,
   `xallet.io/browser-observer`, observes browser Manager Packages and returns
   normalized browser capability facts without local application paths.
@@ -643,7 +646,7 @@ only through the versioned IPC/RPC contract.
   devcontainer OCI feature metadata and install scripts are read through the
   selected Manager's typed Container operator rather than a host `docker cp`
   command; physical Container-engine execution remains environment-dependent.
-- [ ] Move all interpreters, compilers, runtimes, and execution engines into
+- [x] Move all interpreters, compilers, runtimes, and execution engines into
   Builder Packages. The initial toolchain observer extraction is complete;
   service-declared Builder candidates now use `xallet.builder.v1`; Worker
   execution now admits declared `runtime.*` and `build.*` requirements against
@@ -651,9 +654,11 @@ only through the versioned IPC/RPC contract.
   Worker kernel resolution and IPC/RPC request, persists that identity on the
   live Worker state, kernel Load observation, and V1/Computer graph, and
   projects the selected Builder→Worker `hosts` relationship. The Toolchain
-  Builder now emits explicit role/source metadata and observes common
-  interpreter, runtime, compiler, and language-toolchain candidates; additional
-  Builder capabilities still need their own Packages.
+  Builder now emits explicit role/source metadata, while scoped Builder
+  Packages own the family defaults for the supported interpreter, runtime,
+  compiler, and language-toolchain candidates. The generic observer accepts
+  only explicit candidates; the SDK candidate set remains available only to
+  the unconfigured xalletd development fallback.
 - [x] Represent active application/service/automation work as Worker Packages
   and live Worker instances. Managed process and Container projections already
   produce live Worker instances; the approved local-script Worker action now

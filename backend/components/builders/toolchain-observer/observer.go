@@ -51,9 +51,6 @@ func NewHandler(config Config) Handler {
 	if strings.TrimSpace(config.Version) == "" {
 		config.Version = DefaultPluginVersion
 	}
-	if len(config.Candidates) == 0 {
-		config.Candidates = DefaultCandidates()
-	}
 	if len(config.Provides) == 0 {
 		config.Provides = []string{"runtime.toolchain-observation", "build.toolchain-observation"}
 	}
@@ -64,10 +61,6 @@ func NewHandler(config Config) Handler {
 		config.Runner = ExecVersionRunner{}
 	}
 	return Handler{config: config}
-}
-
-func DefaultCandidates() []Candidate {
-	return toolchainprobe.DefaultCandidates()
 }
 
 func (h Handler) Handle(request pluginprotocol.Request) pluginprotocol.Response {

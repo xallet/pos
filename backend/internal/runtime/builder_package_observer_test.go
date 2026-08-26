@@ -344,6 +344,18 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	kotlinBuilder := recordingScopedBuilderPackage{
 		id: "xallet.io/kotlin-builder", capability: builderprotocol.ScopedObservationCapability("kotlin"), packageID: "package:toolchain/kotlinc",
 	}
+	gccBuilder := recordingScopedBuilderPackage{
+		id: "xallet.io/gcc-builder", capability: builderprotocol.ScopedObservationCapability("gcc"), packageID: "package:toolchain/gcc",
+	}
+	clangBuilder := recordingScopedBuilderPackage{
+		id: "xallet.io/clang-builder", capability: builderprotocol.ScopedObservationCapability("clang"), packageID: "package:toolchain/clang",
+	}
+	swiftBuilder := recordingScopedBuilderPackage{
+		id: "xallet.io/swift-builder", capability: builderprotocol.ScopedObservationCapability("swift"), packageID: "package:toolchain/swift",
+	}
+	zigBuilder := recordingScopedBuilderPackage{
+		id: "xallet.io/zig-builder", capability: builderprotocol.ScopedObservationCapability("zig"), packageID: "package:toolchain/zig",
+	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetPlugin(toolchain)
 	supervisor.SetPlugin(python)
@@ -359,6 +371,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	supervisor.SetPlugin(luaBuilder)
 	supervisor.SetPlugin(dotnetBuilder)
 	supervisor.SetPlugin(kotlinBuilder)
+	supervisor.SetPlugin(gccBuilder)
+	supervisor.SetPlugin(clangBuilder)
+	supervisor.SetPlugin(swiftBuilder)
+	supervisor.SetPlugin(zigBuilder)
 	supervisor.packageSelectionMu.Lock()
 	supervisor.activePluginManifests = map[string]PluginManifest{
 		strings.ToLower(toolchain.id): {
@@ -417,6 +433,22 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 			ID: kotlinBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
 			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{kotlinBuilder.capability},
 		},
+		strings.ToLower(gccBuilder.id): {
+			ID: gccBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{gccBuilder.capability},
+		},
+		strings.ToLower(clangBuilder.id): {
+			ID: clangBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{clangBuilder.capability},
+		},
+		strings.ToLower(swiftBuilder.id): {
+			ID: swiftBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{swiftBuilder.capability},
+		},
+		strings.ToLower(zigBuilder.id): {
+			ID: zigBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{zigBuilder.capability},
+		},
 	}
 	supervisor.compositionConfigured = true
 	supervisor.packageSelectionMu.Unlock()
@@ -425,10 +457,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packages) != 14 || packages[0].ID != "package:toolchain/bun" || packages[1].ID != "package:toolchain/deno" || packages[2].ID != "package:toolchain/dotnet" || packages[3].ID != "package:toolchain/go" || packages[4].ID != "package:toolchain/java" || packages[5].ID != "package:toolchain/kotlinc" || packages[6].ID != "package:toolchain/legacy" || packages[7].ID != "package:toolchain/lua" || packages[8].ID != "package:toolchain/node" || packages[9].ID != "package:toolchain/perl" || packages[10].ID != "package:toolchain/php" || packages[11].ID != "package:toolchain/python" || packages[12].ID != "package:toolchain/ruby" || packages[13].ID != "package:toolchain/rust" {
+	if len(packages) != 18 || packages[0].ID != "package:toolchain/bun" || packages[1].ID != "package:toolchain/clang" || packages[2].ID != "package:toolchain/deno" || packages[3].ID != "package:toolchain/dotnet" || packages[4].ID != "package:toolchain/gcc" || packages[5].ID != "package:toolchain/go" || packages[6].ID != "package:toolchain/java" || packages[7].ID != "package:toolchain/kotlinc" || packages[8].ID != "package:toolchain/legacy" || packages[9].ID != "package:toolchain/lua" || packages[10].ID != "package:toolchain/node" || packages[11].ID != "package:toolchain/perl" || packages[12].ID != "package:toolchain/php" || packages[13].ID != "package:toolchain/python" || packages[14].ID != "package:toolchain/ruby" || packages[15].ID != "package:toolchain/rust" || packages[16].ID != "package:toolchain/swift" || packages[17].ID != "package:toolchain/zig" {
 		t.Fatalf("expected observations from both Builder Packages: %+v", packages)
 	}
-	if packages[0].ObservedByPackageID != bunBuilder.id || packages[1].ObservedByPackageID != denoBuilder.id || packages[2].ObservedByPackageID != dotnetBuilder.id || packages[3].ObservedByPackageID != goBuilder.id || packages[4].ObservedByPackageID != javaBuilder.id || packages[5].ObservedByPackageID != kotlinBuilder.id || packages[6].ObservedByPackageID != toolchain.id || packages[7].ObservedByPackageID != luaBuilder.id || packages[8].ObservedByPackageID != node.id || packages[9].ObservedByPackageID != perlBuilder.id || packages[10].ObservedByPackageID != phpBuilder.id || packages[11].ObservedByPackageID != python.id || packages[12].ObservedByPackageID != rubyBuilder.id || packages[13].ObservedByPackageID != rustBuilder.id {
+	if packages[0].ObservedByPackageID != bunBuilder.id || packages[1].ObservedByPackageID != clangBuilder.id || packages[2].ObservedByPackageID != denoBuilder.id || packages[3].ObservedByPackageID != dotnetBuilder.id || packages[4].ObservedByPackageID != gccBuilder.id || packages[5].ObservedByPackageID != goBuilder.id || packages[6].ObservedByPackageID != javaBuilder.id || packages[7].ObservedByPackageID != kotlinBuilder.id || packages[8].ObservedByPackageID != toolchain.id || packages[9].ObservedByPackageID != luaBuilder.id || packages[10].ObservedByPackageID != node.id || packages[11].ObservedByPackageID != perlBuilder.id || packages[12].ObservedByPackageID != phpBuilder.id || packages[13].ObservedByPackageID != python.id || packages[14].ObservedByPackageID != rubyBuilder.id || packages[15].ObservedByPackageID != rustBuilder.id || packages[16].ObservedByPackageID != swiftBuilder.id || packages[17].ObservedByPackageID != zigBuilder.id {
 		t.Fatalf("unexpected observation provenance: %+v", packages)
 	}
 }
