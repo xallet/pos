@@ -349,6 +349,11 @@ Directory rules:
   `xallet.io/toolchain-observer`, observes local interpreters, runtimes, and
   compilers and returns normalized Package observations through the public
   plugin protocol.
+- [x] Builder observation is now additive across selected Packages. The
+  `builder.observe.<family>` scope convention is established and the first
+  specialized `xallet.io/python-builder` Package owns Python observations;
+  xalletd merges generic and scoped Builder facts while retaining observation
+  provenance.
 - [x] The first standalone Manager Package,
   `xallet.io/browser-observer`, observes browser Manager Packages and returns
   normalized browser capability facts without local application paths.

@@ -83,6 +83,12 @@ the two. Package-manager installation records may also `provide` an observed
 browser Manager or toolchain Builder when both observations independently
 agree.
 
+Builder observation providers are composable. The generic toolchain observer
+may cover common candidates, while specialized Builder Packages can own
+scoped capabilities such as `builder.observe.python`. xalletd invokes all
+selected observation providers and merges their normalized facts; each fact
+retains the Builder Package ID that observed it.
+
 **Events** record what a Worker or its environment did. **Capabilities**
 record what a Package or Worker can safely access or perform. Neither changes
 the Package, Worker, or Container relationship.

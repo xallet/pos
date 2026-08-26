@@ -980,18 +980,78 @@ func (s *Supervisor) CheckPluginHealth(ctx context.Context, id string) (PluginLi
 	return s.plugins.CheckHealth(ctx, id)
 }
 
-// ObserveBuilderPackages asks the independently scoped toolchain Builder
-// Package for normalized local software facts. The runtime maps those facts
-// into its host inventory without importing the Builder implementation.
+type builderObservationPackage struct {
+	manifest PluginManifest
+	invoker  PluginInvoker
+}
+
+// resolveBuilderObservationPackages returns every selected Builder Package
+// that owns a toolchain observation scope. Unlike action capabilities, these
+// observation scopes are additive: a composition may select Python, Node,
+// and a generic toolchain observer together and xalletd merges their facts.
+func (s *Supervisor) resolveBuilderObservationPackages() []builderObservationPackage {
+	if s == nil || s.plugins == nil {
+		return nil
+	}
+	s.packageSelectionMu.RLock()
+	manifests := pluginManifestMapValues(s.activePluginManifests)
+	configured := s.compositionConfigured
+	s.packageSelectionMu.RUnlock()
+	if !configured && len(manifests) == 0 {
+		manifest, invoker, found := s.resolveObservedPackage("runtime.toolchain-observation", packageprotocol.RoleBuilder, "xallet.io/toolchain-observer")
+		if !found {
+			return nil
+		}
+		return []builderObservationPackage{{manifest: manifest, invoker: invoker}}
+	}
+
+	providers := make([]builderObservationPackage, 0, len(manifests))
+	seen := make(map[string]struct{})
+	for _, manifest := range manifests {
+		if !packageRolePresent(manifest.EffectiveRoles(), PackageRoleBuilder) || !builderObservationManifest(manifest) {
+			continue
+		}
+		packageID := strings.TrimSpace(manifest.ID)
+		if packageID == "" {
+			continue
+		}
+		key := strings.ToLower(packageID)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		provider, found := s.plugins.Get(packageID)
+		invoker, ok := provider.(PluginInvoker)
+		if !found || !ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		providers = append(providers, builderObservationPackage{manifest: manifest, invoker: invoker})
+	}
+	sort.Slice(providers, func(i, j int) bool { return providers[i].manifest.ID < providers[j].manifest.ID })
+	return providers
+}
+
+func builderObservationManifest(manifest PluginManifest) bool {
+	for _, provided := range manifest.Provides {
+		provided = strings.ToLower(strings.TrimSpace(provided))
+		if provided == "runtime.toolchain-observation" || provided == "build.toolchain-observation" || strings.HasPrefix(provided, builderprotocol.ScopedObservationCapabilityPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ObserveBuilderPackages asks all selected Builder Packages for normalized
+// local software facts. Each Package remains responsible for its own probe;
+// xalletd only merges the normalized observations at the host boundary.
 func (s *Supervisor) ObserveBuilderPackages(ctx context.Context, observedAt time.Time, candidates []builderprotocol.Candidate) ([]HostRuntimePackage, error) {
 	if s == nil || s.plugins == nil {
 		return nil, fmt.Errorf("builder Package registry is unavailable")
 	}
-	manifest, invoker, ok := s.resolveObservedPackage("runtime.toolchain-observation", packageprotocol.RoleBuilder, "xallet.io/toolchain-observer")
-	if !ok {
+	providers := s.resolveBuilderObservationPackages()
+	if len(providers) == 0 {
 		return nil, fmt.Errorf("toolchain observer Package is not installed")
 	}
-	packageID := manifest.ID
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
 		return nil, err
@@ -999,30 +1059,61 @@ func (s *Supervisor) ObserveBuilderPackages(ctx context.Context, observedAt time
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	byID := make(map[string]HostRuntimePackage)
+	var firstErr error
+	successful := 0
+	for _, provider := range providers {
+		observed, observeErr := s.observeBuilderPackage(ctx, observedAt, identity.NodeID, candidates, provider)
+		if observeErr != nil {
+			if firstErr == nil {
+				firstErr = observeErr
+			}
+			continue
+		}
+		successful++
+		for _, packageValue := range observed {
+			if _, exists := byID[packageValue.ID]; !exists {
+				byID[packageValue.ID] = packageValue
+			}
+		}
+	}
+	if successful == 0 {
+		return nil, firstErr
+	}
+	packages := make([]HostRuntimePackage, 0, len(byID))
+	for _, packageValue := range byID {
+		packages = append(packages, packageValue)
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	return packages, nil
+}
+
+func (s *Supervisor) observeBuilderPackage(ctx context.Context, observedAt time.Time, nodeID string, candidates []builderprotocol.Candidate, provider builderObservationPackage) ([]HostRuntimePackage, error) {
+	packageID := provider.manifest.ID
 	request := builderprotocol.NewRequest("package-observation:"+packageID, candidates...)
 	payload, err := json.Marshal(request)
 	if err != nil {
-		return nil, fmt.Errorf("encode builder observation request: %w", err)
+		return nil, fmt.Errorf("encode builder observation request for %s: %w", packageID, err)
 	}
 	invocation := PluginInvocation{
 		Operation: pluginprotocol.OperationObserve,
 		Kind:      pluginprotocol.KindPackage,
 		PackageID: packageID,
-		NodeID:    identity.NodeID,
+		NodeID:    nodeID,
 		Load:      Manifest{ID: request.RequestID, ItemID: packageID},
-		Driver:    &Driver{Component: "toolchain-observer"},
+		Driver:    &Driver{Component: packageID},
 		Intent:    payload,
 	}
-	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleBuilder)
+	invocation, err = admitPackageInvocation(invocation, provider.invoker, packageprotocol.RoleBuilder)
 	if err != nil {
 		return nil, err
 	}
-	result, err := invoker.Invoke(ctx, invocation)
+	result, err := provider.invoker.Invoke(ctx, invocation)
 	if err != nil {
 		return nil, err
 	}
 	if result.Observation == nil {
-		return nil, fmt.Errorf("toolchain observer returned no package observation")
+		return nil, fmt.Errorf("Builder Package %s returned no package observation", packageID)
 	}
 	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
 	for _, observed := range result.Observation.Packages {
@@ -1036,7 +1127,6 @@ func (s *Supervisor) ObserveBuilderPackages(ctx context.Context, observedAt time
 			Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
 		})
 	}
-	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
 	return packages, nil
 }
 

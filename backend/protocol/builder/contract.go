@@ -12,6 +12,16 @@ const Version = "xallet.builder.v1"
 
 const OperationObserve = "observe"
 
+// ScopedObservationCapabilityPrefix identifies a Builder Package that owns
+// observation for one Builder family. The family suffix is intentionally
+// provider-neutral, so multiple Builder Packages can contribute observations
+// to one Computer inventory.
+const ScopedObservationCapabilityPrefix = "builder.observe."
+
+func ScopedObservationCapability(builderID string) string {
+	return ScopedObservationCapabilityPrefix + strings.ToLower(strings.TrimSpace(builderID))
+}
+
 type Candidate struct {
 	ID           string   `json:"id"`
 	PackageID    string   `json:"packageId,omitempty"`

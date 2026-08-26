@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,6 +261,79 @@ func TestBuilderPackageReceivesTypedServiceCandidates(t *testing.T) {
 	}
 	if err := request.Validate(); err != nil || len(request.Candidates) != 1 || request.Candidates[0].PackageID != "package:service/acme" {
 		t.Fatalf("unexpected typed Builder request: %+v err=%v", request, err)
+	}
+}
+
+type recordingScopedBuilderPackage struct {
+	id         string
+	capability string
+	packageID  string
+}
+
+func (p recordingScopedBuilderPackage) ID() string { return p.id }
+
+func (p recordingScopedBuilderPackage) Descriptor() pluginprotocol.Descriptor {
+	return pluginprotocol.Descriptor{
+		ID: p.id, Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"builder"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
+		Capabilities: []string{pluginprotocol.CapabilityObserve}, Provides: []string{p.capability},
+	}
+}
+
+func (p recordingScopedBuilderPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (p recordingScopedBuilderPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{}, nil
+}
+
+func (p recordingScopedBuilderPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{Packages: []pluginprotocol.PackageObservation{{
+		ID: p.packageID, Name: p.packageID, Kind: "toolchain", SourceKind: "toolchain", Roles: []string{"builder"},
+		Status: "ready", Health: "healthy", Ready: true,
+	}}}}, nil
+}
+
+func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	toolchain := recordingScopedBuilderPackage{
+		id: "xallet.io/toolchain-observer", capability: "runtime.toolchain-observation", packageID: "package:toolchain/go",
+	}
+	python := recordingScopedBuilderPackage{
+		id: "xallet.io/python-builder", capability: builderprotocol.ScopedObservationCapability("python"), packageID: "package:toolchain/python",
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	supervisor.SetPlugin(toolchain)
+	supervisor.SetPlugin(python)
+	supervisor.packageSelectionMu.Lock()
+	supervisor.activePluginManifests = map[string]PluginManifest{
+		strings.ToLower(toolchain.id): {
+			ID: toolchain.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{toolchain.capability},
+		},
+		strings.ToLower(python.id): {
+			ID: python.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{python.capability},
+		},
+	}
+	supervisor.compositionConfigured = true
+	supervisor.packageSelectionMu.Unlock()
+
+	packages, err := supervisor.ObserveBuilderPackages(context.Background(), time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packages) != 2 || packages[0].ID != "package:toolchain/go" || packages[1].ID != "package:toolchain/python" {
+		t.Fatalf("expected observations from both Builder Packages: %+v", packages)
+	}
+	if packages[0].ObservedByPackageID != toolchain.id || packages[1].ObservedByPackageID != python.id {
+		t.Fatalf("unexpected observation provenance: %+v", packages)
 	}
 }
 

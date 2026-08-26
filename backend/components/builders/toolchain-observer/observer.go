@@ -35,6 +35,7 @@ type Config struct {
 	PluginID   string
 	Version    string
 	Candidates []Candidate
+	Provides   []string
 	LookPath   func(string) (string, error)
 	Runner     VersionRunner
 }
@@ -52,6 +53,9 @@ func NewHandler(config Config) Handler {
 	}
 	if len(config.Candidates) == 0 {
 		config.Candidates = DefaultCandidates()
+	}
+	if len(config.Provides) == 0 {
+		config.Provides = []string{"runtime.toolchain-observation", "build.toolchain-observation"}
 	}
 	if config.LookPath == nil {
 		config.LookPath = exec.LookPath
@@ -99,7 +103,7 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Roles: []string{"builder"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"runtime.toolchain-observation", "build.toolchain-observation"},
+		Provides:     append([]string(nil), h.config.Provides...),
 		Permissions:  []string{"process"},
 	}
 }

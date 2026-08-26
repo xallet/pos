@@ -31,6 +31,7 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/installer-observer", name: "xallet-package-installer-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/oci-observer", name: "xallet-package-oci-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/process-observer", name: "xallet-package-process-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/python-builder", name: "xallet-package-python-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/toolchain-observer", name: "xallet-package-toolchain-observer", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/virtualizer-observer", name: "xallet-package-virtualizer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindVirtualizer},

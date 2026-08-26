@@ -134,6 +134,15 @@ candidates. The Builder Package owns lookup and version probing for those
 candidates, so xalletd does not execute service binaries during inventory or
 post-install verification.
 
+Builder observation is additive rather than single-provider selection. A
+generic observer may provide `runtime.toolchain-observation`, while a
+specialized Builder Package declares a scoped capability such as
+`builder.observe.python`. xalletd invokes every selected Builder Package that
+advertises one of these observation capabilities and merges their normalized
+Package facts, preserving the observing Package ID as provenance. This lets a
+composition add Python, Node, or compiler-specific observers independently
+without rebuilding a bundled toolchain observer.
+
 Pocket Builder uses apply the same boundary. xalletd filters observed Builder
 Packages by declared capability and version, then resolves the selected Builder
 Package and Computer Node through the kernel. The use state retains the safe

@@ -54,6 +54,8 @@ packages:
     optional: true
   - id: xallet.io/toolchain-observer
     optional: true
+  - id: xallet.io/python-builder
+    optional: true
   - id: xallet.io/acp
     optional: true
   - id: xallet.io/cloudflare
