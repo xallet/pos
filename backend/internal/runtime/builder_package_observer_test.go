@@ -320,6 +320,9 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	javaBuilder := recordingScopedBuilderPackage{
 		id: "xallet.io/java-builder", capability: builderprotocol.ScopedObservationCapability("java"), packageID: "package:toolchain/java",
 	}
+	phpBuilder := recordingScopedBuilderPackage{
+		id: "xallet.io/php-builder", capability: builderprotocol.ScopedObservationCapability("php"), packageID: "package:toolchain/php",
+	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetPlugin(toolchain)
 	supervisor.SetPlugin(python)
@@ -327,6 +330,7 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	supervisor.SetPlugin(goBuilder)
 	supervisor.SetPlugin(rustBuilder)
 	supervisor.SetPlugin(javaBuilder)
+	supervisor.SetPlugin(phpBuilder)
 	supervisor.packageSelectionMu.Lock()
 	supervisor.activePluginManifests = map[string]PluginManifest{
 		strings.ToLower(toolchain.id): {
@@ -353,6 +357,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 			ID: javaBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
 			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{javaBuilder.capability},
 		},
+		strings.ToLower(phpBuilder.id): {
+			ID: phpBuilder.id, Version: "0.1.0", Roles: []PackageRole{PackageRoleBuilder},
+			Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Provides: []string{phpBuilder.capability},
+		},
 	}
 	supervisor.compositionConfigured = true
 	supervisor.packageSelectionMu.Unlock()
@@ -361,10 +369,10 @@ func TestBuilderObservationMergesSelectedScopedPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packages) != 6 || packages[0].ID != "package:toolchain/go" || packages[1].ID != "package:toolchain/java" || packages[2].ID != "package:toolchain/node" || packages[3].ID != "package:toolchain/perl" || packages[4].ID != "package:toolchain/python" || packages[5].ID != "package:toolchain/rust" {
+	if len(packages) != 7 || packages[0].ID != "package:toolchain/go" || packages[1].ID != "package:toolchain/java" || packages[2].ID != "package:toolchain/node" || packages[3].ID != "package:toolchain/perl" || packages[4].ID != "package:toolchain/php" || packages[5].ID != "package:toolchain/python" || packages[6].ID != "package:toolchain/rust" {
 		t.Fatalf("expected observations from both Builder Packages: %+v", packages)
 	}
-	if packages[0].ObservedByPackageID != goBuilder.id || packages[1].ObservedByPackageID != javaBuilder.id || packages[2].ObservedByPackageID != node.id || packages[3].ObservedByPackageID != toolchain.id || packages[4].ObservedByPackageID != python.id || packages[5].ObservedByPackageID != rustBuilder.id {
+	if packages[0].ObservedByPackageID != goBuilder.id || packages[1].ObservedByPackageID != javaBuilder.id || packages[2].ObservedByPackageID != node.id || packages[3].ObservedByPackageID != toolchain.id || packages[4].ObservedByPackageID != phpBuilder.id || packages[5].ObservedByPackageID != python.id || packages[6].ObservedByPackageID != rustBuilder.id {
 		t.Fatalf("unexpected observation provenance: %+v", packages)
 	}
 }

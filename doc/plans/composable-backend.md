@@ -352,10 +352,10 @@ Directory rules:
 - [x] Builder observation is now additive across selected Packages. The
   `builder.observe.<family>` scope convention is established and the first
   specialized `xallet.io/python-builder`, `xallet.io/node-builder`,
-  `xallet.io/go-builder`, `xallet.io/rust-builder`, and
-  `xallet.io/java-builder` Packages own Python, Node.js, Go, Rust, and Java
-  observations; xalletd merges generic and scoped Builder facts while retaining
-  observation provenance.
+  `xallet.io/go-builder`, `xallet.io/rust-builder`, `xallet.io/java-builder`,
+  and `xallet.io/php-builder` Packages own Python, Node.js, Go, Rust, Java, and
+  PHP observations; xalletd merges generic and scoped Builder facts while
+  retaining observation provenance.
 - [x] The first standalone Manager Package,
   `xallet.io/browser-observer`, observes browser Manager Packages and returns
   normalized browser capability facts without local application paths.

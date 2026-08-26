@@ -22,7 +22,7 @@ func TestRepositoryCompositionsResolveIndependentPackages(t *testing.T) {
 	}{
 		{name: "minimal", wantEmpty: true},
 		{name: "desktop", wantPackages: []string{"xallet.io/browser-observer", "xallet.io/display-organizer", "xallet.io/oci-manager"}},
-		{name: "development", wantPackages: []string{"xallet.io/cargo-manager", "xallet.io/go-builder", "xallet.io/homebrew-manager", "xallet.io/java-builder", "xallet.io/node-builder", "xallet.io/npm-manager", "xallet.io/pip-manager", "xallet.io/python-builder", "xallet.io/rust-builder"}},
+		{name: "development", wantPackages: []string{"xallet.io/cargo-manager", "xallet.io/go-builder", "xallet.io/homebrew-manager", "xallet.io/java-builder", "xallet.io/node-builder", "xallet.io/npm-manager", "xallet.io/php-builder", "xallet.io/pip-manager", "xallet.io/python-builder", "xallet.io/rust-builder"}},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			compositionPath := filepath.Join(root, "infra", "registry", "compositions", profile.name+".xallet.yaml")

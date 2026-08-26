@@ -64,6 +64,8 @@ packages:
     optional: true
   - id: xallet.io/java-builder
     optional: true
+  - id: xallet.io/php-builder
+    optional: true
   - id: xallet.io/acp
     optional: true
   - id: xallet.io/cloudflare
