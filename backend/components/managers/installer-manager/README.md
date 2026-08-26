@@ -2,8 +2,9 @@
 
 `xallet.io/installer-manager` owns native package-manager actions for
 Homebrew, MacPorts, apt, DNF, Pacman, Snap, Flatpak, Nix, APK, WinGet,
-Chocolatey, and Scoop, alongside explicitly approved local install recipes
-and Builder installation-recipe discovery. The kernel sends package intent
+Chocolatey, Scoop, npm, pnpm, Yarn, pip, Cargo, RubyGems, and Composer,
+alongside explicitly approved local install recipes and Builder
+installation-recipe discovery. The kernel sends package intent
 through `xallet.installer.v1` and retains approval, audit, and desired state;
 it does not construct native installer commands when this Package is selected.
 

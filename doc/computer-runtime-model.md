@@ -292,6 +292,8 @@ capability is supplied or controlled.
 Manager types include:
 
 - **installer** — Homebrew, Apt, Winget, Nix; installs or updates software;
+- **package-manager** — npm, pnpm, Yarn, pip, Cargo, RubyGems, Composer;
+  installs or updates language and project tooling;
 - **browser** — Chrome, Firefox, Safari; supplies browser capability and, when
   paired, a live browser context. The observed browser Manager also exposes a
   known bundled web engine such as V8, SpiderMonkey, or JavaScriptCore as a

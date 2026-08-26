@@ -38,7 +38,9 @@ through the public `backend/sdk/browserprobe` SDK.
 and `provides` relationships without exposing raw installer output.
 Its native executable discovery and package-list parsing are supplied by the
 public `backend/sdk/installerprobe` SDK, which is also used by the
-unconfigured runtime fallback.
+unconfigured runtime fallback. The same Manager boundary observes language
+package-manager Packages such as npm, pnpm, Yarn, pip, Cargo, RubyGems, and
+Composer; `Kind` distinguishes those from operating-system installers.
 
 `managers/installer-manager` owns approved package installation, removal,
 upgrade, verification, listing, and Builder recipe discovery through

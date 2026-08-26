@@ -40,6 +40,9 @@ func TestHandlerObservesInstallerAndInstalledPackagesWithoutRawOutput(t *testing
 	if len(observation.Packages) != 1 || observation.Packages[0].ID != "package:manager/homebrew" || observation.Packages[0].Version != "Homebrew 4.4.0" {
 		t.Fatalf("unexpected installer Packages: %+v", observation.Packages)
 	}
+	if observation.Packages[0].Kind != "installer" || observation.Packages[0].SourceKind != "installer" || len(observation.Packages[0].Roles) != 1 || observation.Packages[0].Roles[0] != "manager" {
+		t.Fatalf("unexpected installer Package classification: %+v", observation.Packages[0])
+	}
 	if len(observation.Installations) != 2 || observation.Installations[0].PackageID != "package:manager/homebrew" {
 		t.Fatalf("unexpected installations: %+v", observation.Installations)
 	}

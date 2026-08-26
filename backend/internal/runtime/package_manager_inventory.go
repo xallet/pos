@@ -32,7 +32,7 @@ func runtimeInstallerObservation(observation pluginprotocol.Observation, observe
 		}
 		managers = append(managers, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: []PackageRole{PackageRoleManager}, SourceKind: observed.Kind, Version: observed.Version,
+			Roles: observedPackageRoles(observed.Roles, PackageRoleManager), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind), Version: observed.Version,
 			Capabilities: uniqueSortedStrings(observed.Capabilities), Ownership: "observed", Status: observed.Status,
 			ObservedAt: observedAt,
 		})

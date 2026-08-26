@@ -1139,7 +1139,7 @@ func (s *Supervisor) ObserveInstallerManagerPackages(ctx context.Context, observ
 		}
 		packages = append(packages, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: []PackageRole{PackageRoleManager}, SourceKind: observed.Kind,
+			Roles: observedPackageRoles(observed.Roles, PackageRoleManager), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind),
 			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
 			Ownership: "observed", Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
 		})

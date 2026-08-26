@@ -78,6 +78,13 @@ func TestActionsSupportAdditionalNativeManagers(t *testing.T) {
 		{manager: "nix", binary: "nix", args: "profile install nixpkgs#jq"},
 		{manager: "apk", binary: "apk", args: "add --no-cache jq"},
 		{manager: "scoop", binary: "scoop", args: "install jq"},
+		{manager: "npm", binary: "npm", args: "install --global jq"},
+		{manager: "pnpm", binary: "pnpm", args: "add --global jq"},
+		{manager: "yarn", binary: "yarn", args: "global add jq"},
+		{manager: "pip", binary: "pip3", args: "install jq"},
+		{manager: "cargo", binary: "cargo", args: "install jq"},
+		{manager: "gem", binary: "gem", args: "install jq"},
+		{manager: "composer", binary: "composer", args: "global require jq"},
 	}
 	for _, testCase := range managerCases {
 		t.Run(testCase.manager, func(t *testing.T) {

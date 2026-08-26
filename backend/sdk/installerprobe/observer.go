@@ -5,6 +5,7 @@ package installerprobe
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -18,7 +19,9 @@ import (
 type Candidate struct {
 	ID           string
 	Name         string
+	Kind         string
 	Binary       string
+	Binaries     []string
 	Capabilities []string
 	ListArgs     []string
 	ListFormat   string
@@ -69,20 +72,29 @@ func DefaultCandidates() []Candidate {
 		}
 		return capabilities
 	}
+	languageManagers := []Candidate{
+		{ID: "npm", Name: "npm", Kind: "package-manager", Binary: "npm", Capabilities: installerCapabilities([]string{"list", "--global", "--depth=0", "--json"}), ListArgs: []string{"list", "--global", "--depth=0", "--json"}, ListFormat: "npm-json"},
+		{ID: "pnpm", Name: "pnpm", Kind: "package-manager", Binary: "pnpm", Capabilities: installerCapabilities([]string{"list", "--global", "--depth=0", "--json"}), ListArgs: []string{"list", "--global", "--depth=0", "--json"}, ListFormat: "npm-json"},
+		{ID: "yarn", Name: "Yarn", Kind: "package-manager", Binary: "yarn", Capabilities: installerCapabilities([]string{"global", "list", "--json"}), ListArgs: []string{"global", "list", "--json"}, ListFormat: "yarn-json"},
+		{ID: "pip", Name: "pip", Kind: "package-manager", Binary: "pip3", Binaries: []string{"pip"}, Capabilities: installerCapabilities([]string{"list", "--format=json"}), ListArgs: []string{"list", "--format=json"}, ListFormat: "pip-json"},
+		{ID: "cargo", Name: "Cargo", Kind: "package-manager", Binary: "cargo", Capabilities: installerCapabilities([]string{"install", "--list"}), ListArgs: []string{"install", "--list"}, ListFormat: "cargo"},
+		{ID: "gem", Name: "RubyGems", Kind: "package-manager", Binary: "gem", Capabilities: installerCapabilities([]string{"list", "--local"}), ListArgs: []string{"list", "--local"}, ListFormat: "gem"},
+		{ID: "composer", Name: "Composer", Kind: "package-manager", Binary: "composer", Capabilities: installerCapabilities([]string{"global", "show", "--format=json"}), ListArgs: []string{"global", "show", "--format=json"}, ListFormat: "composer-json"},
+	}
 	switch runtime.GOOS {
 	case "darwin":
-		return []Candidate{
+		return append([]Candidate{
 			{ID: "homebrew", Name: "Homebrew", Binary: "brew", Capabilities: installerCapabilities([]string{"list", "--versions"}), ListArgs: []string{"list", "--versions"}, ListFormat: "whitespace"},
 			{ID: "macports", Name: "MacPorts", Binary: "port", Capabilities: installerCapabilities([]string{"installed"}), ListArgs: []string{"installed"}, ListFormat: "port"},
-		}
+		}, languageManagers...)
 	case "windows":
-		return []Candidate{
+		return append([]Candidate{
 			{ID: "chocolatey", Name: "Chocolatey", Binary: "choco", Capabilities: installerCapabilities([]string{"list", "--local-only", "--limit-output"}), ListArgs: []string{"list", "--local-only", "--limit-output"}, ListFormat: "pipe"},
 			{ID: "winget", Name: "WinGet", Binary: "winget", Capabilities: installerCapabilities([]string{"list", "--accept-source-agreements"}), ListArgs: []string{"list", "--accept-source-agreements"}, ListFormat: "table"},
 			{ID: "scoop", Name: "Scoop", Binary: "scoop", Capabilities: installerCapabilities([]string{"list"}), ListArgs: []string{"list"}, ListFormat: "table"},
-		}
+		}, languageManagers...)
 	default:
-		return []Candidate{
+		return append([]Candidate{
 			{ID: "apt", Name: "APT", Binary: "apt-get", Capabilities: installerCapabilities([]string{"list", "--installed"}), ListArgs: []string{"list", "--installed"}, ListFormat: "apt"},
 			{ID: "dnf", Name: "DNF", Binary: "dnf", Capabilities: installerCapabilities([]string{"list", "installed"}), ListArgs: []string{"list", "installed"}, ListFormat: "whitespace"},
 			{ID: "pacman", Name: "Pacman", Binary: "pacman", Capabilities: installerCapabilities([]string{"-Q"}), ListArgs: []string{"-Q"}, ListFormat: "whitespace"},
@@ -90,7 +102,7 @@ func DefaultCandidates() []Candidate {
 			{ID: "flatpak", Name: "Flatpak", Binary: "flatpak", Capabilities: installerCapabilities([]string{"list", "--app", "--columns=application,version"}), ListArgs: []string{"list", "--app", "--columns=application,version"}, ListFormat: "whitespace"},
 			{ID: "nix", Name: "Nix", Binary: "nix", Capabilities: installerCapabilities([]string{"profile", "list", "--json"}), ListArgs: []string{"profile", "list", "--json"}, ListFormat: "nix-json"},
 			{ID: "apk", Name: "Alpine APK", Binary: "apk", Capabilities: installerCapabilities([]string{"info", "-v"}), ListArgs: []string{"info", "-v"}, ListFormat: "apk"},
-		}
+		}, languageManagers...)
 	}
 }
 
@@ -104,22 +116,29 @@ func (p Probe) Observe(ctx context.Context) pluginprotocol.Observation {
 	installations := []pluginprotocol.InstallationObservation{}
 	relations := []pluginprotocol.PackageRelationObservation{}
 	for _, candidate := range p.config.Candidates {
-		if strings.TrimSpace(candidate.ID) == "" || strings.TrimSpace(candidate.Binary) == "" {
+		if strings.TrimSpace(candidate.ID) == "" {
 			continue
 		}
-		if _, err := p.config.LookPath(candidate.Binary); err != nil {
+		binary := ""
+		for _, candidateBinary := range candidateBinaries(candidate) {
+			if _, err := p.config.LookPath(candidateBinary); err == nil {
+				binary = candidateBinary
+				break
+			}
+		}
+		if binary == "" {
 			continue
 		}
-		version := p.firstLine(ctx, candidate.Binary, "--version")
+		version := p.firstLine(ctx, binary, "--version")
 		managerID := "package:manager/" + strings.ToLower(strings.TrimSpace(candidate.ID))
 		packages = append(packages, pluginprotocol.PackageObservation{
-			ID: managerID, Name: candidate.Name, Kind: "installer", Version: version,
+			ID: managerID, Name: candidate.Name, Kind: candidateKind(candidate), SourceKind: candidateKind(candidate), Roles: []string{"manager"}, Version: version,
 			Status: "available", Health: "available", Ready: true, Capabilities: uniqueStrings(candidate.Capabilities), ObservedAt: time.Now().UTC(),
 		})
 		if len(candidate.ListArgs) == 0 {
 			continue
 		}
-		output, err := p.run(ctx, candidate.Binary, candidate.ListArgs...)
+		output, err := p.run(ctx, binary, candidate.ListArgs...)
 		if err != nil {
 			continue
 		}
@@ -158,6 +177,30 @@ func (p Probe) Observe(ctx context.Context) pluginprotocol.Observation {
 	}
 }
 
+func candidateBinaries(candidate Candidate) []string {
+	values := make([]string, 0, 1+len(candidate.Binaries))
+	seen := map[string]struct{}{}
+	for _, value := range append([]string{candidate.Binary}, candidate.Binaries...) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		values = append(values, value)
+	}
+	return values
+}
+
+func candidateKind(candidate Candidate) string {
+	if kind := strings.TrimSpace(candidate.Kind); kind != "" {
+		return kind
+	}
+	return "installer"
+}
+
 func (p Probe) firstLine(ctx context.Context, binary string, args ...string) string {
 	output, err := p.run(ctx, binary, args...)
 	if err != nil {
@@ -177,6 +220,12 @@ func (p Probe) run(ctx context.Context, binary string, args ...string) ([]byte, 
 
 func parseInstallations(candidate Candidate, output []byte, managerID string) []pluginprotocol.InstallationObservation {
 	installations := []pluginprotocol.InstallationObservation{}
+	if strings.HasSuffix(candidate.ListFormat, "-json") || candidate.ListFormat == "yarn-json" || candidate.ListFormat == "pip-json" || candidate.ListFormat == "composer-json" {
+		return parseJSONInstallations(candidate, output, managerID)
+	}
+	if candidate.ListFormat == "cargo" || candidate.ListFormat == "gem" {
+		return parseStructuredInstallations(candidate, output, managerID)
+	}
 	scanner := bufio.NewScanner(strings.NewReader(string(output)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -205,6 +254,87 @@ func parseInstallations(candidate Candidate, output []byte, managerID string) []
 			ID: installationID, PackageID: managerID, Name: name, Version: version, Status: "installed", ObservedAt: time.Now().UTC(),
 		})
 	}
+	return installations
+}
+
+func parseJSONInstallations(candidate Candidate, output []byte, managerID string) []pluginprotocol.InstallationObservation {
+	type packageVersion struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	var values []packageVersion
+	if candidate.ListFormat == "npm-json" {
+		var document struct {
+			Dependencies map[string]struct {
+				Version string `json:"version"`
+			} `json:"dependencies"`
+		}
+		if err := json.Unmarshal(output, &document); err == nil {
+			for name, dependency := range document.Dependencies {
+				values = append(values, packageVersion{Name: name, Version: dependency.Version})
+			}
+		}
+	} else if candidate.ListFormat == "pip-json" {
+		_ = json.Unmarshal(output, &values)
+	} else if candidate.ListFormat == "composer-json" {
+		var document struct {
+			Installed []packageVersion `json:"installed"`
+		}
+		if err := json.Unmarshal(output, &document); err == nil {
+			values = document.Installed
+		}
+	} else {
+		var documents []packageVersion
+		if err := json.Unmarshal(output, &documents); err == nil {
+			values = documents
+		}
+	}
+	installations := make([]pluginprotocol.InstallationObservation, 0, len(values))
+	for _, value := range values {
+		name, version := normalizeField(value.Name), normalizeField(value.Version)
+		if name == "" {
+			continue
+		}
+		installations = append(installations, pluginprotocol.InstallationObservation{
+			ID: "package:" + strings.ToLower(strings.TrimSpace(candidate.ID)) + "/" + safeID(name), PackageID: managerID,
+			Name: name, Version: version, Status: "installed", ObservedAt: time.Now().UTC(),
+		})
+	}
+	sort.Slice(installations, func(i, j int) bool { return installations[i].ID < installations[j].ID })
+	return installations
+}
+
+func parseStructuredInstallations(candidate Candidate, output []byte, managerID string) []pluginprotocol.InstallationObservation {
+	installations := []pluginprotocol.InstallationObservation{}
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var name, version string
+		if candidate.ListFormat == "cargo" {
+			parts := strings.Fields(strings.TrimSuffix(line, ":"))
+			if len(parts) >= 2 {
+				name, version = parts[0], strings.TrimPrefix(parts[1], "v")
+			}
+		} else if open := strings.IndexByte(line, '('); open > 0 {
+			name = strings.TrimSpace(line[:open])
+			versions := strings.TrimSuffix(strings.TrimSpace(line[open+1:]), ")")
+			if comma := strings.IndexByte(versions, ','); comma >= 0 {
+				versions = versions[:comma]
+			}
+			version = strings.TrimSpace(versions)
+		}
+		name, version = normalizeField(name), normalizeField(version)
+		if name == "" {
+			continue
+		}
+		installations = append(installations, pluginprotocol.InstallationObservation{
+			ID: "package:" + strings.ToLower(strings.TrimSpace(candidate.ID)) + "/" + safeID(name), PackageID: managerID,
+			Name: name, Version: version, Status: "installed", ObservedAt: time.Now().UTC(),
+		})
+	}
+	sort.Slice(installations, func(i, j int) bool { return installations[i].ID < installations[j].ID })
 	return installations
 }
 

@@ -444,7 +444,10 @@ Directory rules:
   in the public `backend/sdk/installerprobe` SDK; both the Installer Observer
   Manager Package and xalletd's unconfigured fallback consume its normalized
   observations. The same SDK now owns native installer action construction for
-  the Installer Manager Package and the runtime's development adapter.
+  the Installer Manager Package and the runtime's development adapter. Its
+  catalog now observes language package-manager Managers (npm, pnpm, Yarn, pip,
+  Cargo, RubyGems, and Composer) alongside operating-system installers, with
+  explicit Manager role/source metadata and platform-safe binary alternatives.
 - [x] The native Builder executable lookup and version probe lives in the
   public `backend/sdk/toolchainprobe` SDK; the Toolchain Observer Builder
   Package and xalletd's unconfigured fallback consume its normalized

@@ -150,6 +150,8 @@ process details.
 package-list parsing, and approved installer action construction shared by the
 Installer Manager Packages and the unconfigured development fallback. It
 covers Homebrew, MacPorts, APT, DNF, Pacman, Snap, Flatpak, Nix, APK,
-Chocolatey, WinGet, and Scoop. It returns normalized observations and bounded
-action errors; command paths and native command output do not cross the Package
+Chocolatey, WinGet, Scoop, npm, pnpm, Yarn, pip, Cargo, RubyGems, and
+Composer. It distinguishes operating-system installers from language
+package-manager Managers and returns normalized observations and bounded action
+errors; command paths and native command output do not cross the Package
 boundary.

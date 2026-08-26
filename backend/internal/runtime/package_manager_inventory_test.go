@@ -11,7 +11,7 @@ func TestRuntimeInstallerObservationTranslatesNormalizedSDKFacts(t *testing.T) {
 	observedAt := time.Date(2026, time.August, 25, 12, 0, 0, 0, time.UTC)
 	packages, installations, relations := runtimeInstallerObservation(pluginprotocol.Observation{
 		Packages: []pluginprotocol.PackageObservation{{
-			ID: "package:manager/homebrew", Name: "Homebrew", Kind: "installer", Version: "4.4.0",
+			ID: "package:manager/homebrew", Name: "Homebrew", Kind: "installer", SourceKind: "installer", Roles: []string{"manager"}, Version: "4.4.0",
 			Status: "available", Capabilities: []string{"package.list", "package.install"},
 		}},
 		Installations: []pluginprotocol.InstallationObservation{{
@@ -25,6 +25,9 @@ func TestRuntimeInstallerObservationTranslatesNormalizedSDKFacts(t *testing.T) {
 
 	if len(packages) != 1 || packages[0].Roles[0] != PackageRoleManager || packages[0].ObservedAt != observedAt {
 		t.Fatalf("unexpected Manager Package translation: %+v", packages)
+	}
+	if packages[0].SourceKind != "installer" {
+		t.Fatalf("Manager Package source kind was not preserved: %+v", packages[0])
 	}
 	if len(installations) != 1 || installations[0].PackageID != packageManagerPackageID("homebrew") || installations[0].ObservedAt != observedAt {
 		t.Fatalf("unexpected installation translation: %+v", installations)

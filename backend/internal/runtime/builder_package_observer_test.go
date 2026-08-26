@@ -103,7 +103,7 @@ func (recordingInstallerManagerPackage) Remove(context.Context, Manifest, *Drive
 func (recordingInstallerManagerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
 		Packages: []pluginprotocol.PackageObservation{{
-			ID: "package:manager/homebrew", Name: "Homebrew", Kind: "installer", Version: "Homebrew 4.4.0",
+			ID: "package:manager/homebrew", Name: "Homebrew", Kind: "installer", SourceKind: "installer", Roles: []string{"manager"}, Version: "Homebrew 4.4.0",
 			Status: "available", Health: "available", Ready: true, Capabilities: []string{"package.install", "package.list"},
 		}},
 		Installations: []pluginprotocol.InstallationObservation{{

@@ -124,9 +124,11 @@ to the local xalletd Package and remain aggregate where host-private detail is
 not authorized.
 
 Package observations use `Observation.Packages`. Each entry carries only the
-stable Package ID, display name, software kind, version, health/readiness, and
-capabilities. The `xallet.io/toolchain-observer` Builder Package uses this
-shape for local interpreter, runtime, and compiler discovery.
+stable Package ID, display name, software kind, source kind, role, version,
+health/readiness, and capabilities. The `xallet.io/toolchain-observer` Builder
+Package uses this shape for local interpreter, runtime, and compiler discovery;
+the Installer Manager observation uses it for operating-system installers and
+language package-manager Managers.
 The optional `xallet.builder.v1` intent can also carry declared service
 candidates. The Builder Package owns lookup and version probing for those
 candidates, so xalletd does not execute service binaries during inventory or

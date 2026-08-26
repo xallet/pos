@@ -82,7 +82,13 @@ func (a Actions) List(ctx context.Context, manager string) ([]installerprotocol.
 		return nil, err
 	}
 	if _, err := a.lookPath(command); err != nil {
-		return nil, err
+		if manager != "pip" {
+			return nil, err
+		}
+		command = "pip"
+		if _, err := a.lookPath(command); err != nil {
+			return nil, err
+		}
 	}
 	output, err := a.runner.Run(ctx, command, args...)
 	if err != nil {
@@ -161,6 +167,20 @@ func (a Actions) commandFor(manager string, operation installerprotocol.Operatio
 		return a.requireBinary(manager, "apk", apkArgs(operation, packageName))
 	case "scoop":
 		return a.requireBinary(manager, "scoop", scoopArgs(operation, packageName))
+	case "npm":
+		return a.requireBinary(manager, "npm", npmArgs(operation, packageName))
+	case "pnpm":
+		return a.requireBinary(manager, "pnpm", pnpmArgs(operation, packageName))
+	case "yarn":
+		return a.requireBinary(manager, "yarn", yarnArgs(operation, packageName))
+	case "pip":
+		return a.requireAnyBinary(manager, []string{"pip3", "pip"}, pipArgs(operation, packageName))
+	case "cargo":
+		return a.requireBinary(manager, "cargo", cargoArgs(operation, packageName))
+	case "gem":
+		return a.requireBinary(manager, "gem", gemArgs(operation, packageName))
+	case "composer":
+		return a.requireBinary(manager, "composer", composerArgs(operation, packageName))
 	default:
 		return "", nil, fmt.Errorf("installer Manager %q is unavailable", manager)
 	}
@@ -174,6 +194,15 @@ func (a Actions) requireBinary(manager, binary string, args []string, prefix ...
 		return binary, args, nil
 	}
 	return prefix[0], args, nil
+}
+
+func (a Actions) requireAnyBinary(manager string, binaries []string, args []string) (string, []string, error) {
+	for _, binary := range binaries {
+		if _, err := a.lookPath(binary); err == nil {
+			return binary, args, nil
+		}
+	}
+	return "", nil, fmt.Errorf("one of %s is required for installer Manager %s", strings.Join(binaries, ", "), manager)
 }
 
 func homebrewArgs(operation installerprotocol.Operation, packageName string) []string {
@@ -306,6 +335,82 @@ func scoopArgs(operation installerprotocol.Operation, packageName string) []stri
 	}
 }
 
+func npmArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"install", "--global", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"uninstall", "--global", packageName}
+	default:
+		return []string{"update", "--global", packageName}
+	}
+}
+
+func pnpmArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"add", "--global", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"remove", "--global", packageName}
+	default:
+		return []string{"update", "--global", packageName}
+	}
+}
+
+func yarnArgs(operation installerprotocol.Operation, packageName string) []string {
+	action := "upgrade"
+	if operation == installerprotocol.OperationInstall {
+		action = "add"
+	} else if operation == installerprotocol.OperationRemove {
+		action = "remove"
+	}
+	return []string{"global", action, packageName}
+}
+
+func pipArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"install", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"uninstall", "-y", packageName}
+	default:
+		return []string{"install", "--upgrade", packageName}
+	}
+}
+
+func cargoArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"install", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"uninstall", packageName}
+	default:
+		return []string{"install", "--force", packageName}
+	}
+}
+
+func gemArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"install", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"uninstall", packageName}
+	default:
+		return []string{"update", packageName}
+	}
+}
+
+func composerArgs(operation installerprotocol.Operation, packageName string) []string {
+	switch operation {
+	case installerprotocol.OperationInstall:
+		return []string{"global", "require", packageName}
+	case installerprotocol.OperationRemove:
+		return []string{"global", "remove", packageName}
+	default:
+		return []string{"global", "update", packageName}
+	}
+}
+
 func listCommand(manager string) (string, []string, string, error) {
 	switch manager {
 	case "homebrew":
@@ -332,6 +437,20 @@ func listCommand(manager string) (string, []string, string, error) {
 		return "apk", []string{"info", "-v"}, "apk", nil
 	case "nix":
 		return "nix", []string{"profile", "list", "--json"}, "nix-json", nil
+	case "npm":
+		return "npm", []string{"list", "--global", "--depth=0", "--json"}, "npm-json", nil
+	case "pnpm":
+		return "pnpm", []string{"list", "--global", "--depth=0", "--json"}, "npm-json", nil
+	case "yarn":
+		return "yarn", []string{"global", "list", "--json"}, "yarn-json", nil
+	case "pip":
+		return "pip3", []string{"list", "--format=json"}, "pip-json", nil
+	case "cargo":
+		return "cargo", []string{"install", "--list"}, "cargo", nil
+	case "gem":
+		return "gem", []string{"list", "--local"}, "gem", nil
+	case "composer":
+		return "composer", []string{"global", "show", "--format=json"}, "composer-json", nil
 	default:
 		return "", nil, "", fmt.Errorf("installer Manager %q does not support listing", manager)
 	}
