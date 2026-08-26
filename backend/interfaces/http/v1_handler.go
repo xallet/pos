@@ -53,6 +53,34 @@ type V1ConnectionActionSource interface {
 	V1ConnectionAction(V1ActionInput) (V1PairingActionResult, error)
 }
 
+// V1PocketSource is the public Pocket projection surface.
+type V1PocketSource interface {
+	V1Pockets(string) ([]V1Pocket, error)
+	V1Pocket(string) (V1Pocket, bool, error)
+}
+
+// V1PocketMutationSource is the public Pocket intent mutation surface.
+type V1PocketMutationSource interface {
+	V1CreatePocket(V1PocketInput) (V1Pocket, error)
+	V1UpdatePocket(string, V1PocketInput) (V1Pocket, bool, error)
+}
+
+// V1PocketActionSource is the asynchronous Pocket lifecycle command surface.
+type V1PocketActionSource interface {
+	V1PocketAction(string, V1ActionInput) (V1Operation, error)
+}
+
+// V1LoadSource is the public live Load projection surface.
+type V1LoadSource interface {
+	V1Loads() ([]V1Load, error)
+	V1Load(string) (V1Load, bool, error)
+}
+
+// V1LoadActionSource is the asynchronous Load lifecycle command surface.
+type V1LoadActionSource interface {
+	V1LoadAction(string, V1ActionInput) (V1Operation, error)
+}
+
 // V1PermissionSource is the public permission policy CRUD surface. Approval
 // actions use a distinct asynchronous contract and are not included here.
 type V1PermissionSource interface {
@@ -99,6 +127,11 @@ func NewV1Handler(facade Facade) http.Handler {
 	connections, _ := facade.(V1ConnectionSource)
 	connectionMutations, _ := facade.(V1ConnectionMutationSource)
 	connectionActions, _ := facade.(V1ConnectionActionSource)
+	pockets, _ := facade.(V1PocketSource)
+	pocketMutations, _ := facade.(V1PocketMutationSource)
+	pocketActions, _ := facade.(V1PocketActionSource)
+	loads, _ := facade.(V1LoadSource)
+	loadActions, _ := facade.(V1LoadActionSource)
 	permissions, _ := facade.(V1PermissionSource)
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +263,121 @@ func NewV1Handler(facade Facade) http.Handler {
 			}
 			writeV1Response(w, value, http.StatusAccepted)
 			return
+		}
+		if path == "pockets" && pockets != nil && r.Method == http.MethodGet {
+			values, err := pockets.V1Pockets(strings.TrimSpace(r.URL.Query().Get("serviceId")))
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "pockets are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if path == "pockets" && pocketMutations != nil && r.Method == http.MethodPost {
+			var input V1PocketInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := pocketMutations.V1CreatePocket(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_pocket", err.Error())
+				return
+			}
+			writeV1Response(w, value, http.StatusCreated)
+			return
+		}
+		if strings.HasPrefix(path, "pockets/") && strings.HasSuffix(path, "/actions") && pocketActions != nil && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "pockets/"), "/actions")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ActionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := pocketActions.V1PocketAction(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusAccepted)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "pockets/") && pockets != nil && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "pockets/")
+			if id != "" && !strings.Contains(id, "/") {
+				value, found, err := pockets.V1Pocket(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "pocket is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "pocket was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "pockets/") && pocketMutations != nil && r.Method == http.MethodPatch {
+			id := strings.TrimPrefix(path, "pockets/")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1PocketInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, found, err := pocketMutations.V1UpdatePocket(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_pocket", err.Error())
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "pocket was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if path == "loads" && loads != nil && r.Method == http.MethodGet {
+			values, err := loads.V1Loads()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "loads are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if strings.HasPrefix(path, "loads/") && strings.HasSuffix(path, "/actions") && loadActions != nil && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "loads/"), "/actions")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ActionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := loadActions.V1LoadAction(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusAccepted)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "loads/") && loads != nil && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "loads/")
+			if id != "" && !strings.Contains(id, "/") {
+				value, found, err := loads.V1Load(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "load is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "load was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
 		}
 		if strings.HasPrefix(path, "connections/") && connections != nil && r.Method == http.MethodGet {
 			id := strings.TrimPrefix(path, "connections/")

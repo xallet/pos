@@ -355,6 +355,7 @@ Directory rules:
   mutations, and `/v1/permissions` CRUD.
   Runtime supplies only public composition, activity, capability, operation,
   connection and permission projections plus pairing action results; remaining
+  V1 Pocket and Load routes now use the same public facade boundary; remaining
   V1 routes still cross the temporary handler seam.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
   `backend/interfaces/acp`; its `cmd` project is launcher wiring only.

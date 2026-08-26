@@ -110,10 +110,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Entity(w, r, parts)
 	case "connections":
 		s.handleV1Connections(w, r, parts)
-	case "pockets":
-		s.handleV1Pockets(w, r, parts)
-	case "loads":
-		s.handleV1Loads(w, r, parts)
 	case "worker-handoffs":
 		s.handleV1WorkerHandoffs(w, r, parts)
 	case "permissions":
@@ -354,134 +350,6 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 	v1MethodNotAllowed(w)
 }
 
-func (s *Server) handleV1Pockets(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodGet:
-			v1Collection(w, s.store.ListPocketViews(strings.TrimSpace(r.URL.Query().Get("serviceId"))))
-		case http.MethodPost:
-			var input PocketInput
-			if !decodePocketInput(w, r, &input) {
-				return
-			}
-			pocket, err := s.store.UpsertPocket(input)
-			if err != nil {
-				v1Error(w, http.StatusBadRequest, "invalid_pocket", err.Error(), nil)
-				return
-			}
-			s.recordPocketIntent(pocket)
-			s.supervisor.WakeReconciler()
-			view, _ := s.pocketViewWithRuntime(pocket.PocketID)
-			v1Write(w, view, http.StatusCreated)
-		default:
-			v1MethodNotAllowed(w)
-		}
-		return
-	}
-	pocketID := parts[1]
-	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
-		s.handleV1PocketAction(w, r, pocketID)
-		return
-	}
-	if len(parts) != 2 {
-		v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		view, found := s.pocketViewWithRuntime(pocketID)
-		if !found {
-			v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
-			return
-		}
-		v1Write(w, view, http.StatusOK)
-	case http.MethodPatch:
-		var input PocketInput
-		if !decodePocketInput(w, r, &input) {
-			return
-		}
-		input.ID = pocketID
-		pocket, err := s.store.UpsertPocket(input)
-		if err != nil {
-			v1Error(w, http.StatusBadRequest, "invalid_pocket", err.Error(), nil)
-			return
-		}
-		s.recordPocketIntent(pocket)
-		s.supervisor.WakeReconciler()
-		view, _ := s.pocketViewWithRuntime(pocketID)
-		v1Write(w, view, http.StatusOK)
-	default:
-		v1MethodNotAllowed(w)
-	}
-}
-
-func (s *Server) handleV1PocketAction(w http.ResponseWriter, r *http.Request, pocketID string) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	view, found := s.pocketViewWithRuntime(pocketID)
-	if !found {
-		v1Error(w, http.StatusNotFound, "not_found", "pocket not found", nil)
-		return
-	}
-	if request.Action != "start" && request.Action != "stop" {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "Pocket actions are start or stop", nil)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	op, err := control.CreateOperation("pocket."+request.Action, "pocket:"+pocketID)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	desired := StatusRunning
-	if request.Action == "stop" {
-		desired = StatusStopped
-	}
-	go func() {
-		_, _ = control.UpdateOperation(op.ID, OperationRunning, "updating Pocket intent", nil)
-		for _, load := range view.Loads {
-			if manifest, found := s.store.GetRuntimeManifest(load.ID); found {
-				_, _ = s.supervisor.SetDesired(manifest, desired)
-			}
-		}
-		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "Pocket intent updated", map[string]any{"loadCount": len(view.Loads), "desiredStatus": desired})
-	}()
-	v1Write(w, op, http.StatusAccepted)
-}
-
-func (s *Server) handleV1Loads(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) == 1 {
-		if r.Method != http.MethodGet {
-			v1MethodNotAllowed(w)
-			return
-		}
-		v1Collection(w, s.v1Loads())
-		return
-	}
-	load, found := s.store.GetRuntimeManifest(parts[1])
-	if !found {
-		v1Error(w, http.StatusNotFound, "not_found", "load not found", nil)
-		return
-	}
-	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
-		s.handleV1LoadAction(w, r, load)
-		return
-	}
-	if len(parts) != 2 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	pocketID, item, _ := s.store.loadPocketContext(load.ID)
-	state, _ := s.store.Get(load.ID)
-	v1Write(w, newLoadView(pocketID, item, load, state), http.StatusOK)
-}
-
 func (s *Server) handleV1WorkerHandoffs(w http.ResponseWriter, r *http.Request, parts []string) {
 	control, ok := s.routing()
 	if !ok {
@@ -575,29 +443,6 @@ func (s *Server) workerHandoffVisible(control *ControlPlane, record packageproto
 	source, sourceFound := s.store.GetNode(record.SourceNodeID)
 	target, targetFound := s.store.GetNode(record.TargetNodeID)
 	return sourceFound && targetFound && source.EntityID == entity.ID && target.EntityID == entity.ID
-}
-
-func (s *Server) handleV1LoadAction(w http.ResponseWriter, r *http.Request, load Manifest) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	if request.Action != "start" && request.Action != "stop" && request.Action != "restart" && request.Action != "scale" && request.Action != "failover" {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "unsupported Load action", nil)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	op, err := control.CreateOperation("load."+request.Action, "load:"+load.ID)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	go s.runV1LoadOperation(op.ID, request, load)
-	v1Write(w, op, http.StatusAccepted)
 }
 
 func (s *Server) runV1LoadOperation(operationID string, request v1ActionInput, load Manifest) {
@@ -1140,14 +985,6 @@ func v1ConnectionFromNodeTopology(node NodeTopology) V1Connection {
 	}
 	sort.Strings(values)
 	return V1Connection{ID: kind + ":" + node.NodeID, Kind: kind, Name: node.Platform, Status: string(node.TrustLevel), ComputerID: node.NodeID, Capabilities: values, UpdatedAt: node.UpdatedAt}
-}
-
-func (s *Server) v1Loads() []Load {
-	values := []Load{}
-	for _, pocket := range s.store.ListPocketViews("") {
-		values = append(values, pocket.Loads...)
-	}
-	return values
 }
 
 func (s *Server) v1Permissions(control *ControlPlane) ([]V1Permission, error) {

@@ -19,9 +19,10 @@ outside the kernel contract.
   The V1 interface also owns the `/v1/composition`, `/v1/activity`,
   `/v1/capabilities`, `/v1/capabilities/explain`, `/v1/operations/{id}`, and
   the `/v1` metadata and `/v1/openapi.json` entry routes, `/v1/connections`
-  and `/v1/permissions` CRUD routes, and asks the host facade only for public
-  projections and pairing action results; remaining V1 routes are delegated
-  through the temporary V1 handler seam.
+  and `/v1/permissions` CRUD routes, `/v1/pockets` and `/v1/loads` resource
+  and action routes, and asks the host facade only for public projections and
+  action results; remaining V1 routes are delegated through the temporary V1
+  handler seam.
   The registry group exposes composition and Package lifecycle metadata through
   the facade. The Entity control-plane group exposes identity, node
   membership, account, routing, event, pairing, ingress, and replication

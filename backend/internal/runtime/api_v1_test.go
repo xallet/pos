@@ -256,6 +256,77 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 }
 
+func TestV1InterfacePluginOwnsPocketAndLoadRoutes(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	if _, err := control.PutEntity(EntityInput{ID: "entity-workload", DisplayName: "Workload Test"}); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	handler := server.Routes()
+	request := func(method, path string, body any) *httptest.ResponseRecorder {
+		payload, _ := json.Marshal(body)
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+	decode := func(recorder *httptest.ResponseRecorder, output any) {
+		t.Helper()
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(envelope.Data, output); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	response := request(http.MethodPost, "/v1/pockets", PocketInput{
+		Name:  "Development",
+		Items: []PocketItemInput{{ID: "worker", Kind: PocketItemWorker, Name: "Worker", DesiredStatus: string(StatusStopped)}},
+	})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create Pocket: %d %s", response.Code, response.Body.String())
+	}
+	var pocket PocketView
+	decode(response, &pocket)
+	if pocket.PocketID == "" || pocket.Name != "Development" || len(pocket.Items) != 1 {
+		t.Fatalf("unexpected Pocket projection: %#v", pocket)
+	}
+
+	response = request(http.MethodGet, "/v1/pockets/"+pocket.PocketID, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("read Pocket: %d %s", response.Code, response.Body.String())
+	}
+	decode(response, &pocket)
+	if pocket.PocketID == "" || len(pocket.Items) != 1 {
+		t.Fatalf("Pocket projection did not preserve Items: %#v", pocket)
+	}
+
+	response = request(http.MethodGet, "/v1/loads", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("list Loads: %d %s", response.Code, response.Body.String())
+	}
+	var loads []Load
+	decode(response, &loads)
+	if len(loads) != 1 || loads[0].PocketID != pocket.PocketID {
+		t.Fatalf("unexpected Load projection: %#v", loads)
+	}
+
+	response = request(http.MethodPost, "/v1/pockets/"+pocket.PocketID+"/actions", v1ActionInput{Action: "start"})
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("Pocket action: %d %s", response.Code, response.Body.String())
+	}
+	var operation Operation
+	decode(response, &operation)
+	if operation.ID == "" || operation.Kind != "pocket.start" {
+		t.Fatalf("unexpected Pocket operation: %#v", operation)
+	}
+}
+
 func TestOperationsPersistAcrossControlPlaneRestart(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), ".xallet", "state.json")
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)

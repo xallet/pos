@@ -1,6 +1,7 @@
 package httpinterface
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -290,6 +291,72 @@ func TestV1HandlerOwnsConnectionActionRoute(t *testing.T) {
 	routes[0].Handler.ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"pairing-token"`) {
 		t.Fatalf("connection action route: %d %s", response.Code, response.Body.String())
+	}
+}
+
+type workloadFacade struct{ testFacade }
+
+func (workloadFacade) V1Pockets(string) ([]V1Pocket, error) {
+	return []V1Pocket{{PocketID: "pocket:one", Name: "Development", Items: []json.RawMessage{}, Loads: []V1Load{}}}, nil
+}
+
+func (workloadFacade) V1Pocket(id string) (V1Pocket, bool, error) {
+	if id != "pocket:one" {
+		return V1Pocket{}, false, nil
+	}
+	return V1Pocket{PocketID: id, Name: "Development", Items: []json.RawMessage{}, Loads: []V1Load{}}, true, nil
+}
+
+func (workloadFacade) V1CreatePocket(input V1PocketInput) (V1Pocket, error) {
+	return V1Pocket{PocketID: "pocket:created", Name: input.Name, Items: []json.RawMessage{}, Loads: []V1Load{}}, nil
+}
+
+func (workloadFacade) V1UpdatePocket(id string, input V1PocketInput) (V1Pocket, bool, error) {
+	return V1Pocket{PocketID: id, Name: input.Name, Items: []json.RawMessage{}, Loads: []V1Load{}}, true, nil
+}
+
+func (workloadFacade) V1PocketAction(id string, input V1ActionInput) (V1Operation, error) {
+	return V1Operation{ID: "operation:pocket:" + id, Kind: "pocket." + input.Action, Status: "accepted"}, nil
+}
+
+func (workloadFacade) V1Loads() ([]V1Load, error) {
+	return []V1Load{{LoadID: "load:one", PocketID: "pocket:one", ItemID: "worker:one", Kind: "worker", Status: "running"}}, nil
+}
+
+func (workloadFacade) V1Load(id string) (V1Load, bool, error) {
+	if id != "load:one" {
+		return V1Load{}, false, nil
+	}
+	return V1Load{LoadID: id, PocketID: "pocket:one", ItemID: "worker:one", Kind: "worker", Status: "running"}, true, nil
+}
+
+func (workloadFacade) V1LoadAction(id string, input V1ActionInput) (V1Operation, error) {
+	return V1Operation{ID: "operation:load:" + id, Kind: "load." + input.Action, Status: "accepted"}, nil
+}
+
+func TestV1HandlerOwnsPocketAndLoadRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(workloadFacade{})
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		routes[0].Handler.ServeHTTP(response, request)
+		return response
+	}
+	if response := serve(http.MethodGet, "/v1/pockets", ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"pocket:one"`) {
+		t.Fatalf("list pockets: %d %s", response.Code, response.Body.String())
+	}
+	if response := serve(http.MethodPost, "/v1/pockets", `{"name":"Development","items":[]}`); response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"pocket:created"`) {
+		t.Fatalf("create pocket: %d %s", response.Code, response.Body.String())
+	}
+	if response := serve(http.MethodPost, "/v1/pockets/pocket:one/actions", `{"action":"start"}`); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"pocket.start"`) {
+		t.Fatalf("pocket action: %d %s", response.Code, response.Body.String())
+	}
+	if response := serve(http.MethodGet, "/v1/loads/load:one", ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"running"`) {
+		t.Fatalf("load: %d %s", response.Code, response.Body.String())
+	}
+	if response := serve(http.MethodPost, "/v1/loads/load:one/actions", `{"action":"restart"}`); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"load.restart"`) {
+		t.Fatalf("load action: %d %s", response.Code, response.Body.String())
 	}
 }
 
