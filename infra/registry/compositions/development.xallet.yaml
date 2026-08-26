@@ -76,6 +76,10 @@ packages:
     optional: true
   - id: xallet.io/lua-builder
     optional: true
+  - id: xallet.io/dotnet-builder
+    optional: true
+  - id: xallet.io/kotlin-builder
+    optional: true
   - id: xallet.io/acp
     optional: true
   - id: xallet.io/cloudflare

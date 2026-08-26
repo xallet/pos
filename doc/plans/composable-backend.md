@@ -355,9 +355,10 @@ Directory rules:
   `xallet.io/go-builder`, `xallet.io/rust-builder`, `xallet.io/java-builder`,
   `xallet.io/php-builder`, `xallet.io/bun-builder`, and
   `xallet.io/deno-builder`, `xallet.io/perl-builder`, `xallet.io/ruby-builder`,
-  and `xallet.io/lua-builder` Packages own Python, Node.js, Go, Rust, Java,
-  PHP, Bun, Deno, Perl, Ruby, and Lua observations; xalletd merges generic and
-  scoped Builder facts while retaining observation provenance.
+  `xallet.io/lua-builder`, `xallet.io/dotnet-builder`, and
+  `xallet.io/kotlin-builder` Packages own Python, Node.js, Go, Rust, Java, PHP,
+  Bun, Deno, Perl, Ruby, Lua, .NET, and Kotlin observations; xalletd merges
+  generic and scoped Builder facts while retaining observation provenance.
 - [x] The first standalone Manager Package,
   `xallet.io/browser-observer`, observes browser Manager Packages and returns
   normalized browser capability facts without local application paths.
