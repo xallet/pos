@@ -348,9 +348,9 @@ Directory rules:
   `backend/interfaces/http`; xalletd attaches its public API through a narrow
   authentication-aware facade.
 - [x] The V1 HTTP Interface Package owns the `/v1/composition` route and its
-  response envelope. Runtime supplies only the public composition projection;
-  remaining V1 routes still cross the temporary handler seam during
-  extraction.
+  response envelope, and owns `/v1/activity` with its collection envelope.
+  Runtime supplies only public composition and activity projections; remaining
+  V1 routes still cross the temporary handler seam during extraction.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
   `backend/interfaces/acp`; its `cmd` project is launcher wiring only.
 - [x] SQLite schema evolution is scoped to the PHP

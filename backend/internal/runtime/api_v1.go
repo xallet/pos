@@ -132,8 +132,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Computers(w, r, parts)
 	case "capabilities":
 		s.handleV1Capabilities(w, r, parts)
-	case "activity":
-		s.handleV1Activity(w, r, parts)
 	case "operations":
 		s.handleV1Operations(w, r, parts)
 	default:
@@ -1238,37 +1236,6 @@ func v1CapabilityResolutionFromKernel(trail packagekernel.ResolutionTrail) V1Cap
 	return V1CapabilityResolution{Status: string(trail.Status), SelectedPackageID: trail.SelectedPackageID, SelectedNodeID: trail.SelectedNodeID, Steps: steps}
 }
 
-func (s *Server) handleV1Activity(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) != 1 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	audit, err := control.ListAudit()
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	operations, err := control.ListOperations(100)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	values := make([]V1Activity, 0, len(audit)+len(operations))
-	for _, entry := range audit {
-		values = append(values, v1ActivityFromAudit(entry))
-	}
-	for _, operation := range operations {
-		values = append(values, v1ActivityFromOperation(operation))
-	}
-	sort.Slice(values, func(i, j int) bool { return values[i].OccurredAt.After(values[j].OccurredAt) })
-	v1Collection(w, values)
-}
-
 func v1CapabilityFromPlugin(plugin PluginManifest) V1Capability {
 	kind := "plugin"
 	title := plugin.Name
@@ -1350,36 +1317,6 @@ func capabilityObservationReason(status, readyReason string) string {
 	default:
 		return readyReason
 	}
-}
-
-func v1ActivityFromAudit(entry AuditEntry) V1Activity {
-	value := V1Activity{ID: "audit:" + entry.ID, Kind: "system.activity", Title: "Xallet recorded activity", Summary: "A change was recorded safely in this Xallet.", Subject: entry.ResourceID, OccurredAt: entry.OccurredAt}
-	switch entry.Kind {
-	case "PROFILE_ESTABLISHED":
-		value.Kind, value.Title, value.Summary, value.Action = "entity.established", "Your Xallet was created", "Your Profile and owner Identity are ready.", "view_entity"
-	case "HOST_RUNTIME_INVENTORY_UPDATED":
-		value.Kind, value.Title, value.Summary, value.Action = "computer.updated", "This Computer was checked", "Xallet refreshed the capabilities available on this Computer.", "view_computer"
-	case "COMPUTER_REGISTRATION_DEFERRED":
-		value.Kind, value.Title, value.Summary, value.Action = "computer.needs_attention", "This Computer still needs checking", "Xallet will retry its local capability check shortly.", "refresh_computer"
-	case "COMPUTER_HEALTH_CHANGED":
-		value.Kind, value.Title, value.Summary, value.Action = "computer.health_changed", "Computer health changed", "One or more capabilities may need attention.", "view_computer"
-	}
-	return value
-}
-
-func v1ActivityFromOperation(operation Operation) V1Activity {
-	value := V1Activity{ID: "operation:" + operation.ID, Kind: "operation.updated", Title: "Xallet updated a request", Summary: "A requested action changed state.", Subject: operation.Subject, OccurredAt: operation.UpdatedAt}
-	switch operation.Status {
-	case OperationCompleted:
-		value.Kind, value.Title, value.Summary = "operation.completed", "Requested action completed", "Xallet completed the requested action."
-	case OperationBlocked, OperationRequiresApproval:
-		value.Kind, value.Title, value.Summary, value.Action = "operation.needs_attention", "Requested action needs attention", "Xallet needs a decision or a missing requirement before it can continue.", "view_operation"
-	case OperationFailed:
-		value.Kind, value.Title, value.Summary, value.Action = "operation.failed", "Requested action could not finish", "Review the action to decide what to do next.", "view_operation"
-	case OperationRunning, OperationAccepted:
-		value.Kind, value.Title, value.Summary = "operation.running", "Requested action is in progress", "Xallet is working on the requested action."
-	}
-	return value
 }
 
 func (s *Server) handleV1Operations(w http.ResponseWriter, r *http.Request, parts []string) {

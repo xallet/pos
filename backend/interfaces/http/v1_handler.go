@@ -13,6 +13,12 @@ type V1CompositionSource interface {
 	V1Composition() V1CompositionView
 }
 
+// V1ActivitySource is the narrow host projection used by the HTTP Interface
+// Package for the user-facing activity endpoint.
+type V1ActivitySource interface {
+	V1Activity() ([]V1Activity, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -36,6 +42,7 @@ func NewV1Handler(facade Facade) http.Handler {
 		fallback = http.NotFoundHandler()
 	}
 	composition, _ := facade.(V1CompositionSource)
+	activity, _ := facade.(V1ActivitySource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -46,6 +53,19 @@ func NewV1Handler(facade Facade) http.Handler {
 			writeV1Response(w, composition.V1Composition(), http.StatusOK)
 			return
 		}
+		if path == "activity" && activity != nil {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			values, err := activity.V1Activity()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "activity is unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
 		fallback.ServeHTTP(w, r)
 	})
 }
@@ -54,6 +74,16 @@ func writeV1Response(w http.ResponseWriter, value any, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v1ResponseEnvelope{Data: value})
+}
+
+type v1CollectionEnvelope struct {
+	Data       any    `json:"data"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+func writeV1Collection(w http.ResponseWriter, values any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v1CollectionEnvelope{Data: values})
 }
 
 func writeV1InterfaceError(w http.ResponseWriter, status int, code, message string) {

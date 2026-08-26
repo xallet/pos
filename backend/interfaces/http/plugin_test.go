@@ -123,3 +123,19 @@ func TestV1HandlerOwnsCompositionRoute(t *testing.T) {
 		t.Fatalf("composition method guard: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type activityFacade struct{ testFacade }
+
+func (activityFacade) V1Activity() ([]V1Activity, error) {
+	return []V1Activity{{ID: "activity:one", Kind: "computer.updated", Title: "Computer checked"}}, nil
+}
+
+func TestV1HandlerOwnsActivityRoute(t *testing.T) {
+	routes := NewV1Plugin().Routes(activityFacade{})
+	request := httptest.NewRequest(http.MethodGet, "/v1/activity", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"activity:one"`) {
+		t.Fatalf("activity route: %d %s", response.Code, response.Body.String())
+	}
+}
