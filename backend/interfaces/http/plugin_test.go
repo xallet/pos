@@ -145,6 +145,81 @@ func TestV1HandlerOwnsEntryRoutes(t *testing.T) {
 	}
 }
 
+type entityFacade struct{ testFacade }
+
+func (entityFacade) V1Entity() (V1ProfileSetup, error) {
+	return V1ProfileSetup{Entity: V1Entity{ID: "entity:one", DisplayName: "Ada", Status: "active"}}, nil
+}
+
+func (entityFacade) V1EstablishEntity(_ context.Context, input V1ProfileSetupInput) (V1ProfileSetup, error) {
+	return V1ProfileSetup{Profile: V1Profile{DisplayName: input.Profile.DisplayName}}, nil
+}
+
+func (entityFacade) V1RecoverEntity(_ context.Context, _ V1EntityRecoveryInput) (V1ProfileSetup, error) {
+	return V1ProfileSetup{Entity: V1Entity{ID: "entity:recovered"}}, nil
+}
+
+func (entityFacade) V1EntitySecurity() (V1EntitySecurityView, error) {
+	value := V1EntitySecurityView{Entity: V1EntitySecurity{SeedConfigured: true}}
+	value.Identity.ID = "identity:one"
+	return value, nil
+}
+
+func (entityFacade) V1EntitySecurityAction(input V1EntitySecurityActionInput) (V1EntityActionResult, error) {
+	return V1EntityActionResult{Status: http.StatusOK, Value: map[string]string{"action": input.Action}}, nil
+}
+
+func (entityFacade) V1EntityAuthenticationAction(input V1EntitySecurityActionInput) (V1EntityActionResult, error) {
+	return V1EntityActionResult{Status: http.StatusCreated, Value: map[string]string{"action": input.Action}}, nil
+}
+
+func TestV1HandlerOwnsEntityAndSecurityRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(entityFacade{})
+	handler := routes[0].Handler
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/entity", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"entity:one"`) {
+		t.Fatalf("entity read route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPut, "/v1/entity", strings.NewReader(`{"profile":{"displayName":"Ada"},"identity":{}}`))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"Ada"`) {
+		t.Fatalf("entity establish route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/v1/entity/recovery", strings.NewReader(`{"passphrase":"a long recovery passphrase"}`))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"entity:recovered"`) {
+		t.Fatalf("entity recovery route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/entity/security", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"seedConfigured":true`) {
+		t.Fatalf("entity security route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/v1/entity/security/actions", strings.NewReader(`{"action":"export-recovery-kit"}`))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"export-recovery-kit"`) {
+		t.Fatalf("entity security action route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/v1/entity/security/authentication", strings.NewReader(`{"action":"finish"}`))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"finish"`) {
+		t.Fatalf("entity authentication route: %d %s", response.Code, response.Body.String())
+	}
+}
+
 type activityFacade struct{ testFacade }
 
 func (activityFacade) V1Activity() ([]V1Activity, error) {

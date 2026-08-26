@@ -36,7 +36,9 @@ func NewLinkInterfacePlugin() InterfacePlugin { return httpinterface.NewLinkPlug
 type serverInterfaceFacade struct{ server *Server }
 
 func (f serverInterfaceFacade) V1Handler() http.Handler {
-	return http.HandlerFunc(f.server.handleV1)
+	// V1 route ownership lives in backend/interfaces/http. This fallback keeps
+	// the facade contract safe for optional hosts that expose no V1 sources.
+	return http.NotFoundHandler()
 }
 
 func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {

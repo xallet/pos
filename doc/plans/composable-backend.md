@@ -355,9 +355,10 @@ Directory rules:
   mutations, and `/v1/permissions` CRUD.
   Runtime supplies only public composition, activity, capability, operation,
   connection and permission projections plus pairing action results; V1
-  Pocket, Load, Worker Handoff, and Computer routes now use the same public
-  facade boundary. Entity/Profile routes still cross the temporary handler
-  seam.
+  Pocket, Load, Worker Handoff, Computer, and Entity/Profile routes now use the
+  same public facade boundary. Entity recovery, security, and passkey actions
+  preserve their endpoint-specific response shapes through the Interface
+  Package action result contract.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
   `backend/interfaces/acp`; its `cmd` project is launcher wiring only.
 - [x] SQLite schema evolution is scoped to the PHP
@@ -996,8 +997,9 @@ Managers and Builders without changing its portable declaration.
   gateway has been extracted to `backend/interfaces`, and the public V1
   response projections plus OpenAPI document now live under
   `backend/interfaces/http`; runtime only adapts kernel and host records to
-  those wire models. Route handlers and the remaining public API cleanup are
-  still tracked.
+  those wire models. V1 Entity/Profile setup, recovery, security, and passkey
+  routes now use the same public facade boundary; the remaining work is an
+  audit of non-V1 interface projections and legacy fallback ownership.
 - [x] Update OpenAPI, shared TypeScript types, schemas, and examples together
   for the Worker handoff contract and `/v1/worker-handoffs` projection.
 

@@ -68,6 +68,188 @@ type V1ActionInput struct {
 	Input  json.RawMessage `json:"input,omitempty"`
 }
 
+// V1Entity, V1Profile, and the related setup models are public HTTP
+// projections. They intentionally do not alias kernel records so an Entity
+// Interface Package can evolve its wire contract without importing host
+// persistence or security implementation types.
+type V1Entity struct {
+	ID                string    `json:"id"`
+	DisplayName       string    `json:"displayName"`
+	CoordinatorNodeID string    `json:"coordinatorNodeId,omitempty"`
+	Status            string    `json:"status"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+type V1Profile struct {
+	ID          string    `json:"id"`
+	EntityID    string    `json:"entityId"`
+	DisplayName string    `json:"displayName"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+type V1ProfileIdentity struct {
+	ID        string    `json:"id"`
+	EntityID  string    `json:"entityId"`
+	Kind      string    `json:"kind"`
+	Label     string    `json:"label"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type V1ProfileIdentityMembership struct {
+	ProfileID  string    `json:"profileId"`
+	IdentityID string    `json:"identityId"`
+	Role       string    `json:"role"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+type V1ProfileInput struct {
+	ID          string `json:"id,omitempty"`
+	DisplayName string `json:"displayName"`
+}
+
+type V1ProfileIdentityInput struct {
+	ID    string `json:"id,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Label string `json:"label,omitempty"`
+}
+
+type V1EntitySecurityInput struct {
+	RecoveryPhrase     string `json:"recoveryPhrase,omitempty"`
+	RecoveryPassphrase string `json:"recoveryPassphrase,omitempty"`
+}
+
+type V1EntitySecurity struct {
+	SeedConfigured          bool      `json:"seedConfigured"`
+	RecoveryKitAvailable    bool      `json:"recoveryKitAvailable"`
+	SeedFormat              string    `json:"seedFormat,omitempty"`
+	EntityFingerprint       string    `json:"entityFingerprint,omitempty"`
+	LegacyRecoveryAvailable bool      `json:"legacyRecoveryAvailable,omitempty"`
+	UpdatedAt               time.Time `json:"updatedAt,omitempty"`
+}
+
+type V1EntityRecoverySeed struct {
+	Schema      string `json:"schema"`
+	Phrase      string `json:"phrase"`
+	WordCount   int    `json:"wordCount"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+type V1EntityRecoveryDescriptor struct {
+	Schema          string    `json:"schema"`
+	EntityID        string    `json:"entityId"`
+	ProfileID       string    `json:"profileId"`
+	IdentityID      string    `json:"identityId"`
+	SeedFormat      string    `json:"seedFormat"`
+	Derivation      string    `json:"derivation"`
+	EntityPublicKey string    `json:"entityPublicKey"`
+	OwnerPublicKey  string    `json:"ownerPublicKey"`
+	Fingerprint     string    `json:"fingerprint"`
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
+type V1EntityRecoveryBundle struct {
+	Schema    string           `json:"schema"`
+	EntityID  string           `json:"entityId"`
+	CreatedAt time.Time        `json:"createdAt"`
+	KDF       V1RecoveryKDF    `json:"kdf"`
+	Cipher    V1RecoveryCipher `json:"cipher"`
+}
+
+type V1RecoveryKDF struct {
+	Algorithm  string `json:"algorithm"`
+	Iterations int    `json:"iterations"`
+	Salt       string `json:"salt"`
+}
+
+type V1RecoveryCipher struct {
+	Algorithm  string `json:"algorithm"`
+	Nonce      string `json:"nonce"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+type V1ComputerRegistration struct {
+	Status     string `json:"status,omitempty"`
+	ComputerID string `json:"computerId,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+type V1ProfileSetupInput struct {
+	Profile  V1ProfileInput         `json:"profile"`
+	Identity V1ProfileIdentityInput `json:"identity"`
+	Security V1EntitySecurityInput  `json:"security,omitempty"`
+}
+
+type V1ProfileSetup struct {
+	Entity               V1Entity                    `json:"entity"`
+	Profile              V1Profile                   `json:"profile"`
+	Identity             V1ProfileIdentity           `json:"identity"`
+	Membership           V1ProfileIdentityMembership `json:"membership"`
+	Security             V1EntitySecurity            `json:"security"`
+	RecoverySeed         *V1EntityRecoverySeed       `json:"recoverySeed,omitempty"`
+	RecoveryDescriptor   *V1EntityRecoveryDescriptor `json:"recoveryDescriptor,omitempty"`
+	RecoveryBundle       *V1EntityRecoveryBundle     `json:"recoveryBundle,omitempty"`
+	ComputerRegistration V1ComputerRegistration      `json:"computerRegistration,omitempty"`
+}
+
+type V1EntityRecoveryInput struct {
+	Profile       V1ProfileInput         `json:"profile,omitempty"`
+	Identity      V1ProfileIdentityInput `json:"identity,omitempty"`
+	Security      V1EntitySecurityInput  `json:"security,omitempty"`
+	Passphrase    string                 `json:"passphrase,omitempty"`
+	IdentityLabel string                 `json:"identityLabel,omitempty"`
+	Bundle        V1EntityRecoveryBundle `json:"bundle,omitempty"`
+}
+
+type V1EntitySecurityActionInput struct {
+	Action     string          `json:"action"`
+	IdentityID string          `json:"identityId,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	CeremonyID string          `json:"ceremonyId,omitempty"`
+	Response   json.RawMessage `json:"response,omitempty"`
+	Passphrase string          `json:"passphrase,omitempty"`
+}
+
+type V1EntitySecurityView struct {
+	Entity   V1EntitySecurity `json:"entity"`
+	Identity struct {
+		ID              string `json:"id"`
+		PasskeyCount    int    `json:"passkeyCount"`
+		PasskeyRequired bool   `json:"passkeyRequired"`
+	} `json:"identity"`
+	Passkey struct {
+		RPID    string   `json:"rpId"`
+		Origins []string `json:"origins"`
+	} `json:"passkey"`
+}
+
+// V1EntityActionResult lets a security Interface Package choose the HTTP
+// status and public payload for action variants whose response shapes differ
+// (for example, a recovery descriptor versus a newly registered passkey).
+// Status and Value are transport metadata and are not serialized directly.
+type V1EntityActionResult struct {
+	Status int `json:"-"`
+	Value  any `json:"-"`
+}
+
+type V1IdentityPasskey struct {
+	ID         string     `json:"id"`
+	IdentityID string     `json:"identityId"`
+	Label      string     `json:"label"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+}
+
+type V1IdentitySession struct {
+	Token      string    `json:"token"`
+	IdentityID string    `json:"identityId"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
 // V1PocketInput is the public request envelope for Pocket mutations. The
 // nested composition and Item schema remains an opaque JSON value here so a
 // future Pocket Interface Package can evolve that schema without importing

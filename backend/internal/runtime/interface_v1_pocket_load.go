@@ -157,7 +157,7 @@ func (f serverInterfaceFacade) V1LoadAction(id string, input httpinterface.V1Act
 	if err != nil {
 		return httpinterface.V1Operation{}, err
 	}
-	go f.server.runV1LoadOperation(op.ID, v1ActionInput{Action: input.Action, Input: input.Input}, manifest)
+	go f.server.runV1LoadOperation(op.ID, httpinterface.V1ActionInput{Action: input.Action, Input: input.Input}, manifest)
 	return v1OperationFromRuntime(op), nil
 }
 

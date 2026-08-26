@@ -107,6 +107,24 @@ type V1ComputerActionSource interface {
 	V1ComputerAction(string, V1ActionInput) (V1Operation, error)
 }
 
+// V1EntitySource is the public Entity and Profile setup surface. Recovery
+// material is accepted only as a setup command and is never part of ordinary
+// Entity reads.
+type V1EntitySource interface {
+	V1Entity() (V1ProfileSetup, error)
+	V1EstablishEntity(context.Context, V1ProfileSetupInput) (V1ProfileSetup, error)
+	V1RecoverEntity(context.Context, V1EntityRecoveryInput) (V1ProfileSetup, error)
+}
+
+// V1EntitySecuritySource is the public security and passkey command surface.
+// Action results retain their endpoint-specific payload shape through the
+// transport metadata in V1EntityActionResult.
+type V1EntitySecuritySource interface {
+	V1EntitySecurity() (V1EntitySecurityView, error)
+	V1EntitySecurityAction(V1EntitySecurityActionInput) (V1EntityActionResult, error)
+	V1EntityAuthenticationAction(V1EntitySecurityActionInput) (V1EntityActionResult, error)
+}
+
 // V1PermissionSource is the public permission policy CRUD surface. Approval
 // actions use a distinct asynchronous contract and are not included here.
 type V1PermissionSource interface {
@@ -162,6 +180,8 @@ func NewV1Handler(facade Facade) http.Handler {
 	workerHandoffActions, _ := facade.(V1WorkerHandoffActionSource)
 	computers, _ := facade.(V1ComputerSource)
 	computerActions, _ := facade.(V1ComputerActionSource)
+	entity, _ := facade.(V1EntitySource)
+	entitySecurity, _ := facade.(V1EntitySecuritySource)
 	permissions, _ := facade.(V1PermissionSource)
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +201,103 @@ func NewV1Handler(facade Facade) http.Handler {
 			}
 			w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
 			_, _ = w.Write(OpenAPIV1())
+			return
+		}
+		if path == "entity" && entity != nil {
+			switch r.Method {
+			case http.MethodGet:
+				value, err := entity.V1Entity()
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Entity is unavailable")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+			case http.MethodPut:
+				var input V1ProfileSetupInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := entity.V1EstablishEntity(r.Context(), input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_request", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+			default:
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			}
+			return
+		}
+		if path == "entity/recovery" && entity != nil {
+			if r.Method != http.MethodPost {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			var input V1EntityRecoveryInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := entity.V1RecoverEntity(r.Context(), input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_request", err.Error())
+				return
+			}
+			writeV1Response(w, value, http.StatusCreated)
+			return
+		}
+		if path == "entity/security" && entitySecurity != nil {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			value, err := entitySecurity.V1EntitySecurity()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Entity security is unavailable")
+				return
+			}
+			writeV1Response(w, value, http.StatusOK)
+			return
+		}
+		if path == "entity/security/actions" && entitySecurity != nil {
+			if r.Method != http.MethodPost {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			var input V1EntitySecurityActionInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := entitySecurity.V1EntitySecurityAction(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+				return
+			}
+			status := value.Status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			writeV1Response(w, value.Value, status)
+			return
+		}
+		if path == "entity/security/authentication" && entitySecurity != nil {
+			if r.Method != http.MethodPost {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			var input V1EntitySecurityActionInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := entitySecurity.V1EntityAuthenticationAction(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+				return
+			}
+			status := value.Status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			writeV1Response(w, value.Value, status)
 			return
 		}
 		if path == "composition" && composition != nil {

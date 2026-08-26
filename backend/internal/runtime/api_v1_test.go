@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 )
 
 func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
@@ -169,16 +171,16 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"seedConfigured":true`)) {
 		t.Fatalf("entity security: %d %s", response.Code, response.Body.String())
 	}
-	response = request(http.MethodPost, "/v1/entity/security/actions", v1EntitySecurityActionInput{Action: "export-recovery-kit"})
+	response = request(http.MethodPost, "/v1/entity/security/actions", httpinterface.V1EntitySecurityActionInput{Action: "export-recovery-kit"})
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"descriptor"`)) || bytes.Contains(response.Body.Bytes(), []byte(`"phrase"`)) {
 		t.Fatalf("entity recovery kit: %d %s", response.Code, response.Body.String())
 	}
-	response = request(http.MethodPost, "/v1/entity/security/actions", v1EntitySecurityActionInput{Action: "begin-passkey-registration", IdentityID: setup.Identity.ID})
+	response = request(http.MethodPost, "/v1/entity/security/actions", httpinterface.V1EntitySecurityActionInput{Action: "begin-passkey-registration", IdentityID: setup.Identity.ID})
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ceremonyId"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"publicKey"`)) {
 		t.Fatalf("begin passkey registration: %d %s", response.Code, response.Body.String())
 	}
 
-	response = request(http.MethodPost, "/v1/connections", v1ConnectionInput{Kind: "account", AdapterID: "telegram", Provider: "telegram", ProviderAccountID: "personal", Name: "Personal Telegram", Status: AccountActive})
+	response = request(http.MethodPost, "/v1/connections", httpinterface.V1ConnectionInput{Kind: "account", AdapterID: "telegram", Provider: "telegram", ProviderAccountID: "personal", Name: "Personal Telegram", Status: string(AccountActive)})
 	if response.Code != http.StatusCreated {
 		t.Fatalf("connection: %d %s", response.Code, response.Body.String())
 	}
@@ -198,7 +200,7 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 		t.Fatalf("unexpected connections: %#v", connectionList)
 	}
 
-	response = request(http.MethodPatch, "/v1/connections/"+connection.ID, v1ConnectionInput{Name: "Private Telegram"})
+	response = request(http.MethodPatch, "/v1/connections/"+connection.ID, httpinterface.V1ConnectionInput{Name: "Private Telegram"})
 	if response.Code != http.StatusOK {
 		t.Fatalf("patch connection: %d %s", response.Code, response.Body.String())
 	}
@@ -207,7 +209,7 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 		t.Fatalf("connection patch did not preserve account identity: %#v", connection)
 	}
 
-	response = request(http.MethodPost, "/v1/permissions", v1PermissionInput{Kind: "account", Name: "Read messages", AccountLinkID: strings.TrimPrefix(connection.ID, "account:"), EventTypes: []string{"message"}, AllowedFields: []string{"text"}, Approval: ApprovalEveryTime})
+	response = request(http.MethodPost, "/v1/permissions", httpinterface.V1PermissionInput{Kind: "account", Name: "Read messages", AccountLinkID: strings.TrimPrefix(connection.ID, "account:"), EventTypes: []string{"message"}, AllowedFields: []string{"text"}, Approval: string(ApprovalEveryTime)})
 	if response.Code != http.StatusCreated {
 		t.Fatalf("permission: %d %s", response.Code, response.Body.String())
 	}
@@ -316,7 +318,7 @@ func TestV1InterfacePluginOwnsPocketAndLoadRoutes(t *testing.T) {
 		t.Fatalf("unexpected Load projection: %#v", loads)
 	}
 
-	response = request(http.MethodPost, "/v1/pockets/"+pocket.PocketID+"/actions", v1ActionInput{Action: "start"})
+	response = request(http.MethodPost, "/v1/pockets/"+pocket.PocketID+"/actions", httpinterface.V1ActionInput{Action: "start"})
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("Pocket action: %d %s", response.Code, response.Body.String())
 	}
