@@ -109,7 +109,7 @@ backend/
     workers/
       provider-name/
   interfaces/
-    http-v1/
+    http/
     acp/
     cli/
   sdk/                            # deliberately named public Package SDKs
@@ -737,7 +737,7 @@ Example:
 apiVersion: xallet.io/v1
 kind: RuntimeComposition
 packages:
-  - xallet.interface.http-v1
+  - xallet-api-v1
   - xallet.organizer.shell
   - xallet.manager.browser
   - xallet.manager.container
@@ -982,8 +982,11 @@ Managers and Builders without changing its portable declaration.
   public HTTP facade and can be omitted without mounting those `/api/*`
   surfaces.
 - [ ] Keep interface-specific APIs outside the kernel data model. The VNC
-  gateway has been extracted to `backend/interfaces`; remaining public API
-  cleanup is still tracked.
+  gateway has been extracted to `backend/interfaces`, and the public V1
+  response projections plus OpenAPI document now live under
+  `backend/interfaces/http`; runtime only adapts kernel and host records to
+  those wire models. Route handlers and the remaining public API cleanup are
+  still tracked.
 - [x] Update OpenAPI, shared TypeScript types, schemas, and examples together
   for the Worker handoff contract and `/v1/worker-handoffs` projection.
 

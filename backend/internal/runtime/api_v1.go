@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,12 +9,10 @@ import (
 	"strings"
 	"time"
 
+	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 	packagekernel "github.com/akive/xallet/backend/kernel"
 	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
-
-//go:embed openapi_v1.json
-var v1OpenAPI []byte
 
 type v1Envelope struct {
 	Data any `json:"data"`
@@ -34,186 +31,28 @@ type v1ErrorEnvelope struct {
 	} `json:"error"`
 }
 
-type V1Connection struct {
-	ID           string    `json:"id"`
-	Kind         string    `json:"kind"`
-	Name         string    `json:"name"`
-	Status       string    `json:"status"`
-	Provider     string    `json:"provider,omitempty"`
-	ComputerID   string    `json:"computerId,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-}
-
-type V1Permission struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	Subject   string    `json:"subject,omitempty"`
-	Actions   []string  `json:"actions,omitempty"`
-	Approval  string    `json:"approval,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-type V1Capability struct {
-	ID           string    `json:"id"`
-	Kind         string    `json:"kind"`
-	Name         string    `json:"name"`
-	Status       string    `json:"status"`
-	Title        string    `json:"title"`
-	Summary      string    `json:"summary"`
-	NextAction   string    `json:"nextAction,omitempty"`
-	ComputerID   string    `json:"computerId,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-}
-
-type V1CapabilityReason struct {
-	Type       string `json:"type"`
-	Message    string `json:"message"`
-	PackageID  string `json:"packageId,omitempty"`
-	ComputerID string `json:"computerId,omitempty"`
-	Role       string `json:"role,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Capability string `json:"capability,omitempty"`
-}
-
-type V1ResolutionStep struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Role    string `json:"role,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Outcome string `json:"outcome"`
-	Message string `json:"message"`
-}
-
-type V1CapabilityResolution struct {
-	Status            string             `json:"status"`
-	SelectedPackageID string             `json:"selectedPackageId,omitempty"`
-	SelectedNodeID    string             `json:"selectedNodeId,omitempty"`
-	Steps             []V1ResolutionStep `json:"steps"`
-}
-
-type V1CapabilityExplanation struct {
-	Capability V1Capability           `json:"capability"`
-	Reasons    []V1CapabilityReason   `json:"reasons"`
-	Resolution V1CapabilityResolution `json:"resolution"`
-}
-
-// V1ComputerSoftware is the safe, product-level view of software Xallet
-// observed on a Computer. Every software unit is a Package; role-bearing
-// Packages can be installed evidence, execution environments, or active work
-// definitions. Workers and Containers are separate live observations.
-type V1ComputerSoftware struct {
-	Packages      []V1SoftwarePackage   `json:"packages"`
-	Workers       []V1SoftwareWorker    `json:"workers"`
-	Containers    []V1SoftwareContainer `json:"containers"`
-	Installations []V1Installation      `json:"installations"`
-	Relations     []V1SoftwareRelation  `json:"relations"`
-}
-
-type V1SoftwarePackage struct {
-	ID                  string        `json:"id"`
-	Name                string        `json:"name"`
-	Roles               []PackageRole `json:"roles"`
-	SourceKind          string        `json:"sourceKind,omitempty"`
-	Version             string        `json:"version,omitempty"`
-	InstalledBy         string        `json:"installedBy,omitempty"`
-	RuntimeID           string        `json:"runtimeId,omitempty"`
-	Capabilities        []string      `json:"capabilities,omitempty"`
-	Status              string        `json:"status,omitempty"`
-	Ownership           string        `json:"ownership,omitempty"`
-	Provides            []string      `json:"provides,omitempty"`
-	ObservedByPackageID string        `json:"observedByPackageId"`
-	ObservedAt          time.Time     `json:"observedAt"`
-}
-
-type V1Installation struct {
-	ID                  string    `json:"id"`
-	Name                string    `json:"name"`
-	Version             string    `json:"version,omitempty"`
-	Status              string    `json:"status"`
-	PackageID           string    `json:"packageId"`
-	Provides            []string  `json:"provides,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
-}
-
-type V1SoftwareWorker struct {
-	ID                  string    `json:"id"`
-	PackageID           string    `json:"packageId"`
-	BuilderPackageID    string    `json:"builderPackageId,omitempty"`
-	ContainerID         string    `json:"containerId,omitempty"`
-	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
-	Status              string    `json:"status"`
-	Health              string    `json:"health,omitempty"`
-	Ownership           string    `json:"ownership,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
-}
-
-type V1SoftwareContainer struct {
-	ID                  string    `json:"id"`
-	ManagerPackageID    string    `json:"managerPackageId"`
-	RuntimeID           string    `json:"runtimeId,omitempty"`
-	Status              string    `json:"status"`
-	Health              string    `json:"health,omitempty"`
-	Ownership           string    `json:"ownership,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
-}
-
-type V1SoftwareRelation struct {
-	From                string    `json:"from"`
-	To                  string    `json:"to"`
-	Kind                string    `json:"kind"`
-	Evidence            []string  `json:"evidence,omitempty"`
-	Confidence          string    `json:"confidence,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
-}
-
-// V1CompositionView is the safe public projection of the active Package
-// composition. It deliberately omits executable paths, artifact URLs,
-// permissions, secret references, and other host-local manifest details.
-type V1CompositionView struct {
-	APIVersion           string                        `json:"apiVersion,omitempty"`
-	Kind                 string                        `json:"kind,omitempty"`
-	ID                   string                        `json:"id,omitempty"`
-	Configured           bool                          `json:"configured"`
-	Packages             []CompositionPackageReference `json:"packages,omitempty"`
-	RequiredCapabilities []string                      `json:"requiredCapabilities,omitempty"`
-	ActivePackages       []V1CompositionPackage        `json:"activePackages"`
-}
-
-type V1CompositionPackage struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name,omitempty"`
-	Version      string        `json:"version"`
-	Trust        PackageTrust  `json:"trust"`
-	Roles        []PackageRole `json:"roles"`
-	Kinds        []string      `json:"kinds"`
-	Surfaces     []string      `json:"surfaces,omitempty"`
-	Capabilities []string      `json:"capabilities,omitempty"`
-	Provides     []string      `json:"provides,omitempty"`
-}
-
 type V1ComputerDetail struct {
 	ComputerMonitorEntry
 	Software V1ComputerSoftware `json:"software"`
 }
 
-type V1Activity struct {
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"`
-	Title      string    `json:"title"`
-	Summary    string    `json:"summary"`
-	Subject    string    `json:"subject,omitempty"`
-	Action     string    `json:"action,omitempty"`
-	Message    string    `json:"message,omitempty"`
-	OccurredAt time.Time `json:"occurredAt"`
-}
+type V1Connection = httpinterface.V1Connection
+type V1Permission = httpinterface.V1Permission
+type V1Capability = httpinterface.V1Capability
+type V1CapabilityReason = httpinterface.V1CapabilityReason
+type V1ResolutionStep = httpinterface.V1ResolutionStep
+type V1CapabilityResolution = httpinterface.V1CapabilityResolution
+type V1CapabilityExplanation = httpinterface.V1CapabilityExplanation
+type V1ComputerSoftware = httpinterface.V1ComputerSoftware
+type V1SoftwarePackage = httpinterface.V1SoftwarePackage
+type V1Installation = httpinterface.V1Installation
+type V1SoftwareWorker = httpinterface.V1SoftwareWorker
+type V1SoftwareContainer = httpinterface.V1SoftwareContainer
+type V1SoftwareRelation = httpinterface.V1SoftwareRelation
+type V1CompositionView = httpinterface.V1CompositionView
+type V1CompositionPackageReference = httpinterface.V1CompositionPackageReference
+type V1CompositionPackage = httpinterface.V1CompositionPackage
+type V1Activity = httpinterface.V1Activity
 
 type v1ActionInput struct {
 	Action string          `json:"action"`
@@ -272,7 +111,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "openapi.json" && r.Method == http.MethodGet {
 		w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
-		_, _ = w.Write(v1OpenAPI)
+		_, _ = w.Write(httpinterface.OpenAPIV1())
 		return
 	}
 	parts := strings.Split(path, "/")
@@ -1110,7 +949,7 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 	}
 	for _, pkg := range inventory.Packages {
 		software.Packages = append(software.Packages, V1SoftwarePackage{
-			ID: pkg.ID, Name: pkg.Name, Roles: append([]PackageRole(nil), pkg.Roles...), SourceKind: pkg.SourceKind, Version: pkg.Version,
+			ID: pkg.ID, Name: pkg.Name, Roles: packageRoleStrings(pkg.Roles), SourceKind: pkg.SourceKind, Version: pkg.Version,
 			InstalledBy: pkg.InstalledBy, RuntimeID: string(pkg.RuntimeID), Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status,
 			Ownership: pkg.Ownership, Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
 		})
@@ -1140,6 +979,14 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
 }
 
+func v1CompositionPackageReferences(values []CompositionPackageReference) []V1CompositionPackageReference {
+	result := make([]V1CompositionPackageReference, 0, len(values))
+	for _, value := range values {
+		result = append(result, V1CompositionPackageReference{ID: value.ID, Version: value.Version, Optional: value.Optional})
+	}
+	return result
+}
+
 func (s *Server) handleV1Composition(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) != 1 || r.Method != http.MethodGet {
 		v1MethodNotAllowed(w)
@@ -1157,15 +1004,15 @@ func (s *Server) handleV1Composition(w http.ResponseWriter, r *http.Request, par
 			surfaces = append(surfaces, string(surface))
 		}
 		active = append(active, V1CompositionPackage{
-			ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Trust: manifest.EffectiveTrust(),
-			Roles: manifest.EffectiveRoles(), Kinds: kinds, Surfaces: surfaces,
+			ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Trust: string(manifest.EffectiveTrust()),
+			Roles: packageRoleStrings(manifest.EffectiveRoles()), Kinds: kinds, Surfaces: surfaces,
 			Capabilities: append([]string(nil), manifest.Capabilities...), Provides: append([]string(nil), manifest.Provides...),
 		})
 	}
 	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
 	v1Write(w, V1CompositionView{
 		APIVersion: s.composition.APIVersion, Kind: s.composition.Kind, ID: s.composition.ID,
-		Configured: s.composition.Configured, Packages: append([]CompositionPackageReference(nil), s.composition.Packages...),
+		Configured: s.composition.Configured, Packages: v1CompositionPackageReferences(s.composition.Packages),
 		RequiredCapabilities: append([]string(nil), s.composition.RequiredCapabilities...), ActivePackages: active,
 	}, http.StatusOK)
 }

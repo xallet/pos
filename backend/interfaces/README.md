@@ -13,6 +13,9 @@ outside the kernel contract.
   legacy, registry, Entity control-plane, runtime/workload, storage,
   display-control, and Link route groups are independently selectable HTTP
   Interface Packages.
+  The public V1 response projections and the V1 OpenAPI document are owned by
+  this package as wire-level contracts. Runtime code adapts kernel and host
+  records into these models; clients do not receive runtime or kernel types.
   The registry group exposes composition and Package lifecycle metadata through
   the facade. The Entity control-plane group exposes identity, node
   membership, account, routing, event, pairing, ingress, and replication

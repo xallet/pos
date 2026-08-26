@@ -1,0 +1,188 @@
+package httpinterface
+
+import "time"
+
+// These are public HTTP projections, not kernel records. They intentionally
+// use wire-level strings for roles and trust so the Interface Package does not
+// depend on runtime or kernel implementation types.
+type V1Connection struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	Provider     string    `json:"provider,omitempty"`
+	ComputerID   string    `json:"computerId,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type V1Permission struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	Subject   string    `json:"subject,omitempty"`
+	Actions   []string  `json:"actions,omitempty"`
+	Approval  string    `json:"approval,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type V1Capability struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	Title        string    `json:"title"`
+	Summary      string    `json:"summary"`
+	NextAction   string    `json:"nextAction,omitempty"`
+	ComputerID   string    `json:"computerId,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type V1CapabilityReason struct {
+	Type       string `json:"type"`
+	Message    string `json:"message"`
+	PackageID  string `json:"packageId,omitempty"`
+	ComputerID string `json:"computerId,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Capability string `json:"capability,omitempty"`
+}
+
+type V1ResolutionStep struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Role    string `json:"role,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Outcome string `json:"outcome"`
+	Message string `json:"message"`
+}
+
+type V1CapabilityResolution struct {
+	Status            string             `json:"status"`
+	SelectedPackageID string             `json:"selectedPackageId,omitempty"`
+	SelectedNodeID    string             `json:"selectedNodeId,omitempty"`
+	Steps             []V1ResolutionStep `json:"steps"`
+}
+
+type V1CapabilityExplanation struct {
+	Capability V1Capability           `json:"capability"`
+	Reasons    []V1CapabilityReason   `json:"reasons"`
+	Resolution V1CapabilityResolution `json:"resolution"`
+}
+
+// V1ComputerSoftware is the safe, product-level view of software Xallet
+// observed on a Computer. Every software unit is a Package; role-bearing
+// Packages can be installed evidence, execution environments, or active work
+// definitions. Workers and Containers are separate live observations.
+type V1ComputerSoftware struct {
+	Packages      []V1SoftwarePackage   `json:"packages"`
+	Workers       []V1SoftwareWorker    `json:"workers"`
+	Containers    []V1SoftwareContainer `json:"containers"`
+	Installations []V1Installation      `json:"installations"`
+	Relations     []V1SoftwareRelation  `json:"relations"`
+}
+
+type V1SoftwarePackage struct {
+	ID                  string    `json:"id"`
+	Name                string    `json:"name"`
+	Roles               []string  `json:"roles"`
+	SourceKind          string    `json:"sourceKind,omitempty"`
+	Version             string    `json:"version,omitempty"`
+	InstalledBy         string    `json:"installedBy,omitempty"`
+	RuntimeID           string    `json:"runtimeId,omitempty"`
+	Capabilities        []string  `json:"capabilities,omitempty"`
+	Status              string    `json:"status,omitempty"`
+	Ownership           string    `json:"ownership,omitempty"`
+	Provides            []string  `json:"provides,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+type V1Installation struct {
+	ID                  string    `json:"id"`
+	Name                string    `json:"name"`
+	Version             string    `json:"version,omitempty"`
+	Status              string    `json:"status"`
+	PackageID           string    `json:"packageId"`
+	Provides            []string  `json:"provides,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+type V1SoftwareWorker struct {
+	ID                  string    `json:"id"`
+	PackageID           string    `json:"packageId"`
+	BuilderPackageID    string    `json:"builderPackageId,omitempty"`
+	ContainerID         string    `json:"containerId,omitempty"`
+	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+type V1SoftwareContainer struct {
+	ID                  string    `json:"id"`
+	ManagerPackageID    string    `json:"managerPackageId"`
+	RuntimeID           string    `json:"runtimeId,omitempty"`
+	Status              string    `json:"status"`
+	Health              string    `json:"health,omitempty"`
+	Ownership           string    `json:"ownership,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+type V1SoftwareRelation struct {
+	From                string    `json:"from"`
+	To                  string    `json:"to"`
+	Kind                string    `json:"kind"`
+	Evidence            []string  `json:"evidence,omitempty"`
+	Confidence          string    `json:"confidence,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
+}
+
+// V1CompositionView is the safe public projection of the active Package
+// composition. It deliberately omits executable paths, artifact URLs,
+// permissions, secret references, and other host-local manifest details.
+type V1CompositionView struct {
+	APIVersion           string                          `json:"apiVersion,omitempty"`
+	Kind                 string                          `json:"kind,omitempty"`
+	ID                   string                          `json:"id,omitempty"`
+	Configured           bool                            `json:"configured"`
+	Packages             []V1CompositionPackageReference `json:"packages,omitempty"`
+	RequiredCapabilities []string                        `json:"requiredCapabilities,omitempty"`
+	ActivePackages       []V1CompositionPackage          `json:"activePackages"`
+}
+
+type V1CompositionPackageReference struct {
+	ID       string `json:"id"`
+	Version  string `json:"version,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+type V1CompositionPackage struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name,omitempty"`
+	Version      string   `json:"version"`
+	Trust        string   `json:"trust"`
+	Roles        []string `json:"roles"`
+	Kinds        []string `json:"kinds"`
+	Surfaces     []string `json:"surfaces,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	Provides     []string `json:"provides,omitempty"`
+}
+
+type V1Activity struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Title      string    `json:"title"`
+	Summary    string    `json:"summary"`
+	Subject    string    `json:"subject,omitempty"`
+	Action     string    `json:"action,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	OccurredAt time.Time `json:"occurredAt"`
+}
