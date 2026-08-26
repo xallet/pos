@@ -1,6 +1,7 @@
 package httpinterface
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -81,6 +82,19 @@ type V1LoadActionSource interface {
 	V1LoadAction(string, V1ActionInput) (V1Operation, error)
 }
 
+// V1WorkerHandoffSource is the public durable Worker Handoff projection
+// surface.
+type V1WorkerHandoffSource interface {
+	V1WorkerHandoffs() ([]V1WorkerHandoff, error)
+	V1WorkerHandoff(string) (V1WorkerHandoff, bool, error)
+}
+
+// V1WorkerHandoffActionSource owns cancellation and resume commands while the
+// runtime keeps signed admission and target reconciliation behind the facade.
+type V1WorkerHandoffActionSource interface {
+	V1WorkerHandoffAction(context.Context, string, V1ActionInput) (V1WorkerHandoff, error)
+}
+
 // V1PermissionSource is the public permission policy CRUD surface. Approval
 // actions use a distinct asynchronous contract and are not included here.
 type V1PermissionSource interface {
@@ -132,6 +146,8 @@ func NewV1Handler(facade Facade) http.Handler {
 	pocketActions, _ := facade.(V1PocketActionSource)
 	loads, _ := facade.(V1LoadSource)
 	loadActions, _ := facade.(V1LoadActionSource)
+	workerHandoffs, _ := facade.(V1WorkerHandoffSource)
+	workerHandoffActions, _ := facade.(V1WorkerHandoffActionSource)
 	permissions, _ := facade.(V1PermissionSource)
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -373,6 +389,47 @@ func NewV1Handler(facade Facade) http.Handler {
 				}
 				if !found {
 					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "load was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if path == "worker-handoffs" && workerHandoffs != nil && r.Method == http.MethodGet {
+			values, err := workerHandoffs.V1WorkerHandoffs()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Worker handoffs are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if strings.HasPrefix(path, "worker-handoffs/") && strings.HasSuffix(path, "/actions") && workerHandoffActions != nil && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "worker-handoffs/"), "/actions")
+			if id != "" && !strings.Contains(id, "/") {
+				var input V1ActionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, err := workerHandoffActions.V1WorkerHandoffAction(r.Context(), id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "worker-handoffs/") && workerHandoffs != nil && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "worker-handoffs/")
+			if id != "" && !strings.Contains(id, "/") {
+				value, found, err := workerHandoffs.V1WorkerHandoff(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "Worker handoff is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Worker handoff was not found")
 					return
 				}
 				writeV1Response(w, value, http.StatusOK)

@@ -123,6 +123,44 @@ type V1Load struct {
 	Observation    json.RawMessage `json:"observation"`
 }
 
+// V1WorkerCheckpoint is the public checkpoint projection used by a stateful
+// Worker handoff. Checkpoint data remains a JSON value owned by the Worker
+// Package.
+type V1WorkerCheckpoint struct {
+	Protocol    string          `json:"protocol"`
+	Version     string          `json:"version"`
+	WorkerID    string          `json:"workerId"`
+	PackageID   string          `json:"packageId"`
+	ContentType string          `json:"contentType"`
+	Digest      string          `json:"digest"`
+	Data        json.RawMessage `json:"data"`
+}
+
+// V1WorkerHandoff is the public durable projection for moving a Worker
+// between trusted Nodes. It contains identity and lifecycle state, not a
+// process, host path, credential, or provider-native payload.
+type V1WorkerHandoff struct {
+	PocketID       string              `json:"pocketId,omitempty"`
+	ItemID         string              `json:"itemId,omitempty"`
+	ApprovalID     string              `json:"approvalId,omitempty"`
+	ID             string              `json:"id"`
+	Protocol       string              `json:"protocol"`
+	RequestID      string              `json:"requestId"`
+	IdempotencyKey string              `json:"idempotencyKey"`
+	WorkerID       string              `json:"workerId"`
+	PackageID      string              `json:"packageId"`
+	SourceNodeID   string              `json:"sourceNodeId"`
+	TargetNodeID   string              `json:"targetNodeId"`
+	Mode           string              `json:"mode"`
+	Stage          string              `json:"stage"`
+	TargetLoadID   string              `json:"targetLoadId,omitempty"`
+	Reason         string              `json:"reason,omitempty"`
+	Retryable      bool                `json:"retryable,omitempty"`
+	Checkpoint     *V1WorkerCheckpoint `json:"checkpoint,omitempty"`
+	CreatedAt      time.Time           `json:"createdAt"`
+	UpdatedAt      time.Time           `json:"updatedAt"`
+}
+
 // V1PairingToken is the public projection returned when a Computer pairing
 // action starts. Peer roles are strings so this model remains independent of
 // kernel topology enums.

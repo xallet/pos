@@ -110,8 +110,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Entity(w, r, parts)
 	case "connections":
 		s.handleV1Connections(w, r, parts)
-	case "worker-handoffs":
-		s.handleV1WorkerHandoffs(w, r, parts)
 	case "permissions":
 		s.handleV1Permissions(w, r, parts)
 	case "computers":
@@ -348,101 +346,6 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	v1MethodNotAllowed(w)
-}
-
-func (s *Server) handleV1WorkerHandoffs(w http.ResponseWriter, r *http.Request, parts []string) {
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	if len(parts) == 1 {
-		if r.Method != http.MethodGet {
-			v1MethodNotAllowed(w)
-			return
-		}
-		values, err := control.ListWorkerHandoffs(100)
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		visible := make([]packageprotocol.WorkerHandoffRecord, 0, len(values))
-		for _, value := range values {
-			if s.workerHandoffVisible(control, value) {
-				visible = append(visible, value)
-			}
-		}
-		v1Collection(w, visible)
-		return
-	}
-	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
-		s.handleV1WorkerHandoffAction(w, r, control, parts[1])
-		return
-	}
-	if len(parts) != 2 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	record, err := control.GetWorkerHandoff(parts[1])
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	if !s.workerHandoffVisible(control, record) {
-		v1Error(w, http.StatusNotFound, "not_found", "Worker handoff not found", nil)
-		return
-	}
-	v1Write(w, record, http.StatusOK)
-}
-
-func (s *Server) handleV1WorkerHandoffAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, handoffID string) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	if request.Action != "cancel" && request.Action != "resume" {
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "Worker handoff actions are cancel or resume", nil)
-		return
-	}
-	record, err := control.GetWorkerHandoff(handoffID)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	if !s.workerHandoffVisible(control, record) {
-		v1Error(w, http.StatusNotFound, "not_found", "Worker handoff not found", nil)
-		return
-	}
-	var updated packageprotocol.WorkerHandoffRecord
-	switch request.Action {
-	case "cancel":
-		if record.Stage != packageprotocol.WorkerHandoffRequested && record.Stage != packageprotocol.WorkerHandoffPrepared {
-			v1Error(w, http.StatusConflict, "handoff_not_cancellable", "Only a requested or prepared Worker handoff can be cancelled", map[string]any{"stage": record.Stage, "retryable": record.Retryable})
-			return
-		}
-		updated, err = s.cancelWorkerHandoff(r.Context(), control, record)
-	case "resume":
-		if record.Stage != packageprotocol.WorkerHandoffSourceStopped {
-			v1Error(w, http.StatusConflict, "handoff_not_resumable", "Only a source-stopped Worker handoff can be resumed", map[string]any{"stage": record.Stage, "retryable": record.Retryable})
-			return
-		}
-		updated, err = s.resumeWorkerHandoff(r.Context(), control, record)
-	}
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	v1Write(w, updated, http.StatusOK)
-}
-
-func (s *Server) workerHandoffVisible(control *ControlPlane, record packageprotocol.WorkerHandoffRecord) bool {
-	entity, err := control.GetEntity()
-	if err != nil {
-		return false
-	}
-	source, sourceFound := s.store.GetNode(record.SourceNodeID)
-	target, targetFound := s.store.GetNode(record.TargetNodeID)
-	return sourceFound && targetFound && source.EntityID == entity.ID && target.EntityID == entity.ID
 }
 
 func (s *Server) runV1LoadOperation(operationID string, request v1ActionInput, load Manifest) {

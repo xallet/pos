@@ -1,6 +1,7 @@
 package httpinterface
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -357,6 +358,40 @@ func TestV1HandlerOwnsPocketAndLoadRoutes(t *testing.T) {
 	}
 	if response := serve(http.MethodPost, "/v1/loads/load:one/actions", `{"action":"restart"}`); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"load.restart"`) {
 		t.Fatalf("load action: %d %s", response.Code, response.Body.String())
+	}
+}
+
+type workerHandoffFacade struct{ testFacade }
+
+func (workerHandoffFacade) V1WorkerHandoffs() ([]V1WorkerHandoff, error) {
+	return []V1WorkerHandoff{{ID: "handoff:one", Protocol: "xallet.worker.handoff.v1", Stage: "requested", Mode: "restart"}}, nil
+}
+
+func (workerHandoffFacade) V1WorkerHandoff(id string) (V1WorkerHandoff, bool, error) {
+	if id != "handoff:one" {
+		return V1WorkerHandoff{}, false, nil
+	}
+	return V1WorkerHandoff{ID: id, Protocol: "xallet.worker.handoff.v1", Stage: "requested", Mode: "restart"}, true, nil
+}
+
+func (workerHandoffFacade) V1WorkerHandoffAction(_ context.Context, id string, input V1ActionInput) (V1WorkerHandoff, error) {
+	return V1WorkerHandoff{ID: id, Protocol: "xallet.worker.handoff.v1", Stage: input.Action, Mode: "restart"}, nil
+}
+
+func TestV1HandlerOwnsWorkerHandoffRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(workerHandoffFacade{})
+	request := httptest.NewRequest(http.MethodGet, "/v1/worker-handoffs", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"handoff:one"`) {
+		t.Fatalf("worker handoff list: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodPost, "/v1/worker-handoffs/handoff:one/actions", strings.NewReader(`{"action":"cancel"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"stage":"cancel"`) {
+		t.Fatalf("worker handoff action: %d %s", response.Code, response.Body.String())
 	}
 }
 
