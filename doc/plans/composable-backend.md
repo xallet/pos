@@ -993,13 +993,19 @@ Managers and Builders without changing its portable declaration.
   Package. Managed volume, virtual disk, and provider drive routes cross the
   public HTTP facade and can be omitted without mounting those `/api/*`
   surfaces.
-- [ ] Keep interface-specific APIs outside the kernel data model. The VNC
+- [x] Keep V1 interface-specific APIs outside the kernel data model. The VNC
   gateway has been extracted to `backend/interfaces`, and the public V1
   response projections plus OpenAPI document now live under
   `backend/interfaces/http`; runtime only adapts kernel and host records to
   those wire models. V1 Entity/Profile setup, recovery, security, and passkey
-  routes now use the same public facade boundary; the remaining work is an
-  audit of non-V1 interface projections and legacy fallback ownership.
+  routes now use the same public facade boundary.
+- [ ] Extract the remaining non-V1 interface route handlers and projections
+  from `backend/internal/runtime` into their Interface Package projects. The
+  legacy, control-plane, runtime/workload, storage, registry, display, and
+  Link route families are independently selectable today, but their handler
+  closures and provider-facing projections still have runtime ownership. Each
+  family needs a public facade contract and wire-model boundary before its
+  implementation can move safely.
 - [x] Update OpenAPI, shared TypeScript types, schemas, and examples together
   for the Worker handoff contract and `/v1/worker-handoffs` projection.
 
@@ -1040,9 +1046,10 @@ it.
   identity without native fallback. The opt-in executable test
   (`TestExecutableOCIManagerRunsRealContainer`) now covers the physical
   Package → engine → Container path when `XALLET_TEST_OCI_IMAGE` points to an
-  already-present image and a local Docker or Podman daemon is running; this
-  environment still has no running daemon, so the physical run remains
-  pending.
+  already-present image and a local Docker or Podman daemon is running. The
+  existing Podman VM was started for this check, but immediately reports
+  `stopped`/`LastUp=never` and refuses its socket; no image is configured or
+  pulled, so the physical run remains pending.
 - [x] Remove a Manager Package and verify the kernel remains healthy.
   `TestRemovingManagerPackageKeepsKernelHealthy` removes the selected Manager
   and confirms the `/healthz` kernel endpoint remains healthy.
