@@ -30,19 +30,43 @@ packages:
     optional: true
   - id: xallet.io/installer-observer
     optional: true
-  - id: xallet.io/installer-manager
-    optional: true
   - id: xallet.io/apt-manager
+    optional: true
+  - id: xallet.io/apk-manager
     optional: true
   - id: xallet.io/cargo-manager
     optional: true
+  - id: xallet.io/chocolatey-manager
+    optional: true
+  - id: xallet.io/composer-manager
+    optional: true
+  - id: xallet.io/dnf-manager
+    optional: true
+  - id: xallet.io/flatpak-manager
+    optional: true
+  - id: xallet.io/gem-manager
+    optional: true
   - id: xallet.io/homebrew-manager
+    optional: true
+  - id: xallet.io/macports-manager
+    optional: true
+  - id: xallet.io/nix-manager
     optional: true
   - id: xallet.io/npm-manager
     optional: true
+  - id: xallet.io/pacman-manager
+    optional: true
   - id: xallet.io/pip-manager
     optional: true
+  - id: xallet.io/pnpm-manager
+    optional: true
+  - id: xallet.io/scoop-manager
+    optional: true
+  - id: xallet.io/snap-manager
+    optional: true
   - id: xallet.io/winget-manager
+    optional: true
+  - id: xallet.io/yarn-manager
     optional: true
   - id: xallet.io/oci-observer
     optional: true

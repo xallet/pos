@@ -1,0 +1,22 @@
+id: xallet.io/yarn-manager
+name: Xallet Yarn Manager
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - manager
+kinds:
+  - manager
+surfaces:
+  - action
+  - observation
+capabilities:
+  - apply
+  - remove
+  - observe
+  - health
+provides:
+  - package.install.action.yarn
+transport: ipc
+executable: backend/bin/xallet-package-yarn-manager
+permissions:
+  - process

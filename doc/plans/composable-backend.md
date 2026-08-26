@@ -632,15 +632,17 @@ only through the versioned IPC/RPC contract.
   entrypoints, and drive-backed disk mounting now runs through the persistent
   Drive Mounter Organizer; the kernel retains command intent, deadlines, and
   provider-neutral results.
-- [ ] Move browser, installer, package-manager, and container-engine support
+- [x] Move browser, installer, package-manager, and container-engine support
   into Manager Packages. Browser observation has been extracted first;
   browser observation now emits its bundled Builder Package facts through the
   Manager boundary, and installer observation is now extracted; installer action and
   container Manager behavior are now extracted through
   `xallet.io/installer-manager` and `xallet.io/oci-manager`. Browser context
   execution is now explicitly a Link-peer boundary; the shared native browser
-  and installer probes are now outside xalletd, while broader package-manager
-  providers remain. OCI command mechanics are shared through the public
+  and installer probes are now outside xalletd. All installerprobe package
+  manager providers now have independently selectable Manager Packages, while
+  the generic Installer Manager remains an explicit fallback. OCI command
+  mechanics are shared through the public
   `backend/sdk/ociruntime` adapter and the executable OCI Manager is accepted
   over persistent IPC for handshake, health, endpoint ownership, and shutdown;
   devcontainer OCI feature metadata and install scripts are read through the
@@ -832,7 +834,7 @@ capabilities exist, and which Package supplied each observation.
 - [x] Route declared command health probes through the selected Shell Organizer
   Package; the in-process command runner is only a development fallback when
   no explicit composition is configured.
-- [ ] Extract broader package-manager providers and remaining host provider
+- [x] Extract broader package-manager providers and remaining host provider
   actions out of the kernel runtime. Host-load verification and Builder
   installation now route through the selected Installer Manager Package,
   including task-level binary detection, display-encoder verification, and
@@ -855,13 +857,15 @@ capabilities exist, and which Package supplied each observation.
   observable/actionable through the same boundary. A scoped capability such as
   `package.install.action.npm` may now select an independent Manager Package
   for one provider while the unscoped capability remains the general fallback;
-  Nix inventory uses JSON profile output while discarding host-private store
-  paths.
-- [x] Prove scoped Manager composition with the standalone
-  Homebrew, npm, APT, WinGet, pip, and Cargo Manager Packages in the
+  all installerprobe package-manager candidates now have scoped Manager
+  Packages, and Nix inventory uses JSON profile output while discarding
+  host-private store paths.
+- [x] Prove scoped Manager composition with the standalone Homebrew, npm, APT,
+  WinGet, pip, Cargo, pnpm, Yarn, RubyGems, Composer, MacPorts, Chocolatey,
+  Scoop, DNF, Pacman, Snap, Flatpak, Nix, and APK Manager Packages in the
   development registry. Each reuses the public Installer Probe SDK and typed
   installer protocol while remaining a separately supervised IPC process;
-  platform-specific Packages are filtered by their manifest declarations.
+  composition selection determines which provider Packages are active.
 - [x] Let the Toolchain Builder Package expose executable requirements and
   health, including service-declared candidates through `xallet.builder.v1`.
 - [x] Let Worker Packages perform user or service work and emit events. The

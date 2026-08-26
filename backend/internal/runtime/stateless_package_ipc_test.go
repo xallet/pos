@@ -17,6 +17,7 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		kind pluginprotocol.Kind
 	}
 	cases := []packageCase{
+		{id: "xallet.io/apk-manager", name: "xallet-package-apk-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/browser-observer", name: "xallet-package-browser-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/bun-builder", name: "xallet-package-bun-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/computer-observer", name: "xallet-package-computer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
@@ -33,11 +34,20 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/swift-builder", name: "xallet-package-swift-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/apt-manager", name: "xallet-package-apt-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/cargo-manager", name: "xallet-package-cargo-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/chocolatey-manager", name: "xallet-package-chocolatey-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/clang-builder", name: "xallet-package-clang-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
+		{id: "xallet.io/composer-manager", name: "xallet-package-composer-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/homebrew-manager", name: "xallet-package-homebrew-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/dnf-manager", name: "xallet-package-dnf-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/flatpak-manager", name: "xallet-package-flatpak-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/gem-manager", name: "xallet-package-gem-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/npm-manager", name: "xallet-package-npm-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/node-builder", name: "xallet-package-node-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/pip-manager", name: "xallet-package-pip-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/pnpm-manager", name: "xallet-package-pnpm-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/macports-manager", name: "xallet-package-macports-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/nix-manager", name: "xallet-package-nix-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/pacman-manager", name: "xallet-package-pacman-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/installer-observer", name: "xallet-package-installer-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/lua-builder", name: "xallet-package-lua-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/oci-observer", name: "xallet-package-oci-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
@@ -47,11 +57,14 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/perl-builder", name: "xallet-package-perl-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/ruby-builder", name: "xallet-package-ruby-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/rust-builder", name: "xallet-package-rust-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
+		{id: "xallet.io/scoop-manager", name: "xallet-package-scoop-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/snap-manager", name: "xallet-package-snap-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/zig-builder", name: "xallet-package-zig-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/toolchain-observer", name: "xallet-package-toolchain-observer", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/virtualizer-observer", name: "xallet-package-virtualizer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindVirtualizer},
 		{id: "xallet.io/winget-manager", name: "xallet-package-winget-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/yarn-manager", name: "xallet-package-yarn-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 	}
 	root := packageIPCWorkspaceForTest(t)
 	store := NewStore(HostDesktop, NewCatalog(nil))

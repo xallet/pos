@@ -1,0 +1,24 @@
+id: xallet.io/scoop-manager
+name: Xallet Scoop Manager
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - manager
+kinds:
+  - manager
+surfaces:
+  - action
+  - observation
+capabilities:
+  - apply
+  - remove
+  - observe
+  - health
+provides:
+  - package.install.action.scoop
+platforms:
+  - windows
+transport: ipc
+executable: backend/bin/xallet-package-scoop-manager
+permissions:
+  - process

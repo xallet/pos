@@ -396,18 +396,27 @@ includes safe Package, Computer Node, Manager, Builder, Container, and Worker
 identities when those links are observed. It never exposes Package-local
 command paths or provider payloads.
 
-## Installer Manager Package
+## Installer Manager Packages
 
-`xallet.io/installer-manager` owns native package-manager actions through the
-`xallet.installer.v1` contract. The request carries only the selected Manager
-ID, package name, optional binary, and an approved local recipe; the Package
-translates that intent to Homebrew, apt, DNF, Pacman, WinGet, Chocolatey,
-npm, pnpm, Yarn, pip, Cargo, RubyGems, Composer, or a declared shell recipe.
-It also answers typed `catalog` requests for Builder
-installation recipes, leaving provider mappings with the selected Manager
-Package. Verification, installation, removal, upgrade, listing, and catalog
-use typed responses and never return native command output or host executable
-paths.
+The Installer Manager contract is `xallet.installer.v1`. A Manager Package
+receives only the selected Manager ID, package name, optional binary, and an
+approved local recipe; it translates that intent to native package actions and
+returns typed responses without native command output or host executable
+paths. The generic `xallet.io/installer-manager` remains the unscoped
+development fallback for Homebrew, apt, DNF, Pacman, WinGet, Chocolatey, npm,
+pnpm, Yarn, pip, Cargo, RubyGems, Composer, and declared shell recipes.
+
+Each provider can instead be selected as its own Manager Package, including
+`xallet.io/homebrew-manager`, `xallet.io/apt-manager`,
+`xallet.io/dnf-manager`, `xallet.io/pacman-manager`,
+`xallet.io/macports-manager`, `xallet.io/snap-manager`,
+`xallet.io/flatpak-manager`, `xallet.io/nix-manager`,
+`xallet.io/apk-manager`, `xallet.io/winget-manager`,
+`xallet.io/chocolatey-manager`, `xallet.io/scoop-manager`,
+`xallet.io/npm-manager`, `xallet.io/pnpm-manager`, `xallet.io/yarn-manager`,
+`xallet.io/pip-manager`, `xallet.io/cargo-manager`, `xallet.io/gem-manager`,
+and `xallet.io/composer-manager`. These Packages also answer typed `catalog`
+requests for the Builder recipes they own.
 
 A Manager Package may publish a scoped capability such as
 `package.install.action.npm` when it owns one native package manager. The
@@ -415,10 +424,10 @@ runtime routes that manager's typed requests to the scoped Package and uses an
 unscoped `package.install.action` Package only as the general fallback. This
 allows package-manager implementations to be composed independently without
 coupling them to xalletd; the naming convention is part of `xallet.installer.v1`.
-The development registry includes standalone scoped implementations for
-Homebrew, npm, APT, WinGet, pip, and Cargo; each reuses the public installer
-SDK while advertising only its own scoped capability. Platform declarations
-keep APT and WinGet selectable only on their native operating systems.
+The development registry includes standalone scoped implementations for every
+provider in the installer SDK; each reuses the public installer SDK while
+advertising only its own scoped capability. Composition selection determines
+which provider Packages are active on a Computer.
 
 The kernel's Builder prerequisite flow selects this Package when the active
 composition provides `package.install.action`. If it is not selected, the
