@@ -390,12 +390,20 @@ command paths or provider payloads.
 `xallet.io/installer-manager` owns native package-manager actions through the
 `xallet.installer.v1` contract. The request carries only the selected Manager
 ID, package name, optional binary, and an approved local recipe; the Package
-translates that intent to Homebrew, apt, DNF, Pacman, WinGet, Chocolatey, or a
-declared shell recipe. It also answers typed `catalog` requests for Builder
+translates that intent to Homebrew, apt, DNF, Pacman, WinGet, Chocolatey,
+npm, pnpm, Yarn, pip, Cargo, RubyGems, Composer, or a declared shell recipe.
+It also answers typed `catalog` requests for Builder
 installation recipes, leaving provider mappings with the selected Manager
 Package. Verification, installation, removal, upgrade, listing, and catalog
 use typed responses and never return native command output or host executable
 paths.
+
+A Manager Package may publish a scoped capability such as
+`package.install.action.npm` when it owns one native package manager. The
+runtime routes that manager's typed requests to the scoped Package and uses an
+unscoped `package.install.action` Package only as the general fallback. This
+allows package-manager implementations to be composed independently without
+coupling them to xalletd; the naming convention is part of `xallet.installer.v1`.
 
 The kernel's Builder prerequisite flow selects this Package when the active
 composition provides `package.install.action`. If it is not selected, the

@@ -17,6 +17,7 @@ import (
 type packageInstallerAdapter struct {
 	plugin    PluginInvoker
 	packageID string
+	managerID string
 }
 
 func newPackageInstallerAdapter(plugin PluginInvoker, packageID string) PackageAdapter {
@@ -26,7 +27,16 @@ func newPackageInstallerAdapter(plugin PluginInvoker, packageID string) PackageA
 	return &packageInstallerAdapter{plugin: plugin, packageID: packageID}
 }
 
+func newScopedPackageInstallerAdapter(plugin PluginInvoker, packageID, managerID string) PackageAdapter {
+	adapter := newPackageInstallerAdapter(plugin, packageID)
+	if typed, ok := adapter.(*packageInstallerAdapter); ok {
+		typed.managerID = packageManagerRouteKey(managerID)
+	}
+	return adapter
+}
+
 func (a *packageInstallerAdapter) Verify(ctx context.Context, managerID, packageName, binary string) (bool, error) {
+	managerID = firstNonEmpty(a.managerID, managerID)
 	request := installerprotocol.NewRequest("verify:"+managerID+":"+packageName, installerprotocol.OperationVerify)
 	request.Manager, request.Package, request.Binary = managerID, packageName, binary
 	response, err := a.invoke(ctx, pluginprotocol.OperationObserve, request)
@@ -37,6 +47,7 @@ func (a *packageInstallerAdapter) Verify(ctx context.Context, managerID, package
 }
 
 func (a *packageInstallerAdapter) Install(ctx context.Context, managerID string, pkg PocketPackage) error {
+	managerID = firstNonEmpty(a.managerID, managerID)
 	request := installerprotocol.NewRequest("install:"+managerID+":"+pkg.Name, installerprotocol.OperationInstall)
 	request.Manager, request.Package, request.Binary = managerID, pkg.Name, pkg.Binary
 	if pkg.Install != nil {
@@ -48,7 +59,7 @@ func (a *packageInstallerAdapter) Install(ctx context.Context, managerID string,
 
 func (a *packageInstallerAdapter) BuilderRecipes(ctx context.Context, capability string) ([]installerprotocol.BuilderRecipe, error) {
 	request := installerprotocol.NewRequest("catalog:"+capability, installerprotocol.OperationCatalog)
-	request.Capability = capability
+	request.Manager, request.Capability = a.managerID, capability
 	response, err := a.invoke(ctx, pluginprotocol.OperationObserve, request)
 	if err != nil {
 		return nil, err

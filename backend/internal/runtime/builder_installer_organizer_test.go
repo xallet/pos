@@ -73,6 +73,32 @@ func TestBuilderInstallerRejectsUnknownOrUnavailableRecipes(t *testing.T) {
 	}
 }
 
+func TestInstallerManagerPackageRecognizesInstallerSources(t *testing.T) {
+	tests := []struct {
+		name       string
+		sourceKind string
+		manager    bool
+		want       bool
+	}{
+		{name: "legacy installer", sourceKind: "installer", manager: true, want: true},
+		{name: "language package manager", sourceKind: "package-manager", manager: true, want: true},
+		{name: "unrelated manager", sourceKind: "browser", manager: true, want: false},
+		{name: "non-manager package", sourceKind: "installer", manager: false, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			roles := []PackageRole{PackageRoleWorker}
+			if test.manager {
+				roles = []PackageRole{PackageRoleManager}
+			}
+			pkg := HostRuntimePackage{Roles: roles, SourceKind: test.sourceKind}
+			if got := isInstallerManagerPackage(pkg); got != test.want {
+				t.Fatalf("isInstallerManagerPackage() = %t, want %t for %+v", got, test.want, pkg)
+			}
+		})
+	}
+}
+
 func TestBuilderInstallerPrefersRegistryScriptedLoadServiceForCustomBuilderPackage(t *testing.T) {
 	service := Manifest{
 		ID: "service-acme", ServiceID: "xallet.host.acme-cli", Name: "Acme CLI",

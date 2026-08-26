@@ -413,13 +413,28 @@ func (s *Supervisor) configurePackageManagerPackagesLocked(manifests []PluginMan
 	if s.packageAdapterExplicit {
 		return
 	}
-	s.packageAdapter = UnavailablePackageAdapter{}
+	defaultAdapter := PackageAdapter(UnavailablePackageAdapter{})
 	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "package.install.action", packageprotocol.RoleManager)
 	if found {
 		if adapter := newPackageInstallerAdapter(invoker, manifest.ID); adapter != nil {
-			s.packageAdapter = adapter
+			defaultAdapter = adapter
 		}
 	}
+	routes := map[string]PackageAdapter{}
+	for _, manager := range configuredPackageManagerRouteKeys(manifests) {
+		manifest, invoker, found := s.resolveConfiguredPackage(manifests, packageManagerInstallCapability(manager), packageprotocol.RoleManager)
+		if !found {
+			continue
+		}
+		if adapter := newScopedPackageInstallerAdapter(invoker, manifest.ID, manager); adapter != nil {
+			routes[manager] = adapter
+		}
+	}
+	if len(routes) == 0 {
+		s.packageAdapter = defaultAdapter
+		return
+	}
+	s.packageAdapter = &packageManagerRouter{fallback: defaultAdapter, routes: routes}
 }
 
 func (s *Supervisor) configureVirtualizerOrganizerPackagesLocked(manifests []PluginManifest) {

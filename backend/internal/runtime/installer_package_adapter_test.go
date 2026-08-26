@@ -10,8 +10,10 @@ import (
 )
 
 type recordingInstallerPlugin struct {
-	id          string
-	invocations []PluginInvocation
+	id              string
+	invocations     []PluginInvocation
+	recipes         []installerprotocol.BuilderRecipe
+	catalogManagers []string
 }
 
 func (p *recordingInstallerPlugin) ID() string {
@@ -43,9 +45,13 @@ func (p *recordingInstallerPlugin) Invoke(_ context.Context, invocation PluginIn
 	if err := json.Unmarshal(invocation.Intent, &request); err != nil {
 		return pluginprotocol.Result{}, err
 	}
+	if request.Operation == installerprotocol.OperationCatalog {
+		p.catalogManagers = append(p.catalogManagers, request.Manager)
+	}
 	payload, _ := json.Marshal(installerprotocol.Response{
 		Protocol: installerprotocol.Version, RequestID: request.RequestID, OK: true,
 		Installed: request.Operation == installerprotocol.OperationVerify || request.Operation == installerprotocol.OperationInstall,
+		Recipes:   p.recipes,
 	})
 	return pluginprotocol.Result{Payload: payload}, nil
 }
@@ -123,5 +129,50 @@ func TestConfiguredPackageSelectionUsesKernelResolution(t *testing.T) {
 	}
 	if adapter.packageID != second.ID() {
 		t.Fatalf("kernel did not select deterministic Package provider: got %q want %q", adapter.packageID, second.ID())
+	}
+}
+
+func TestScopedPackageManagerSelectionUsesIndependentPackages(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	generic := &recordingInstallerPlugin{id: "xallet.io/installer-manager"}
+	npm := &recordingInstallerPlugin{id: "xallet.io/npm-manager"}
+	supervisor.plugins.Register(generic)
+	supervisor.plugins.Register(npm)
+	npm.recipes = []installerprotocol.BuilderRecipe{{Capability: "runtime.node", Manager: "npm", Package: "typescript", Binary: "tsc"}}
+	supervisor.configurePackageManagerPackagesLocked([]PluginManifest{
+		{ID: generic.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version, Roles: []PackageRole{PackageRoleManager}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager}, Provides: []string{"package.install.action"}},
+		{ID: npm.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version, Roles: []PackageRole{PackageRoleManager}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager}, Provides: []string{"package.install.action.npm"}},
+	})
+	router, ok := supervisor.packageAdapter.(*packageManagerRouter)
+	if !ok {
+		t.Fatalf("scoped Manager Packages did not produce a router: %T", supervisor.packageAdapter)
+	}
+	if err := router.Install(context.Background(), " NPM ", PocketPackage{Name: "typescript"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := router.Install(context.Background(), "brew", PocketPackage{Name: "jq"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(npm.invocations) != 1 || len(generic.invocations) != 1 {
+		t.Fatalf("native manager operations were not routed independently: npm=%+v generic=%+v", npm.invocations, generic.invocations)
+	}
+	var npmRequest installerprotocol.Request
+	if err := json.Unmarshal(npm.invocations[0].Intent, &npmRequest); err != nil {
+		t.Fatal(err)
+	}
+	if npmRequest.Manager != "npm" || npmRequest.Package != "typescript" {
+		t.Fatalf("unexpected scoped Manager intent: %+v", npmRequest)
+	}
+	var genericRequest installerprotocol.Request
+	if err := json.Unmarshal(generic.invocations[0].Intent, &genericRequest); err != nil {
+		t.Fatal(err)
+	}
+	if genericRequest.Manager != "homebrew" || genericRequest.Package != "jq" {
+		t.Fatalf("unexpected canonical fallback Manager intent: %+v", genericRequest)
+	}
+	recipes, err := router.BuilderRecipes(context.Background(), "runtime.node")
+	if err != nil || len(recipes) != 1 || recipes[0].Manager != "npm" || len(npm.catalogManagers) != 1 || npm.catalogManagers[0] != "npm" {
+		t.Fatalf("scoped Manager recipe catalogue was not routed: recipes=%+v catalogs=%+v err=%v", recipes, npm.catalogManagers, err)
 	}
 }

@@ -152,8 +152,11 @@ func (s *Supervisor) planBuilderInstall(ctx context.Context, control *ControlPla
 	}
 	installers := map[string]bool{}
 	for _, pkg := range inventory.Computer.Packages {
-		if packageHasRole(pkg, PackageRoleManager) && pkg.SourceKind == "installer" {
-			installers[strings.TrimPrefix(pkg.ID, "package:manager/")] = true
+		if isInstallerManagerPackage(pkg) {
+			manager := packageManagerRouteKey(pkg.ID)
+			if manager != "" {
+				installers[manager] = true
+			}
 		}
 	}
 	plan := []builderInstallPlan{}
@@ -180,7 +183,7 @@ func (s *Supervisor) planBuilderInstall(ctx context.Context, control *ControlPla
 		}
 		var recipe *builderInstallRecipe
 		for index := range recipes {
-			if installers[recipes[index].Manager] {
+			if installers[packageManagerRouteKey(recipes[index].Manager)] {
 				recipe = &recipes[index]
 				break
 			}
@@ -197,6 +200,18 @@ func (s *Supervisor) planBuilderInstall(ctx context.Context, control *ControlPla
 		plan = append(plan, builderInstallPlan{Requirement: requirement, Recipe: &selected})
 	}
 	return plan, nil
+}
+
+func isInstallerManagerPackage(pkg HostRuntimePackage) bool {
+	if !packageHasRole(pkg, PackageRoleManager) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(pkg.SourceKind)) {
+	case "installer", "package-manager":
+		return true
+	default:
+		return false
+	}
 }
 
 // builderInstallServiceFor resolves the declarative install service a registry

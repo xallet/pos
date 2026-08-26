@@ -836,8 +836,12 @@ capabilities exist, and which Package supplied each observation.
   compositions that do not select the Organizer Package. The public Installer
   Probe SDK and Installer Manager now cover MacPorts, Snap, Flatpak, Nix, APK,
   Scoop, and WinGet listing/action paths in addition to Homebrew, APT, DNF,
-  Pacman, and Chocolatey; Nix inventory uses JSON profile output while
-  discarding host-private store paths.
+  Pacman, and Chocolatey; language package-manager Managers are also
+  observable/actionable through the same boundary. A scoped capability such as
+  `package.install.action.npm` may now select an independent Manager Package
+  for one provider while the unscoped capability remains the general fallback;
+  Nix inventory uses JSON profile output while discarding host-private store
+  paths.
 - [x] Let the Toolchain Builder Package expose executable requirements and
   health, including service-declared candidates through `xallet.builder.v1`.
 - [x] Let Worker Packages perform user or service work and emit events. The

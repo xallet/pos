@@ -10,6 +10,15 @@ import (
 
 const Version = "xallet.installer.v1"
 
+// ScopedInstallActionCapabilityPrefix lets a Manager Package advertise
+// ownership of one native package manager without claiming every installer
+// action in the composition.
+const ScopedInstallActionCapabilityPrefix = "package.install.action."
+
+func ScopedInstallActionCapability(manager string) string {
+	return ScopedInstallActionCapabilityPrefix + strings.ToLower(strings.TrimSpace(manager))
+}
+
 type Operation string
 
 const (
