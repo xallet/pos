@@ -253,3 +253,54 @@ func TestV1HandlerOwnsConnectionMutationRoutes(t *testing.T) {
 		t.Fatalf("update connection route: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type permissionFacade struct{ testFacade }
+
+func (permissionFacade) V1Permissions() ([]V1Permission, error) {
+	return []V1Permission{{ID: "grant:one", Kind: "policy", Name: "Read messages", Status: "active"}}, nil
+}
+
+func (permissionFacade) V1Permission(id string) (V1Permission, bool, error) {
+	if id != "grant:one" {
+		return V1Permission{}, false, nil
+	}
+	return V1Permission{ID: id, Kind: "policy", Name: "Read messages"}, true, nil
+}
+
+func (permissionFacade) V1CreatePermission(input V1PermissionInput) (V1Permission, error) {
+	return V1Permission{ID: "grant:created", Kind: "policy", Name: input.Name}, nil
+}
+
+func (permissionFacade) V1UpdatePermission(id string, input V1PermissionInput) (V1Permission, bool, error) {
+	if id != "grant:one" {
+		return V1Permission{}, false, nil
+	}
+	return V1Permission{ID: id, Kind: "policy", Name: input.Name}, true, nil
+}
+
+func TestV1HandlerOwnsPermissionCRUDRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(permissionFacade{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/permissions", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"grant:one"`) {
+		t.Fatalf("permissions route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/v1/permissions", strings.NewReader(`{"kind":"account","name":"Read messages"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"grant:created"`) {
+		t.Fatalf("create permission route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPatch, "/v1/permissions/grant:one", strings.NewReader(`{"name":"Write messages"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"Write messages"`) {
+		t.Fatalf("update permission route: %d %s", response.Code, response.Body.String())
+	}
+}

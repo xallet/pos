@@ -47,6 +47,15 @@ type V1ConnectionMutationSource interface {
 	V1UpdateConnection(string, V1ConnectionInput) (V1Connection, bool, error)
 }
 
+// V1PermissionSource is the public permission policy CRUD surface. Approval
+// actions use a distinct asynchronous contract and are not included here.
+type V1PermissionSource interface {
+	V1Permissions() ([]V1Permission, error)
+	V1Permission(string) (V1Permission, bool, error)
+	V1CreatePermission(V1PermissionInput) (V1Permission, error)
+	V1UpdatePermission(string, V1PermissionInput) (V1Permission, bool, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -75,6 +84,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	operations, _ := facade.(V1OperationSource)
 	connections, _ := facade.(V1ConnectionSource)
 	connectionMutations, _ := facade.(V1ConnectionMutationSource)
+	permissions, _ := facade.(V1PermissionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -205,6 +215,61 @@ func NewV1Handler(facade Facade) http.Handler {
 				}
 				if !found {
 					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "connection was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if path == "permissions" && permissions != nil && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+			if r.Method == http.MethodGet {
+				values, err := permissions.V1Permissions()
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "permissions are unavailable")
+					return
+				}
+				writeV1Collection(w, values)
+				return
+			}
+			var input V1PermissionInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := permissions.V1CreatePermission(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_permission", err.Error())
+				return
+			}
+			writeV1Response(w, value, http.StatusCreated)
+			return
+		}
+		if strings.HasPrefix(path, "permissions/") && permissions != nil {
+			id := strings.TrimPrefix(path, "permissions/")
+			if id != "" && !strings.Contains(id, "/") && (r.Method == http.MethodGet || r.Method == http.MethodPatch) {
+				if r.Method == http.MethodGet {
+					value, found, err := permissions.V1Permission(id)
+					if err != nil {
+						writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "permission is unavailable")
+						return
+					}
+					if !found {
+						writeV1InterfaceError(w, http.StatusNotFound, "not_found", "permission was not found")
+						return
+					}
+					writeV1Response(w, value, http.StatusOK)
+					return
+				}
+				var input V1PermissionInput
+				if !decodeV1Request(w, r, &input) {
+					return
+				}
+				value, found, err := permissions.V1UpdatePermission(id, input)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusBadRequest, "invalid_permission", err.Error())
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "permission was not found")
 					return
 				}
 				writeV1Response(w, value, http.StatusOK)

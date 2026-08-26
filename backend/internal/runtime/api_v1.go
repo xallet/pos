@@ -735,28 +735,7 @@ func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	if len(parts) == 1 {
-		switch r.Method {
-		case http.MethodGet:
-			values, err := s.v1Permissions(control)
-			if err != nil {
-				v1ControlError(w, err)
-				return
-			}
-			v1Collection(w, values)
-		case http.MethodPost:
-			var input v1PermissionInput
-			if !v1Decode(w, r, &input) {
-				return
-			}
-			value, err := s.v1CreatePermission(control, input)
-			if err != nil {
-				v1ControlError(w, err)
-				return
-			}
-			v1Write(w, value, http.StatusCreated)
-		default:
-			v1MethodNotAllowed(w)
-		}
+		v1MethodNotAllowed(w)
 		return
 	}
 	if len(parts) == 3 && parts[2] == "actions" && r.Method == http.MethodPost {
@@ -764,32 +743,19 @@ func (s *Server) handleV1Permissions(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodPatch {
-		var input v1PermissionInput
-		if !v1Decode(w, r, &input) {
-			return
-		}
-		value, err := s.v1UpdatePermission(control, parts[1], input)
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		v1Write(w, value, http.StatusOK)
+		v1MethodNotAllowed(w)
 		return
 	}
 	if len(parts) != 2 {
 		v1Error(w, http.StatusNotFound, "not_found", "permission not found", nil)
 		return
 	}
-	value, err := s.v1Permission(control, parts[1])
+	_, err := s.v1Permission(control, parts[1])
 	if err != nil {
 		v1ControlError(w, err)
 		return
 	}
-	if r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	v1Write(w, value, http.StatusOK)
+	v1MethodNotAllowed(w)
 }
 
 func (s *Server) handleV1PermissionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane, id string) {

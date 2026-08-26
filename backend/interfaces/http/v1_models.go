@@ -40,6 +40,23 @@ type V1Permission struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// V1PermissionInput is the public request shape for permission policy CRUD.
+// Approval and status values remain wire-level strings at the Interface
+// boundary.
+type V1PermissionInput struct {
+	Kind          string   `json:"kind"`
+	Name          string   `json:"name"`
+	AccountLinkID string   `json:"accountLinkId,omitempty"`
+	EventTypes    []string `json:"eventTypes,omitempty"`
+	AllowedFields []string `json:"allowedFields,omitempty"`
+	ServiceID     string   `json:"serviceId,omitempty"`
+	LoadID        string   `json:"loadId,omitempty"`
+	PocketID      string   `json:"pocketId,omitempty"`
+	Actions       []string `json:"actions,omitempty"`
+	Approval      string   `json:"approval,omitempty"`
+	Enabled       *bool    `json:"enabled,omitempty"`
+}
+
 type V1Capability struct {
 	ID           string    `json:"id"`
 	Kind         string    `json:"kind"`
