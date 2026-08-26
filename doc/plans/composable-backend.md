@@ -351,10 +351,10 @@ Directory rules:
   plugin protocol.
 - [x] Builder observation is now additive across selected Packages. The
   `builder.observe.<family>` scope convention is established and the first
-  specialized `xallet.io/python-builder`, `xallet.io/node-builder`, and
-  `xallet.io/go-builder` Packages own Python, Node.js, and Go observations;
-  xalletd merges generic and scoped Builder facts while retaining observation
-  provenance.
+  specialized `xallet.io/python-builder`, `xallet.io/node-builder`,
+  `xallet.io/go-builder`, and `xallet.io/rust-builder` Packages own Python,
+  Node.js, Go, and Rust observations; xalletd merges generic and scoped Builder
+  facts while retaining observation provenance.
 - [x] The first standalone Manager Package,
   `xallet.io/browser-observer`, observes browser Manager Packages and returns
   normalized browser capability facts without local application paths.

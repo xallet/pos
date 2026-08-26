@@ -56,6 +56,8 @@ packages:
     optional: true
   - id: xallet.io/python-builder
     optional: true
+  - id: xallet.io/rust-builder
+    optional: true
   - id: xallet.io/node-builder
     optional: true
   - id: xallet.io/go-builder
