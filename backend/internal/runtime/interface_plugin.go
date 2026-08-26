@@ -16,6 +16,9 @@ type InterfaceFacade = httpinterface.Facade
 
 func NewV1InterfacePlugin() InterfacePlugin { return httpinterface.NewV1Plugin() }
 func NewLegacyAPIPlugin() InterfacePlugin   { return httpinterface.NewLegacyPlugin() }
+func NewRegistryInterfacePlugin() InterfacePlugin {
+	return httpinterface.NewRegistryPlugin()
+}
 func NewDisplayInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewDisplayPlugin()
 }
@@ -34,11 +37,6 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/identity", Handler: http.HandlerFunc(s.handleIdentity)},
 		{Pattern: "/api/hosts", Handler: http.HandlerFunc(s.handleHosts)},
 		{Pattern: "/api/catalog", Handler: http.HandlerFunc(s.handleCatalog)},
-		{Pattern: "/api/registry/services", Handler: http.HandlerFunc(s.handleRegistryServices)},
-		{Pattern: "/api/registry/plugins", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
-		{Pattern: "/api/registry/plugins/", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
-		{Pattern: "/api/registry/composition", Handler: http.HandlerFunc(s.handleRegistryComposition)},
-		{Pattern: "/api/registry/observation-grants", Handler: http.HandlerFunc(s.handleRegistryObservationGrants)},
 		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
 		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
 		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
@@ -89,6 +87,17 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
 		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
 		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
+	}
+}
+
+func (f serverInterfaceFacade) RegistryRoutes() []InterfaceRoute {
+	s := f.server
+	return []InterfaceRoute{
+		{Pattern: "/api/registry/services", Handler: http.HandlerFunc(s.handleRegistryServices)},
+		{Pattern: "/api/registry/plugins", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
+		{Pattern: "/api/registry/plugins/", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
+		{Pattern: "/api/registry/composition", Handler: http.HandlerFunc(s.handleRegistryComposition)},
+		{Pattern: "/api/registry/observation-grants", Handler: http.HandlerFunc(s.handleRegistryObservationGrants)},
 	}
 }
 

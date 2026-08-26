@@ -29,6 +29,7 @@ type Descriptor struct {
 type Facade interface {
 	V1Handler() http.Handler
 	LegacyRoutes() []Route
+	RegistryRoutes() []Route
 	DisplayRoutes() []Route
 	LinkRoutes() []Route
 }
@@ -61,6 +62,24 @@ func (legacyPlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.LegacyRoutes()
+}
+
+type registryPlugin struct{}
+
+// NewRegistryPlugin creates the independently selectable registry and
+// composition Interface Package. Registry routes cross the host facade; the
+// interface does not receive the catalog, database, or plugin implementations.
+func NewRegistryPlugin() Plugin { return registryPlugin{} }
+
+func (registryPlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-registry", Version: "1.0.0", Prefix: "/api/registry"}
+}
+
+func (registryPlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.RegistryRoutes()
 }
 
 type displayPlugin struct{}

@@ -11,6 +11,9 @@ func (testFacade) V1Handler() http.Handler { return http.NotFoundHandler() }
 func (testFacade) LegacyRoutes() []Route {
 	return []Route{{Pattern: "/api/test", Handler: http.NotFoundHandler()}}
 }
+func (testFacade) RegistryRoutes() []Route {
+	return []Route{{Pattern: "/api/registry/test", Handler: http.NotFoundHandler()}}
+}
 func (testFacade) DisplayRoutes() []Route {
 	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
 }
@@ -32,6 +35,13 @@ func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	}
 	if routes := legacy.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/test" {
 		t.Fatalf("unexpected legacy routes: %+v", routes)
+	}
+	registry := NewRegistryPlugin()
+	if descriptor := registry.Descriptor(); descriptor.ID != "xallet-api-registry" || descriptor.Prefix != "/api/registry" {
+		t.Fatalf("unexpected registry descriptor: %+v", descriptor)
+	}
+	if routes := registry.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/registry/test" {
+		t.Fatalf("unexpected registry routes: %+v", routes)
 	}
 	display := NewDisplayPlugin()
 	if descriptor := display.Descriptor(); descriptor.ID != "xallet-api-display" || descriptor.Prefix != "/api/display" {
