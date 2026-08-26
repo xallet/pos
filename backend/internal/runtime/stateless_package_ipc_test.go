@@ -18,7 +18,9 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 	}
 	cases := []packageCase{
 		{id: "xallet.io/browser-observer", name: "xallet-package-browser-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/bun-builder", name: "xallet-package-bun-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/computer-observer", name: "xallet-package-computer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/deno-builder", name: "xallet-package-deno-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/display-observer", name: "xallet-package-display-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/filesystem-observer", name: "xallet-package-filesystem-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/filesystem-organizer", name: "xallet-package-filesystem-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
