@@ -637,7 +637,9 @@ only through the versioned IPC/RPC contract.
   observed Builder Packages, binds the selected `builderPackageId` into the
   Worker kernel resolution and IPC/RPC request, persists that identity on the
   live Worker state, kernel Load observation, and V1/Computer graph, and
-  projects the selected Builder→Worker `hosts` relationship; additional
+  projects the selected Builder→Worker `hosts` relationship. The Toolchain
+  Builder now emits explicit role/source metadata and observes common
+  interpreter, runtime, compiler, and language-toolchain candidates; additional
   Builder capabilities still need their own Packages.
 - [x] Represent active application/service/automation work as Worker Packages
   and live Worker instances. Managed process and Container projections already

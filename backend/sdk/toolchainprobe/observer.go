@@ -52,12 +52,20 @@ func DefaultCandidates() []builderprotocol.Candidate {
 		{ID: "php", Name: "PHP", Kind: "interpreter", Commands: []string{"php"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.php"}},
 		{ID: "perl", Name: "Perl", Kind: "interpreter", Commands: []string{"perl"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.perl"}},
 		{ID: "node", Name: "Node.js", Kind: "interpreter", Commands: []string{"node"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.node"}},
+		{ID: "bun", Name: "Bun", Kind: "runtime", Commands: []string{"bun"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.bun", "runtime.javascript"}},
+		{ID: "deno", Name: "Deno", Kind: "runtime", Commands: []string{"deno"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.deno", "runtime.javascript"}},
 		{ID: "ruby", Name: "Ruby", Kind: "interpreter", Commands: []string{"ruby"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.ruby"}},
 		{ID: "java", Name: "Java", Kind: "runtime", Commands: []string{"java"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.java"}},
+		{ID: "dotnet", Name: ".NET", Kind: "runtime", Commands: []string{"dotnet"}, VersionArgs: []string{"--version"}, Capabilities: []string{"build.dotnet", "runtime.dotnet"}},
+		{ID: "lua", Name: "Lua", Kind: "interpreter", Commands: []string{"lua"}, VersionArgs: []string{"-v"}, Capabilities: []string{"runtime.lua"}},
 		{ID: "go", Name: "Go", Kind: "toolchain", Commands: []string{"go"}, VersionArgs: []string{"version"}, Capabilities: []string{"runtime.go", "build.go"}},
 		{ID: "gcc", Name: "GCC", Kind: "compiler", Commands: []string{"gcc"}, VersionArgs: []string{"--version"}, Capabilities: []string{"build.c", "build.cpp"}},
 		{ID: "clang", Name: "Clang", Kind: "compiler", Commands: []string{"clang"}, VersionArgs: []string{"--version"}, Capabilities: []string{"build.c", "build.cpp", "build.objective-c"}},
+		{ID: "javac", Name: "Java Compiler", Kind: "compiler", Commands: []string{"javac"}, VersionArgs: []string{"--version"}, Capabilities: []string{"build.java"}},
+		{ID: "kotlinc", Name: "Kotlin", Kind: "toolchain", Commands: []string{"kotlinc"}, VersionArgs: []string{"-version"}, Capabilities: []string{"build.kotlin", "runtime.kotlin"}},
 		{ID: "rust", Name: "Rust", Kind: "toolchain", Commands: []string{"rustc"}, VersionArgs: []string{"--version"}, Capabilities: []string{"runtime.rust", "build.rust"}},
+		{ID: "swift", Name: "Swift", Kind: "toolchain", Commands: []string{"swift"}, VersionArgs: []string{"--version"}, Capabilities: []string{"build.swift", "runtime.swift"}},
+		{ID: "zig", Name: "Zig", Kind: "compiler", Commands: []string{"zig"}, VersionArgs: []string{"version"}, Capabilities: []string{"build.zig"}},
 	}
 }
 
@@ -99,9 +107,10 @@ func normalizedPackage(candidate builderprotocol.Candidate, output []byte) plugi
 		packageID = "package:toolchain/" + strings.ToLower(strings.TrimSpace(candidate.ID))
 	}
 	return pluginprotocol.PackageObservation{
-		ID: packageID, Name: candidate.Name, Kind: candidate.Kind, Version: normalizeVersion(output),
-		Status: "ready", Health: "healthy", Ready: true, Capabilities: capabilities,
-		ObservedAt: time.Now().UTC(),
+		ID: packageID, Name: candidate.Name, Kind: candidate.Kind, SourceKind: candidate.Kind,
+		Roles: []string{"builder"}, Version: normalizeVersion(output), Status: "ready", Health: "healthy", Ready: true,
+		Capabilities: capabilities,
+		ObservedAt:   time.Now().UTC(),
 	}
 }
 

@@ -19,6 +19,9 @@ The first extracted Builder Package is
 surface and reports normalized Package facts over `xallet.builder.v1` inside
 the normal Package invocation. Registry-declared service Builder candidates
 cross that same typed boundary; version probing stays in the Builder Package.
+Each result carries its explicit `builder` role and source kind, and the
+default candidate catalog covers common interpreters, runtimes, compilers, and
+language toolchains.
 
 `organizers/shell-organizer` owns declared command health probes through the
 typed `xallet.shell.v1` contract. The runtime sends the working directory and

@@ -57,7 +57,10 @@ development fallback. It returns only aggregate usage and availability.
 `toolchainprobe` contains the native executable lookup and version probing
 shared by the Toolchain Observer Builder Package and xalletd's unconfigured
 development fallback. It accepts typed Builder candidates and returns only
-normalized Builder Package observations.
+normalized Builder Package observations, including explicit `builder` role and
+candidate source-kind metadata. Its default catalog covers common
+interpreters, runtimes, compilers, and language toolchains; candidates remain
+extensible through `xallet.builder.v1`.
 
 ## Browser probe SDK
 

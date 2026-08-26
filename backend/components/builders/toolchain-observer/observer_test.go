@@ -44,6 +44,9 @@ func TestHandlerObservesNormalizedBuilderPackages(t *testing.T) {
 	if packages[0].Ready != true || packages[0].Status != "ready" || packages[0].Health != "healthy" {
 		t.Fatalf("unexpected package readiness: %+v", packages[0])
 	}
+	if packages[0].SourceKind != "toolchain" || len(packages[0].Roles) != 1 || packages[0].Roles[0] != "builder" {
+		t.Fatalf("unexpected package classification: %+v", packages[0])
+	}
 	if response.Result.Output != "" {
 		t.Fatalf("raw probe output crossed observation boundary: %q", response.Result.Output)
 	}
@@ -90,5 +93,8 @@ func TestHandlerObservesServiceCandidateFromTypedIntent(t *testing.T) {
 	packages := response.Result.Observation.Packages
 	if len(packages) != 1 || packages[0].ID != "package:service/acme-service" || packages[0].Capabilities[0] != "runtime.acme" {
 		t.Fatalf("unexpected service Builder Package: %+v", packages)
+	}
+	if packages[0].SourceKind != "service" || len(packages[0].Roles) != 1 || packages[0].Roles[0] != "builder" {
+		t.Fatalf("unexpected service Builder Package classification: %+v", packages[0])
 	}
 }

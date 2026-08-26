@@ -34,4 +34,21 @@ func TestObserveNormalizesBuilderPackageWithoutRawOutput(t *testing.T) {
 	if !packages[0].Ready || packages[0].Status != "ready" || packages[0].Health != "healthy" {
 		t.Fatalf("unexpected Builder Package readiness: %+v", packages[0])
 	}
+	if packages[0].SourceKind != "toolchain" || len(packages[0].Roles) != 1 || packages[0].Roles[0] != "builder" {
+		t.Fatalf("unexpected Builder Package classification: %+v", packages[0])
+	}
+}
+
+func TestDefaultCandidatesCoverCommonBuilderFamilies(t *testing.T) {
+	candidates := DefaultCandidates()
+	byID := make(map[string]builderprotocol.Candidate, len(candidates))
+	for _, candidate := range candidates {
+		byID[candidate.ID] = candidate
+	}
+	for _, id := range []string{"python", "node", "bun", "deno", "java", "dotnet", "go", "gcc", "clang", "javac", "kotlinc", "rust", "swift", "zig"} {
+		candidate, ok := byID[id]
+		if !ok || len(candidate.Commands) == 0 || len(candidate.Capabilities) == 0 {
+			t.Fatalf("default Builder candidates missing usable %q definition: %+v", id, candidate)
+		}
+	}
 }

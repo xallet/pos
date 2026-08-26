@@ -35,7 +35,7 @@ func (recordingBuilderPackage) Remove(context.Context, Manifest, *Driver) (plugi
 func (recordingBuilderPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
 		Packages: []pluginprotocol.PackageObservation{{
-			ID: "package:toolchain/go", Name: "Go", Kind: "toolchain", Version: "go1.24.0",
+			ID: "package:toolchain/go", Name: "Go", Kind: "toolchain", SourceKind: "toolchain", Roles: []string{"builder"}, Version: "go1.24.0",
 			Status: "ready", Health: "healthy", Ready: true, Capabilities: []string{"build.go"},
 		}},
 	}}, nil
@@ -200,7 +200,7 @@ func TestRuntimeInventoryPrefersStandaloneBuilderPackage(t *testing.T) {
 			break
 		}
 	}
-	if found.Version != "go1.24.0" || found.Name != "Go" || found.SourceKind != "toolchain" || found.ObservedAt.IsZero() {
+	if found.Version != "go1.24.0" || found.Name != "Go" || found.SourceKind != "toolchain" || !packageHasRole(found, PackageRoleBuilder) || found.ObservedAt.IsZero() {
 		t.Fatalf("standalone Builder Package was not authoritative: %+v", found)
 	}
 	if found.ObservedAt.Before(time.Now().UTC().Add(-time.Minute)) {

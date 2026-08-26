@@ -53,7 +53,7 @@ func runtimeToolchainPackages(observations []pluginprotocol.PackageObservation, 
 		}
 		packages = append(packages, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: []PackageRole{PackageRoleBuilder}, SourceKind: observed.Kind, Version: observed.Version,
+			Roles: observedPackageRoles(observed.Roles, PackageRoleBuilder), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind), Version: observed.Version,
 			Capabilities: uniqueSortedStrings(observed.Capabilities), Status: "available", ObservedAt: observedAt,
 		})
 	}
