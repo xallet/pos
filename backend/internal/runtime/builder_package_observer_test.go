@@ -64,10 +64,18 @@ func (recordingBrowserManagerPackage) Remove(context.Context, Manifest, *Driver)
 
 func (recordingBrowserManagerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
-		Packages: []pluginprotocol.PackageObservation{{
-			ID: "package:manager/browser/chrome", Name: "Chrome", Kind: "browser",
-			Status: "available", Health: "available", Ready: true, Capabilities: []string{"browser.runtime"},
-		}},
+		Packages: []pluginprotocol.PackageObservation{
+			{
+				ID: "package:manager/browser/chrome", Name: "Chrome", Kind: "browser",
+				Status: "available", Health: "available", Ready: true, Capabilities: []string{"browser.runtime"},
+			},
+			{
+				ID: "package:builder/browser-engine/chrome", Name: "Chromium Web Engine", Kind: "browser-engine",
+				SourceKind: "browser-engine", Roles: []string{"builder"}, Status: "available", Health: "available", Ready: true,
+				Capabilities: []string{"runtime.v8", "runtime.web"},
+			},
+		},
+		Relations: []pluginprotocol.PackageRelationObservation{{From: "package:manager/browser/chrome", To: "package:builder/browser-engine/chrome", Kind: "hosts"}},
 	}}, nil
 }
 
@@ -321,15 +329,25 @@ func TestRuntimeInventoryUsesStandaloneBrowserManagerPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	managerFound := false
+	builderFound := false
 	for _, value := range inventory.Packages {
 		if value.ID == "package:manager/browser/chrome" {
 			if value.Name != "Chrome" || value.Roles[0] != PackageRoleManager || value.SourceKind != "browser" {
 				t.Fatalf("unexpected standalone browser Manager record: %+v", value)
 			}
-			return
+			managerFound = true
+		}
+		if value.ID == "package:builder/browser-engine/chrome" {
+			if !packageHasRole(value, PackageRoleBuilder) || value.SourceKind != "browser-engine" || !testStringPresent(value.Capabilities, "runtime.v8") {
+				t.Fatalf("unexpected standalone browser Builder record: %+v", value)
+			}
+			builderFound = true
 		}
 	}
-	t.Fatal("standalone browser Manager Package observation was not included")
+	if !managerFound || !builderFound || !hasRuntimeRelation(inventory.Relations, "package:manager/browser/chrome", "package:builder/browser-engine/chrome", "hosts") {
+		t.Fatalf("standalone browser Manager/Builder observation was not included: packages=%+v relations=%+v", inventory.Packages, inventory.Relations)
+	}
 }
 
 func TestRuntimeInventoryUsesStandaloneInstallerManagerPackage(t *testing.T) {

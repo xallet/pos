@@ -451,7 +451,9 @@ Directory rules:
   observations.
 - [x] The platform-specific browser candidate and path probe lives in the
   public `backend/sdk/browserprobe` SDK; the Browser Manager Package and
-  xalletd's unconfigured fallback consume its normalized observations.
+  xalletd's unconfigured fallback consume its normalized observations,
+  including known browser-engine Builder Packages and their `hosts`
+  relationships.
 - [x] The platform-specific virtualizer candidate and version probe lives in
   the public `backend/sdk/virtualizerprobe` SDK; the Virtualizer Observer
   Organizer Package and xalletd's unconfigured fallback consume its normalized
@@ -616,7 +618,8 @@ only through the versioned IPC/RPC contract.
   provider-neutral results.
 - [ ] Move browser, installer, package-manager, and container-engine support
   into Manager Packages. Browser observation has been extracted first;
-  browser and installer observation are now extracted; installer action and
+  browser observation now emits its bundled Builder Package facts through the
+  Manager boundary, and installer observation is now extracted; installer action and
   container Manager behavior are now extracted through
   `xallet.io/installer-manager` and `xallet.io/oci-manager`. Browser context
   execution is now explicitly a Link-peer boundary; the shared native browser

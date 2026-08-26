@@ -3,6 +3,8 @@ package runtime
 import (
 	"testing"
 	"time"
+
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
 func TestObserveLocalRuntimeWorkersProjectsOnlyManagedDirectProcesses(t *testing.T) {
@@ -146,22 +148,34 @@ func TestVirtualizerProviderCapabilitiesDescribeProviderDepth(t *testing.T) {
 func TestBrowserApplicationExposesManagerToBuilderRelationship(t *testing.T) {
 	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
 	managerID := browserManagerPackageID("google-chrome")
-	managers := []HostRuntimePackage{{
-		ID: managerID, Name: "Google Chrome", Roles: []PackageRole{PackageRoleManager},
-		SourceKind: "browser", Ownership: "observed", Status: "available", ObservedAt: now,
-	}}
-	builders, relations := browserBuilderPackages(managers, now)
-	builderID := "package:builder/browser-engine/google-chrome"
-	if !hasRuntimePackage(builders, builderID, PackageRoleBuilder) || len(builders) != 1 {
-		t.Fatalf("browser engine was not projected as a Builder Package: %+v", builders)
+	packages, relations := browserPackagesFromObservation(pluginprotocol.Observation{
+		Packages: []pluginprotocol.PackageObservation{
+			{ID: managerID, Name: "Google Chrome", Kind: "browser", SourceKind: "browser", Roles: []string{"manager"}, Status: "available"},
+			{ID: "package:builder/browser-engine/google-chrome", Name: "Chromium Web Engine", Kind: "browser-engine", SourceKind: "browser-engine", Roles: []string{"builder"}, Status: "available", Capabilities: []string{"runtime.v8", "runtime.web"}},
+		},
+		Relations: []pluginprotocol.PackageRelationObservation{{From: managerID, To: "package:builder/browser-engine/google-chrome", Kind: "hosts"}},
+	}, now)
+	if !hasRuntimePackage(packages, managerID, PackageRoleManager) {
+		t.Fatalf("browser Manager was not translated: %+v", packages)
 	}
-	if !testStringPresent(builders[0].Capabilities, "runtime.v8") || !testStringPresent(builders[0].Capabilities, "runtime.web") {
-		t.Fatalf("browser Builder capabilities are incomplete: %+v", builders[0])
+	builderID := "package:builder/browser-engine/google-chrome"
+	if !hasRuntimePackage(packages, builderID, PackageRoleBuilder) || len(packages) != 2 {
+		t.Fatalf("browser engine was not translated as a Builder Package: %+v", packages)
+	}
+	var builder HostRuntimePackage
+	for _, candidate := range packages {
+		if candidate.ID == builderID {
+			builder = candidate
+			break
+		}
+	}
+	if builder.ID == "" || !testStringPresent(builder.Capabilities, "runtime.v8") || !testStringPresent(builder.Capabilities, "runtime.web") {
+		t.Fatalf("browser Builder capabilities are incomplete: %+v", builder)
 	}
 	if !hasRuntimeRelation(relations, managerID, builderID, "hosts") {
 		t.Fatalf("browser Manager does not host its Builder: %+v", relations)
 	}
-	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{Packages: append(managers, builders...), Relations: relations}); err != nil {
+	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{Packages: packages, Relations: relations}); err != nil {
 		t.Fatalf("browser application graph is invalid: %v", err)
 	}
 }

@@ -95,7 +95,7 @@ func (h Handler) observe() pluginprotocol.Result {
 		Candidates: h.config.Candidates, LookPath: h.config.LookPath, PathExists: h.config.PathExists,
 	}).Observe()
 	return pluginprotocol.Result{
-		Status: "ready", Message: fmt.Sprintf("observed %d browser Manager Packages", len(observation.Packages)),
+		Status: "ready", Message: fmt.Sprintf("observed %d browser Packages", len(observation.Packages)),
 		Observation: &observation,
 	}
 }

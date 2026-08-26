@@ -99,8 +99,8 @@ type ControlPlane struct {
 type BuilderPackageObserver func(context.Context, time.Time, []builderprotocol.Candidate) ([]HostRuntimePackage, error)
 
 // ManagerPackageObserver is the narrow boundary used by the control plane to
-// ask a Manager Package for normalized local manager facts.
-type ManagerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, error)
+// ask a Manager Package for normalized local package and relationship facts.
+type ManagerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error)
 
 // ComputerPackageObserver is the normalized boundary for the Organizer
 // Package that observes placement-safe host environment facts.

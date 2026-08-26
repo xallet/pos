@@ -173,18 +173,17 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	value.Installations = installations
 	value.Packages = append(value.Packages, managerPackages...)
 	browserPackages := []HostRuntimePackage(nil)
+	browserBuilderRelations := []HostRuntimeRelation(nil)
 	if observer := c.managerPackageObserverSnapshot(); observer != nil {
-		if observedPackages, observeErr := observer(ctx, observedAt); observeErr == nil {
-			browserPackages = observedPackages
+		if observedPackages, observedRelations, observeErr := observer(ctx, observedAt); observeErr == nil {
+			browserPackages, browserBuilderRelations = observedPackages, observedRelations
 		} else if c.managerPackageFallbackEnabled() {
-			browserPackages = computerBrowserManagers(observedAt)
+			browserPackages, browserBuilderRelations = computerBrowserPackages(observedAt)
 		}
 	} else if c.managerPackageFallbackEnabled() {
-		browserPackages = computerBrowserManagers(observedAt)
+		browserPackages, browserBuilderRelations = computerBrowserPackages(observedAt)
 	}
 	value.Packages = append(value.Packages, browserPackages...)
-	browserBuilders, browserBuilderRelations := browserBuilderPackages(value.Packages, observedAt)
-	value.Packages = append(value.Packages, browserBuilders...)
 	value.Packages = append(value.Packages, displayRuntimeOrganizers(displayProbe, observedAt)...)
 	ociPackages := []HostRuntimePackage(nil)
 	if observer := c.ociPackageObserverSnapshot(); observer != nil {

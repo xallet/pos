@@ -1026,19 +1026,19 @@ func (s *Supervisor) ObserveBuilderPackages(ctx context.Context, observedAt time
 }
 
 // ObserveBrowserManagerPackages asks the independently scoped browser Manager
-// Package for normalized local browser facts.
-func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, error) {
+// Package for normalized local browser and bundled-engine facts.
+func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error) {
 	if s == nil || s.plugins == nil {
-		return nil, fmt.Errorf("browser Manager Package registry is unavailable")
+		return nil, nil, fmt.Errorf("browser Manager Package registry is unavailable")
 	}
 	manifest, invoker, ok := s.resolveObservedPackage("browser.runtime", packageprotocol.RoleManager, "xallet.io/browser-observer")
 	if !ok {
-		return nil, fmt.Errorf("browser observer Package is not installed")
+		return nil, nil, fmt.Errorf("browser observer Package is not installed")
 	}
 	packageID := manifest.ID
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -1053,14 +1053,14 @@ func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observed
 	}
 	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result, err := invoker.Invoke(ctx, invocation)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if result.Observation == nil {
-		return nil, fmt.Errorf("browser observer returned no package observation")
+		return nil, nil, fmt.Errorf("browser observer returned no package observation")
 	}
 	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
 	for _, observed := range result.Observation.Packages {
@@ -1069,13 +1069,30 @@ func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observed
 		}
 		packages = append(packages, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: []PackageRole{PackageRoleManager}, SourceKind: observed.Kind,
+			Roles: browserObservedPackageRoles(observed), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind),
 			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
 			Ownership: "observed", Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
 		})
 	}
+	relations := make([]HostRuntimeRelation, 0, len(result.Observation.Relations))
+	for _, observed := range result.Observation.Relations {
+		if strings.TrimSpace(observed.From) == "" || strings.TrimSpace(observed.To) == "" || strings.TrimSpace(observed.Kind) == "" {
+			continue
+		}
+		relations = append(relations, HostRuntimeRelation{
+			Schema: "xallet.runtime.relation.v1", From: observed.From, To: observed.To,
+			Kind: observed.Kind, Evidence: append([]string(nil), observed.Evidence...),
+			Confidence: observed.Confidence, ObservedByPackageID: packageID, ObservedAt: observedAt,
+		})
+	}
 	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
-	return packages, nil
+	sort.Slice(relations, func(i, j int) bool {
+		if relations[i].From == relations[j].From {
+			return relations[i].To < relations[j].To
+		}
+		return relations[i].From < relations[j].From
+	})
+	return packages, relations, nil
 }
 
 // ObserveInstallerManagerPackages asks the independently scoped installer

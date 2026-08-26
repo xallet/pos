@@ -171,7 +171,9 @@ unconfigured development runtime.
 Manager observations use the same `Observation.Packages` shape. The
 `xallet.io/browser-observer` Manager Package reports browser identity,
 availability, readiness, and `browser.runtime` without returning application
-paths.
+paths. When the browser family is known, it also reports the bundled web or
+JavaScript engine as a Builder Package and emits a `hosts` relationship from
+the browser Manager to that Builder.
 
 Worker Packages use `Observation.Workers` for active work. A Worker observation
 contains only Worker identity, Package identity, placement, status, health, and

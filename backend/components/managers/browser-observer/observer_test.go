@@ -29,6 +29,33 @@ func TestHandlerObservesBrowserManagerWithoutReturningLocalPaths(t *testing.T) {
 	}
 }
 
+func TestHandlerObservesBundledBrowserEngineAsBuilder(t *testing.T) {
+	handler := NewHandler(Config{
+		Candidates: []Candidate{{ID: "google-chrome", Name: "Google Chrome", Paths: []string{"chrome"}}},
+		LookPath:   func(string) (string, error) { return "/usr/bin/chrome", nil },
+	})
+	response := handler.Handle(pluginprotocol.Request{Protocol: pluginprotocol.Version, RequestID: "observe-engine-1", Operation: pluginprotocol.OperationObserve, Plugin: DefaultPluginID, Kind: pluginprotocol.KindManager})
+	if !response.OK || response.Result == nil || response.Result.Observation == nil {
+		t.Fatalf("expected browser observation: %+v", response)
+	}
+	observation := response.Result.Observation
+	if len(observation.Packages) != 2 || len(observation.Relations) != 1 {
+		t.Fatalf("expected Manager, Builder, and hosts relation: packages=%+v relations=%+v", observation.Packages, observation.Relations)
+	}
+	var builder pluginprotocol.PackageObservation
+	for _, observed := range observation.Packages {
+		if observed.ID == "package:builder/browser-engine/google-chrome" {
+			builder = observed
+		}
+	}
+	if builder.ID == "" || len(builder.Roles) != 1 || builder.Roles[0] != "builder" || builder.SourceKind != "browser-engine" {
+		t.Fatalf("unexpected browser Builder Package: %+v", builder)
+	}
+	if observation.Relations[0].From != "package:manager/browser/google-chrome" || observation.Relations[0].To != builder.ID || observation.Relations[0].Kind != "hosts" {
+		t.Fatalf("unexpected browser Manager/Builder relation: %+v", observation.Relations[0])
+	}
+}
+
 func TestHandlerDescriptorAndHealth(t *testing.T) {
 	handler := NewHandler(Config{})
 	handshake := handler.Handle(pluginprotocol.Request{Protocol: pluginprotocol.Version, RequestID: "handshake-1", Operation: pluginprotocol.OperationHandshake})

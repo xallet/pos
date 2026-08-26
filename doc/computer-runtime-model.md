@@ -293,7 +293,9 @@ Manager types include:
 
 - **installer** — Homebrew, Apt, Winget, Nix; installs or updates software;
 - **browser** — Chrome, Firefox, Safari; supplies browser capability and, when
-  paired, a live browser context;
+  paired, a live browser context. The observed browser Manager also exposes a
+  known bundled web engine such as V8, SpiderMonkey, or JavaScriptCore as a
+  Builder Package;
 - **virtualizer** — OrbStack, WSL, Docker Desktop's virtual-machine facility;
   supplies virtualized execution environments.
 
