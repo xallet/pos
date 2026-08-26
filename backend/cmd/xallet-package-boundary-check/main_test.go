@@ -105,3 +105,55 @@ func TestCheckPackageBoundariesRejectsPublicSDKPackageImport(t *testing.T) {
 		t.Fatalf("expected public SDK Package boundary violation, got %v", violations)
 	}
 }
+
+func TestCheckPackageArtifactsAcceptsManifestCommandImplementationAndTests(t *testing.T) {
+	root := t.TempDir()
+	writeArtifactFixture(t, root, true)
+
+	violations, err := checkPackageArtifacts(root, filepath.Join(root, "backend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("unexpected Package artifact violations: %v", violations)
+	}
+}
+
+func TestCheckPackageArtifactsRejectsMissingManifestPackageTest(t *testing.T) {
+	root := t.TempDir()
+	writeArtifactFixture(t, root, false)
+
+	violations, err := checkPackageArtifacts(root, filepath.Join(root, "backend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(violations, "\n")
+	if !strings.Contains(joined, "scoped implementation") || !strings.Contains(joined, "no Go tests") {
+		t.Fatalf("expected scoped implementation and test violations, got %v", violations)
+	}
+}
+
+func writeArtifactFixture(t *testing.T, root string, withTest bool) {
+	t.Helper()
+	componentRoot := filepath.Join(root, "backend", "components", "workers", "demo")
+	commandRoot := filepath.Join(root, "backend", "cmd", "xallet-package-demo")
+	manifestRoot := filepath.Join(root, "infra", "registry", "plugins")
+	for _, path := range []string{componentRoot, commandRoot, manifestRoot} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeArtifactFile(t, filepath.Join(manifestRoot, "demo.xallet.yaml"), "id: xallet.io/demo\nexecutable: backend/bin/xallet-package-demo\n")
+	writeArtifactFile(t, filepath.Join(commandRoot, "main.go"), "package main\n\nimport _ \"github.com/akive/xallet/backend/components/workers/demo\"\n\nfunc main() {}\n")
+	writeArtifactFile(t, filepath.Join(componentRoot, "demo.go"), "package demo\n")
+	if withTest {
+		writeArtifactFile(t, filepath.Join(componentRoot, "demo_test.go"), "package demo\n\nimport \"testing\"\n\nfunc TestDemo(t *testing.T) {}\n")
+	}
+}
+
+func writeArtifactFile(t *testing.T, path, payload string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

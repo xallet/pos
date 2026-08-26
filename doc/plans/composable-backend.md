@@ -485,7 +485,7 @@ Directory rules:
   `backend/sdk/computerprobe` SDK; the Computer Observer Organizer Package and
   xalletd's unconfigured fallback consume aggregate facts without interface
   names, addresses, host paths, or process details.
-- [x] `npm run build:packages` produces all 24 registry Package entrypoints at
+- [x] `npm run build:packages` produces all 26 registry Package entrypoints at
   the executable paths declared by their manifests, including cross-platform
   target selection.
 - [x] Supervisor shutdown stops lifecycle-managed Package processes and lets
@@ -656,13 +656,15 @@ only through the versioned IPC/RPC contract.
 - [x] Bind selected Package adapters only after capability/role resolution;
   the Supervisor no longer activates the first matching manifest in a
   composition.
-- [ ] Give every extracted Package its own executable, manifest, tests, and
-  protocol client/server implementation in its scoped directory. The OCI
-  Manager Package now has all four plus an executable persistent-IPC
-  acceptance test; remaining provider Packages still need their action
-  boundaries; the Network Observer and command-backed provider Organizers now
-  expose persistent IPC server entrypoints as well, and the Drive Mounter
-  Organizer now has its own executable, manifest, typed protocol, and tests.
+- [x] Give every extracted Package its own executable, manifest, tests, and
+  protocol client/server implementation in its scoped directory. The static
+  `xallet-package-boundary-check` now enforces the one-to-one relationship
+  between registry manifests and command entrypoints, verifies that each
+  command imports the matching scoped implementation, and requires tests in
+  that implementation package. All registry Package commands expose the
+  versioned Package protocol through their scoped implementation; ACP keeps
+  its documented stdio transport while the other registry Packages support
+  persistent local IPC.
 
 **Acceptance:** removing a Docker, browser, display, or cloud Package removes
 only its capabilities; the kernel still starts, serves the remaining
@@ -1005,6 +1007,10 @@ it.
 - [x] Build all registry Package entrypoints independently into the manifest
   paths with `npm run build:packages`; the cross-platform helper discovers
   `xallet-package-*` and `xallet-plugin-*` commands without starting them.
+- [x] Enforce registry Package artifact alignment with
+  `xallet-package-boundary-check`: every plugin manifest maps to one command,
+  one scoped implementation, and a tested implementation directory, and no
+  registry command can exist without a manifest.
 - [x] Run the Package contract over local IPC. The contract test also covers
   persistent Package IPC and state namespacing.
 - [x] Run the same Package contract over authenticated RPC on a trusted Node;
