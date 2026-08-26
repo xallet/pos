@@ -130,8 +130,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Permissions(w, r, parts)
 	case "computers":
 		s.handleV1Computers(w, r, parts)
-	case "composition":
-		s.handleV1Composition(w, r, parts)
 	case "capabilities":
 		s.handleV1Capabilities(w, r, parts)
 	case "activity":
@@ -977,44 +975,6 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		return software.Relations[i].Kind < software.Relations[j].Kind
 	})
 	return V1ComputerDetail{ComputerMonitorEntry: entry, Software: software}
-}
-
-func v1CompositionPackageReferences(values []CompositionPackageReference) []V1CompositionPackageReference {
-	result := make([]V1CompositionPackageReference, 0, len(values))
-	for _, value := range values {
-		result = append(result, V1CompositionPackageReference{ID: value.ID, Version: value.Version, Optional: value.Optional})
-	}
-	return result
-}
-
-func (s *Server) handleV1Composition(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) != 1 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	activeEntries := s.activePluginManifests()
-	active := make([]V1CompositionPackage, 0, len(activeEntries))
-	for _, manifest := range activeEntries {
-		kinds := make([]string, 0, len(manifest.Kinds))
-		for _, kind := range manifest.Kinds {
-			kinds = append(kinds, string(kind))
-		}
-		surfaces := make([]string, 0, len(manifest.Surfaces))
-		for _, surface := range manifest.Surfaces {
-			surfaces = append(surfaces, string(surface))
-		}
-		active = append(active, V1CompositionPackage{
-			ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Trust: string(manifest.EffectiveTrust()),
-			Roles: packageRoleStrings(manifest.EffectiveRoles()), Kinds: kinds, Surfaces: surfaces,
-			Capabilities: append([]string(nil), manifest.Capabilities...), Provides: append([]string(nil), manifest.Provides...),
-		})
-	}
-	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
-	v1Write(w, V1CompositionView{
-		APIVersion: s.composition.APIVersion, Kind: s.composition.Kind, ID: s.composition.ID,
-		Configured: s.composition.Configured, Packages: v1CompositionPackageReferences(s.composition.Packages),
-		RequiredCapabilities: append([]string(nil), s.composition.RequiredCapabilities...), ActivePackages: active,
-	}, http.StatusOK)
 }
 
 func isProductSoftwarePackage(pkg HostRuntimePackage) bool {

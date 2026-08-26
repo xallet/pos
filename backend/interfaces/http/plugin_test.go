@@ -2,6 +2,8 @@ package httpinterface
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -86,5 +88,38 @@ func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
 	}
 	if routes := link.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/browser/test" {
 		t.Fatalf("unexpected Link routes: %+v", routes)
+	}
+}
+
+type compositionFacade struct{ testFacade }
+
+func (compositionFacade) V1Composition() V1CompositionView {
+	return V1CompositionView{
+		ID:         "desktop",
+		Configured: true,
+		ActivePackages: []V1CompositionPackage{{
+			ID: "xallet.io/shell", Version: "1.0.0", Trust: "local", Roles: []string{"organizer"},
+		}},
+	}
+}
+
+func TestV1HandlerOwnsCompositionRoute(t *testing.T) {
+	routes := NewV1Plugin().Routes(compositionFacade{})
+	if len(routes) != 1 {
+		t.Fatalf("unexpected V1 routes: %+v", routes)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/composition", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"desktop"`) || !strings.Contains(response.Body.String(), `"xallet.io/shell"`) {
+		t.Fatalf("composition route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/v1/composition", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("composition method guard: %d %s", response.Code, response.Body.String())
 	}
 }

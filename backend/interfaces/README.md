@@ -16,6 +16,9 @@ outside the kernel contract.
   The public V1 response projections and the V1 OpenAPI document are owned by
   this package as wire-level contracts. Runtime code adapts kernel and host
   records into these models; clients do not receive runtime or kernel types.
+  The V1 interface also owns the `/v1/composition` route and asks the host
+  facade only for its public composition projection; routes still awaiting
+  extraction are delegated through the temporary V1 handler seam.
   The registry group exposes composition and Package lifecycle metadata through
   the facade. The Entity control-plane group exposes identity, node
   membership, account, routing, event, pairing, ingress, and replication

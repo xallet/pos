@@ -49,7 +49,7 @@ func (v1Plugin) Routes(facade Facade) []Route {
 	if facade == nil {
 		return nil
 	}
-	return []Route{{Pattern: "/v1/", Handler: facade.V1Handler()}}
+	return []Route{{Pattern: "/v1/", Handler: NewV1Handler(facade)}}
 }
 
 type legacyPlugin struct{}
