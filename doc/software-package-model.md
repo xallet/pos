@@ -86,9 +86,9 @@ agree.
 Builder observation providers are composable. The generic toolchain observer
 may cover common candidates, while specialized Builder Packages can own
 scoped capabilities such as `builder.observe.python`, `builder.observe.node`,
-`builder.observe.go`, and `builder.observe.rust`. xalletd invokes all selected
-observation providers and merges their normalized facts; each fact retains the
-Builder Package ID that observed it.
+`builder.observe.go`, `builder.observe.rust`, and `builder.observe.java`.
+xalletd invokes all selected observation providers and merges their normalized
+facts; each fact retains the Builder Package ID that observed it.
 
 **Events** record what a Worker or its environment did. **Capabilities**
 record what a Package or Worker can safely access or perform. Neither changes

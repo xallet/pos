@@ -62,6 +62,8 @@ packages:
     optional: true
   - id: xallet.io/go-builder
     optional: true
+  - id: xallet.io/java-builder
+    optional: true
   - id: xallet.io/acp
     optional: true
   - id: xallet.io/cloudflare
