@@ -32,6 +32,8 @@ packages:
     optional: true
   - id: xallet.io/installer-manager
     optional: true
+  - id: xallet.io/homebrew-manager
+    optional: true
   - id: xallet.io/npm-manager
     optional: true
   - id: xallet.io/oci-observer

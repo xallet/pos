@@ -843,9 +843,9 @@ capabilities exist, and which Package supplied each observation.
   Nix inventory uses JSON profile output while discarding host-private store
   paths.
 - [x] Prove scoped Manager composition with the standalone
-  `xallet.io/npm-manager` Package in the development registry. It reuses the
-  public Installer Probe SDK and typed installer protocol while remaining a
-  separately supervised IPC process.
+  `xallet.io/homebrew-manager` and `xallet.io/npm-manager` Packages in the
+  development registry. Each reuses the public Installer Probe SDK and typed
+  installer protocol while remaining a separately supervised IPC process.
 - [x] Let the Toolchain Builder Package expose executable requirements and
   health, including service-declared candidates through `xallet.builder.v1`.
 - [x] Let Worker Packages perform user or service work and emit events. The
