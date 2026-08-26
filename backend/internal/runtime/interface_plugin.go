@@ -19,6 +19,9 @@ func NewLegacyAPIPlugin() InterfacePlugin   { return httpinterface.NewLegacyPlug
 func NewRegistryInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewRegistryPlugin()
 }
+func NewControlPlaneInterfacePlugin() InterfacePlugin {
+	return httpinterface.NewControlPlanePlugin()
+}
 func NewDisplayInterfacePlugin() InterfacePlugin {
 	return httpinterface.NewDisplayPlugin()
 }
@@ -34,39 +37,13 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
 		{Pattern: "/api/discovery", Handler: http.HandlerFunc(s.handleDiscovery)},
-		{Pattern: "/api/identity", Handler: http.HandlerFunc(s.handleIdentity)},
 		{Pattern: "/api/hosts", Handler: http.HandlerFunc(s.handleHosts)},
 		{Pattern: "/api/catalog", Handler: http.HandlerFunc(s.handleCatalog)},
-		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
-		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
-		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
-		{Pattern: "/api/computers", Handler: http.HandlerFunc(s.handleComputers)},
-		{Pattern: "/api/entity", Handler: http.HandlerFunc(s.handleEntity)},
-		{Pattern: "/api/account-links", Handler: http.HandlerFunc(s.handleAccountLinks)},
-		{Pattern: "/api/account-links/", Handler: http.HandlerFunc(s.handleAccountLinks)},
-		{Pattern: "/api/quarantine", Handler: http.HandlerFunc(s.handleQuarantine)},
-		{Pattern: "/api/quarantine/", Handler: http.HandlerFunc(s.handleQuarantine)},
-		{Pattern: "/api/grants", Handler: http.HandlerFunc(s.handleGrants)},
-		{Pattern: "/api/grants/", Handler: http.HandlerFunc(s.handleGrants)},
-		{Pattern: "/api/routes", Handler: http.HandlerFunc(s.handleRoutes)},
-		{Pattern: "/api/routes/", Handler: http.HandlerFunc(s.handleRoutes)},
-		{Pattern: "/api/deliveries", Handler: http.HandlerFunc(s.handleDeliveries)},
-		{Pattern: "/api/deliveries/", Handler: http.HandlerFunc(s.handleDeliveries)},
-		{Pattern: "/api/canonical-events", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
-		{Pattern: "/api/canonical-events/", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
-		{Pattern: "/api/audit", Handler: http.HandlerFunc(s.handleAudit)},
-		{Pattern: "/api/replication/events", Handler: http.HandlerFunc(s.handleReplication)},
-		{Pattern: "/api/replication/peers", Handler: http.HandlerFunc(s.handleReplicationPeers)},
 		{Pattern: "/api/inventories", Handler: http.HandlerFunc(s.handleRuntimeInventories)},
 		{Pattern: "/api/inventories/local", Handler: http.HandlerFunc(s.handleLocalRuntimeInventory)},
 		{Pattern: "/api/runtime/providers", Handler: http.HandlerFunc(s.handleRuntimeProviders)},
 		{Pattern: "/api/route-leases", Handler: http.HandlerFunc(s.handleRouteLeases)},
 		{Pattern: "/api/route-leases/", Handler: http.HandlerFunc(s.handleRouteLeases)},
-		{Pattern: "/api/ingress", Handler: http.HandlerFunc(s.handleEntityIngresses)},
-		{Pattern: "/ingress/", Handler: http.HandlerFunc(s.handleEntityIngressProxy)},
-		{Pattern: "/api/pairing/tokens", Handler: http.HandlerFunc(s.handlePairingTokens)},
-		{Pattern: "/api/pairing/claim", Handler: http.HandlerFunc(s.handlePairingClaim)},
-		{Pattern: "/api/sync/events", Handler: http.HandlerFunc(s.handleSyncEvents)},
 		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
 		{Pattern: "/api/loads/", Handler: http.HandlerFunc(s.handleLoad)},
@@ -87,6 +64,38 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
 		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
 		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
+	}
+}
+
+func (f serverInterfaceFacade) ControlPlaneRoutes() []InterfaceRoute {
+	s := f.server
+	return []InterfaceRoute{
+		{Pattern: "/api/identity", Handler: http.HandlerFunc(s.handleIdentity)},
+		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
+		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
+		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
+		{Pattern: "/api/computers", Handler: http.HandlerFunc(s.handleComputers)},
+		{Pattern: "/api/entity", Handler: http.HandlerFunc(s.handleEntity)},
+		{Pattern: "/api/account-links", Handler: http.HandlerFunc(s.handleAccountLinks)},
+		{Pattern: "/api/account-links/", Handler: http.HandlerFunc(s.handleAccountLinks)},
+		{Pattern: "/api/quarantine", Handler: http.HandlerFunc(s.handleQuarantine)},
+		{Pattern: "/api/quarantine/", Handler: http.HandlerFunc(s.handleQuarantine)},
+		{Pattern: "/api/grants", Handler: http.HandlerFunc(s.handleGrants)},
+		{Pattern: "/api/grants/", Handler: http.HandlerFunc(s.handleGrants)},
+		{Pattern: "/api/routes", Handler: http.HandlerFunc(s.handleRoutes)},
+		{Pattern: "/api/routes/", Handler: http.HandlerFunc(s.handleRoutes)},
+		{Pattern: "/api/deliveries", Handler: http.HandlerFunc(s.handleDeliveries)},
+		{Pattern: "/api/deliveries/", Handler: http.HandlerFunc(s.handleDeliveries)},
+		{Pattern: "/api/canonical-events", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
+		{Pattern: "/api/canonical-events/", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
+		{Pattern: "/api/audit", Handler: http.HandlerFunc(s.handleAudit)},
+		{Pattern: "/api/replication/events", Handler: http.HandlerFunc(s.handleReplication)},
+		{Pattern: "/api/replication/peers", Handler: http.HandlerFunc(s.handleReplicationPeers)},
+		{Pattern: "/api/ingress", Handler: http.HandlerFunc(s.handleEntityIngresses)},
+		{Pattern: "/ingress/", Handler: http.HandlerFunc(s.handleEntityIngressProxy)},
+		{Pattern: "/api/pairing/tokens", Handler: http.HandlerFunc(s.handlePairingTokens)},
+		{Pattern: "/api/pairing/claim", Handler: http.HandlerFunc(s.handlePairingClaim)},
+		{Pattern: "/api/sync/events", Handler: http.HandlerFunc(s.handleSyncEvents)},
 	}
 }
 

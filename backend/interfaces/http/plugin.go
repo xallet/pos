@@ -30,6 +30,7 @@ type Facade interface {
 	V1Handler() http.Handler
 	LegacyRoutes() []Route
 	RegistryRoutes() []Route
+	ControlPlaneRoutes() []Route
 	DisplayRoutes() []Route
 	LinkRoutes() []Route
 }
@@ -80,6 +81,25 @@ func (registryPlugin) Routes(facade Facade) []Route {
 		return nil
 	}
 	return facade.RegistryRoutes()
+}
+
+type controlPlanePlugin struct{}
+
+// NewControlPlanePlugin creates the independently selectable Entity control
+// plane Interface Package. It crosses the host facade for identity, node,
+// account, routing, event, and replication operations without direct access
+// to kernel state or provider implementations.
+func NewControlPlanePlugin() Plugin { return controlPlanePlugin{} }
+
+func (controlPlanePlugin) Descriptor() Descriptor {
+	return Descriptor{ID: "xallet-api-control", Version: "1.0.0", Prefix: "/api"}
+}
+
+func (controlPlanePlugin) Routes(facade Facade) []Route {
+	if facade == nil {
+		return nil
+	}
+	return facade.ControlPlaneRoutes()
 }
 
 type displayPlugin struct{}
