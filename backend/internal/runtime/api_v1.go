@@ -338,8 +338,8 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		v1MethodNotAllowed(w)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "actions" && r.Method == http.MethodPost {
-		s.handleV1ConnectionAction(w, r, control)
+	if len(parts) == 2 && parts[1] == "actions" {
+		v1MethodNotAllowed(w)
 		return
 	}
 	if len(parts) != 2 {
@@ -352,65 +352,6 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	v1MethodNotAllowed(w)
-}
-
-func (s *Server) handleV1ConnectionAction(w http.ResponseWriter, r *http.Request, control *ControlPlane) {
-	var request v1ActionInput
-	if !v1Decode(w, r, &request) {
-		return
-	}
-	entity, err := control.GetEntity()
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	switch request.Action {
-	case "start-pairing":
-		var input PairingTokenInput
-		if len(request.Input) > 0 && json.Unmarshal(request.Input, &input) != nil {
-			v1Error(w, http.StatusBadRequest, "invalid_action", "invalid pairing input", nil)
-			return
-		}
-		input.EntityID = entity.ID
-		token, err := s.store.CreatePairingToken(input)
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		op, err := control.CreateOperation("connection.start-pairing", "connection:pending")
-		if err == nil {
-			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "pairing is ready", map[string]any{"expiresAt": token.ExpiresAt})
-		}
-		v1Write(w, map[string]any{"operation": op, "pairing": token}, http.StatusAccepted)
-	case "claim-pairing":
-		var input PairingClaimInput
-		if len(request.Input) == 0 || json.Unmarshal(request.Input, &input) != nil || input.Token == "" || validateNodeInput(input.Node) != nil {
-			v1Error(w, http.StatusBadRequest, "invalid_action", "valid pairing claim input is required", nil)
-			return
-		}
-		if input.Node.EntityID != entity.ID {
-			v1Error(w, http.StatusConflict, "entity_mismatch", "pairing entity does not match this Xallet", nil)
-			return
-		}
-		peer, err := s.store.ClaimPairingToken(input)
-		if err != nil {
-			v1ControlError(w, err)
-			return
-		}
-		node, found := s.store.GetNodeTopology(peer.NodeID)
-		if !found {
-			v1Error(w, http.StatusInternalServerError, "topology_unavailable", "paired peer could not be attached to a Node", nil)
-			return
-		}
-		connection := v1ConnectionFromNodeTopology(node)
-		op, err := control.CreateOperation("connection.claim-pairing", "connection:"+connection.ID)
-		if err == nil {
-			_, _ = control.UpdateOperation(op.ID, OperationCompleted, "device paired", map[string]any{"connection": connection})
-		}
-		v1Write(w, map[string]any{"operation": op, "connection": connection}, http.StatusAccepted)
-	default:
-		v1Error(w, http.StatusBadRequest, "unsupported_action", "unsupported connection action", nil)
-	}
 }
 
 func (s *Server) handleV1Pockets(w http.ResponseWriter, r *http.Request, parts []string) {

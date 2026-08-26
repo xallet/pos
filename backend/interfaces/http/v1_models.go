@@ -68,6 +68,31 @@ type V1ActionInput struct {
 	Input  json.RawMessage `json:"input,omitempty"`
 }
 
+// V1PairingToken is the public projection returned when a Computer pairing
+// action starts. Peer roles are strings so this model remains independent of
+// kernel topology enums.
+type V1PairingToken struct {
+	Token            string    `json:"token"`
+	EntityID         string    `json:"entityId"`
+	AllowedPeerRoles []string  `json:"allowedPeerRoles"`
+	Purpose          string    `json:"purpose,omitempty"`
+	ParentNodeID     string    `json:"parentNodeId,omitempty"`
+	GuestComputerID  string    `json:"guestComputerId,omitempty"`
+	GatewayNodeID    string    `json:"gatewayNodeId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+	UsedAt           time.Time `json:"usedAt,omitempty"`
+	PairedNodeID     string    `json:"pairedNodeId,omitempty"`
+}
+
+// V1PairingActionResult contains the normalized result of starting or
+// claiming a connection pairing action.
+type V1PairingActionResult struct {
+	Operation  V1Operation     `json:"operation"`
+	Pairing    *V1PairingToken `json:"pairing,omitempty"`
+	Connection *V1Connection   `json:"connection,omitempty"`
+}
+
 type V1Capability struct {
 	ID           string    `json:"id"`
 	Kind         string    `json:"kind"`

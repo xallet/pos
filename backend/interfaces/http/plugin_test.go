@@ -273,6 +273,26 @@ func TestV1HandlerOwnsConnectionMutationRoutes(t *testing.T) {
 	}
 }
 
+type connectionActionFacade struct{ testFacade }
+
+func (connectionActionFacade) V1ConnectionAction(input V1ActionInput) (V1PairingActionResult, error) {
+	if input.Action != "start-pairing" {
+		return V1PairingActionResult{}, fmt.Errorf("unsupported connection action")
+	}
+	return V1PairingActionResult{Operation: V1Operation{ID: "operation:pairing", Status: "accepted"}, Pairing: &V1PairingToken{Token: "pairing-token", EntityID: "entity:one"}}, nil
+}
+
+func TestV1HandlerOwnsConnectionActionRoute(t *testing.T) {
+	routes := NewV1Plugin().Routes(connectionActionFacade{})
+	request := httptest.NewRequest(http.MethodPost, "/v1/connections/actions", strings.NewReader(`{"action":"start-pairing"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"pairing-token"`) {
+		t.Fatalf("connection action route: %d %s", response.Code, response.Body.String())
+	}
+}
+
 type permissionFacade struct{ testFacade }
 
 func (permissionFacade) V1Permissions() ([]V1Permission, error) {

@@ -40,11 +40,17 @@ type V1ConnectionSource interface {
 }
 
 // V1ConnectionMutationSource is the narrow host command surface for account
-// connection mutations. Pairing actions use a separate contract and remain
-// delegated until extracted.
+// connection mutations. Pairing actions use the separate action contract
+// below.
 type V1ConnectionMutationSource interface {
 	V1CreateConnection(V1ConnectionInput) (V1Connection, error)
 	V1UpdateConnection(string, V1ConnectionInput) (V1Connection, bool, error)
+}
+
+// V1ConnectionActionSource is the public pairing command surface. The nested
+// pairing payload remains opaque until runtime validates the selected action.
+type V1ConnectionActionSource interface {
+	V1ConnectionAction(V1ActionInput) (V1PairingActionResult, error)
 }
 
 // V1PermissionSource is the public permission policy CRUD surface. Approval
@@ -92,6 +98,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	operations, _ := facade.(V1OperationSource)
 	connections, _ := facade.(V1ConnectionSource)
 	connectionMutations, _ := facade.(V1ConnectionMutationSource)
+	connectionActions, _ := facade.(V1ConnectionActionSource)
 	permissions, _ := facade.(V1PermissionSource)
 	permissionActions, _ := facade.(V1PermissionActionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +216,19 @@ func NewV1Handler(facade Facade) http.Handler {
 				return
 			}
 			writeV1Response(w, value, http.StatusCreated)
+			return
+		}
+		if path == "connections/actions" && connectionActions != nil && r.Method == http.MethodPost {
+			var input V1ActionInput
+			if !decodeV1Request(w, r, &input) {
+				return
+			}
+			value, err := connectionActions.V1ConnectionAction(input)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusBadRequest, "invalid_action", err.Error())
+				return
+			}
+			writeV1Response(w, value, http.StatusAccepted)
 			return
 		}
 		if strings.HasPrefix(path, "connections/") && connections != nil && r.Method == http.MethodGet {
