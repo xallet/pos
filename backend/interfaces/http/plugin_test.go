@@ -139,3 +139,34 @@ func TestV1HandlerOwnsActivityRoute(t *testing.T) {
 		t.Fatalf("activity route: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type capabilityFacade struct{ testFacade }
+
+func (capabilityFacade) V1Capabilities() ([]V1Capability, error) {
+	return []V1Capability{{ID: "package:xallet.io/shell:computer", Kind: "package", Name: "Shell", Status: "ready"}}, nil
+}
+
+func (capabilityFacade) V1CapabilityExplanation(id string) (V1CapabilityExplanation, bool, error) {
+	if id != "package:xallet.io/shell:computer" {
+		return V1CapabilityExplanation{}, false, nil
+	}
+	return V1CapabilityExplanation{Capability: V1Capability{ID: id}, Resolution: V1CapabilityResolution{Status: "selected"}}, true, nil
+}
+
+func TestV1HandlerOwnsCapabilityRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(capabilityFacade{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"package:xallet.io/shell:computer"`) {
+		t.Fatalf("capabilities route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/capabilities/explain?id=package:xallet.io%2Fshell%3Acomputer", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"selected"`) {
+		t.Fatalf("capability explanation route: %d %s", response.Code, response.Body.String())
+	}
+}

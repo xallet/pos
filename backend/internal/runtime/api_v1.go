@@ -130,8 +130,6 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.handleV1Permissions(w, r, parts)
 	case "computers":
 		s.handleV1Computers(w, r, parts)
-	case "capabilities":
-		s.handleV1Capabilities(w, r, parts)
 	case "operations":
 		s.handleV1Operations(w, r, parts)
 	default:
@@ -1008,59 +1006,6 @@ func (s *Server) handleV1ComputerAction(w http.ResponseWriter, r *http.Request, 
 		_, _ = control.UpdateOperation(op.ID, OperationCompleted, "Computer inventory refreshed", nil)
 	}()
 	v1Write(w, op, http.StatusAccepted)
-}
-
-func (s *Server) handleV1Capabilities(w http.ResponseWriter, r *http.Request, parts []string) {
-	if len(parts) == 2 && parts[1] == "explain" && r.Method == http.MethodGet {
-		s.handleV1CapabilityExplanation(w, r)
-		return
-	}
-	if len(parts) != 1 || r.Method != http.MethodGet {
-		v1MethodNotAllowed(w)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	values, _, err := s.publicV1Capabilities(control)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
-	v1Collection(w, values)
-}
-
-func (s *Server) handleV1CapabilityExplanation(w http.ResponseWriter, r *http.Request) {
-	requestedID := strings.TrimSpace(r.URL.Query().Get("id"))
-	if requestedID == "" {
-		v1Error(w, http.StatusBadRequest, "missing_id", "capability id is required", nil)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		v1Error(w, http.StatusServiceUnavailable, "unavailable", "xallet control plane is unavailable", nil)
-		return
-	}
-	values, reasons, err := s.publicV1Capabilities(control)
-	if err != nil {
-		v1ControlError(w, err)
-		return
-	}
-	for _, value := range values {
-		if value.ID == requestedID {
-			trail, trailErr := s.resolveV1Capability(control, value)
-			if trailErr != nil {
-				v1ControlError(w, trailErr)
-				return
-			}
-			v1Write(w, V1CapabilityExplanation{Capability: value, Reasons: reasons[value.ID], Resolution: v1CapabilityResolutionFromKernel(trail)}, http.StatusOK)
-			return
-		}
-	}
-	v1Error(w, http.StatusNotFound, "not_found", "capability was not found", map[string]any{"id": requestedID})
 }
 
 func (s *Server) publicV1Capabilities(control *ControlPlane) ([]V1Capability, map[string][]V1CapabilityReason, error) {

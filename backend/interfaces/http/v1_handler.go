@@ -19,6 +19,13 @@ type V1ActivitySource interface {
 	V1Activity() ([]V1Activity, error)
 }
 
+// V1CapabilitySource is the narrow host projection used by the HTTP
+// Interface Package for capability discovery and explanation.
+type V1CapabilitySource interface {
+	V1Capabilities() ([]V1Capability, error)
+	V1CapabilityExplanation(string) (V1CapabilityExplanation, bool, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -43,6 +50,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	}
 	composition, _ := facade.(V1CompositionSource)
 	activity, _ := facade.(V1ActivitySource)
+	capabilities, _ := facade.(V1CapabilitySource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -64,6 +72,41 @@ func NewV1Handler(facade Facade) http.Handler {
 				return
 			}
 			writeV1Collection(w, values)
+			return
+		}
+		if path == "capabilities" && capabilities != nil {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			values, err := capabilities.V1Capabilities()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "capabilities are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if path == "capabilities/explain" && capabilities != nil {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			id := strings.TrimSpace(r.URL.Query().Get("id"))
+			if id == "" {
+				writeV1InterfaceError(w, http.StatusBadRequest, "missing_id", "capability id is required")
+				return
+			}
+			value, found, err := capabilities.V1CapabilityExplanation(id)
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "capability explanation is unavailable")
+				return
+			}
+			if !found {
+				writeV1InterfaceError(w, http.StatusNotFound, "not_found", "capability was not found")
+				return
+			}
+			writeV1Response(w, value, http.StatusOK)
 			return
 		}
 		fallback.ServeHTTP(w, r)
