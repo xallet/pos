@@ -404,9 +404,10 @@ runtime routes that manager's typed requests to the scoped Package and uses an
 unscoped `package.install.action` Package only as the general fallback. This
 allows package-manager implementations to be composed independently without
 coupling them to xalletd; the naming convention is part of `xallet.installer.v1`.
-The development registry includes `xallet.io/homebrew-manager` and
-`xallet.io/npm-manager` as standalone scoped implementations; each reuses the
-public installer SDK while advertising only its own scoped capability.
+The development registry includes standalone scoped implementations for
+Homebrew, npm, APT, WinGet, pip, and Cargo; each reuses the public installer
+SDK while advertising only its own scoped capability. Platform declarations
+keep APT and WinGet selectable only on their native operating systems.
 
 The kernel's Builder prerequisite flow selects this Package when the active
 composition provides `package.install.action`. If it is not selected, the

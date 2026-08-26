@@ -32,9 +32,17 @@ packages:
     optional: true
   - id: xallet.io/installer-manager
     optional: true
+  - id: xallet.io/apt-manager
+    optional: true
+  - id: xallet.io/cargo-manager
+    optional: true
   - id: xallet.io/homebrew-manager
     optional: true
   - id: xallet.io/npm-manager
+    optional: true
+  - id: xallet.io/pip-manager
+    optional: true
+  - id: xallet.io/winget-manager
     optional: true
   - id: xallet.io/oci-observer
     optional: true

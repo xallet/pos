@@ -23,14 +23,18 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/filesystem-observer", name: "xallet-package-filesystem-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/filesystem-organizer", name: "xallet-package-filesystem-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/installer-manager", name: "xallet-package-installer-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/apt-manager", name: "xallet-package-apt-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/cargo-manager", name: "xallet-package-cargo-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/homebrew-manager", name: "xallet-package-homebrew-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/npm-manager", name: "xallet-package-npm-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/pip-manager", name: "xallet-package-pip-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/installer-observer", name: "xallet-package-installer-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/oci-observer", name: "xallet-package-oci-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/process-observer", name: "xallet-package-process-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/toolchain-observer", name: "xallet-package-toolchain-observer", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/virtualizer-observer", name: "xallet-package-virtualizer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindVirtualizer},
+		{id: "xallet.io/winget-manager", name: "xallet-package-winget-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 	}
 	root := packageIPCWorkspaceForTest(t)
 	store := NewStore(HostDesktop, NewCatalog(nil))
