@@ -347,13 +347,6 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 	}
 	if len(parts) == 1 {
 		switch r.Method {
-		case http.MethodGet:
-			values, err := s.v1Connections(control)
-			if err != nil {
-				v1ControlError(w, err)
-				return
-			}
-			v1Collection(w, values)
 		case http.MethodPost:
 			var input v1ConnectionInput
 			if !v1Decode(w, r, &input) {
@@ -388,8 +381,6 @@ func (s *Server) handleV1Connections(w http.ResponseWriter, r *http.Request, par
 		return
 	}
 	switch r.Method {
-	case http.MethodGet:
-		v1Write(w, connection, http.StatusOK)
 	case http.MethodPatch:
 		if connection.Kind != "account" {
 			v1Error(w, http.StatusMethodNotAllowed, "not_supported", "device connections are changed through pairing and trust actions", nil)

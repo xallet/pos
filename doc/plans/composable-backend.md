@@ -350,9 +350,10 @@ Directory rules:
 - [x] The V1 HTTP Interface Package owns the `/v1/composition` route and its
   response envelope, `/v1/activity` with its collection envelope, and the
   `/v1/capabilities`, `/v1/capabilities/explain`, and
-  `/v1/operations/{id}` routes. Runtime supplies only public composition,
-  activity, capability, and operation projections; remaining V1 routes still
-  cross the temporary handler seam during extraction.
+  `/v1/operations/{id}` routes, plus read-only `/v1/connections` routes.
+  Runtime supplies only public composition, activity, capability, operation,
+  and connection projections; mutating and remaining V1 routes still cross the
+  temporary handler seam during extraction.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
   `backend/interfaces/acp`; its `cmd` project is launcher wiring only.
 - [x] SQLite schema evolution is scoped to the PHP

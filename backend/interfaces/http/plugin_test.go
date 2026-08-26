@@ -189,3 +189,34 @@ func TestV1HandlerOwnsOperationRoute(t *testing.T) {
 		t.Fatalf("operation route: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type connectionFacade struct{ testFacade }
+
+func (connectionFacade) V1Connections() ([]V1Connection, error) {
+	return []V1Connection{{ID: "account:one", Kind: "account", Name: "Personal"}}, nil
+}
+
+func (connectionFacade) V1Connection(id string) (V1Connection, bool, error) {
+	if id != "account:one" {
+		return V1Connection{}, false, nil
+	}
+	return V1Connection{ID: id, Kind: "account", Name: "Personal"}, true, nil
+}
+
+func TestV1HandlerOwnsConnectionReadRoutes(t *testing.T) {
+	routes := NewV1Plugin().Routes(connectionFacade{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/connections", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"account:one"`) {
+		t.Fatalf("connections route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/connections/account:one", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"Personal"`) {
+		t.Fatalf("connection route: %d %s", response.Code, response.Body.String())
+	}
+}

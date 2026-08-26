@@ -32,6 +32,13 @@ type V1OperationSource interface {
 	V1Operation(string) (V1Operation, bool, error)
 }
 
+// V1ConnectionSource is the narrow host projection used by the HTTP
+// Interface Package for reading account and Computer connections.
+type V1ConnectionSource interface {
+	V1Connections() ([]V1Connection, error)
+	V1Connection(string) (V1Connection, bool, error)
+}
+
 type v1ResponseEnvelope struct {
 	Data any `json:"data"`
 }
@@ -58,6 +65,7 @@ func NewV1Handler(facade Facade) http.Handler {
 	activity, _ := facade.(V1ActivitySource)
 	capabilities, _ := facade.(V1CapabilitySource)
 	operations, _ := facade.(V1OperationSource)
+	connections, _ := facade.(V1ConnectionSource)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1"), "/")
 		if path == "composition" && composition != nil {
@@ -130,6 +138,31 @@ func NewV1Handler(facade Facade) http.Handler {
 				}
 				if !found {
 					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "operation was not found")
+					return
+				}
+				writeV1Response(w, value, http.StatusOK)
+				return
+			}
+		}
+		if path == "connections" && connections != nil && r.Method == http.MethodGet {
+			values, err := connections.V1Connections()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "connections are unavailable")
+				return
+			}
+			writeV1Collection(w, values)
+			return
+		}
+		if strings.HasPrefix(path, "connections/") && connections != nil && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "connections/")
+			if id != "" && !strings.Contains(id, "/") {
+				value, found, err := connections.V1Connection(id)
+				if err != nil {
+					writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "connection is unavailable")
+					return
+				}
+				if !found {
+					writeV1InterfaceError(w, http.StatusNotFound, "not_found", "connection was not found")
 					return
 				}
 				writeV1Response(w, value, http.StatusOK)
