@@ -87,7 +87,8 @@ Builder observation providers are composable. The generic toolchain observer
 may cover common candidates, while specialized Builder Packages can own
 scoped capabilities such as `builder.observe.python`, `builder.observe.node`,
 `builder.observe.go`, `builder.observe.rust`, and `builder.observe.java`.
-`builder.observe.php`, `builder.observe.bun`, and `builder.observe.deno`.
+`builder.observe.php`, `builder.observe.bun`, `builder.observe.deno`,
+`builder.observe.perl`, `builder.observe.ruby`, and `builder.observe.lua`.
 xalletd invokes all selected observation providers and merges their normalized
 facts; each fact retains the Builder Package ID that observed it.
 

@@ -70,6 +70,12 @@ packages:
     optional: true
   - id: xallet.io/deno-builder
     optional: true
+  - id: xallet.io/perl-builder
+    optional: true
+  - id: xallet.io/ruby-builder
+    optional: true
+  - id: xallet.io/lua-builder
+    optional: true
   - id: xallet.io/acp
     optional: true
   - id: xallet.io/cloudflare
