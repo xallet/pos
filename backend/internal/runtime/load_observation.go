@@ -32,7 +32,7 @@ func (c *ControlPlane) PublishLocalLoadObservation(state State) (LoadObservation
 	placementRevision := placement.Revision
 	if !hasPlacement {
 		// A local Pocket Item can be useful before it participates in
-		// distributed placement—for example a Browser Use proxy bound to this
+		// distributed placement—for example a Link proxy bound to this
 		// Computer. Keep that execution observable as an explicit unplanned
 		// local Load rather than omitting it from the Computer monitor.
 		entity, entityErr := c.GetEntity()

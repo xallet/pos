@@ -1,0 +1,53 @@
+id: xallet.io/firefox-observer
+name: Firefox Package Observer
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - observation
+capabilities:
+  - observe
+  - health
+provides:
+  - computer.packages
+driver: xallet.io/software-probe
+config:
+  candidates:
+    - packageId: package:manager/browser/firefox
+      name: Firefox
+      kind: browser
+      sourceKind: browser
+      roles:
+        - manager
+      capabilities:
+        - browser.runtime
+      paths:
+        - /Applications/Firefox.app
+        - /usr/bin/firefox
+        - firefox
+        - firefox.exe
+      relatedPackages:
+        - packageId: package:builder/browser-engine/gecko
+          name: Gecko Web Engine
+          kind: browser-engine
+          sourceKind: browser-engine
+          roles:
+            - builder
+          capabilities:
+            - runtime.gecko
+            - runtime.javascript
+            - runtime.spidermonkey
+            - runtime.web
+      relationships:
+        - kind: hosts
+          target: package:builder/browser-engine/gecko
+          evidence:
+            - registry
+          confidence: high
+transport: ipc
+executable: backend/bin/xallet-package-software-observer
+permissions:
+  - process

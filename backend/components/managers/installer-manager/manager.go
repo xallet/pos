@@ -13,6 +13,7 @@ const (
 type CommandRunner = installerpackage.CommandRunner
 type ExecCommandRunner = installerpackage.ExecCommandRunner
 type Config = installerpackage.Config
+type ManifestConfig = installerpackage.ManifestConfig
 type Handler = installerpackage.Handler
 
 func NewHandler(config Config) Handler {

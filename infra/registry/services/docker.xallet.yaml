@@ -11,6 +11,7 @@ runners:
   desktop:
     name: Install Docker on the host
     driver: scripted-load
+    implementation: xallet.io/script-runner
     action: shell
     package: docker
     permissions:

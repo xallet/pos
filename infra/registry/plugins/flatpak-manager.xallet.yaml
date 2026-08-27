@@ -19,6 +19,9 @@ provides:
 platforms:
   - linux
 transport: ipc
-executable: backend/bin/xallet-package-flatpak-manager
+driver: xallet.io/installer-manager
+config:
+  manager: flatpak
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

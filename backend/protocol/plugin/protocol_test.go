@@ -9,6 +9,46 @@ import (
 	packageprotocol "github.com/akive/xallet/backend/protocol"
 )
 
+func TestDecodeConfigRequiresAStrictObject(t *testing.T) {
+	type config struct {
+		Manager string `json:"manager"`
+	}
+	var decoded config
+	if err := DecodeConfig([]byte(`{"manager":"npm"}`), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Manager != "npm" {
+		t.Fatalf("config manager = %q", decoded.Manager)
+	}
+	for _, payload := range []string{
+		`{"manager":"npm","managr":"typo"}`,
+		`["npm"]`,
+		`{"manager":"npm"} {"manager":"pip"}`,
+	} {
+		if err := DecodeConfig([]byte(payload), &decoded); err == nil {
+			t.Fatalf("expected config %q to be rejected", payload)
+		}
+	}
+	if err := DecodeConfig([]byte("null"), &decoded); err != nil {
+		t.Fatalf("null config should use driver defaults: %v", err)
+	}
+}
+
+func TestValidateConfigOnlyOwnsTheObjectEnvelope(t *testing.T) {
+	if err := ValidateConfig([]byte(`{"futureDriverField":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateConfig([]byte(`true`)); err == nil {
+		t.Fatal("expected a non-object config to be rejected")
+	}
+	if ConfigPresent(nil) || ConfigPresent([]byte(" null ")) || !ConfigPresent([]byte(" ")) || !ConfigPresent([]byte(`{}`)) {
+		t.Fatal("unexpected config presence result")
+	}
+	if err := ValidateConfig([]byte(" ")); err == nil {
+		t.Fatal("expected whitespace-only config to be rejected")
+	}
+}
+
 func TestServeRoundTripsPluginHandshake(t *testing.T) {
 	input := `{"protocol":"xallet.plugin.v1","requestId":"handshake-1","operation":"handshake"}`
 	var output bytes.Buffer
@@ -50,19 +90,19 @@ func TestDescriptorCarriesPackageRelationships(t *testing.T) {
 func TestPublicPluginContractCarriesScopedExecutionIdentity(t *testing.T) {
 	request := Request{
 		Protocol: Version, RequestID: "apply-1", Operation: OperationApply,
-		Surface: SurfaceAction, Plugin: "xallet.worker.site", PackageID: "package:worker/site",
+		Surface: SurfaceAction, Plugin: "xallet.worker.site", PackageID: "xallet.io/process-runner", TargetPackageID: "package:worker/site",
 		NodeID: "node:local", WorkerID: "worker:site", BuilderPackageID: "package:builder/python", ContainerID: "container:site",
 		ApprovalID: "approval:1", CapabilityContext: []string{"network.public"},
 		Authorization: &packageprotocol.AuthorizationContext{
 			Protocol: packageprotocol.AuthorizationProtocolVersion, Decision: packageprotocol.AuthorizationApproved,
-			Action: "apply", Capability: "worker.apply", PackageID: "package:worker/site",
+			Action: "apply", Capability: "worker.apply", PackageID: "xallet.io/process-runner",
 			NodeID: "node:local", WorkerID: "worker:site", BuilderPackageID: "package:builder/python", ContainerID: "container:site", ApprovalID: "approval:1",
 		},
 	}
 	if err := Validate(request); err != nil {
 		t.Fatal(err)
 	}
-	if request.PackageID == "" || request.NodeID == "" || request.WorkerID == "" || request.BuilderPackageID == "" || request.ContainerID == "" || request.ApprovalID == "" {
+	if request.PackageID == "" || request.TargetPackageID == "" || request.NodeID == "" || request.WorkerID == "" || request.BuilderPackageID == "" || request.ContainerID == "" || request.ApprovalID == "" {
 		t.Fatalf("scoped execution identity is incomplete: %+v", request)
 	}
 	if request.Authorization == nil || !request.Authorization.AllowsAction() {

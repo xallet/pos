@@ -25,6 +25,7 @@ name: Test Service
 runners:
   local:
     driver: process
+    implementation: xallet.io/process-runner
     binary: echo
     args: [ok]
 `)
@@ -54,7 +55,7 @@ func TestFilesystemRegistrySourceLoadsPluginManifests(t *testing.T) {
 	if err := os.MkdirAll(plugins, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(services, "test-service.xallet.yaml"), []byte("id: test-service\nname: Test Service\nrunners:\n  local:\n    driver: process\n    binary: echo\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(services, "test-service.xallet.yaml"), []byte("id: test-service\nname: Test Service\nrunners:\n  local:\n    driver: process\n    implementation: xallet.io/process-runner\n    binary: echo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	plugin := []byte("id: xallet.io/test\nname: Test Plugin\nversion: 0.1.0\nprotocol: xallet.plugin.v1\nroles: [organizer]\nkinds: [virtualizer]\nsurfaces: [observation, action]\ncapabilities: [apply, remove]\ntrust: trusted\nconflicts:\n  - role: worker\nrelationships:\n  - kind: observes\n    target: package:browser\nexecutable: bin/test-plugin\n")
@@ -252,7 +253,7 @@ func testRegistryManifest(id string) RegistryManifest {
 		ID:   id,
 		Name: id,
 		Runners: map[string]RegistryRunner{
-			"local": {Driver: string(DriverProcess), Binary: "echo"},
+			"local": {Driver: string(DriverProcess), Implementation: "xallet.io/process-runner", Binary: "echo"},
 		},
 	}
 }

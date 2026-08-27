@@ -22,6 +22,21 @@ const (
 	DefaultPluginVersion = "0.1.0"
 )
 
+// ManifestConfig is the typed declarative configuration accepted by the
+// reusable installer Manager driver. An empty manager is reserved for the
+// unscoped generic development Package; registry-scoped definitions must name
+// the manager they own.
+type ManifestConfig struct {
+	Manager string `json:"manager"`
+}
+
+func (config ManifestConfig) Validate() error {
+	if strings.TrimSpace(config.Manager) == "" {
+		return fmt.Errorf("installer Manager config requires manager")
+	}
+	return nil
+}
+
 type CommandRunner = installerprobe.CommandRunner
 type ExecCommandRunner = installerprobe.ExecCommandRunner
 

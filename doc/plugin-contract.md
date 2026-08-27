@@ -64,6 +64,34 @@ is declared with `driver: deploy-command`, while `provider` and `component`
 identify the selected Organizer Package. xalletd does not infer a deployment
 driver from provider-specific names.
 
+All host provisioning runner shapes also declare `implementation`, the
+selected reusable Package that owns the mechanics. For example,
+`driver: process` with `implementation: xallet.io/process-runner` sends the
+declared command intent through the Process Worker Package; it does not ask
+xalletd to start the command itself. `scripted-load`, `oci`, `devcontainer`,
+and `virtual-machine` use the corresponding Script Worker, OCI Manager, and
+Virtualizer Organizer Packages. `implementationVersion` can constrain the
+selected Package version. A service's optional `package` field identifies its
+target Package for installation or verification and is deliberately separate
+from the implementation Package. For active Worker invocations that identity
+is carried on the wire as `targetPackageId`; `packageId` remains the selected
+implementation Package used for admission and transport identity. The
+registry rejects a provisioning runner without an implementation, and an
+explicit composition reports the Load as unavailable when that Package is not
+selected.
+
+`package-install` is the declarative reuse path for provisioning. Its
+`implementation` names an Installer Manager Package. Either `package` names
+the manager-native target, or `capability` asks that Manager to resolve the
+target from its provider-neutral Builder catalogue. `binary` is an optional
+post-install check and `binaries` is an ordered discovery list when platforms
+use different executable names. `manager` optionally pins the native manager
+route (or uses `host` for the Manager's default). The Package Installer
+Organizer verifies before installing and sends typed `xallet.installer.v1`
+requests to that selected Manager. It does not turn the registry entry into a
+shell command or a standalone Load. Use `scripted-load` when an existing
+Installer Manager cannot express the required preparation.
+
 The same rule applies to observation. Builder, Manager, and Organizer
 observers are selected from their advertised capability and role before an
 observation request is created. A Package that is removed from an explicit
@@ -179,6 +207,11 @@ and arguments. Environment values are supplied to the one-shot Package
 process through the host-only invocation environment and are not serialized in
 the request.
 
+Its implementation is the reusable `xallet.io/shell-probe` driver. The
+registry-owned `maxArgs` setting is decoded and enforced by that driver; the
+kernel only validates that the manifest configuration is an object and passes
+it across the Package startup boundary.
+
 The Shell Organizer executes the command and returns only `healthy`, a stable
 request ID, and a generic status message. Native stdout, stderr, command
 errors, and executable paths remain inside the Organizer. When an explicit
@@ -186,12 +219,22 @@ runtime composition is active without this Package, command health probing is
 reported unavailable; the in-process command runner is retained only for an
 unconfigured development runtime.
 
-Manager observations use the same `Observation.Packages` shape. The
-`xallet.io/browser-observer` Manager Package reports browser identity,
-availability, readiness, and `browser.runtime` without returning application
-paths. When the browser family is known, it also reports the bundled web or
-JavaScript engine as a Builder Package and emits a `hosts` relationship from
-the browser Manager to that Builder.
+Package observations use the same `Observation.Packages` shape. Registry-defined
+Package Observer Organizer Packages are implementations that can describe any
+configured software. Each registry configuration declares Package identity,
+availability, readiness, capabilities, and related Package relationships
+without returning application paths. The kernel does not infer software
+families from names or contain a software catalog; another registry Package can
+replace the candidate set entirely.
+
+Link contexts use the provider-neutral `xallet.link.v1` contract. A Link
+Package publishes a trusted `LINK_CONTEXT_AVAILABLE` event containing its
+opaque `packageId`, `contextId`, and declared capabilities. The kernel stores
+that attachment, applies trust and approval policy, and routes opaque command
+payloads through `/api/link/commands/poll` and `/api/link/commands/results`.
+The selected Package interprets the capability and payload. Browser commands,
+editor commands, mobile actions, and future Link surfaces therefore remain
+Package-owned vocabularies rather than branches in xalletd.
 
 Worker Packages use `Observation.Workers` for active work. A Worker observation
 contains only Worker identity, Package identity, placement, status, health, and
@@ -237,7 +280,7 @@ Package; xalletd retains only session identity, authorization, routing, and
 normalized state. Its unconfigured development attach path is exposed through
 the Package's public facade, so the runtime does not import private CDP or
 page-scene subpackages. Browser tabs and profiles that belong to a paired browser
-extension remain Link-peer capabilities under `xallet.browser.link.v1`.
+extension remain Link-peer capabilities under `xallet.link.v1`.
 
 `xallet.io/filesystem-observer` owns host and OCI directory usage probes
 through `xallet.filesystem.v1`. Private host paths cross only to the selected
@@ -443,25 +486,26 @@ detection, display encoder readiness, and Builder recipe discovery use the
 same Manager boundary; an unconfigured development runtime may use its public
 Installer Probe SDK fallback.
 
-## Browser Link boundary
+## Link boundary
 
-Browser tab and DOM actions are not host-daemon Manager mechanics. A paired
-browser extension is a Link peer and executes the browser API locally under
-its granted capabilities. `backend/protocol/browser` defines the
-`xallet.browser.link.v1` inbox vocabulary, capability mapping, and signed poll
-and result payloads. `xalletd` keeps the approved Browser Binding, command
-expiry, durable inbox, signature verification, and audit records; the Link
-peer owns tab, DOM, scripting, and screenshot execution.
+Provider-specific Link actions are not host-daemon mechanics. A paired Link
+peer executes its local Package API under the granted capabilities.
+`backend/protocol/link` defines the generic `xallet.link.v1` context, opaque
+command, and signed poll/result envelopes. `xalletd` keeps the approved Link
+Binding, command expiry, durable command state, signature verification, and
+audit records; the Link Package owns the provider's context and operation
+vocabulary.
 
-This preserves the Package graph without treating a browser tab or user
+This preserves the Package graph without treating a provider context or user
 profile as a host Package. The HTTP Interface is only the transport surface
-for the Link protocol; it does not contain browser implementation code.
+for the Link protocol; it does not contain provider implementation code.
 
-Selecting a browser-use context follows the same admission rule. xalletd
-filters fresh contexts against the declared use, then resolves the selected
-browser Manager Package and Computer Node through `browser.context` before
-persisting the pending binding. Approval and audit remain kernel-owned; the
-Link peer still performs the tab operation.
+Selecting a Link context follows the same admission rule. xalletd filters
+fresh contexts against the declared use, then resolves the selected Package
+and Computer Node through `link.context` before persisting the pending
+binding. Approval and audit remain kernel-owned; the Link peer still performs
+the provider operation. A browser extension is one possible Link Package,
+not a kernel-special case.
 
 Link clients advertise a bounded capability set owned by their installed Link
 Package. The browser extension derives its available commands from that set

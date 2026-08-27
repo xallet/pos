@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.dotnet
 transport: ipc
-executable: backend/bin/xallet-package-dotnet-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: dotnet
+      name: .NET
+      kind: runtime
+      commands:
+        - dotnet
+      versionArgs:
+        - --version
+      capabilities:
+        - build.dotnet
+        - runtime.dotnet
+  provides:
+    - builder.observe.dotnet
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

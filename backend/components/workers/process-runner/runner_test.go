@@ -73,7 +73,7 @@ func processRequest(operation string) pluginprotocol.Request {
 		Operation: operation, Surface: pluginprotocol.SurfaceForOperation(operation),
 		Plugin: DefaultPluginID, PackageID: DefaultPluginID, WorkerID: "worker:example",
 		BuilderPackageID: "package:builder/process",
-		LoadID: "load:example", Kind: pluginprotocol.KindWorker,
+		LoadID:           "load:example", Kind: pluginprotocol.KindWorker,
 		ApprovalID: "approval:example", Command: "example-server", Args: []string{"--serve"},
 		WorkDir: "/tmp/example",
 	}
@@ -122,6 +122,22 @@ func TestHandlerOwnsLongRunningProcessLifecycle(t *testing.T) {
 	}
 	if starter.process.stopCall != 1 || starter.process.Alive() {
 		t.Fatalf("expected one native stop, calls=%d alive=%v", starter.process.stopCall, starter.process.Alive())
+	}
+}
+
+func TestHandlerReportsDeclarativeTargetPackageSeparately(t *testing.T) {
+	request := processRequest(pluginprotocol.OperationApply)
+	request.TargetPackageID = "package:worker/jangolova"
+	response := NewHandler(Config{Starter: &fakeStarter{}}).Handle(request)
+	if !response.OK || response.Result == nil || response.Result.Observation == nil {
+		t.Fatalf("unexpected target Package response: %+v", response)
+	}
+	workers := response.Result.Observation.Workers
+	if len(workers) != 1 || workers[0].PackageID != request.TargetPackageID {
+		t.Fatalf("Worker observation should use target Package identity: %+v", workers)
+	}
+	if len(response.Result.Events) != 1 || response.Result.Events[0].PackageID != request.PackageID {
+		t.Fatalf("Worker event should retain implementation Package identity: %+v", response.Result.Events)
 	}
 }
 

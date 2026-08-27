@@ -7,7 +7,7 @@ type ControlEventKind string
 const (
 	ControlEventNodeRegistered          ControlEventKind = "NODE_REGISTERED"
 	ControlEventNodeSeen                ControlEventKind = "NODE_SEEN"
-	ControlEventBrowserContextAvailable ControlEventKind = "BROWSER_CONTEXT_AVAILABLE"
+	ControlEventLinkContextAvailable    ControlEventKind = "LINK_CONTEXT_AVAILABLE"
 	ControlEventWorkerEvent             ControlEventKind = "WORKER_EVENT"
 )
 

@@ -19,6 +19,9 @@ provides:
 platforms:
   - windows
 transport: ipc
-executable: backend/bin/xallet-package-scoop-manager
+driver: xallet.io/installer-manager
+config:
+  manager: scoop
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

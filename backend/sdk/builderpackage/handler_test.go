@@ -48,3 +48,22 @@ func TestHandlerWithoutCandidateConfigDoesNotUseSDKDefaults(t *testing.T) {
 		t.Fatalf("SDK handler unexpectedly bundled candidates: %+v", response)
 	}
 }
+
+func TestManifestConfigValidatesDeclarativeCandidates(t *testing.T) {
+	config := ManifestConfig{
+		Candidates: []Candidate{{ID: "node", Commands: []string{"node"}}},
+		Provides:   []string{"builder.observe.node"},
+	}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []ManifestConfig{
+		{},
+		{Candidates: []Candidate{{ID: "node"}}, Provides: []string{"builder.observe.node"}},
+		{Candidates: []Candidate{{ID: "node", Commands: []string{"node"}}}},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("expected invalid Builder config %+v", invalid)
+		}
+	}
+}

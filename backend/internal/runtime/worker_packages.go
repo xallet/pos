@@ -322,7 +322,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	s.store.SetBuilderPackageID(load.ID, authorization.BuilderPackageID)
 	result, invokeErr := invoker.Invoke(ctx, PluginInvocation{
 		Operation: operation, Kind: pluginprotocol.KindWorker, Load: load, Driver: driver,
-		PocketID: pocketID, ItemID: load.ItemID, PackageID: driver.Package, NodeID: authorization.NodeID,
+		PocketID: pocketID, ItemID: load.ItemID, PackageID: driver.Package, TargetPackageID: driver.TargetPackage, NodeID: authorization.NodeID,
 		WorkerID: authorization.WorkerID, BuilderPackageID: authorization.BuilderPackageID, ApprovalID: approvalID,
 		CapabilityContext: append([]string(nil), authorization.CapabilityContext...), Authorization: &authorization,
 		Checkpoint: checkpoint,

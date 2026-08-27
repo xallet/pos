@@ -44,10 +44,10 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		// state. Local-only hosts do the same; multi-host entities without an
 		// elected coordinator deliberately avoid competing monitors.
 		_ = control.RefreshObservedComputerHealth()
-		// Browser attachment expiry is independent of the slower Computer
-		// inventory monitor. Mark it on every reconciliation so a bound proxy
-		// Load transitions to blocked promptly and the operator can see why.
-		_, _, _ = control.MarkLocalStaleBrowserContexts()
+		// Link attachment expiry is independent of the slower Computer inventory
+		// monitor. Mark it on every reconciliation so a bound proxy Load
+		// transitions to blocked promptly and the operator can see why.
+		_, _, _ = control.MarkLocalStaleLinkContexts()
 	}
 	_ = s.store.MaterializePocketItems()
 	for _, pocket := range s.store.ListPocketRecords() {
@@ -191,6 +191,16 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 	if !ok {
 		return
 	}
+	if provisioningRunner(driver.Kind) {
+		if state.DesiredStatus == StatusRunning {
+			s.store.SetStatus(load.ID, StatusUnsupported, provisioningRunnerMessage(driver.Kind))
+		}
+		return
+	}
+	if err := s.validateRunnerImplementation(driver); err != nil {
+		s.store.SetStatus(load.ID, StatusUnsupported, err.Error())
+		return
+	}
 	if state.DesiredStatus == "" {
 		state.DesiredStatus = StatusStopped
 	}
@@ -222,8 +232,8 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 		s.reconcileVirtualMachine(ctx, load, driver)
 	case DriverDeployCommand:
 		s.reconcileVirtualizerLoad(ctx, load, driver, state)
-	case DriverBrowserContext:
-		s.reconcileBrowserContextLoad(load)
+	case DriverLinkContext:
+		s.reconcileLinkContextLoad(load)
 	}
 }
 
@@ -285,44 +295,44 @@ func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
 	return true
 }
 
-// reconcileBrowserContextLoad observes the consented binding rather than
-// starting a browser application. Losing the browser is blocked, not failed.
-func (s *Supervisor) reconcileBrowserContextLoad(load Manifest) {
+// reconcileLinkContextLoad observes the consented binding rather than
+// starting a Link Package. Losing the Link context is blocked, not failed.
+func (s *Supervisor) reconcileLinkContextLoad(load Manifest) {
 	state, ok := s.store.Get(load.ID)
 	if !ok {
 		return
 	}
 	if state.DesiredStatus == StatusStopped {
-		s.store.SetStatus(load.ID, StatusStopped, "browser proxy load stopped")
+		s.store.SetStatus(load.ID, StatusStopped, "Link proxy Load stopped")
 		return
 	}
 	pocketID := s.store.PocketIDForLoad(load.ID)
 	if pocketID == "" || load.ItemID == "" {
-		s.store.SetStatus(load.ID, StatusBlocked, "browser proxy load has no Pocket Item binding")
+		s.store.SetStatus(load.ID, StatusBlocked, "Link proxy Load has no Pocket Item binding")
 		return
 	}
 	control := s.store.ControlPlane()
 	if control == nil {
-		s.store.SetStatus(load.ID, StatusBlocked, "browser binding control plane is unavailable")
+		s.store.SetStatus(load.ID, StatusBlocked, "Link binding control plane is unavailable")
 		return
 	}
-	binding, found, err := control.GetBrowserBinding(pocketID, load.ItemID)
-	if err != nil || !found || binding.Status == BrowserBindingReleased || binding.Status == BrowserBindingRejected {
-		s.store.SetStatus(load.ID, StatusBlocked, "browser context binding is required")
+	binding, found, err := control.GetLinkBinding(pocketID, load.ItemID)
+	if err != nil || !found || binding.Status == LinkBindingReleased || binding.Status == LinkBindingRejected {
+		s.store.SetStatus(load.ID, StatusBlocked, "Link context binding is required")
 		return
 	}
-	if binding.Status == BrowserBindingPending {
-		s.store.SetStatus(load.ID, StatusApprovalRequired, "browser context binding awaits approval")
+	if binding.Status == LinkBindingPending {
+		s.store.SetStatus(load.ID, StatusApprovalRequired, "Link context binding awaits approval")
 		return
 	}
-	if !control.BrowserBindingHealthy(binding) {
-		s.store.SetStatus(load.ID, StatusBlocked, "bound browser context is unavailable")
+	if !control.LinkBindingHealthy(binding) {
+		s.store.SetStatus(load.ID, StatusBlocked, "bound Link context is unavailable")
 		return
 	}
 	if state.Status != StatusRunning {
-		s.store.SetStatus(load.ID, StatusStarting, "starting browser context proxy")
+		s.store.SetStatus(load.ID, StatusStarting, "starting Link context proxy")
 	}
-	s.store.SetStatus(load.ID, StatusRunning, "browser context proxy connected")
+	s.store.SetStatus(load.ID, StatusRunning, "Link context proxy connected")
 }
 
 // reconcileApplicationLoad makes the canonical application service Loads the

@@ -123,9 +123,13 @@ starting an incorrect runtime.
 
 An Item can ask the built-in Package Installer Organizer to prepare missing
 Packages. The Organizer produces durable Organizer Item State, not a Load. It first
-looks for a trusted registry service that provides the requested Package and has
-a `scripted-load` runner for the selected Computer platform. That runner can
-declare distinct bash or PowerShell steps for macOS, Linux, WSL, and Windows.
+looks for a trusted registry service that provides the requested Package. When
+an existing Installer Manager can provision it, the service uses a
+`package-install` runner and reuses that Manager's typed installer protocol.
+The service can declare a stable package ID or a portable Builder capability;
+the latter lets the selected Manager resolve native package IDs for macOS,
+Linux, WSL, or Windows. If the package needs custom preparation, the service
+may use a `scripted-load` runner with distinct bash or PowerShell steps.
 The Organizer is approval-gated by default; after approval it runs
 the selected service plan, refreshes the Computer inventory, and verifies the
 declared binary before it reports `running`.
@@ -164,6 +168,7 @@ capabilities: [runtime.acme-cli]
 runners:
   desktop:
     driver: scripted-load
+    implementation: xallet.io/script-runner
     binary: acme
     run:
       darwin:  { shell: bash, script: "brew install acme-cli" }
@@ -180,28 +185,27 @@ MAC addresses, browser profiles, cookies, tokens, or account sessions. Browser
 installation does not imply that an extension is connected or automation is
 granted: those remain explicit link capabilities and account bindings.
 
-A paired browser extension can publish a `BROWSER_CONTEXT_AVAILABLE` control
-event to its host. Xallet materializes that event as a `browserContexts`
-attachment under the matching browser Manager, with Computer node ID, Manager
-ID, link-node ID, an observed
-subset of that link's declared `browser.*` capabilities, and an observation
-time. The extension sends this availability heartbeat separately from page
-context events, so it never needs to disclose a tab URL or title merely to
-prove that browser automation is available.
+A paired Link Package can publish a `LINK_CONTEXT_AVAILABLE` control event to
+its host. Xallet materializes that event as a `linkContexts` attachment under
+the matching observed Package, with Computer node ID, Package ID, Link-node
+ID, an observed subset of that Link's declared capabilities, and an
+observation time. A browser extension is one possible Link Package; it sends
+availability separately from page-context events, so provider-private data is
+not required merely to prove that a capability is available.
 
 Refresh the local observation with `PUT /api/inventories/local`; inspect any
 host's identity and Computer with `GET /api/nodes/{nodeId}`. This lets a browser
 be an observed app on a desktop, mobile, or cloud Computer rather than
 requiring it to be modeled as a node by default.
 
-When a Pocket Item declares an external use such as `uses.browser`, its
-ordinary Item view exposes the derived `runtime.uses.browser` state: eligible
-targets, selected target, and whether it is unresolved, approval-required,
-ready, or blocked. The public control surface is the generic Item action
-endpoint, `POST /api/pockets/{pocketId}/items/{itemId}/actions`, with an
-action such as `select-use`, `approve-use`, `reject-use`, `release-use`, or
-`invoke`. Browser bindings and contexts remain typed internal resolver state;
-they are not browser-specific Pocket API resources.
+When a Pocket Item declares an external use such as `uses.link`, its ordinary
+Item view exposes the derived `runtime.uses.link` state: eligible targets,
+selected target, and whether it is unresolved, approval-required, ready, or
+blocked. The public control surface is the generic Item action endpoint,
+`POST /api/pockets/{pocketId}/items/{itemId}/actions`, with an action such as
+`select-use`, `approve-use`, `reject-use`, `release-use`, or `invoke`. Link
+bindings and contexts remain typed internal resolver state; the selected Link
+Package owns provider-specific commands.
 
 Examples:
 
@@ -365,12 +369,11 @@ and register or flush through a Host or Guest gateway when one becomes
 reachable.
 
 The browser hub keeps a stable local Ed25519 peer identity, discovers a desktop
-or Guest gateway, submits signed pairing claims, and flushes queued
-browser-context control events after pairing. Browser-use is a built-in hub
-capability because tabs, page context, scripting, DOM extraction, and
-screenshots are inherent to a browser Link peer. Its visible interface is an
-extension-action popup focused on peer state and pairing, not a page-injected
-floating panel.
+or Guest gateway, submits signed pairing claims, and flushes queued Link events
+after pairing. Browser-use is a capability implemented by this Link Package;
+its tabs, page context, scripting, DOM extraction, and screenshots remain at
+the browser edge. Its visible interface is an extension-action popup focused
+on peer state and pairing, not a page-injected floating panel.
 
 ### iOS App
 

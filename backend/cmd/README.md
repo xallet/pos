@@ -8,9 +8,9 @@ The main daemon is `backend/cmd/xalletd`. It starts the Xallet kernel and
 exposes the control plane. Other `cmd` projects are standalone Package
 processes or development tools that connect to Xallet through IPC/RPC.
 
-`backend/cmd/xallet-package-shell-organizer` starts the Shell Organizer
-Package; it owns declared command health probes and returns only typed health
-state.
+`backend/cmd/xallet-package-shell-probe` starts the reusable Shell Probe
+driver selected by the Shell Organizer Package; it owns declared command
+health probes and returns only typed health state.
 
 `backend/cmd/xallet-package-script-runner` starts the Script Worker Package;
 approved load-plan scripts and local Worker actions use its Worker boundary.
@@ -71,11 +71,12 @@ under `backend/components/organizers/`. They serve persistent local IPC when
 selected by the registry, while their provider command mappings do not live in
 `cmd`.
 
-## Building Package entrypoints
+## Building Package drivers
 
-From the repository root, `npm run build:packages` builds every discovered
-`xallet-package-*` entrypoint into `backend/bin/`, which
-is the path used by the registry manifests. Use `--only` for one Package or
+From the repository root, `npm run build:packages` builds each unique driver
+referenced by the registry manifests into `backend/bin/`, which is the path
+used by the registry manifests. A declarative Package does not require a
+dedicated executable. Use `--only` for one driver or
 `--platform`/`--arch` for a cross-platform build, for example:
 
 ```text

@@ -74,6 +74,17 @@ export type DesktopDriver =
       timeoutSeconds?: number;
     }
   | {
+      /** Provisioning recipe handled by the Package Installer Organizer. */
+      kind: 'package-install';
+      implementation: string;
+      manager?: string;
+      /** Builder capability to resolve when package is provider-specific. */
+      capability?: string;
+      package?: string;
+      binary?: string;
+      binaries?: string[];
+    }
+  | {
       kind: 'virtual-machine';
       image: string;
       hypervisor: XalletHypervisor;
@@ -867,9 +878,15 @@ export type XalletPluginManifest = {
   provides?: string[];
   requires?: XalletPackageRequirement[];
   relationships?: XalletPackageRelationship[];
+  /** Reusable implementation selected by this declarative Package. */
+  driver?: string;
+  /** Non-secret, driver-specific declarative configuration. */
+  config?: Record<string, unknown>;
+  transport?: 'stdio' | 'ipc';
+  platforms?: string[];
   executable?: string;
   artifacts?: XalletPluginArtifact[];
-  permissions?: string[];
+	permissions?: string[];
 };
 
 export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'install' | 'deploy' | 'check';
@@ -877,6 +894,10 @@ export type XalletRegistryRunnerAction = 'run' | 'start' | 'stop' | 'pull' | 'in
 export type XalletRegistryRunner = {
   name?: string;
   driver: XalletRegistryRunnerDriver;
+  /** Reusable Package selected to execute this provider-neutral runner shape. */
+  implementation?: string;
+  /** Optional compatible version or range for the implementation Package. */
+  implementationVersion?: string;
   supported?: boolean;
   message?: string;
   action?: XalletRegistryRunnerAction;
@@ -888,10 +909,16 @@ export type XalletRegistryRunner = {
   removeArgs?: string[];
   cwd?: string;
   binary?: string;
+  binaries?: string[];
   args?: string[];
   detached?: boolean;
   timeoutSeconds?: number;
   env?: Record<string, string>;
+  /** Optional native package-manager route for package-install runners. */
+  manager?: string;
+  /** Optional provider-neutral Builder capability for package-install runners. */
+  capability?: string;
+  package?: string;
   model?: {
     provider?: string;
     id?: string;
@@ -930,8 +957,7 @@ export type XalletRegistryRunner = {
     binary?: string;
     args?: string[];
   };
-  package?: string;
-  permissions?: string[];
+	permissions?: string[];
   commands?: string[];
   uiPath?: string;
   target?: string;

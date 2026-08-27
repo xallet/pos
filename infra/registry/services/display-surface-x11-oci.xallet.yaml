@@ -13,6 +13,7 @@ runners:
   oci:
     name: Start OCI X11 display surface
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/display-x11:local
     pullPolicy: never
     build:

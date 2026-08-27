@@ -161,13 +161,13 @@ func (displayPlugin) Routes(facade Facade) []Route {
 
 type linkPlugin struct{}
 
-// NewLinkPlugin creates the independently selectable browser/mobile Link
+// NewLinkPlugin creates the independently selectable Link
 // Interface Package. Link routes still cross the host facade, so the
 // interface receives no kernel database or provider implementation directly.
 func NewLinkPlugin() Plugin { return linkPlugin{} }
 
 func (linkPlugin) Descriptor() Descriptor {
-	return Descriptor{ID: "xallet-api-link", Version: "1.0.0", Prefix: "/api/browser"}
+	return Descriptor{ID: "xallet-api-link", Version: "1.0.0", Prefix: "/api/link"}
 }
 
 func (linkPlugin) Routes(facade Facade) []Route {

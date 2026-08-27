@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.kotlin
 transport: ipc
-executable: backend/bin/xallet-package-kotlin-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: kotlinc
+      name: Kotlin
+      kind: toolchain
+      commands:
+        - kotlinc
+      versionArgs:
+        - -version
+      capabilities:
+        - build.kotlin
+        - runtime.kotlin
+  provides:
+    - builder.observe.kotlin
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

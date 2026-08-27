@@ -168,6 +168,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Managed OCI',
         driver: 'oci',
+        implementation: 'xallet.io/oci-manager',
         image: 'aldinokemal2104/go-whatsapp-web-multidevice:latest',
         args: ['rest', '--basic-auth=admin:admin', '--port=3000', '--debug=true', '--os=Chrome', '--account-validation=false'],
         engine: {
@@ -224,6 +225,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Link WhatsApp Account',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'run',
         cwd: 'infra/workloads/whatsapp-account-linker',
         binary: 'python3',
@@ -259,6 +261,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Managed OCI',
         driver: 'oci',
+        implementation: 'xallet.io/oci-manager',
         image: 'xallet/telegram-bot-api:local',
         build: { context: 'infra/image/telegram', file: 'Containerfile' },
         env: { TELEGRAM_LOCAL: 'true', TELEGRAM_STAT: 'true' },
@@ -303,6 +306,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Local Preview',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         supported: false,
         cwd: 'workloads/telegram-webhook-bot',
         binary: 'npm',
@@ -312,7 +316,10 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       },
       cloudflare: {
         name: 'Cloudflare Worker',
-        driver: 'cloudflare-worker',
+        driver: 'deploy-command',
+        implementation: 'xallet.io/cloudflare',
+        action: 'deploy',
+        provider: 'cloudflare',
         cwd: 'workloads/telegram-webhook-bot',
         binary: 'npm',
         args: ['run', 'deploy:cloudflare'],
@@ -321,7 +328,10 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       },
       vercel: {
         name: 'Vercel',
-        driver: 'vercel',
+        driver: 'deploy-command',
+        implementation: 'xallet.io/vercel',
+        action: 'deploy',
+        provider: 'vercel',
         cwd: 'workloads/telegram-webhook-bot',
         binary: 'npm',
         args: ['run', 'deploy:vercel'],
@@ -384,6 +394,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Run Script',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'run',
         cwd: 'workloads/local-script-runner',
         binary: 'node',
@@ -408,6 +419,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Managed OCI',
         driver: 'oci',
+        implementation: 'xallet.io/oci-manager',
         image: 'ollama/ollama:latest',
         args: ['serve'],
         env: { OLLAMA_HOST: '0.0.0.0' },
@@ -430,6 +442,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       'pull-llama32-3b': {
         name: 'Pull Llama 3.2 3B',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'pull',
         binary: 'ollama',
         args: ['pull', 'llama3.2:3b'],
@@ -446,6 +459,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       'pull-nomic-embed': {
         name: 'Pull Nomic Embed',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'pull',
         binary: 'ollama',
         args: ['pull', 'nomic-embed-text'],
@@ -462,6 +476,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       'list-models': {
         name: 'List Models',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'check',
         binary: 'ollama',
         args: ['list'],
@@ -485,6 +500,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       local: {
         name: 'Start GGUF Server',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'start',
         binary: 'llama-server',
         args: ['-m', 'models/llama.cpp/model.gguf', '--host', '127.0.0.1', '--port', '8088'],
@@ -507,6 +523,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       'check-binary': {
         name: 'Check llama-server',
         driver: 'process',
+        implementation: 'xallet.io/process-runner',
         action: 'check',
         binary: 'llama-server',
         args: ['--version'],

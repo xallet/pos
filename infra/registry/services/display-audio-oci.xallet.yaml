@@ -11,6 +11,7 @@ runners:
   oci:
     name: Start OCI display audio
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/display-audio-pulse:local
     pullPolicy: never
     build:

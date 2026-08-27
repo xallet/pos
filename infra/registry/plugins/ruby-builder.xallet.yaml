@@ -14,6 +14,20 @@ capabilities:
 provides:
   - builder.observe.ruby
 transport: ipc
-executable: backend/bin/xallet-package-ruby-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: ruby
+      name: Ruby
+      kind: interpreter
+      commands:
+        - ruby
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.ruby
+  provides:
+    - builder.observe.ruby
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

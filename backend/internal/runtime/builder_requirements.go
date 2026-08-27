@@ -188,7 +188,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 				continue
 			}
 			target := PocketItemUseTarget{
-				ComputerNodeID: inventory.NodeID, ManagerPackageID: pkg.InstalledBy, PackageID: pkg.ID,
+				ComputerNodeID: inventory.NodeID, PackageID: pkg.ID,
 				Capability: requirement.Capability, Version: pkg.Version,
 			}
 			state.Candidates = append(state.Candidates, target)

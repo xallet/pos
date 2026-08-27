@@ -147,14 +147,14 @@ func TestVirtualizerProviderCapabilitiesDescribeProviderDepth(t *testing.T) {
 
 func TestBrowserApplicationExposesManagerToBuilderRelationship(t *testing.T) {
 	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
-	managerID := browserManagerPackageID("google-chrome")
-	packages, relations := browserPackagesFromObservation(pluginprotocol.Observation{
+	managerID := "package:manager/browser/google-chrome"
+	packages, relations := runtimePackagesFromObservation(pluginprotocol.Observation{
 		Packages: []pluginprotocol.PackageObservation{
 			{ID: managerID, Name: "Google Chrome", Kind: "browser", SourceKind: "browser", Roles: []string{"manager"}, Status: "available"},
 			{ID: "package:builder/browser-engine/google-chrome", Name: "Chromium Web Engine", Kind: "browser-engine", SourceKind: "browser-engine", Roles: []string{"builder"}, Status: "available", Capabilities: []string{"runtime.v8", "runtime.web"}},
 		},
 		Relations: []pluginprotocol.PackageRelationObservation{{From: managerID, To: "package:builder/browser-engine/google-chrome", Kind: "hosts"}},
-	}, now)
+	}, now, "xallet.io/package-observer", PackageRoleOrganizer)
 	if !hasRuntimePackage(packages, managerID, PackageRoleManager) {
 		t.Fatalf("browser Manager was not translated: %+v", packages)
 	}

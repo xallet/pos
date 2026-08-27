@@ -76,12 +76,12 @@ candidate source-kind metadata. Its default catalog covers common
 interpreters, runtimes, compilers, and language toolchains; candidates remain
 extensible through `xallet.builder.v1`.
 
-## Browser probe SDK
+## Package probe SDK
 
-`browserprobe` contains platform-specific browser candidate discovery and
-app-bundle/executable lookup shared by the Browser Manager Package and
-xalletd's unconfigured development fallback. It returns only normalized
-browser Manager Package observations.
+`packageprobe` contains generic native path/executable lookup used by the
+configured Package Observer Organizer. The registry supplies candidate Package
+identities, roles, capabilities, related Packages, and relationships; this SDK
+does not maintain a software catalog or infer a role from a name.
 
 ## Virtualizer probe SDK
 

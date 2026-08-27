@@ -160,7 +160,7 @@ the Pocket YAML/JSON contract.
 | `GET`, `PUT` | `/api/pockets/{pocketId}` | Read or replace portable Pocket intent. |
 | `GET` | `/api/pockets/{pocketId}/items` | Read Item readiness, dependencies, and runtime state. |
 | `GET` | `/api/pockets/{pocketId}/items/{itemId}` | Read one Item. |
-| `POST` | `/api/pockets/{pocketId}/items/{itemId}/actions` | Resolve/approve/release/invoke a typed Item use, such as a browser binding. |
+| `POST` | `/api/pockets/{pocketId}/items/{itemId}/actions` | Resolve/approve/release/invoke a typed Item use, such as a Link context binding. |
 | `GET`, `POST` | `/api/pockets/{pocketId}/items/{itemId}/organizer` | Read an Organizer Item or manage its operation. |
 | `POST` | `/api/pockets/{pocketId}/items/{itemId}/organizer/approve` | Approve an Organizer's pending action. |
 | `POST` | `/api/pockets/{pocketId}/items/{itemId}/organizer/reject` | Reject it. |
@@ -235,8 +235,8 @@ curl -X POST "$XALLET_URL/api/adapters/telegram/events" \
 | --- | --- | --- |
 | `GET`, `POST` | `/api/events` | List normalized local events or ingest an event that includes `adapterId`. |
 | `POST` | `/api/adapters/{adapterId}/events` | Ingest an event for a known adapter. |
-| `POST` | `/api/browser/inbox/poll` | Browser link retrieves queued, approved Item commands. |
-| `POST` | `/api/browser/inbox/results` | Browser link completes a queued command. |
+| `POST` | `/api/link/commands/poll` | A Link Package retrieves queued, approved Item commands for its context. |
+| `POST` | `/api/link/commands/results` | A Link Package completes a queued command. |
 
 An unknown provider account is quarantined. Ingestion alone never grants an
 adapter permission to perform actions or access an account session.

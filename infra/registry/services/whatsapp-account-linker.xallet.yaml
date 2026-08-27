@@ -23,6 +23,7 @@ runners:
   local:
     name: Link WhatsApp Account
     driver: process
+    implementation: xallet.io/process-runner
     action: run
     cwd: infra/workloads/whatsapp-account-linker
     binary: python3

@@ -32,9 +32,10 @@ type builderInstallPlan struct {
 
 // The built-in development catalogue lives in the public Installer Probe SDK
 // and is queried through the same BuilderRecipeProvider seam as an Installer
-// Manager Package. Registry scripted-load services remain preferred: they
-// allow a publisher to supply explicit platform variants without letting a
-// Pocket inject arbitrary host commands.
+// Manager Package. Registry package-install services are preferred because
+// they let a publisher reuse an existing typed package tool. Registry
+// scripted-load services remain available when explicit platform preparation
+// is required without letting a Pocket inject arbitrary host commands.
 
 func isBuilderInstallerOrganizer(item PocketItem) bool {
 	return strings.TrimSpace(item.Source) == builderInstallerOrganizerID ||
@@ -165,6 +166,29 @@ func (s *Supervisor) planBuilderInstall(ctx context.Context, control *ControlPla
 		if service, driver, found, serviceErr := s.builderInstallServiceFor(requirement); serviceErr != nil {
 			return nil, serviceErr
 		} else if found {
+			if driver.Kind == DriverPackageInstall && strings.TrimSpace(driver.Package) == "" {
+				recipe, recipeErr := s.resolvePackageInstallRecipe(ctx, *driver, requirement, installers)
+				if recipeErr != nil {
+					return nil, recipeErr
+				}
+				resolvedDriver := *driver
+				resolvedDriver.Package = recipe.Package
+				resolvedDriver.TargetPackage = recipe.Package
+				// The selected recipe owns the native route. This is important
+				// for a host request: an APT package must not be sent through a
+				// Homebrew Manager merely because both are installed.
+				resolvedDriver.Manager = recipe.Manager
+				if strings.TrimSpace(resolvedDriver.Binary) == "" {
+					resolvedDriver.Binary = recipe.Binary
+				}
+				selected := recipe
+				key := "service:" + service.ServiceID
+				if !seen[key] {
+					seen[key] = true
+					plan = append(plan, builderInstallPlan{Requirement: requirement, ServiceID: service.ServiceID, Driver: &resolvedDriver, Recipe: &selected})
+				}
+				continue
+			}
 			key := "service:" + service.ServiceID
 			if !seen[key] {
 				seen[key] = true
@@ -226,11 +250,16 @@ func (s *Supervisor) builderInstallServiceFor(requirement PocketBuilderRequireme
 			continue
 		}
 		target, supported := service.Hosts[s.host]
-		if !supported || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverScriptedLoad {
+		if !supported || !target.Enabled || target.Driver == nil ||
+			(target.Driver.Kind != DriverScriptedLoad && target.Driver.Kind != DriverPackageInstall) {
+			continue
+		}
+		if capability := strings.TrimSpace(target.Driver.Capability); capability != "" &&
+			!strings.EqualFold(capability, requirement.Capability) {
 			continue
 		}
 		if selectedDriver != nil {
-			return Manifest{}, nil, false, fmt.Errorf("multiple scripted install services provide %s (%s, %s)", requirement.Capability, selected.ServiceID, service.ServiceID)
+			return Manifest{}, nil, false, fmt.Errorf("multiple install services provide %s (%s, %s)", requirement.Capability, selected.ServiceID, service.ServiceID)
 		}
 		copy := *target.Driver
 		copy.Run = cloneLoadScriptVariants(target.Driver.Run)
@@ -238,6 +267,59 @@ func (s *Supervisor) builderInstallServiceFor(requirement PocketBuilderRequireme
 		selected, selectedDriver = service, &copy
 	}
 	return selected, selectedDriver, selectedDriver != nil, nil
+}
+
+// resolvePackageInstallRecipe asks the selected Installer Manager Package for
+// a provider-neutral recipe when a registry service declares a Builder
+// capability instead of a native package ID. Only a Manager Package observed
+// on the target Computer is eligible for a host request.
+func (s *Supervisor) resolvePackageInstallRecipe(ctx context.Context, driver Driver, requirement PocketBuilderRequirement, installers map[string]bool) (builderInstallRecipe, error) {
+	capability := strings.TrimSpace(driver.Capability)
+	if capability == "" {
+		capability = requirement.Capability
+	}
+	if capability == "" {
+		return builderInstallRecipe{}, errors.New("package-install runner capability is required when package is omitted")
+	}
+	if !strings.EqualFold(capability, requirement.Capability) {
+		return builderInstallRecipe{}, fmt.Errorf("package-install runner capability %q does not satisfy %s", capability, requirement.Capability)
+	}
+	adapter, err := s.packageInstallerForRunner(&driver)
+	if err != nil {
+		return builderInstallRecipe{}, err
+	}
+	provider, ok := adapter.(BuilderRecipeProvider)
+	if !ok {
+		return builderInstallRecipe{}, errors.New("selected Installer Manager Package cannot resolve Builder recipes")
+	}
+	recipes, err := provider.BuilderRecipes(ctx, capability)
+	if err != nil {
+		return builderInstallRecipe{}, err
+	}
+	requestedManager := packageManagerRouteKey(driver.Manager)
+	for _, recipe := range recipes {
+		if !strings.EqualFold(strings.TrimSpace(recipe.Capability), capability) {
+			continue
+		}
+		manager := packageManagerRouteKey(recipe.Manager)
+		if manager == "" {
+			continue
+		}
+		if requestedManager != "" && requestedManager != "host" && manager != requestedManager {
+			continue
+		}
+		if (requestedManager == "" || requestedManager == "host") && !installers[manager] {
+			continue
+		}
+		if strings.TrimSpace(recipe.Package) == "" {
+			continue
+		}
+		return recipe, nil
+	}
+	if requestedManager != "" && requestedManager != "host" {
+		return builderInstallRecipe{}, fmt.Errorf("no eligible %s Installer Manager recipe for %s", requestedManager, capability)
+	}
+	return builderInstallRecipe{}, fmt.Errorf("no eligible installer Package for %s", capability)
 }
 
 func builderInstallerProvides(capabilities []string, target string) bool {
@@ -251,11 +333,17 @@ func builderInstallerProvides(capabilities []string, target string) bool {
 
 func (s *Supervisor) executeBuilderInstallPlan(ctx context.Context, step builderInstallPlan) error {
 	if step.Driver != nil {
+		if err := s.validateRunnerImplementation(step.Driver); err != nil {
+			return err
+		}
+		if step.Driver.Kind == DriverPackageInstall {
+			return s.executePackageInstallProvision(ctx, step)
+		}
 		plan, err := scriptedBuilderInstallPlan(step.ServiceID, *step.Driver)
 		if err != nil {
 			return err
 		}
-		state, err := ReconcileLoadPlan(ctx, plan, builderInstallerTaskAdapter{packages: s.packageAdapter, script: s.scriptTaskAdapter(), permission: s.OpenDisplayPermission})
+		state, err := ReconcileLoadPlan(ctx, plan, builderInstallerTaskAdapter{packages: s.packageAdapter, script: s.scriptTaskAdapterForPackage(step.Driver.ImplementationPackage), permission: s.OpenDisplayPermission})
 		if err != nil {
 			return err
 		}
@@ -271,6 +359,82 @@ func (s *Supervisor) executeBuilderInstallPlan(ctx context.Context, step builder
 	return adapter.Install(ctx, step.Recipe.Manager, PocketPackage{Name: step.Recipe.Package, Binary: step.Recipe.Binary})
 }
 
+// executePackageInstallProvision applies a declarative package-install
+// runner through the exact Installer Manager Package named by its
+// implementation. The registry recipe is only a description of intent; the
+// selected Manager owns native command construction and execution.
+func (s *Supervisor) executePackageInstallProvision(ctx context.Context, step builderInstallPlan) error {
+	if step.Driver == nil {
+		return errors.New("package-install runner is missing")
+	}
+	driver := *step.Driver
+	if strings.TrimSpace(driver.Package) == "" {
+		return fmt.Errorf("package-install runner for %s was not resolved to a package", step.Requirement.Capability)
+	}
+	action := strings.ToLower(strings.TrimSpace(driver.Action))
+	if action == "" {
+		action = "install"
+	}
+	if action != "install" {
+		return fmt.Errorf("package-install runner supports only install, got %q", action)
+	}
+	adapter, err := s.packageInstallerForRunner(&driver)
+	if err != nil {
+		return err
+	}
+	installed, err := adapter.Verify(ctx, driver.Manager, driver.Package, driver.Binary)
+	if err != nil {
+		return fmt.Errorf("verify package %s: %w", driver.Package, err)
+	}
+	if installed {
+		return nil
+	}
+	if err := adapter.Install(ctx, driver.Manager, PocketPackage{Name: driver.Package, Binary: driver.Binary}); err != nil {
+		return fmt.Errorf("install package %s: %w", driver.Package, err)
+	}
+	return nil
+}
+
+// packageInstallerForRunner resolves the implementation Package named by a
+// package-install runner. In an explicit composition, absence is an error;
+// the unconfigured development runtime may use its injected adapter so tests
+// and local development keep the same declarative path.
+func (s *Supervisor) packageInstallerForRunner(driver *Driver) (PackageAdapter, error) {
+	if driver == nil {
+		return nil, errors.New("package-install runner is missing")
+	}
+	implementation := strings.TrimSpace(driver.ImplementationPackage)
+	if implementation == "" {
+		return nil, errors.New("package-install runner requires an implementation Package")
+	}
+	plugin, found := s.resolveExecutionPlugin(implementation, "", driver.PluginVersion, PackageRoleManager)
+	if found && plugin != nil {
+		invoker, ok := plugin.(PluginInvoker)
+		if !ok {
+			return nil, fmt.Errorf("installer Manager Package %q does not support the typed installer protocol", implementation)
+		}
+		adapter := newScopedPackageInstallerAdapter(invoker, implementation, driver.Manager)
+		if adapter == nil {
+			return nil, fmt.Errorf("installer Manager Package %q is unavailable", implementation)
+		}
+		return adapter, nil
+	}
+	s.packageSelectionMu.RLock()
+	compositionConfigured := s.compositionConfigured
+	s.packageSelectionMu.RUnlock()
+	if compositionConfigured {
+		return nil, fmt.Errorf("runner implementation Package %q is not selected", implementation)
+	}
+	adapter := s.packageAdapter
+	if isUnavailablePackageAdapter(adapter) && s.allowInstallerFallback.Load() {
+		adapter = HostPackageAdapter{}
+	}
+	if adapter != nil {
+		return adapter, nil
+	}
+	return UnavailablePackageAdapter{}, nil
+}
+
 func scriptedBuilderInstallPlan(serviceID string, driver Driver) (LoadPlan, error) {
 	tasks := append([]LoadTask(nil), driver.Tasks...)
 	if len(driver.Run) > 0 {
@@ -284,7 +448,7 @@ func scriptedBuilderInstallPlan(serviceID string, driver Driver) (LoadPlan, erro
 		for used[id] {
 			id = "service-" + id
 		}
-		tasks = append(tasks, LoadTask{ID: id, Action: LoadTaskShellScript, DependsOn: dependencies, Run: cloneLoadScriptVariants(driver.Run)})
+		tasks = append(tasks, LoadTask{ID: id, Action: LoadTaskShellScript, Package: driver.TargetPackage, DependsOn: dependencies, Run: cloneLoadScriptVariants(driver.Run)})
 	}
 	for index := range tasks {
 		// The enclosing Organizer approval is the single explicit grant for the

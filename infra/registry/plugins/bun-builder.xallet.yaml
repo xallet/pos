@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.bun
 transport: ipc
-executable: backend/bin/xallet-package-bun-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: bun
+      name: Bun
+      kind: runtime
+      commands:
+        - bun
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.bun
+        - runtime.javascript
+  provides:
+    - builder.observe.bun
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

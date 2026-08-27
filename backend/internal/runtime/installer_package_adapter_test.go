@@ -14,6 +14,8 @@ type recordingInstallerPlugin struct {
 	invocations     []PluginInvocation
 	recipes         []installerprotocol.BuilderRecipe
 	catalogManagers []string
+	verifySet       bool
+	verifyInstalled bool
 }
 
 func (p *recordingInstallerPlugin) ID() string {
@@ -26,6 +28,7 @@ func (p *recordingInstallerPlugin) ID() string {
 func (p *recordingInstallerPlugin) Descriptor() pluginprotocol.Descriptor {
 	return pluginprotocol.Descriptor{
 		ID: p.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles:        []string{"manager"},
 		Kinds:        []pluginprotocol.Kind{pluginprotocol.KindManager},
 		Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityRemove, pluginprotocol.CapabilityObserve},
 	}
@@ -48,9 +51,13 @@ func (p *recordingInstallerPlugin) Invoke(_ context.Context, invocation PluginIn
 	if request.Operation == installerprotocol.OperationCatalog {
 		p.catalogManagers = append(p.catalogManagers, request.Manager)
 	}
+	installed := request.Operation == installerprotocol.OperationInstall
+	if request.Operation == installerprotocol.OperationVerify && (!p.verifySet || p.verifyInstalled) {
+		installed = true
+	}
 	payload, _ := json.Marshal(installerprotocol.Response{
 		Protocol: installerprotocol.Version, RequestID: request.RequestID, OK: true,
-		Installed: request.Operation == installerprotocol.OperationVerify || request.Operation == installerprotocol.OperationInstall,
+		Installed: installed,
 		Recipes:   p.recipes,
 	})
 	return pluginprotocol.Result{Payload: payload}, nil

@@ -3,25 +3,16 @@ name: Python Builder Package
 version: 0.1.0
 publisher: xallet
 category: host-bootstrap
-summary: Installs and verifies Python for Pocket Items that require a Python Builder Package.
+summary: Makes a Python Builder Package available through the Computer's selected Installer Manager.
 capabilities:
   - runtime.python
 runners:
   desktop:
     name: Install Python on the Computer
-    driver: scripted-load
-    action: shell
-    binary: python3
-    run:
-      darwin:
-        shell: bash
-        script: brew install python@3.12
-      linux:
-        shell: bash
-        script: sudo apt-get update && sudo apt-get install -y python3
-      wsl:
-        shell: bash
-        script: sudo apt-get update && sudo apt-get install -y python3
-      windows:
-        shell: powershell
-        script: winget install --id Python.Python.3.12 --exact --accept-source-agreements --accept-package-agreements
+    driver: package-install
+    implementation: xallet.io/installer-manager
+    manager: host
+    capability: runtime.python
+    binaries:
+      - python3
+      - python

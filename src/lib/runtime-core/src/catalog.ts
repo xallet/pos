@@ -116,7 +116,7 @@ function hostForRunner(runnerId: string, runner: XalletRegistryRunner): XalletHo
   if (isDeployRunner(runner) || runner.driver === 'remote-control') {
     return runnerId;
   }
-  if (runner.driver === 'process' || runner.driver === 'oci') {
+  if (runner.driver === 'process' || runner.driver === 'oci' || runner.driver === 'package-install') {
     return 'desktop';
   }
   return undefined;
@@ -164,6 +164,16 @@ function driverForRunner(runner: XalletRegistryRunner): DesktopDriver | BrowserD
         command: runner.binary ?? runner.command ?? '',
         args: runner.args,
         cwd: runner.cwd,
+      };
+    case 'package-install':
+      return {
+        kind: 'package-install',
+        implementation: runner.implementation ?? '',
+        manager: runner.manager,
+        capability: runner.capability,
+        package: runner.package,
+        binary: runner.binary,
+        binaries: runner.binaries,
       };
     case 'virtual-machine':
       return {

@@ -393,21 +393,21 @@ type V1ComputerLoadSummary struct {
 // V1ComputerMonitorEntry is the compact operator view of one host Computer.
 // A Computer without fresh inventory remains visible with unknown health.
 type V1ComputerMonitorEntry struct {
-	NodeID                       string                `json:"nodeId"`
-	Platform                     string                `json:"platform,omitempty"`
-	Placement                    string                `json:"placement"`
-	TrustLevel                   string                `json:"trustLevel"`
-	LastSeen                     time.Time             `json:"lastSeen,omitempty"`
-	ObservedAt                   time.Time             `json:"observedAt,omitempty"`
-	Health                       V1ComputerHealth      `json:"health"`
-	Loads                        V1ComputerLoadSummary `json:"loads"`
-	PackageCount                 int                   `json:"packageCount,omitempty"`
-	ManagerPackageCount          int                   `json:"managerPackageCount,omitempty"`
-	BuilderPackageCount          int                   `json:"builderPackageCount,omitempty"`
-	BrowserContextCount          int                   `json:"browserContextCount,omitempty"`
-	AvailableBrowserContextCount int                   `json:"availableBrowserContextCount,omitempty"`
-	GuestComputerCount           int                   `json:"guestComputerCount,omitempty"`
-	RunningGuestComputerCount    int                   `json:"runningGuestComputerCount,omitempty"`
+	NodeID                    string                `json:"nodeId"`
+	Platform                  string                `json:"platform,omitempty"`
+	Placement                 string                `json:"placement"`
+	TrustLevel                string                `json:"trustLevel"`
+	LastSeen                  time.Time             `json:"lastSeen,omitempty"`
+	ObservedAt                time.Time             `json:"observedAt,omitempty"`
+	Health                    V1ComputerHealth      `json:"health"`
+	Loads                     V1ComputerLoadSummary `json:"loads"`
+	PackageCount              int                   `json:"packageCount,omitempty"`
+	ManagerPackageCount       int                   `json:"managerPackageCount,omitempty"`
+	BuilderPackageCount       int                   `json:"builderPackageCount,omitempty"`
+	LinkContextCount          int                   `json:"linkContextCount,omitempty"`
+	AvailableLinkContextCount int                   `json:"availableLinkContextCount,omitempty"`
+	GuestComputerCount        int                   `json:"guestComputerCount,omitempty"`
+	RunningGuestComputerCount int                   `json:"runningGuestComputerCount,omitempty"`
 }
 
 // V1ComputerDetail combines the monitor entry with the observed Package,

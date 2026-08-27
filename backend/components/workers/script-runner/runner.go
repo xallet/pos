@@ -167,7 +167,10 @@ func (h Handler) observe(request pluginprotocol.Request, status, health string) 
 }
 
 func (h Handler) workerObservation(request pluginprotocol.Request, status, health string) *pluginprotocol.Observation {
-	packageID := workerPackageIDWithFallback(request, h.config.PluginID)
+	packageID := strings.TrimSpace(request.TargetPackageID)
+	if packageID == "" {
+		packageID = workerPackageIDWithFallback(request, h.config.PluginID)
+	}
 	workerID := workerIDWithFallback(request, packageID)
 	return &pluginprotocol.Observation{
 		ResourceCount: 1, ReadyCount: 1,

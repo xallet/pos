@@ -22,6 +22,7 @@ runners:
   local:
     name: Start QEMU display virtualizer
     driver: virtual-machine
+    implementation: xallet.io/virtualizer-organizer
     image: xallet-vm/display-linux:24.04
     hypervisor: qemu
     disk: 40G

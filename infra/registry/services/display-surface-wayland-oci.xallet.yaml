@@ -13,6 +13,7 @@ runners:
   oci:
     name: Start OCI Wayland display surface
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/display-wayland:local
     pullPolicy: never
     build:

@@ -14,7 +14,10 @@ capabilities:
 provides:
   - shell.probe
 transport: ipc
-executable: backend/bin/xallet-package-shell-organizer
+driver: xallet.io/shell-probe
+config:
+  maxArgs: 64
+executable: backend/bin/xallet-package-shell-probe
 permissions:
   - process
   - filesystem:project

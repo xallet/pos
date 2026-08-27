@@ -48,6 +48,7 @@ runners:
   local:
     name: Browserless Chromium
     driver: oci
+    implementation: xallet.io/oci-manager
     image: ghcr.io/browserless/chromium:latest
     pullPolicy: always
     engine:

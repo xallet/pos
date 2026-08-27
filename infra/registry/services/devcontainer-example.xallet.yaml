@@ -16,6 +16,7 @@ runners:
   local:
     name: Dev Container Local
     driver: devcontainer
+    implementation: xallet.io/oci-manager
     devcontainer:
       name: Node.js Example
       image: mcr.microsoft.com/devcontainers/javascript-node:20

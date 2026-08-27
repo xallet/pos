@@ -103,6 +103,9 @@ func runtimeWorkerPackageID(store *Store, state State) string {
 	if !found || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverProcess {
 		return ""
 	}
+	if targetPackageID := strings.TrimSpace(target.Driver.TargetPackage); targetPackageID != "" {
+		return targetPackageID
+	}
 	return strings.TrimSpace(target.Driver.Package)
 }
 

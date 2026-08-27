@@ -39,6 +39,7 @@ runners:
   local:
     name: Start local engine provider
     driver: process
+    implementation: xallet.io/process-runner
     action: start
     binary: jangolova
     args:

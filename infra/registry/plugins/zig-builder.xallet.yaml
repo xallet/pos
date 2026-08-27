@@ -14,6 +14,20 @@ capabilities:
 provides:
   - builder.observe.zig
 transport: ipc
-executable: backend/bin/xallet-package-zig-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: zig
+      name: Zig
+      kind: compiler
+      commands:
+        - zig
+      versionArgs:
+        - version
+      capabilities:
+        - build.zig
+  provides:
+    - builder.observe.zig
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

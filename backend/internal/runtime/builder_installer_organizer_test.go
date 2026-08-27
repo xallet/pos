@@ -2,12 +2,14 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
 	installerprotocol "github.com/akive/xallet/backend/protocol/installer"
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/installerprobe"
 )
 
@@ -137,6 +139,127 @@ func TestBuilderInstallerPrefersRegistryScriptedLoadServiceForCustomBuilderPacka
 	}
 }
 
+func TestBuilderInstallerSelectsRegistryPackageInstallService(t *testing.T) {
+	service := Manifest{
+		ID: "service-jq", ServiceID: "xallet.host.jq", Name: "JQ Builder",
+		Capabilities: []string{"runtime.jq"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverPackageInstall, ImplementationPackage: "xallet.io/installer-manager",
+			Manager: "host", Package: "jq", Binary: "jq", Action: "install",
+		}}},
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog([]Manifest{service})), nil)
+	planService, driver, found, err := supervisor.builderInstallServiceFor(PocketBuilderRequirement{Capability: "runtime.jq"})
+	if err != nil {
+		t.Fatalf("select package-install service: %v", err)
+	}
+	if !found || planService.ServiceID != service.ServiceID || driver == nil || driver.Kind != DriverPackageInstall || driver.Manager != "host" || driver.Package != "jq" {
+		t.Fatalf("unexpected package-install service selection: service=%+v driver=%+v found=%t err=%v", planService, driver, found, err)
+	}
+}
+
+func TestBuilderInstallerResolvesCapabilityDrivenPackageInstallThroughSelectedManager(t *testing.T) {
+	service := Manifest{
+		ID: "service-python", ServiceID: "xallet.host.python", Name: "Python Builder",
+		Capabilities: []string{"runtime.python"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverPackageInstall, ImplementationPackage: "xallet.io/installer-manager",
+			Manager: "host", Capability: "runtime.python", Binaries: []string{"python3", "python"}, Action: "install",
+		}}},
+	}
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{service}), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-python", DisplayName: "Python"}); err != nil {
+		t.Fatalf("put entity: %v", err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("publish inventory: %v", err)
+	}
+	inventory.Packages = []HostRuntimePackage{{
+		Schema: "xallet.runtime.package.v1", ID: packageManagerPackageID("homebrew"), Name: "Homebrew",
+		Roles: []PackageRole{PackageRoleManager}, SourceKind: "installer", Capabilities: []string{"package.install"},
+		Ownership: "observed", Status: "available", ObservedAt: time.Now().UTC(),
+	}}
+	inventory.Installations = nil
+	inventory.Relations = nil
+	if err := control.applyHostRuntimeInventory(inventory); err != nil {
+		t.Fatalf("apply installer inventory: %v", err)
+	}
+
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	plugin := &recordingInstallerPlugin{
+		recipes:         []installerprotocol.BuilderRecipe{{Capability: "runtime.python", Manager: "homebrew", Package: "python@3.12", Binary: "python3"}},
+		verifySet:       true,
+		verifyInstalled: false,
+	}
+	supervisor.SetPlugin(plugin)
+	plan, err := supervisor.planBuilderInstall(context.Background(), control, []PocketBuilderRequirement{{Capability: "runtime.python"}})
+	if err != nil {
+		t.Fatalf("resolve capability-driven install: %v", err)
+	}
+	if len(plan) != 1 || plan[0].Driver == nil || plan[0].Driver.Package != "python@3.12" || plan[0].Driver.Manager != "homebrew" || plan[0].Driver.Binary != "python3" {
+		t.Fatalf("installer recipe was not resolved into the declarative runner: %+v", plan)
+	}
+	if err := supervisor.executeBuilderInstallPlan(context.Background(), plan[0]); err != nil {
+		t.Fatalf("execute resolved package install: %v", err)
+	}
+	if len(plugin.invocations) != 3 || plugin.invocations[0].Operation != pluginprotocol.OperationObserve ||
+		plugin.invocations[1].Operation != pluginprotocol.OperationObserve || plugin.invocations[2].Operation != pluginprotocol.OperationApply {
+		t.Fatalf("expected catalog, verify, and install through selected Manager Package, got %+v", plugin.invocations)
+	}
+}
+
+func TestBuilderServiceCandidatesIncludePackageInstallServices(t *testing.T) {
+	service := Manifest{
+		ID: "service-jq", ServiceID: "xallet.host.jq", Name: "JQ Builder",
+		Capabilities: []string{"runtime.jq"},
+		Hosts: map[HostKind]HostTarget{HostDesktop: {Enabled: true, Driver: &Driver{
+			Kind: DriverPackageInstall, ImplementationPackage: "xallet.io/installer-manager",
+			Package: "jq", Binary: "jq",
+		}}},
+	}
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{service}), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	candidates := store.ControlPlane().builderServiceCandidates()
+	if len(candidates) != 1 || candidates[0].ID != service.ServiceID || candidates[0].Commands[0] != "jq" || candidates[0].Capabilities[0] != "runtime.jq" {
+		t.Fatalf("package-install service was not exposed as a Builder candidate: %+v", candidates)
+	}
+}
+
+func TestBuilderInstallerExecutesPackageInstallThroughSelectedManagerPackage(t *testing.T) {
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
+	plugin := &recordingInstallerPlugin{verifySet: true, verifyInstalled: false}
+	supervisor.SetPlugin(plugin)
+	step := builderInstallPlan{
+		Requirement: PocketBuilderRequirement{Capability: "runtime.jq"}, ServiceID: "xallet.host.jq",
+		Driver: &Driver{
+			Kind: DriverPackageInstall, ImplementationPackage: plugin.ID(), Manager: "homebrew",
+			Package: "jq", Binary: "jq", Action: "install",
+		},
+	}
+	if err := supervisor.executeBuilderInstallPlan(context.Background(), step); err != nil {
+		t.Fatalf("execute package-install service: %v", err)
+	}
+	if len(plugin.invocations) != 2 || plugin.invocations[0].Operation != pluginprotocol.OperationObserve || plugin.invocations[1].Operation != pluginprotocol.OperationApply {
+		t.Fatalf("expected verify and install through selected Manager Package, got %+v", plugin.invocations)
+	}
+	var request installerprotocol.Request
+	if err := json.Unmarshal(plugin.invocations[1].Intent, &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Operation != installerprotocol.OperationInstall || request.Manager != "homebrew" || request.Package != "jq" || request.Binary != "jq" {
+		t.Fatalf("unexpected package-install intent: %+v", request)
+	}
+}
+
 func TestBuilderInstallerExecutesApprovedRegistryServiceScript(t *testing.T) {
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
 	step := builderInstallPlan{
@@ -147,5 +270,63 @@ func TestBuilderInstallerExecutesApprovedRegistryServiceScript(t *testing.T) {
 	}
 	if err := supervisor.executeBuilderInstallPlan(context.Background(), step); err != nil {
 		t.Fatalf("execute approved service script: %v", err)
+	}
+}
+
+func TestBuilderInstallerExecutesRegistryRunnerThroughSelectedWorkerPackage(t *testing.T) {
+	service, err := registryToManifest(RegistryManifest{
+		ID: "xallet.host.acme-cli", Name: "Acme CLI", Version: "0.1.0",
+		Capabilities: []string{"runtime.acme-cli"},
+		Runners: map[string]RegistryRunner{
+			"desktop": {
+				Driver: "scripted-load", Implementation: "xallet.io/script-runner",
+				ImplementationVersion: "^0.1.0",
+				Package:               "acme-cli",
+				Run:                   map[string]LoadScriptVariant{"default": {Shell: LoadShellSH, Script: "printf installed"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("convert registry service: %v", err)
+	}
+	store, err := NewPersistentStore(HostDesktop, NewCatalog([]Manifest{service}), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	control := store.ControlPlane()
+	if _, err := control.PutEntity(EntityInput{ID: "entity-acme", DisplayName: "Acme"}); err != nil {
+		t.Fatalf("put entity: %v", err)
+	}
+	if _, err := control.PublishLocalRuntimeInventory(nil); err != nil {
+		t.Fatalf("publish inventory: %v", err)
+	}
+
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	worker := &recordingWorkerPackage{}
+	supervisor.SetPlugin(worker)
+	if err := supervisor.ApplyPluginComposition(context.Background(), []PluginManifest{{
+		ID: worker.ID(), Version: worker.Descriptor().Version, Protocol: pluginprotocol.Version,
+		Roles: []PackageRole{PackageRoleWorker}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindWorker},
+		Surfaces: worker.Descriptor().Surfaces, Capabilities: worker.Descriptor().Capabilities,
+	}}); err != nil {
+		t.Fatalf("activate selected Worker composition: %v", err)
+	}
+	plan, err := supervisor.planBuilderInstall(context.Background(), control, []PocketBuilderRequirement{{Capability: "runtime.acme-cli"}})
+	if err != nil {
+		t.Fatalf("plan registry service: %v", err)
+	}
+	if len(plan) != 1 || plan[0].Driver == nil || plan[0].Driver.ImplementationPackage != worker.ID() || plan[0].Driver.TargetPackage != "acme-cli" {
+		t.Fatalf("registry runner did not retain implementation and target Package identities: %+v", plan)
+	}
+	if err := supervisor.executeBuilderInstallPlan(context.Background(), plan[0]); err != nil {
+		t.Fatalf("execute registry runner: %v", err)
+	}
+	if len(worker.invocations) != 1 {
+		t.Fatalf("expected one selected Worker invocation, got %d", len(worker.invocations))
+	}
+	invocation := worker.invocations[0]
+	if invocation.PackageID != worker.ID() || invocation.TargetPackageID != "acme-cli" || invocation.Driver == nil || invocation.Driver.Command != "sh" || len(invocation.Driver.Args) != 3 || invocation.Driver.Args[0] != "-eu" || invocation.Driver.Args[1] != "-c" {
+		t.Fatalf("unexpected registry Worker invocation: %+v", invocation)
 	}
 }

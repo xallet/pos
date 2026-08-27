@@ -239,7 +239,7 @@ export function MainPeerHome({ onOpenBrowser }: Props) {
           <dl>
             <div><dt>Packages</dt><dd>{computer?.packageCount ?? 0}</dd></div>
             <div><dt>Builders</dt><dd>{computer?.builderPackageCount ?? 0}</dd></div>
-            <div><dt>Browser contexts</dt><dd>{computer?.availableBrowserContextCount ?? 0}</dd></div>
+			<div><dt>Link contexts</dt><dd>{computer?.availableLinkContextCount ?? 0}</dd></div>
           </dl>
         </article>
 

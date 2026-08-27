@@ -97,7 +97,7 @@ backend/
       display-organizer/
     managers/
       browser/
-      browser-observer/
+      software-probe/
       installer/
       installer-observer/
       oci-observer/
@@ -152,6 +152,12 @@ Directory rules:
   public `backend/sdk/builderpackage` and `backend/sdk/installerpackage` SDKs.
   Generic and scoped Package components now depend on those SDKs directly,
   while the boundary checker rejects cross-component implementation imports.
+- [x] Registry Package definitions are declarative: `driver` selects a
+  reusable implementation and `config` supplies Package-owned configuration.
+  Builder and installer Manager families now share their driver entrypoints;
+  the build helper compiles each unique referenced driver rather than one
+  binary per Package definition. See
+  [Declarative Package Composition](../declarative-package-model.md).
 
 ## Implemented in the current slice
 
@@ -242,10 +248,9 @@ Directory rules:
 - [x] Durable Computer inventory persistence uses the kernel
   `ComputerInventoryStore` boundary; runtime validates the Package/Worker/
   Container graph and adapts the versioned observation payload to SQLite.
-- [x] Browser context bindings and browser-Link inbox queue persistence use
-  kernel `BrowserBindingStore` and `BrowserInboxStore` boundaries; runtime
-  retains context eligibility, approval, signature, capability, and command
-  policy.
+- [x] Link context bindings and Link command queue persistence use the kernel
+  `LinkBindingStore` and `LinkCommandStore` boundaries; runtime retains
+  context eligibility, approval, signature, capability, and command policy.
 - [x] Node endpoint persistence and delivery status updates use the kernel
   `NodeEndpointStore` boundary; runtime retains URL safety, Node trust,
   endpoint selection, replication policy, and network effects.
@@ -381,9 +386,11 @@ Directory rules:
   Bun, Deno, Perl, Ruby, Lua, .NET, Kotlin, GCC, Clang, Swift, and Zig
   observations; xalletd merges generic and scoped Builder facts while
   retaining observation provenance.
-- [x] The first standalone Manager Package,
-  `xallet.io/browser-observer`, observes browser Manager Packages and returns
-  normalized browser capability facts without local application paths.
+- [x] The generic Package Observer Organizer driver observes registry-defined
+  software candidates and returns normalized Package facts without local
+  application paths. Candidate identities, related Packages, and relationships
+  come from independently selected registry Packages; no software-family
+  catalog is embedded in xalletd.
 - [x] `xallet.io/installer-observer` observes installer Manager Packages,
   installed software, and normalized `provides` relationships through the
   public observation contract.
@@ -391,10 +398,10 @@ Directory rules:
   installation, removal, upgrade, and listing actions through
   `xallet.installer.v1`; the kernel uses it for approved Builder prerequisite
   installation when selected.
-- [x] Browser tab and DOM execution is formalized as the
-  `xallet.browser.link.v1` Link-peer boundary. The kernel retains binding,
-  authorization, expiry, signatures, inbox state, and audit; the extension
-  retains browser API execution.
+- [x] Provider-specific Link execution is formalized as the
+  `xallet.link.v1` Link-peer boundary. The kernel retains binding,
+  authorization, expiry, signatures, command state, and audit; each Link
+  Package retains its provider API execution.
 - [x] `xallet.io/oci-observer` observes Docker, Podman, and Apple Container as
   Manager/Builder Packages while keeping engine health and Container state in
   their own runtime observations.
@@ -427,8 +434,8 @@ Directory rules:
   persistent local Package IPC, including capture, input, recording, and
   permission onboarding.
 - [x] `xallet.io/shell-organizer` owns declared command health probes through
-  `xallet.shell.v1`; command execution and native output remain inside the
-  Organizer Package.
+  `xallet.shell.v1`; its reusable `xallet.io/shell-probe` driver owns command
+  execution and native output inside the Organizer Package.
 - [x] `xallet.io/script-runner` owns approved load-plan shell execution as a
   Worker action; xalletd retains only task planning and lifecycle projection.
 - [x] `xallet.io/process-runner` owns long-running native process Workers over
@@ -484,11 +491,11 @@ Directory rules:
   public `backend/sdk/toolchainprobe` SDK; the Toolchain Observer Builder
   Package and xalletd's unconfigured fallback consume its normalized
   observations.
-- [x] The platform-specific browser candidate and path probe lives in the
-  public `backend/sdk/browserprobe` SDK; the Browser Manager Package and
-  xalletd's unconfigured fallback consume its normalized observations,
-  including known browser-engine Builder Packages and their `hosts`
-  relationships.
+- [x] Generic application candidate and path probing lives in the public
+  `backend/sdk/packageprobe` SDK; the Package Observer Organizer consumes
+  registry-declared identities and emits normalized observations, including
+  related Packages and their declared relationships. xalletd has no
+  software-family fallback or catalog.
 - [x] The platform-specific virtualizer candidate and version probe lives in
   the public `backend/sdk/virtualizerprobe` SDK; the Virtualizer Observer
   Organizer Package and xalletd's unconfigured fallback consume its normalized
@@ -517,14 +524,16 @@ Directory rules:
 - [x] Bounded command health probing lives in the public
   `backend/sdk/shellprobe` SDK; the Shell Organizer Package and xalletd's
   unconfigured fallback consume only typed health results without command
-  output or environment values.
+  output or environment values. The Package selects the reusable
+  `xallet.io/shell-probe` driver and validates its typed `maxArgs` config at
+  startup.
 - [x] Placement-safe Computer environment probing lives in the public
   `backend/sdk/computerprobe` SDK; the Computer Observer Organizer Package and
   xalletd's unconfigured fallback consume aggregate facts without interface
   names, addresses, host paths, or process details.
-- [x] `npm run build:packages` produces all 62 registry Package entrypoints at
-  the executable paths declared by their manifests, including cross-platform
-  target selection.
+- [x] `npm run build:packages` produces every unique driver referenced by the
+  registry Package manifests at the executable paths they declare, including
+  cross-platform target selection.
 - [x] Supervisor shutdown stops lifecycle-managed Package processes and lets
   persistent Package IPC servers remove their endpoints before `xalletd`
   exits; the Display Organizer entrypoint now participates in signal-aware
@@ -700,13 +709,12 @@ only through the versioned IPC/RPC contract.
 - [x] Bind selected Package adapters only after capability/role resolution;
   the Supervisor no longer activates the first matching manifest in a
   composition.
-- [x] Give every extracted Package its own executable, manifest, tests, and
-  protocol client/server implementation in its scoped directory. The static
-  `xallet-package-boundary-check` now enforces the one-to-one relationship
-  between registry manifests and command entrypoints, verifies that each
-  command imports the matching scoped implementation, and requires tests in
-  that implementation package. All registry Package commands expose the
-  versioned Package protocol through their scoped implementation; ACP keeps
+- [x] Give every extracted Package family a scoped implementation, manifest,
+  tests, and protocol client/server implementation. Declarative Package
+  manifests may share a driver executable; `xallet-package-boundary-check`
+  verifies that every manifest points to a driver command, that the command
+  imports the matching scoped implementation, and that the implementation has
+  tests. All registry drivers expose the versioned Package protocol; ACP keeps
   its documented stdio transport while the other registry Packages support
   persistent local IPC.
 
@@ -843,9 +851,9 @@ capabilities exist, and which Package supplied each observation.
 - [x] Let the `xallet.io/installer-manager` Manager Package verify, install,
   remove, upgrade, list host packages, and discover Builder recipes through
   `xallet.installer.v1`.
-- [x] Keep browser tab, DOM, scripting, and screenshot execution in the
-  browser Link peer through `xallet.browser.link.v1`; keep only authorization,
-  durable inbox state, and signed routing in the kernel.
+- [x] Keep provider-specific context and command execution in the selected
+  Link Package through `xallet.link.v1`; keep only authorization, durable
+  command state, and signed routing in the kernel.
 - [x] Admit browser-use context binding through the kernel. Runtime context
   eligibility remains local to the Computer observation, while the selected
   Manager Package and Computer Node are resolved and audited before the Link
@@ -885,6 +893,12 @@ capabilities exist, and which Package supplied each observation.
   development registry. Each reuses the public Installer Probe SDK and typed
   installer protocol while remaining a separately supervised IPC process;
   composition selection determines which provider Packages are active.
+- [x] Add the declarative `package-install` runner. Builder provisioning can
+  now select the existing Installer Manager Package by implementation, verify
+  the target Package, and issue a typed install request without creating a new
+  executable or embedding a native package-manager command in xalletd. Custom
+  preparation remains available through the explicitly approved
+  `scripted-load` runner.
 - [x] Let the Toolchain Builder Package expose executable requirements and
   health, including service-declared candidates through `xallet.builder.v1`.
 - [x] Let Worker Packages perform user or service work and emit events. The
@@ -975,9 +989,9 @@ Managers and Builders without changing its portable declaration.
 - [x] Make display-control HTTP routes independently selectable as an
   Interface Package. The display route group crosses the public HTTP facade
   and can be omitted without mounting the legacy `/api/display/*` surface.
-- [x] Make browser/mobile Link inbox routes independently selectable as an
-  Interface Package. The Link route group crosses the public HTTP facade and
-  can be omitted without mounting `/api/browser/inbox/*`.
+- [x] Make Link command routes independently selectable as an Interface
+  Package. The Link route group crosses the public HTTP facade and can be
+  omitted without mounting `/api/link/commands/*`.
 - [x] Make registry and composition HTTP routes independently selectable as an
   Interface Package. The registry route group crosses the public HTTP facade
   and can be omitted without mounting `/api/registry/*`.
@@ -1070,13 +1084,14 @@ it.
   imports: `go test -run '^$' ./components/... ./sdk/... ./cmd/xallet-package-*`
   compiles the independent projects, and `xallet-package-boundary-check`
   enforces their import boundaries.
-- [x] Build all registry Package entrypoints independently into the manifest
-  paths with `npm run build:packages`; the cross-platform helper discovers
-  `xallet-package-*` commands without starting them.
+- [x] Build all registry Package drivers into the manifest paths with
+  `npm run build:packages`; the cross-platform helper discovers unique
+  executables from registry data without starting them.
 - [x] Enforce registry Package artifact alignment with
-  `xallet-package-boundary-check`: every plugin manifest maps to one command,
-  one scoped implementation, and a tested implementation directory, and no
-  registry command can exist without a manifest.
+  `xallet-package-boundary-check`: every plugin manifest maps to an existing
+  driver command, the command imports one scoped implementation, and that
+  implementation has tests. Multiple manifests may intentionally share a
+  driver.
 - [x] Run the Package contract over local IPC. The contract test also covers
   persistent Package IPC and state namespacing.
 - [x] Run the same Package contract over authenticated RPC on a trusted Node;

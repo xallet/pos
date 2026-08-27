@@ -46,10 +46,10 @@ const (
 )
 
 const (
-	ControlEventNodeRegistered          = packagekernel.ControlEventNodeRegistered
-	ControlEventNodeSeen                = packagekernel.ControlEventNodeSeen
-	ControlEventBrowserContextAvailable = packagekernel.ControlEventBrowserContextAvailable
-	ControlEventWorkerEvent             = packagekernel.ControlEventWorkerEvent
+	ControlEventNodeRegistered       = packagekernel.ControlEventNodeRegistered
+	ControlEventNodeSeen             = packagekernel.ControlEventNodeSeen
+	ControlEventLinkContextAvailable = packagekernel.ControlEventLinkContextAvailable
+	ControlEventWorkerEvent          = packagekernel.ControlEventWorkerEvent
 )
 
 type DriverKind string
@@ -62,12 +62,17 @@ const (
 	DriverNodePod        DriverKind = "nodepod"
 	DriverDeployCommand  DriverKind = "deploy-command"
 	DriverRemoteControl  DriverKind = "remote-control"
-	// DriverBrowserContext is a proxy Load. It represents Xallet's approved
-	// connection to a paired browser context, never the browser process itself.
-	DriverBrowserContext DriverKind = "browser-context"
+	// DriverLinkContext is a proxy Load. It represents Xallet's approved
+	// connection to a context exposed by a paired Link Package.
+	DriverLinkContext    DriverKind = "link-context"
 	DriverVirtualMachine DriverKind = "virtual-machine"
 	DriverDevContainer   DriverKind = "devcontainer"
 	DriverScriptedLoad   DriverKind = "scripted-load"
+	// DriverPackageInstall is a declarative provisioning recipe. It delegates
+	// package installation to the selected Installer Manager Package; it is
+	// consumed by the Builder Installer Organizer and is not a user-runnable
+	// Load by itself.
+	DriverPackageInstall DriverKind = "package-install"
 )
 
 type VMHypervisor string
@@ -135,14 +140,32 @@ type Driver struct {
 	Provider       string            `json:"provider,omitempty"`
 	Component      string            `json:"component,omitempty"`
 	PluginVersion  string            `json:"pluginVersion,omitempty"`
-	Project        string            `json:"project,omitempty"`
-	RemoveCommand  string            `json:"removeCommand,omitempty"`
-	RemoveArgs     []string          `json:"removeArgs,omitempty"`
-	Package        string            `json:"package,omitempty"`
+	// ImplementationPackage identifies the selected reusable Package that
+	// executes this service runner. It is intentionally separate from Kind,
+	// which describes the neutral execution shape, and from TargetPackage,
+	// which identifies a produced or consumed Package when one exists.
+	ImplementationPackage string `json:"implementationPackage,omitempty"`
+	TargetPackage         string `json:"targetPackage,omitempty"`
+	// Manager identifies the native package-manager route requested by a
+	// package-install recipe. "host" or an empty value lets the selected
+	// Installer Manager choose the host's default manager.
+	Manager string `json:"manager,omitempty"`
+	// Capability asks the selected Installer Manager to resolve a provider-
+	// neutral Builder capability into its native package recipe. It is used
+	// when a registry service intentionally does not hardcode a package ID.
+	Capability    string   `json:"capability,omitempty"`
+	Project       string   `json:"project,omitempty"`
+	RemoveCommand string   `json:"removeCommand,omitempty"`
+	RemoveArgs    []string `json:"removeArgs,omitempty"`
+	Package       string   `json:"package,omitempty"`
 	// Binary is a privacy-safe executable name used to verify that a scripted
 	// service actually produced the Package it declares. It is never persisted as
 	// an absolute host path.
-	Binary          string                     `json:"binary,omitempty"`
+	Binary string `json:"binary,omitempty"`
+	// Binaries are ordered, privacy-safe executable names used by discovery
+	// when a resolved package can expose different binaries on different
+	// platforms. Binary remains the selected verification name when present.
+	Binaries        []string                   `json:"binaries,omitempty"`
 	Commands        []string                   `json:"commands,omitempty"`
 	PreviewPort     int                        `json:"previewPort,omitempty"`
 	InstallCommand  string                     `json:"installCommand,omitempty"`
@@ -373,21 +396,21 @@ type NodeTopologyDetail struct {
 // is "unknown" and ObservedAt is zero, which is distinct from a previously
 // reported Computer whose inventory has become stale.
 type ComputerMonitorEntry struct {
-	NodeID                       string              `json:"nodeId"`
-	Platform                     string              `json:"platform,omitempty"`
-	Placement                    NodePlacement       `json:"placement"`
-	TrustLevel                   NodeTrustLevel      `json:"trustLevel"`
-	LastSeen                     time.Time           `json:"lastSeen,omitempty"`
-	ObservedAt                   time.Time           `json:"observedAt,omitempty"`
-	Health                       ComputerHealth      `json:"health"`
-	Loads                        ComputerLoadSummary `json:"loads"`
-	PackageCount                 int                 `json:"packageCount,omitempty"`
-	ManagerPackageCount          int                 `json:"managerPackageCount,omitempty"`
-	BuilderPackageCount          int                 `json:"builderPackageCount,omitempty"`
-	BrowserContextCount          int                 `json:"browserContextCount,omitempty"`
-	AvailableBrowserContextCount int                 `json:"availableBrowserContextCount,omitempty"`
-	GuestComputerCount           int                 `json:"guestComputerCount,omitempty"`
-	RunningGuestComputerCount    int                 `json:"runningGuestComputerCount,omitempty"`
+	NodeID                    string              `json:"nodeId"`
+	Platform                  string              `json:"platform,omitempty"`
+	Placement                 NodePlacement       `json:"placement"`
+	TrustLevel                NodeTrustLevel      `json:"trustLevel"`
+	LastSeen                  time.Time           `json:"lastSeen,omitempty"`
+	ObservedAt                time.Time           `json:"observedAt,omitempty"`
+	Health                    ComputerHealth      `json:"health"`
+	Loads                     ComputerLoadSummary `json:"loads"`
+	PackageCount              int                 `json:"packageCount,omitempty"`
+	ManagerPackageCount       int                 `json:"managerPackageCount,omitempty"`
+	BuilderPackageCount       int                 `json:"builderPackageCount,omitempty"`
+	LinkContextCount          int                 `json:"linkContextCount,omitempty"`
+	AvailableLinkContextCount int                 `json:"availableLinkContextCount,omitempty"`
+	GuestComputerCount        int                 `json:"guestComputerCount,omitempty"`
+	RunningGuestComputerCount int                 `json:"runningGuestComputerCount,omitempty"`
 }
 
 // ComputerLoadSummary is the privacy-safe operational count of Load

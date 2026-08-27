@@ -18,7 +18,7 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 	}
 	cases := []packageCase{
 		{id: "xallet.io/apk-manager", name: "xallet-package-apk-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
-		{id: "xallet.io/browser-observer", name: "xallet-package-browser-observer", role: PackageRoleManager, kind: pluginprotocol.KindManager},
+		{id: "xallet.io/package-observer", name: "xallet-package-software-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/bun-builder", name: "xallet-package-bun-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/computer-observer", name: "xallet-package-computer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/deno-builder", name: "xallet-package-deno-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
@@ -60,7 +60,7 @@ func TestRegistryPackagesUsePersistentIPC(t *testing.T) {
 		{id: "xallet.io/scoop-manager", name: "xallet-package-scoop-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/snap-manager", name: "xallet-package-snap-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},
 		{id: "xallet.io/zig-builder", name: "xallet-package-zig-builder", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
-		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-organizer", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
+		{id: "xallet.io/shell-organizer", name: "xallet-package-shell-probe", role: PackageRoleOrganizer, kind: pluginprotocol.KindOrganizer},
 		{id: "xallet.io/toolchain-observer", name: "xallet-package-toolchain-observer", role: PackageRoleBuilder, kind: pluginprotocol.KindPackage},
 		{id: "xallet.io/virtualizer-observer", name: "xallet-package-virtualizer-observer", role: PackageRoleOrganizer, kind: pluginprotocol.KindVirtualizer},
 		{id: "xallet.io/winget-manager", name: "xallet-package-winget-manager", role: PackageRoleManager, kind: pluginprotocol.KindManager},

@@ -14,6 +14,20 @@ capabilities:
 provides:
   - builder.observe.php
 transport: ipc
-executable: backend/bin/xallet-package-php-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: php
+      name: PHP
+      kind: interpreter
+      commands:
+        - php
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.php
+  provides:
+    - builder.observe.php
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

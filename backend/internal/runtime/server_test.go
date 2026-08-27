@@ -27,16 +27,23 @@ func (f *fakeRunner) Run(ctx context.Context, dir string, environment map[string
 	return []byte("ok"), nil
 }
 
-func TestAllowedCORSOriginIncludesBrowserExtensions(t *testing.T) {
+func TestAllowedCORSOriginIncludesExtensionLinkClients(t *testing.T) {
 	origins := []string{
 		"tauri://localhost",
-		"chrome-extension://abc123",
-		"moz-extension://abc123",
-		"safari-web-extension://abc123",
+		"xallet-extension://abc123",
+		"vendor-extension://abc123",
 	}
 	for _, origin := range origins {
 		if !allowedCORSOrigin(origin) {
 			t.Fatalf("expected extension origin %s to be allowed", origin)
+		}
+	}
+}
+
+func TestAllowedCORSOriginRejectsRemoteAndMalformedOrigins(t *testing.T) {
+	for _, origin := range []string{"https://example.com", "http://localhost", "xallet://abc123/path", "not-an-origin"} {
+		if allowedCORSOrigin(origin) {
+			t.Fatalf("expected origin %q to be rejected", origin)
 		}
 	}
 }
@@ -1693,6 +1700,7 @@ func writeTestRegistry(t *testing.T) string {
   "runners": {
     "local": {
       "driver": "oci",
+      "implementation": "xallet.io/oci-manager",
       "image": "ghcr.io/xallet/telegram-bot-api:latest",
       "engine": {"pin": "docker"}
     }
@@ -1708,6 +1716,7 @@ func writeTestRegistry(t *testing.T) string {
   "runners": {
     "local": {
       "driver": "oci",
+      "implementation": "xallet.io/oci-manager",
       "image": "aldinokemal2104/go-whatsapp-web-multidevice:latest",
       "engine": {"pin": "docker"}
     }
@@ -1723,6 +1732,7 @@ func writeTestRegistry(t *testing.T) string {
   "runners": {
     "render": {
       "driver": "deploy-command",
+      "implementation": "xallet.io/render",
       "action": "deploy",
       "cwd": "loads/render-webhook",
       "binary": "render",

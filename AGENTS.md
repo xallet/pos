@@ -55,6 +55,9 @@
   Filesystem Observer Organizer Package for host and OCI usage probes.
 - `backend/components/organizers/network-observer/`: the standalone Network
   Observer Organizer Package for declared HTTP health probes.
+- `backend/components/organizers/software-probe/`: the reusable generic
+  Package Observer driver. Registry configuration supplies software
+  candidates and relationships; the kernel has no software-family catalog.
 - `infra/registry/services/`: development filesystem source for service manifests; runtime hosts must resolve through xalletd registry sources.
 - `infra/registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
@@ -72,7 +75,9 @@
 - Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
-- Build all registry Package entrypoints: `npm run build:packages`.
+- Build all registry Package drivers referenced by the manifests:
+  `npm run build:packages`. Package definitions are declarative; multiple
+  definitions may share one driver executable.
 - Run backend tests: `cd backend && go test ./internal/runtime ./cmd/xalletd`.
 - Managed OCI workloads are activated by submitting desired state through a
   Xallet client or the `xalletd` control-plane API. Do not add Make targets or
@@ -80,6 +85,14 @@
 
 ## Service And Routing Conventions
 - Registry manifests in `infra/registry/services/*.xallet.yaml` describe adapters and workloads: metadata, capabilities, secrets, ports, health checks, and runner targets. `xalletd` may also load the same contract from a bundle or remote registry.
+- Registry manifests in `infra/registry/plugins/*.xallet.yaml` describe
+  Package identity and behavior declaratively. Use `driver` to select a
+  reusable scoped implementation and `config` for non-secret driver
+  configuration. Do not create a new executable merely because a new Package
+  definition is added; add a new driver only when a separate process boundary,
+  native dependency, lifecycle, privilege, or security policy requires it.
+  The kernel validates the config envelope; drivers must strictly decode and
+  validate their own typed config and reject unknown fields.
 - Do not hardcode cloud provider host names in runtime code. Use manifest runner keys as dynamic host targets; prefer the generic `deploy-command` driver for new cloud providers unless a provider-specific driver is truly needed.
 - Keep node semantics explicit: desktop/cloud runtimes use `role=host`, browser extensions and iOS use `role=link`, and sync providers use `role=sync`.
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.

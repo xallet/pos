@@ -1,5 +1,5 @@
 // Package webview defines Xallet-owned contracts for observing and operating
-// browser-backed webviews. These are protocol and interface types, not an AI
+// CDP/webview sessions. These are protocol and interface types, not an AI
 // agent runtime.
 package webview
 

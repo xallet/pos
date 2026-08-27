@@ -3,16 +3,17 @@ import {
   xalletBrowserCommandCapability,
   xalletBrowserCommandsForCapabilities,
   XalletBrowserLinkCapabilities,
-  xalletBrowserInboxPollSigningPayload,
-  xalletBrowserInboxResultSigningPayload,
+  xalletLinkCommandPollSigningPayload,
+  xalletLinkCommandResultSigningPayload,
   getRegistryService,
   listRegistryTargetsForBrowser,
   listRegistryServices,
   toRegistryTargetView,
 } from '@xallet/runtime-core';
 import type {
-  XalletBrowserInboxCommand,
+  XalletBrowserCommandPayload,
   XalletBrowserUseCommand,
+  XalletLinkCommand,
   XalletControlEvent,
   XalletNodeDiscovery,
   XalletNodeRecord,
@@ -36,7 +37,7 @@ type BrowserUseRequest = {
   payload?: Record<string, unknown>;
 };
 
-type BrowserInboxCommand = XalletBrowserInboxCommand;
+type BrowserInboxCommand = Omit<XalletLinkCommand, 'payload'> & { payload: XalletBrowserCommandPayload };
 
 type BrowserTabView = {
   id?: number;
@@ -108,6 +109,7 @@ const PAIRING_KEY = 'xalletHubLinkPairing';
 const OUTBOX_KEY = 'xalletHubLinkOutbox';
 const HUB_BROWSER_CAPABILITIES = [
   ...XalletBrowserLinkCapabilities,
+  'link.context',
   'link.outbox',
 ];
 
@@ -554,7 +556,7 @@ export default defineBackground(() => {
       id: `hub_browser_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
       entityId: pairing.entityId,
       nodeId: pairing.nodeId,
-      kind: 'BROWSER_CONTEXT_SEEN',
+      kind: 'LINK_CONTEXT_ACTIVITY',
       payload: {
         tab,
         url: tab?.url,
@@ -573,21 +575,24 @@ export default defineBackground(() => {
   }
 
   // Availability is deliberately separate from page-context reporting. It
-  // tells the paired host that this browser link is alive and which granted
-  // browser capabilities it can provide, without disclosing a profile, tab,
-  // URL, title, cookie, or session value.
+  // tells the paired host that this Link Package is alive and which declared
+  // capabilities it can provide, without disclosing provider-private state.
   async function enqueueBrowserAvailability() {
     const pairing = await loadPairing();
     if (!pairing) {
       return;
     }
+    const identity = await getOrCreateIdentity();
+    const packageId = browserManagerId(detectBrowserPlatform());
+    const contextId = await browserContextId(identity.nodeId, packageId);
     const event: XalletControlEvent = {
       id: `hub_browser_available_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
       entityId: pairing.entityId,
       nodeId: pairing.nodeId,
-      kind: 'BROWSER_CONTEXT_AVAILABLE',
+      kind: 'LINK_CONTEXT_AVAILABLE',
       payload: {
-        browser: detectBrowserPlatform(),
+        packageId,
+        contextId,
         capabilities: HUB_BROWSER_CAPABILITIES,
       },
       occurredAt: new Date().toISOString(),
@@ -650,24 +655,25 @@ export default defineBackground(() => {
     return result;
   }
 
-  // The inbox is scoped to the exact approved browser context. It deliberately
-  // does not expose tabs, profiles, or browser-private state while polling.
+  // The Link command queue is scoped to the exact approved context. This
+  // browser Package translates the generic envelope into its own commands.
   async function pollBrowserInbox() {
     const pairing = await loadPairing();
     if (!pairing) return;
     const identity = await getOrCreateIdentity();
-    const contextId = await browserContextId(identity.nodeId, browserManagerId(detectBrowserPlatform()));
+    const packageId = browserManagerId(detectBrowserPlatform());
+    const contextId = await browserContextId(identity.nodeId, packageId);
     const occurredAt = new Date().toISOString();
     const input = {
       nodeId: identity.nodeId,
       contextId,
       occurredAt,
-      signature: await signBrowserInboxPayload(
-        xalletBrowserInboxPollSigningPayload(identity.nodeId, contextId, occurredAt),
+      signature: await signLinkPayload(
+        xalletLinkCommandPollSigningPayload(identity.nodeId, contextId, occurredAt),
         identity,
       ),
     };
-    const response = await hostJSON<{ commands: BrowserInboxCommand[] }>(pairing.hostUrl, '/api/browser/inbox/poll', input);
+    const response = await hostJSON<{ commands: BrowserInboxCommand[] }>(pairing.hostUrl, '/api/link/commands/poll', input);
     for (const command of response.commands ?? []) {
       if (command.contextId !== contextId || new Date(command.expiresAt).getTime() < Date.now()) continue;
       const operation = command.payload?.command;
@@ -685,15 +691,15 @@ export default defineBackground(() => {
       const resultJson = JSON.stringify(result);
       const resultOccurredAt = new Date().toISOString();
       const digest = await sha256Hex(resultJson);
-      await hostJSON(pairing.hostUrl, '/api/browser/inbox/results', {
+      await hostJSON(pairing.hostUrl, '/api/link/commands/results', {
         nodeId: identity.nodeId,
         contextId,
         commandId: command.id,
         success,
         resultJson,
         occurredAt: resultOccurredAt,
-        signature: await signBrowserInboxPayload(
-          xalletBrowserInboxResultSigningPayload(identity.nodeId, contextId, command.id, success, digest, resultOccurredAt),
+        signature: await signLinkPayload(
+          xalletLinkCommandResultSigningPayload(identity.nodeId, contextId, command.id, success, digest, resultOccurredAt),
           identity,
         ),
       });
@@ -738,12 +744,12 @@ export default defineBackground(() => {
   }
 
   async function signPairingClaim(token: string, node: XalletNodeRecordInput, identity: LinkIdentity) {
-		return signBrowserInboxPayload([
+		return signLinkPayload([
 		  'xallet-pairing-v2', token, node.nodeId ?? '', node.entityId, node.nodeKind ?? '', node.peerRole ?? '', node.parentNodeId ?? '', node.placement, node.platform, node.publicKey ?? '',
 		].join('\n'), identity);
 	}
 
-	async function signBrowserInboxPayload(payload: string, identity: LinkIdentity) {
+	async function signLinkPayload(payload: string, identity: LinkIdentity) {
     const privateKey = await crypto.subtle.importKey(
       'pkcs8',
       base64URLToBytes(identity.privateKey),
@@ -863,9 +869,9 @@ export default defineBackground(() => {
   }
 
   function browserManagerId(browserName: string) {
-    if (browserName === 'chrome') return 'manager:browser/google-chrome';
-    if (browserName === 'edge') return 'manager:browser/microsoft-edge';
-    return `manager:browser/${browserName}`;
+    if (browserName === 'chrome') return 'package:manager/browser/google-chrome';
+    if (browserName === 'edge') return 'package:manager/browser/microsoft-edge';
+    return `package:manager/browser/${browserName}`;
   }
 
   async function browserContextId(nodeId: string, managerPackageId: string) {

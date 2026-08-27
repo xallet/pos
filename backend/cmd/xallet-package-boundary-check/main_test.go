@@ -79,6 +79,33 @@ func TestCheckPackageBoundariesRejectsCommandComponentImplementationImport(t *te
 	}
 }
 
+func TestCheckPackageBoundariesRejectsXalletdPackageImport(t *testing.T) {
+	root := t.TempDir()
+	backendRoot := filepath.Join(root, "backend")
+	commandRoot := filepath.Join(backendRoot, "cmd", "xalletd")
+	if err := os.MkdirAll(commandRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(backendRoot, "components"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backendRoot, "go.mod"), []byte("module github.com/akive/xallet/backend\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	contents := "package main\nimport _ \"github.com/akive/xallet/backend/components/organizers/software-probe\"\n"
+	if err := os.WriteFile(filepath.Join(commandRoot, "main.go"), []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	violations, err := checkPackageBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(violations, "\n")
+	if !strings.Contains(joined, "xalletd imports Package implementation") {
+		t.Fatalf("expected xalletd Package import violation, got %v", violations)
+	}
+}
+
 func TestCheckPackageBoundariesRejectsPublicSDKPackageImport(t *testing.T) {
 	root := t.TempDir()
 	backendRoot := filepath.Join(root, "backend")
@@ -142,11 +169,11 @@ func TestForeignComponentImportsAreRejected(t *testing.T) {
 		root    string
 		foreign bool
 	}{
-		{name: "same component", path: modulePrefix + "components/builders/python-builder", root: "/repo/backend/components/builders/python-builder", foreign: false},
-		{name: "same component subpackage", path: modulePrefix + "components/organizers/webview-organizer/cdp", root: "/repo/backend/components/organizers/webview-organizer", foreign: false},
-		{name: "sibling component", path: modulePrefix + "components/builders/toolchain-observer", root: "/repo/backend/components/builders/python-builder", foreign: true},
-		{name: "public SDK", path: modulePrefix + "sdk/builderpackage", root: "/repo/backend/components/builders/python-builder", foreign: false},
-		{name: "command facade", path: modulePrefix + "cmd/xallet-package-python-builder", root: "/repo/backend/components/builders/python-builder", foreign: false},
+		{name: "same component", path: modulePrefix + "components/builders/toolchain-observer", root: "/repo/backend/components/builders/toolchain-observer", foreign: false},
+		{name: "same component subpackage", path: modulePrefix + "components/builders/toolchain-observer/catalog", root: "/repo/backend/components/builders/toolchain-observer", foreign: false},
+		{name: "sibling component", path: modulePrefix + "components/managers/installer-manager", root: "/repo/backend/components/builders/toolchain-observer", foreign: true},
+		{name: "public SDK", path: modulePrefix + "sdk/builderpackage", root: "/repo/backend/components/builders/toolchain-observer", foreign: false},
+		{name: "command facade", path: modulePrefix + "cmd/xallet-package-toolchain-observer", root: "/repo/backend/components/builders/toolchain-observer", foreign: false},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

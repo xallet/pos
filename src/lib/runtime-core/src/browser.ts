@@ -1,6 +1,3 @@
-/** Shared browser Link-peer vocabulary for the xallet.browser.link.v1 inbox. */
-export const XalletBrowserLinkProtocolVersion = 'xallet.browser.link.v1' as const;
-
 export const XalletBrowserLinkCapabilities = [
   'browser.context',
   'browser.tabs',
@@ -30,18 +27,9 @@ export const XalletBrowserUseCommands: XalletBrowserUseCommand[] = [
   'screenshot',
 ];
 
-export type XalletBrowserInboxPayload = {
+export type XalletBrowserCommandPayload = {
   command?: XalletBrowserUseCommand;
   payload?: Record<string, unknown>;
-};
-
-export type XalletBrowserInboxCommand = {
-  id: string;
-  loadId: string;
-  contextId: string;
-  capability: string;
-  payload: XalletBrowserInboxPayload;
-  expiresAt: string;
 };
 
 export function xalletBrowserCommandCapability(command: string): string {
@@ -54,19 +42,4 @@ export function xalletBrowserCommandCapability(command: string): string {
 
 export function xalletBrowserCommandsForCapabilities(capabilities: readonly string[]): XalletBrowserUseCommand[] {
   return XalletBrowserUseCommands.filter((command) => capabilities.includes(xalletBrowserCommandCapability(command)));
-}
-
-export function xalletBrowserInboxPollSigningPayload(nodeId: string, contextId: string, occurredAt: string): string {
-  return ['xallet-browser-inbox-poll-v1', nodeId, contextId, occurredAt].join('\n');
-}
-
-export function xalletBrowserInboxResultSigningPayload(
-  nodeId: string,
-  contextId: string,
-  commandId: string,
-  success: boolean,
-  resultDigest: string,
-  occurredAt: string,
-): string {
-  return ['xallet-browser-inbox-result-v1', nodeId, contextId, commandId, String(success), resultDigest, occurredAt].join('\n');
 }

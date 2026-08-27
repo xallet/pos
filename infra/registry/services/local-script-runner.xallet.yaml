@@ -11,6 +11,7 @@ runners:
   local:
     name: Run Script
     driver: process
+    implementation: xallet.io/process-runner
     action: run
     cwd: workloads/local-script-runner
     binary: node

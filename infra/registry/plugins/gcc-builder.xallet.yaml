@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.gcc
 transport: ipc
-executable: backend/bin/xallet-package-gcc-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: gcc
+      name: GCC
+      kind: compiler
+      commands:
+        - gcc
+      versionArgs:
+        - --version
+      capabilities:
+        - build.c
+        - build.cpp
+  provides:
+    - builder.observe.gcc
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

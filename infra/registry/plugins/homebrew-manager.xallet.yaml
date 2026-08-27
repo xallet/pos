@@ -20,6 +20,9 @@ platforms:
   - darwin
   - linux
 transport: ipc
-executable: backend/bin/xallet-package-homebrew-manager
+driver: xallet.io/installer-manager
+config:
+  manager: homebrew
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

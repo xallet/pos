@@ -19,6 +19,7 @@ runners:
   oci:
     name: Start OCI display VNC gateway
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/vnc-gateway:local
     pullPolicy: never
     build:

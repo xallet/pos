@@ -98,7 +98,7 @@ type PocketItemUses struct {
 	Network  string                     `json:"network,omitempty"`
 	Storage  []PocketStorageAttachment  `json:"storage,omitempty"`
 	Display  string                     `json:"display,omitempty"`
-	Browser  *PocketBrowserUse          `json:"browser,omitempty"`
+	Link     *PocketLinkUse             `json:"link,omitempty"`
 	Builders []PocketBuilderRequirement `json:"builders,omitempty"`
 }
 
@@ -167,7 +167,7 @@ type PocketVirtualizerRuntime struct {
 }
 
 // PocketItemUseRuntime is the generic public view of resolving a declared
-// Item use. The resolver remains typed internally (browser is first).
+// Item use. Link context resolution is provider-neutral at this boundary.
 type PocketItemUseRuntime struct {
 	Status      string                    `json:"status"`
 	Message     string                    `json:"message,omitempty"`
@@ -183,18 +183,17 @@ type PocketItemUseResolution struct {
 }
 
 type PocketItemUseTarget struct {
-	ComputerNodeID   string `json:"computerNodeId"`
-	ManagerPackageID string `json:"managerPackageId"`
-	ContextID        string `json:"contextId"`
-	PackageID        string `json:"packageId,omitempty"`
-	Capability       string `json:"capability,omitempty"`
-	Version          string `json:"version,omitempty"`
+	ComputerNodeID string `json:"computerNodeId"`
+	PackageID      string `json:"packageId"`
+	ContextID      string `json:"contextId"`
+	Capability     string `json:"capability,omitempty"`
+	Version        string `json:"version,omitempty"`
 }
 
-// PocketBrowserUse is portable intent. It selects a browser Manager family
-// and capabilities, never a private profile or an ephemeral live context.
-type PocketBrowserUse struct {
-	Manager      string   `json:"manager,omitempty"`
+// PocketLinkUse is portable intent for a Link capability. It selects an
+// observed Package and capabilities, never an ephemeral live context.
+type PocketLinkUse struct {
+	PackageID    string   `json:"packageId,omitempty"`
 	Capabilities []string `json:"capabilities"`
 }
 
@@ -778,10 +777,10 @@ func clonePocketCore(core []PocketCore) []PocketCore {
 func clonePocketItemUses(uses PocketItemUses) PocketItemUses {
 	uses.Storage = append([]PocketStorageAttachment(nil), uses.Storage...)
 	uses.Builders = append([]PocketBuilderRequirement(nil), uses.Builders...)
-	if uses.Browser != nil {
-		browser := *uses.Browser
-		browser.Capabilities = append([]string(nil), uses.Browser.Capabilities...)
-		uses.Browser = &browser
+	if uses.Link != nil {
+		link := *uses.Link
+		link.Capabilities = append([]string(nil), uses.Link.Capabilities...)
+		uses.Link = &link
 	}
 	return uses
 }
@@ -1037,8 +1036,8 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 		if len(uses.Storage) > 0 && len(input.Mounts) > 0 {
 			return nil, fmt.Errorf("pocket Item %q cannot set both uses.storage and mounts", id)
 		}
-		if uses.Browser != nil && (input.Kind != PocketItemWorker || strings.TrimSpace(input.Source) != "xallet.browser-use") {
-			return nil, fmt.Errorf("pocket Item %q uses.browser is supported only by Worker source xallet.browser-use", id)
+		if uses.Link != nil && input.Kind != PocketItemWorker {
+			return nil, fmt.Errorf("pocket Item %q uses.link is supported only by Worker Items", id)
 		}
 		if uses.Network != "" {
 			input.Networks = []string{uses.Network}
@@ -1257,27 +1256,17 @@ func normalizePocketItemUses(input PocketItemUses, core map[string]PocketCore) (
 			return PocketItemUses{}, fmt.Errorf("storage %q mount is required", storage.Ref)
 		}
 	}
-	if input.Browser != nil {
-		browser := *input.Browser
-		browser.Manager = strings.TrimSpace(browser.Manager)
-		if browser.Manager != "" {
-			manager := strings.TrimPrefix(browser.Manager, "manager:browser/")
-			manager = normalizeBrowserContextBrowser(manager)
-			if manager == "" {
-				return PocketItemUses{}, errors.New("browser manager identifier is invalid")
-			}
-			browser.Manager = browserManagerPackageID(manager)
+	if input.Link != nil {
+		link := *input.Link
+		link.PackageID = strings.TrimSpace(link.PackageID)
+		if link.PackageID == "" {
+			return PocketItemUses{}, errors.New("Link packageId is required")
 		}
-		browser.Capabilities = uniqueSortedStrings(browser.Capabilities)
-		if len(browser.Capabilities) == 0 {
-			return PocketItemUses{}, errors.New("browser capabilities are required")
+		link.Capabilities = uniqueSortedStrings(link.Capabilities)
+		if len(link.Capabilities) == 0 {
+			return PocketItemUses{}, errors.New("Link capabilities are required")
 		}
-		for _, capability := range browser.Capabilities {
-			if !strings.HasPrefix(capability, "browser.") {
-				return PocketItemUses{}, fmt.Errorf("browser capability %q must begin with browser.", capability)
-			}
-		}
-		input.Browser = &browser
+		input.Link = &link
 	}
 	seenBuilders := map[string]bool{}
 	for index := range input.Builders {
@@ -1537,8 +1526,8 @@ func driverForPocketItem(item PocketItem) *Driver {
 		return result
 	}
 	base := &Driver{}
-	if item.Uses.Browser != nil {
-		return &Driver{Kind: DriverBrowserContext, Commands: append([]string(nil), item.Uses.Browser.Capabilities...)}
+	if item.Uses.Link != nil {
+		return &Driver{Kind: DriverLinkContext, Commands: append([]string(nil), item.Uses.Link.Capabilities...), TargetPackage: item.Uses.Link.PackageID}
 	}
 	switch item.Kind {
 	case PocketItemContainer:

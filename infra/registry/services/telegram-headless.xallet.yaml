@@ -25,6 +25,7 @@ runners:
   local:
     name: Managed OCI
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/telegram-bot-api:local
     build:
       context: infra/image/telegram

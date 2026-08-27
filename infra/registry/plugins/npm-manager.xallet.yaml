@@ -17,6 +17,9 @@ capabilities:
 provides:
   - package.install.action.npm
 transport: ipc
-executable: backend/bin/xallet-package-npm-manager
+driver: xallet.io/installer-manager
+config:
+  manager: npm
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

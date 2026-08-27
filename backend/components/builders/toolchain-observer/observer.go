@@ -11,6 +11,7 @@ const (
 )
 
 type Candidate = builderpackage.Candidate
+type ManifestConfig = builderpackage.ManifestConfig
 type VersionRunner = builderpackage.VersionRunner
 type ExecVersionRunner = builderpackage.ExecVersionRunner
 type Config = builderpackage.Config

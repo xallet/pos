@@ -17,6 +17,9 @@ capabilities:
 provides:
   - package.install.action.cargo
 transport: ipc
-executable: backend/bin/xallet-package-cargo-manager
+driver: xallet.io/installer-manager
+config:
+  manager: cargo
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

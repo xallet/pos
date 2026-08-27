@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ capabilities:
 runners:
   local:
     driver: virtual-machine
+    implementation: xallet.io/virtualizer-organizer
     hypervisor: vz
     image: xallet-vm/ubuntu:24.04
     disk: 40G
@@ -80,6 +82,7 @@ capabilities:
 runners:
   local:
     driver: oci
+    implementation: xallet.io/oci-manager
     image: example/yaml:latest
     engine:
       pin: docker
@@ -164,13 +167,14 @@ func TestVirtualMachineRegistryRunnerValidation(t *testing.T) {
 
 func TestValidVirtualMachineRunner(t *testing.T) {
 	runner := registryRunner{
-		Driver:      "virtual-machine",
-		Image:       "xallet-vm/ubuntu:24.04",
-		Hypervisor:  HypervisorVirtualization,
-		Disk:        "40G",
-		Graphics:    "headless",
-		GuestHealth: &GuestHealthSpec{Kind: "ssh", Port: 22},
-		Snapshot:    &VMSnapshotSpec{Enabled: true, Retention: 3},
+		Driver:         "virtual-machine",
+		Implementation: "xallet.io/virtualizer-organizer",
+		Image:          "xallet-vm/ubuntu:24.04",
+		Hypervisor:     HypervisorVirtualization,
+		Disk:           "40G",
+		Graphics:       "headless",
+		GuestHealth:    &GuestHealthSpec{Kind: "ssh", Port: 22},
+		Snapshot:       &VMSnapshotSpec{Enabled: true, Retention: 3},
 	}
 	if err := validateRegistryRunner("local", runner); err != nil {
 		t.Fatalf("valid virtual-machine runner rejected: %v", err)
@@ -187,6 +191,151 @@ func TestValidVirtualMachineRunner(t *testing.T) {
 	}
 	if host, ok := hostForRunner("local", runner); !ok || host != HostDesktop {
 		t.Fatalf("VM runner should target desktop, got %q, %t", host, ok)
+	}
+}
+
+func TestRegistryRunnerRequiresReusableImplementationForProvisioningShapes(t *testing.T) {
+	for _, kind := range []DriverKind{DriverProcess, DriverScriptedLoad, DriverPackageInstall, DriverOCI, DriverDevContainer, DriverVirtualMachine, DriverDeployCommand} {
+		runner := registryRunner{Driver: string(kind)}
+		if kind == DriverOCI {
+			runner.Image = "example/api:1"
+			runner.Engine = EnginePlacement{Pin: EngineDocker}
+		}
+		if kind == DriverVirtualMachine {
+			runner.Image = "xallet-vm/ubuntu:24.04"
+			runner.Hypervisor = HypervisorQEMU
+		}
+		if kind == DriverDevContainer {
+			runner.DevContainer = json.RawMessage(`{"image":"example/dev:1"}`)
+		}
+		if kind == DriverScriptedLoad {
+			runner.Run = map[string]LoadScriptVariant{"linux": {Shell: LoadShellSH, Script: "true"}}
+		}
+		if kind == DriverPackageInstall {
+			runner.Package = "jq"
+		}
+		if kind == DriverDeployCommand {
+			runner.Command = "deploy"
+		}
+		err := validateRegistryRunner("local", runner)
+		if err == nil || !strings.Contains(err.Error(), "requires an implementation Package") {
+			t.Fatalf("%s runner should require an implementation Package, got %v", kind, err)
+		}
+	}
+}
+
+func TestPackageInstallRegistryRunnerUsesReusableInstallerManager(t *testing.T) {
+	runner := registryRunner{
+		Driver: "package-install", Implementation: "xallet.io/installer-manager", ImplementationVersion: "^0.1.0",
+		Manager: "homebrew", Package: "jq", Binary: "jq", Action: "install",
+	}
+	if err := validateRegistryRunner("desktop", runner); err != nil {
+		t.Fatalf("valid package-install runner rejected: %v", err)
+	}
+	driver := driverForRunner(runner)
+	if driver == nil || driver.Kind != DriverPackageInstall {
+		t.Fatalf("unexpected package-install driver: %+v", driver)
+	}
+	if driver.ImplementationPackage != "xallet.io/installer-manager" || driver.PluginVersion != "^0.1.0" ||
+		driver.Manager != "homebrew" || driver.Package != "jq" || driver.TargetPackage != "jq" || driver.Binary != "jq" || driver.Action != "install" {
+		t.Fatalf("package-install runner fields were not mapped: %+v", driver)
+	}
+	if host, ok := hostForRunner("desktop", runner); !ok || host != HostDesktop {
+		t.Fatalf("package-install runner should target desktop, got %q, %t", host, ok)
+	}
+}
+
+func TestPackageInstallRegistryRunnerCanResolveBuilderCapability(t *testing.T) {
+	runner := registryRunner{
+		Driver: "package-install", Implementation: "xallet.io/installer-manager",
+		Manager: "host", Capability: "runtime.python", Binaries: []string{"python3", "python"},
+	}
+	if err := validateRegistryRunner("desktop", runner); err != nil {
+		t.Fatalf("capability-driven package-install runner rejected: %v", err)
+	}
+	driver := driverForRunner(runner)
+	if driver == nil || driver.Kind != DriverPackageInstall || driver.Capability != "runtime.python" ||
+		driver.Package != "" || len(driver.Binaries) != 2 || driver.Binaries[0] != "python3" {
+		t.Fatalf("capability-driven package-install runner was not mapped: %+v", driver)
+	}
+}
+
+func TestLoadRegistryManifestsDecodesPackageInstallRunner(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "infra", "registry", "services")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("create registry directory: %v", err)
+	}
+	payload := []byte(`
+id: xallet.host.jq
+name: jq Builder Package
+version: 0.1.0
+summary: Make jq available to Pocket Items that require it.
+capabilities:
+  - runtime.jq
+runners:
+  desktop:
+    driver: package-install
+    implementation: xallet.io/installer-manager
+    manager: host
+    package: jq
+    binary: jq
+`)
+	path := filepath.Join(directory, "jq.xallet.yaml")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		t.Fatalf("write package-install manifest: %v", err)
+	}
+
+	manifests, err := LoadRegistryManifests(root)
+	if err != nil {
+		t.Fatalf("load package-install registry: %v", err)
+	}
+	if len(manifests) != 1 {
+		t.Fatalf("expected one manifest, got %d", len(manifests))
+	}
+	driver := manifests[0].Hosts[HostDesktop].Driver
+	if driver == nil || driver.Kind != DriverPackageInstall || driver.ImplementationPackage != "xallet.io/installer-manager" ||
+		driver.Manager != "host" || driver.Package != "jq" || driver.Binary != "jq" || driver.Action != "install" {
+		t.Fatalf("package-install YAML fields were not decoded: %+v", driver)
+	}
+}
+
+func TestPackageInstallRegistryRunnerRejectsShellOrNonInstallActions(t *testing.T) {
+	base := registryRunner{Driver: "package-install", Implementation: "xallet.io/installer-manager", Package: "jq"}
+	for name, runner := range map[string]registryRunner{
+		"non-install action": func() registryRunner {
+			value := base
+			value.Action = "remove"
+			return value
+		}(),
+		"shell tasks": func() registryRunner {
+			value := base
+			value.Tasks = []LoadTask{{ID: "shell", Action: LoadTaskShellScript}}
+			return value
+		}(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateRegistryRunner("desktop", runner); err == nil {
+				t.Fatal("expected package-install validation error")
+			}
+		})
+	}
+}
+
+func TestRegistryRunnerSelectsReusableImplementationPackage(t *testing.T) {
+	runner := registryRunner{
+		Driver: "process", Implementation: "xallet.io/process-runner", ImplementationVersion: "^0.1.0",
+		Package: "package:service/example", Binary: "example", Command: "example --serve",
+	}
+	driver := driverForRunner(runner)
+	if driver == nil || driver.Kind != DriverProcess {
+		t.Fatalf("unexpected process driver: %+v", driver)
+	}
+	if driver.ImplementationPackage != "xallet.io/process-runner" || driver.PluginVersion != "^0.1.0" {
+		t.Fatalf("runner implementation was not mapped: %+v", driver)
+	}
+	if driver.Package != "xallet.io/process-runner" || driver.TargetPackage != "package:service/example" {
+		t.Fatalf("execution and target Packages were conflated: %+v", driver)
 	}
 }
 
@@ -278,6 +427,14 @@ func TestRepositoryRegistryManifestsAreValid(t *testing.T) {
 	providerFound := false
 	ociProviderFound := false
 	for _, manifest := range manifests {
+		for host, target := range manifest.Hosts {
+			if target.Driver == nil || !runnerRequiresImplementation(target.Driver.Kind) {
+				continue
+			}
+			if strings.TrimSpace(target.Driver.ImplementationPackage) == "" {
+				t.Errorf("service %s runner %s has no reusable implementation Package", manifest.ServiceID, host)
+			}
+		}
 		switch manifest.ServiceID {
 		case "jangolova.engine-provider":
 			providerFound = true

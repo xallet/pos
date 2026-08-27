@@ -81,9 +81,9 @@ func checkPackageBoundaries(repositoryRoot string) ([]string, error) {
 }
 
 // checkPackageArtifacts keeps the registry's independently built Package
-// contract honest. Every registry manifest must name exactly one command, and
-// that command must delegate to a scoped implementation with tests. This is a
-// static check: executable files do not need to exist until the build step.
+// contract honest. Every registry manifest must name a driver executable, and
+// that executable must delegate to a scoped implementation with tests. Many
+// declarative Package definitions may intentionally share one driver.
 func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error) {
 	manifestRoot := filepath.Join(repositoryRoot, "infra", "registry", "plugins")
 	entries, err := os.ReadDir(manifestRoot)
@@ -95,14 +95,13 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 	}
 
 	violations := []string{}
-	manifestCommands := map[string]string{}
 	manifestIDs := map[string]string{}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".xallet.yaml") {
 			continue
 		}
 		manifestPath := filepath.Join(manifestRoot, entry.Name())
-		id, executable, err := readPackageManifest(manifestPath)
+		id, executable, driver, err := readPackageManifest(manifestPath)
 		if err != nil {
 			return nil, err
 		}
@@ -133,12 +132,6 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 			violations = append(violations, fmt.Sprintf("%s: executable %q is not a registry Package command", display, executable))
 			continue
 		}
-		if previous, exists := manifestCommands[command]; exists {
-			violations = append(violations, fmt.Sprintf("%s: executable command %q is already declared by %s", display, command, previous))
-		} else {
-			manifestCommands[command] = display
-		}
-
 		mainPath := filepath.Join(backendRoot, "cmd", command, "main.go")
 		if _, err := os.Stat(mainPath); err != nil {
 			if os.IsNotExist(err) {
@@ -151,9 +144,13 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		implementation := packageImplementationImport(imports, packageManifestName(id))
+		expectedImplementation := packageManifestName(id)
+		if strings.TrimSpace(driver) != "" {
+			expectedImplementation = packageManifestName(driver)
+		}
+		implementation := packageImplementationImport(imports, expectedImplementation)
 		if implementation == "" {
-			violations = append(violations, fmt.Sprintf("%s: command %q does not import a scoped implementation for Package %q", display, command, id))
+			violations = append(violations, fmt.Sprintf("%s: driver command %q does not import scoped implementation %q for Package %q", display, command, expectedImplementation, id))
 			continue
 		}
 		implementationRoot := filepath.Join(backendRoot, filepath.FromSlash(strings.TrimPrefix(implementation, modulePrefix)))
@@ -162,24 +159,15 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 		}
 	}
 
-	commands, err := registryPackageCommands(backendRoot)
-	if err != nil {
-		return nil, err
-	}
-	for _, command := range commands {
-		if _, exists := manifestCommands[command]; !exists {
-			violations = append(violations, fmt.Sprintf("backend/cmd/%s: registry Package command has no manifest", command))
-		}
-	}
 	return violations, nil
 }
 
-func readPackageManifest(path string) (string, string, error) {
+func readPackageManifest(path string) (string, string, string, error) {
 	payload, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", fmt.Errorf("read Package manifest %s: %w", path, err)
+		return "", "", "", fmt.Errorf("read Package manifest %s: %w", path, err)
 	}
-	var id, executable string
+	var id, executable, driver string
 	for _, line := range strings.Split(string(payload), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -187,9 +175,11 @@ func readPackageManifest(path string) (string, string, error) {
 			id = manifestScalar(strings.TrimSpace(strings.TrimPrefix(line, "id:")))
 		case strings.HasPrefix(line, "executable:"):
 			executable = manifestScalar(strings.TrimSpace(strings.TrimPrefix(line, "executable:")))
+		case strings.HasPrefix(line, "driver:"):
+			driver = manifestScalar(strings.TrimSpace(strings.TrimPrefix(line, "driver:")))
 		}
 	}
-	return id, executable, nil
+	return id, executable, driver, nil
 }
 
 func manifestScalar(value string) string {
@@ -197,30 +187,6 @@ func manifestScalar(value string) string {
 		value = value[:comment]
 	}
 	return strings.Trim(strings.TrimSpace(value), "\"'")
-}
-
-func registryPackageCommands(backendRoot string) ([]string, error) {
-	commandsRoot := filepath.Join(backendRoot, "cmd")
-	entries, err := os.ReadDir(commandsRoot)
-	if err != nil {
-		return nil, fmt.Errorf("read Package commands: %w", err)
-	}
-	commands := []string{}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "xallet-package-boundary-check" {
-			continue
-		}
-		if !strings.HasPrefix(entry.Name(), "xallet-package-") {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(commandsRoot, entry.Name(), "main.go")); err == nil {
-			commands = append(commands, entry.Name())
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("stat Package command %s: %w", entry.Name(), err)
-		}
-	}
-	sort.Strings(commands)
-	return commands, nil
 }
 
 func packageManifestName(id string) string {
@@ -322,6 +288,13 @@ func checkCommandBoundaries(backendRoot string) ([]string, error) {
 			return err
 		}
 		for _, importPath := range imports {
+			if isXalletdCommand(path, backendRoot) && strings.HasPrefix(importPath, modulePrefix+"components/") {
+				violations = append(violations, fmt.Sprintf(
+					"%s: xalletd imports Package implementation %q; activate it through the registry and Package protocol",
+					displayPath(path, backendRoot), importPath,
+				))
+				continue
+			}
 			if isPrivateComponentImplementationImport(importPath) {
 				violations = append(violations, fmt.Sprintf(
 					"%s: command imports a component implementation path %q; use the component's public Package facade",
@@ -335,6 +308,15 @@ func checkCommandBoundaries(backendRoot string) ([]string, error) {
 		return nil, fmt.Errorf("check command boundaries: %w", err)
 	}
 	return violations, nil
+}
+
+func isXalletdCommand(path, backendRoot string) bool {
+	relative, err := filepath.Rel(backendRoot, path)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(relative), "/")
+	return len(parts) == 3 && parts[0] == "cmd" && parts[1] == "xalletd" && strings.HasSuffix(parts[2], ".go")
 }
 
 func packageRoots(backendRoot string) ([]string, error) {

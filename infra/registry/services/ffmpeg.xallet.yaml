@@ -12,6 +12,7 @@ runners:
   desktop:
     name: Install FFmpeg on the host
     driver: scripted-load
+    implementation: xallet.io/script-runner
     action: shell
     package: ffmpeg
     permissions: []

@@ -47,6 +47,7 @@ type Supervisor struct {
 	packageAdapter                 PackageAdapter
 	packageAdapterExplicit         bool
 	virtualizerPackage             VirtualizerActionAdapter
+	virtualizerPackageID           string
 	virtualizerDiskPackage         VirtualizerDiskAdapter
 	computerPackage                PluginInvoker
 	computerPackageID              string
@@ -268,9 +269,9 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 
 // publishReconciledLoadState keeps an immediate Pocket action and the periodic
 // supervisor loop on one observation path. A successful synchronous start,
-// stop, or Browser Use binding transition must be visible to the Computer
-// monitor immediately; waiting for the next global pass creates a misleading
-// gap between the Pocket response and operator state.
+// stop, or Link binding transition must be visible to the Computer monitor
+// immediately; waiting for the next global pass creates a misleading gap
+// between the Pocket response and operator state.
 func (s *Supervisor) publishReconciledLoadState(loadID string) {
 	state, ok := s.publishLoadObservation(loadID)
 	if !ok {
@@ -654,7 +655,7 @@ func (s *Supervisor) SetProcessPackageFallback(enabled bool) {
 
 // SetWebviewPackageFallback controls the development-only direct CDP and
 // page-scene paths. Explicit compositions require the Webview Organizer
-// Package for browser-backed webview sessions.
+// Package for webview sessions.
 func (s *Supervisor) SetWebviewPackageFallback(enabled bool) {
 	if s == nil {
 		return
@@ -822,6 +823,13 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	if err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
+	if provisioningRunner(driver.Kind) {
+		err := errors.New(provisioningRunnerMessage(driver.Kind))
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
+	if err := s.validateRunnerImplementation(driver); err != nil {
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
 	if driver.Kind == DriverRemoteControl {
 		state, _ := s.store.Get(load.ID)
 		return state, fmt.Errorf("load is managed by organizer; update the Pocket Item instead")
@@ -867,8 +875,8 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 	if driver.Kind == DriverDeployCommand {
 		return s.startVirtualizerLoad(ctx, load, driver)
 	}
-	if driver.Kind == DriverBrowserContext {
-		s.reconcileBrowserContextLoad(load)
+	if driver.Kind == DriverLinkContext {
+		s.reconcileLinkContextLoad(load)
 		state, _ := s.store.Get(load.ID)
 		return state, nil
 	}
@@ -902,6 +910,13 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 
 	driver, err := s.driverFor(load)
 	if err != nil {
+		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
+	}
+	if provisioningRunner(driver.Kind) {
+		s.store.SetDesiredStatus(load.ID, StatusStopped)
+		return s.store.SetStatus(load.ID, StatusStopped, "provisioning runner has no standalone lifecycle"), nil
+	}
+	if err := s.validateRunnerImplementation(driver); err != nil {
 		return s.store.SetStatus(load.ID, StatusUnsupported, err.Error()), err
 	}
 	if driver.Kind == DriverRemoteControl {
@@ -941,8 +956,8 @@ func (s *Supervisor) Stop(ctx context.Context, load Manifest) (State, error) {
 	if driver.Kind == DriverDeployCommand {
 		return s.stopVirtualizerLoad(ctx, load, driver)
 	}
-	if driver.Kind == DriverBrowserContext {
-		return s.store.SetStatus(load.ID, StatusStopped, "browser proxy load stopped"), nil
+	if driver.Kind == DriverLinkContext {
+		return s.store.SetStatus(load.ID, StatusStopped, "Link proxy Load stopped"), nil
 	}
 	if driver.Kind == DriverProcess {
 		return s.store.SetStatus(load.ID, StatusStopped, "one-shot process is not running"), nil
@@ -1046,10 +1061,18 @@ func (s *Supervisor) driverFor(load Manifest) (*Driver, error) {
 	if !ok || !target.Enabled || target.Driver == nil {
 		return nil, fmt.Errorf("%w: %s cannot run on %s", ErrUnsupportedDriver, load.ID, s.host)
 	}
-	if target.Driver.Kind == DriverKind("package") {
+	driver := *target.Driver
+	// Process and scripted runners use Package for the execution Worker
+	// identity. Keep the declarative implementation field authoritative while
+	// preserving direct in-memory Worker manifests that already set Package.
+	if strings.TrimSpace(driver.ImplementationPackage) != "" && strings.TrimSpace(driver.Package) == "" &&
+		(driver.Kind == DriverProcess || driver.Kind == DriverScriptedLoad) {
+		driver.Package = strings.TrimSpace(driver.ImplementationPackage)
+	}
+	if driver.Kind == DriverKind("package") {
 		return nil, fmt.Errorf("%w: package installation belongs to an Organizer Item", ErrUnsupportedDriver)
 	}
-	return target.Driver, nil
+	return &driver, nil
 }
 
 func (s *Supervisor) runDriver(ctx context.Context, driver *Driver, action string) (string, error) {

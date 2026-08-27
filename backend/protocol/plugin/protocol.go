@@ -115,8 +115,12 @@ type Request struct {
 	Surface   Surface `json:"surface,omitempty"`
 	Plugin    string  `json:"plugin,omitempty"`
 	PackageID string  `json:"packageId,omitempty"`
-	NodeID    string  `json:"nodeId,omitempty"`
-	WorkerID  string  `json:"workerId,omitempty"`
+	// TargetPackageID identifies the product Package being run or produced by
+	// the selected implementation Package. It is intentionally separate from
+	// PackageID, which identifies the Package crossing this protocol boundary.
+	TargetPackageID string `json:"targetPackageId,omitempty"`
+	NodeID          string `json:"nodeId,omitempty"`
+	WorkerID        string `json:"workerId,omitempty"`
 	// BuilderPackageID identifies the exact Builder Package selected by the
 	// kernel for this Worker action. It is distinct from the Worker Package.
 	BuilderPackageID  string                                `json:"builderPackageId,omitempty"`

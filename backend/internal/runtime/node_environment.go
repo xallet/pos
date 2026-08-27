@@ -8,7 +8,6 @@ import (
 
 	computerprotocol "github.com/akive/xallet/backend/protocol/computer"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
-	"github.com/akive/xallet/backend/sdk/browserprobe"
 	"github.com/akive/xallet/backend/sdk/computerprobe"
 )
 
@@ -43,15 +42,11 @@ func parseMemoryCapacityBytes(value string, multiplier uint64) uint64 {
 	return computerprobe.ParseMemoryCapacityBytes(value, multiplier)
 }
 
-// computerBrowserPackages translates the shared browser observation into
-// Manager and Builder Packages. A browser may be installed by another package
-// manager, but its runtime role is to manage browser contexts, tabs, and
-// extension capabilities; its bundled web engine is a Builder.
-func computerBrowserPackages(observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
-	return browserPackagesFromObservation(browserprobe.New(browserprobe.Config{}).Observe(), observedAt)
-}
-
-func browserPackagesFromObservation(observation pluginprotocol.Observation, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation) {
+// runtimePackagesFromObservation translates a normalized Package observation
+// from any selected Package into the kernel's graph type. The observer owns
+// Package identity, roles, capabilities, and relationships; the kernel only
+// validates and records the neutral observation.
+func runtimePackagesFromObservation(observation pluginprotocol.Observation, observedAt time.Time, observedByPackageID string, defaults ...PackageRole) ([]HostRuntimePackage, []HostRuntimeRelation) {
 	result := make([]HostRuntimePackage, 0, len(observation.Packages))
 	for _, observed := range observation.Packages {
 		if strings.TrimSpace(observed.ID) == "" {
@@ -59,10 +54,10 @@ func browserPackagesFromObservation(observation pluginprotocol.Observation, obse
 		}
 		result = append(result, HostRuntimePackage{
 			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: browserObservedPackageRoles(observed), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind),
+			Roles: observedPackageRoles(observed.Roles, defaults...), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind),
 			Version:      observed.Version,
 			Capabilities: uniqueSortedStrings(observed.Capabilities), Ownership: "observed", Status: observed.Status,
-			ObservedAt: observedAt,
+			ObservedByPackageID: observedByPackageID, ObservedAt: observedAt,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
@@ -74,7 +69,7 @@ func browserPackagesFromObservation(observation pluginprotocol.Observation, obse
 		relations = append(relations, HostRuntimeRelation{
 			Schema: "xallet.runtime.relation.v1", From: observed.From, To: observed.To,
 			Kind: observed.Kind, Evidence: append([]string(nil), observed.Evidence...),
-			Confidence: observed.Confidence, ObservedAt: observedAt,
+			Confidence: observed.Confidence, ObservedByPackageID: observedByPackageID, ObservedAt: observedAt,
 		})
 	}
 	sort.Slice(relations, func(i, j int) bool {
@@ -84,39 +79,4 @@ func browserPackagesFromObservation(observation pluginprotocol.Observation, obse
 		return relations[i].From < relations[j].From
 	})
 	return result, relations
-}
-
-func browserObservedPackageRoles(observed pluginprotocol.PackageObservation) []PackageRole {
-	defaultRole := PackageRoleManager
-	if strings.EqualFold(strings.TrimSpace(firstNonEmpty(observed.SourceKind, observed.Kind)), "browser-engine") {
-		defaultRole = PackageRoleBuilder
-	}
-	return observedPackageRoles(observed.Roles, defaultRole)
-}
-
-func browserManagerPackageID(browser string) string { return "package:manager/browser/" + browser }
-
-// browserManagerPackageRelations links an installer-observed package to the
-// app Manager it provides. The relation is emitted only when both sides were
-// independently observed, so it never guesses that a package manager owns a
-// browser merely because that browser happens to be installed.
-func browserManagerPackageRelations(managers []HostRuntimePackage, installations []HostRuntimeInstallation, observedAt time.Time) []HostRuntimeRelation {
-	browsers := map[string]bool{}
-	for _, manager := range managers {
-		if packageHasRole(manager, PackageRoleManager) && manager.SourceKind == "browser" {
-			browsers[manager.ID] = true
-		}
-	}
-	relations := []HostRuntimeRelation{}
-	for _, pkg := range installations {
-		candidate := browserManagerPackageID(normalizeBrowserContextBrowser(pkg.Name))
-		if !browsers[candidate] {
-			continue
-		}
-		relations = append(relations, HostRuntimeRelation{
-			Schema: "xallet.runtime.relation.v1", From: pkg.ID, To: candidate,
-			Kind: packageRelationProvides, Evidence: []string{"package.inventory"}, Confidence: "high", ObservedAt: observedAt,
-		})
-	}
-	return relations
 }

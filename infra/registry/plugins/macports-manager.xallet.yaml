@@ -19,6 +19,9 @@ provides:
 platforms:
   - darwin
 transport: ipc
-executable: backend/bin/xallet-package-macports-manager
+driver: xallet.io/installer-manager
+config:
+  manager: macports
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

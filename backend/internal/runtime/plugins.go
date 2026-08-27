@@ -113,6 +113,36 @@ func (r *PluginRegistry) GetVersion(id, version string) (Plugin, bool) {
 	return plugin, true
 }
 
+// List returns the canonical installed Packages in stable order. It is used
+// by capability-based observation in an unconfigured development runtime; the
+// caller still selects by the Package's declared role and capability rather
+// than by a provider-family identifier.
+func (r *PluginRegistry) List() []Plugin {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	values := make([]Plugin, 0, len(r.plugins))
+	seen := make(map[string]struct{})
+	for id, value := range r.plugins {
+		if value == nil || strings.ToLower(strings.TrimSpace(id)) != strings.ToLower(strings.TrimSpace(value.ID())) {
+			continue
+		}
+		canonicalID := strings.ToLower(strings.TrimSpace(value.ID()))
+		if canonicalID == "" {
+			continue
+		}
+		if _, exists := seen[canonicalID]; exists {
+			continue
+		}
+		seen[canonicalID] = struct{}{}
+		values = append(values, value)
+	}
+	sort.Slice(values, func(i, j int) bool { return strings.ToLower(values[i].ID()) < strings.ToLower(values[j].ID()) })
+	return values
+}
+
 func (r *PluginRegistry) LifecycleStates() []PluginLifecycleState {
 	if r == nil {
 		return nil
@@ -272,6 +302,16 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 		if strings.TrimSpace(executable) == "" {
 			continue
 		}
+		environment := map[string]string{
+			"XALLET_PACKAGE_ID":      manifest.ID,
+			"XALLET_PACKAGE_VERSION": manifest.Version,
+		}
+		if driver := strings.TrimSpace(manifest.Driver); driver != "" {
+			environment["XALLET_PACKAGE_DRIVER"] = driver
+		}
+		if len(manifest.Config) > 0 && string(manifest.Config) != "null" {
+			environment["XALLET_PACKAGE_CONFIG"] = string(manifest.Config)
+		}
 		descriptor := pluginprotocol.Descriptor{
 			ID:            manifest.ID,
 			Version:       manifest.Version,
@@ -291,13 +331,13 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 		var plugin *ProcessPlugin
 		switch transport {
 		case "", "stdio":
-			plugin = NewProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, descriptor)
+			plugin = NewProcessPluginWithDescriptor(manifest.ID, executable, nil, environment, root, descriptor)
 		case "ipc":
 			endpoint, endpointErr := packageIPCEndpoint(root, manifest.ID)
 			if endpointErr != nil {
 				return endpointErr
 			}
-			plugin = NewPersistentProcessPluginWithDescriptor(manifest.ID, executable, nil, nil, root, endpoint, descriptor)
+			plugin = NewPersistentProcessPluginWithDescriptor(manifest.ID, executable, nil, environment, root, endpoint, descriptor)
 		default:
 			return fmt.Errorf("Package %s uses unsupported transport %q", manifest.ID, manifest.Transport)
 		}
@@ -439,12 +479,14 @@ func (s *Supervisor) configurePackageManagerPackagesLocked(manifests []PluginMan
 
 func (s *Supervisor) configureVirtualizerOrganizerPackagesLocked(manifests []PluginManifest) {
 	s.virtualizerPackage = nil
+	s.virtualizerPackageID = ""
 	s.virtualizerDiskPackage = nil
 	s.vmPackageManagers = make(map[VMHypervisor]VirtualMachineManager)
 	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "virtualizer.lifecycle", packageprotocol.RoleOrganizer)
 	if found {
 		if adapter := newPackageVirtualizerAdapter(invoker, manifest.ID); adapter != nil {
 			s.virtualizerPackage = adapter
+			s.virtualizerPackageID = manifest.ID
 			if diskAdapter, ok := adapter.(VirtualizerDiskAdapter); ok {
 				s.virtualizerDiskPackage = diskAdapter
 			}
@@ -717,6 +759,20 @@ func (s *Supervisor) resolveObservedPackage(capability string, role packageproto
 	if configured || len(manifests) > 0 {
 		return s.resolveConfiguredPackage(manifests, capability, role)
 	}
+	if strings.TrimSpace(developmentID) == "" {
+		for _, provider := range s.plugins.List() {
+			descriptor := provider.Descriptor()
+			if !packageRolePresent(packageRolesFromStrings(descriptor.Roles), packageRoleFromProtocol(role)) || !containsStringFold(descriptor.Provides, capability) {
+				continue
+			}
+			invoker, ok := provider.(PluginInvoker)
+			if !ok {
+				continue
+			}
+			return PluginManifest{ID: invoker.ID(), Driver: "", Provides: append([]string(nil), descriptor.Provides...)}, invoker, true
+		}
+		return PluginManifest{}, nil, false
+	}
 	provider, found := s.plugins.Get(developmentID)
 	if !found || provider == nil {
 		return PluginManifest{}, nil, false
@@ -863,6 +919,7 @@ func clonePluginManifest(manifest PluginManifest) PluginManifest {
 	manifest.Relationships = append([]packageprotocol.PackageRelationship(nil), manifest.Relationships...)
 	manifest.SecretRefs = append([]packageprotocol.SecretReference(nil), manifest.SecretRefs...)
 	manifest.Platforms = append([]string(nil), manifest.Platforms...)
+	manifest.Config = append(json.RawMessage(nil), manifest.Config...)
 	manifest.Artifacts = append([]PluginArtifact(nil), manifest.Artifacts...)
 	manifest.Permissions = append([]string(nil), manifest.Permissions...)
 	if manifest.Signature != nil {
@@ -887,6 +944,19 @@ func packageRoleStrings(roles []PackageRole) []string {
 		values = append(values, string(role))
 	}
 	return values
+}
+
+func packageRolesFromStrings(values []string) []PackageRole {
+	return observedPackageRoles(values)
+}
+
+func containsStringFold(values []string, wanted string) bool {
+	for _, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(wanted)) {
+			return true
+		}
+	}
+	return false
 }
 
 func packageRequirementDescriptors(requirements []PackageRequirement) []pluginprotocol.Requirement {
@@ -981,6 +1051,11 @@ func (s *Supervisor) CheckPluginHealth(ctx context.Context, id string) (PluginLi
 }
 
 type builderObservationPackage struct {
+	manifest PluginManifest
+	invoker  PluginInvoker
+}
+
+type packageObservationPackage struct {
 	manifest PluginManifest
 	invoker  PluginInvoker
 }
@@ -1130,17 +1205,77 @@ func (s *Supervisor) observeBuilderPackage(ctx context.Context, observedAt time.
 	return packages, nil
 }
 
-// ObserveBrowserManagerPackages asks the independently scoped browser Manager
-// Package for normalized local browser and bundled-engine facts.
-func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error) {
+// resolvePackageObservationPackages returns every selected Organizer Package
+// that provides the neutral computer.packages observation surface. Provider
+// families are intentionally absent from this selection path: a registry can
+// add another observer without adding a kernel branch.
+func (s *Supervisor) resolvePackageObservationPackages() []packageObservationPackage {
 	if s == nil || s.plugins == nil {
-		return nil, nil, fmt.Errorf("browser Manager Package registry is unavailable")
+		return nil
 	}
-	manifest, invoker, ok := s.resolveObservedPackage("browser.runtime", packageprotocol.RoleManager, "xallet.io/browser-observer")
-	if !ok {
-		return nil, nil, fmt.Errorf("browser observer Package is not installed")
+	s.packageSelectionMu.RLock()
+	manifests := pluginManifestMapValues(s.activePluginManifests)
+	configured := s.compositionConfigured
+	s.packageSelectionMu.RUnlock()
+	providers := make([]packageObservationPackage, 0)
+	seen := make(map[string]struct{})
+	if configured || len(manifests) > 0 {
+		for _, manifest := range manifests {
+			if !manifestProvides(manifest, "computer.packages") || !packageRolePresent(manifest.EffectiveRoles(), PackageRoleOrganizer) {
+				continue
+			}
+			provider, found := s.plugins.Get(manifest.ID)
+			invoker, ok := provider.(PluginInvoker)
+			if !found || !ok {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(manifest.ID))
+			if key == "" {
+				continue
+			}
+			seen[key] = struct{}{}
+			providers = append(providers, packageObservationPackage{manifest: manifest, invoker: invoker})
+		}
+	} else {
+		for _, provider := range s.plugins.List() {
+			descriptor := provider.Descriptor()
+			if !packageRolePresent(packageRolesFromStrings(descriptor.Roles), PackageRoleOrganizer) || !containsStringFold(descriptor.Provides, "computer.packages") {
+				continue
+			}
+			invoker, ok := provider.(PluginInvoker)
+			if !ok {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(invoker.ID()))
+			if key == "" {
+				continue
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			providers = append(providers, packageObservationPackage{
+				manifest: PluginManifest{ID: invoker.ID(), Version: descriptor.Version, Provides: append([]string(nil), descriptor.Provides...)},
+				invoker:  invoker,
+			})
+		}
 	}
-	packageID := manifest.ID
+	sort.Slice(providers, func(i, j int) bool { return providers[i].manifest.ID < providers[j].manifest.ID })
+	return providers
+}
+
+// ObservePackageInventory asks selected Package Observer Organizers that
+// provide the generic computer.packages observation capability for normalized
+// local Package and relationship facts. The kernel does not identify a
+// software family; each selected Package owns that vocabulary.
+func (s *Supervisor) ObservePackageInventory(ctx context.Context, observedAt time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error) {
+	if s == nil || s.plugins == nil {
+		return nil, nil, fmt.Errorf("Manager Package registry is unavailable")
+	}
+	providers := s.resolvePackageObservationPackages()
+	if len(providers) == 0 {
+		return nil, nil, fmt.Errorf("computer Package observer is not installed")
+	}
 	identity, err := s.store.LocalIdentity()
 	if err != nil {
 		return nil, nil, err
@@ -1148,47 +1283,50 @@ func (s *Supervisor) ObserveBrowserManagerPackages(ctx context.Context, observed
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	invocation := PluginInvocation{
-		Operation: pluginprotocol.OperationObserve,
-		Kind:      pluginprotocol.KindManager,
-		PackageID: packageID,
-		NodeID:    identity.NodeID,
-		Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
-		Driver:    &Driver{Component: "browser-observer"},
-	}
-	invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
-	if err != nil {
-		return nil, nil, err
-	}
-	result, err := invoker.Invoke(ctx, invocation)
-	if err != nil {
-		return nil, nil, err
-	}
-	if result.Observation == nil {
-		return nil, nil, fmt.Errorf("browser observer returned no package observation")
-	}
-	packages := make([]HostRuntimePackage, 0, len(result.Observation.Packages))
-	for _, observed := range result.Observation.Packages {
-		if strings.TrimSpace(observed.ID) == "" {
+	packages := []HostRuntimePackage{}
+	relations := []HostRuntimeRelation{}
+	var firstErr error
+	successful := 0
+	for _, provider := range providers {
+		packageID := provider.manifest.ID
+		invocation := PluginInvocation{
+			Operation: pluginprotocol.OperationObserve,
+			Kind:      pluginprotocol.KindOrganizer,
+			PackageID: packageID,
+			NodeID:    identity.NodeID,
+			Load:      Manifest{ID: "package-observation:" + packageID, ItemID: packageID},
+			Driver:    &Driver{Component: firstNonEmpty(provider.manifest.Driver, "package-observer")},
+		}
+		invocation, invokeErr := admitPackageInvocation(invocation, provider.invoker, packageprotocol.RoleOrganizer)
+		if invokeErr != nil {
+			if firstErr == nil {
+				firstErr = invokeErr
+			}
 			continue
 		}
-		packages = append(packages, HostRuntimePackage{
-			Schema: "xallet.runtime.package.v1", ID: observed.ID, Name: observed.Name,
-			Roles: browserObservedPackageRoles(observed), SourceKind: firstNonEmpty(observed.SourceKind, observed.Kind),
-			Version: observed.Version, Capabilities: uniqueSortedStrings(observed.Capabilities),
-			Ownership: "observed", Status: observed.Status, ObservedByPackageID: packageID, ObservedAt: observedAt,
-		})
-	}
-	relations := make([]HostRuntimeRelation, 0, len(result.Observation.Relations))
-	for _, observed := range result.Observation.Relations {
-		if strings.TrimSpace(observed.From) == "" || strings.TrimSpace(observed.To) == "" || strings.TrimSpace(observed.Kind) == "" {
+		result, invokeErr := provider.invoker.Invoke(ctx, invocation)
+		if invokeErr != nil {
+			if firstErr == nil {
+				firstErr = invokeErr
+			}
 			continue
 		}
-		relations = append(relations, HostRuntimeRelation{
-			Schema: "xallet.runtime.relation.v1", From: observed.From, To: observed.To,
-			Kind: observed.Kind, Evidence: append([]string(nil), observed.Evidence...),
-			Confidence: observed.Confidence, ObservedByPackageID: packageID, ObservedAt: observedAt,
-		})
+		if result.Observation == nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("Package Observer %s returned no package observation", packageID)
+			}
+			continue
+		}
+		observedPackages, observedRelations := runtimePackagesFromObservation(*result.Observation, observedAt, packageID, PackageRoleOrganizer)
+		packages = append(packages, observedPackages...)
+		relations = append(relations, observedRelations...)
+		successful++
+	}
+	if successful == 0 {
+		if firstErr != nil {
+			return nil, nil, firstErr
+		}
+		return nil, nil, fmt.Errorf("Package Observers returned no observations")
 	}
 	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
 	sort.Slice(relations, func(i, j int) bool {

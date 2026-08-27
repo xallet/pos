@@ -42,33 +42,33 @@ func (recordingBuilderPackage) Invoke(context.Context, PluginInvocation) (plugin
 	}}, nil
 }
 
-type recordingBrowserManagerPackage struct{}
+type recordingPackageObserver struct{}
 
-func (recordingBrowserManagerPackage) ID() string { return "xallet.io/browser-observer" }
+func (recordingPackageObserver) ID() string { return "xallet.io/package-observer" }
 
-func (recordingBrowserManagerPackage) Descriptor() pluginprotocol.Descriptor {
+func (recordingPackageObserver) Descriptor() pluginprotocol.Descriptor {
 	return pluginprotocol.Descriptor{
-		ID: recordingBrowserManagerPackage{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
-		Roles: []string{"manager"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
+		ID: recordingPackageObserver{}.ID(), Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
-		Capabilities: []string{pluginprotocol.CapabilityObserve},
+		Capabilities: []string{pluginprotocol.CapabilityObserve}, Provides: []string{"computer.packages"},
 	}
 }
 
-func (recordingBrowserManagerPackage) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+func (recordingPackageObserver) Apply(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{}, nil
 }
 
-func (recordingBrowserManagerPackage) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
+func (recordingPackageObserver) Remove(context.Context, Manifest, *Driver) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{}, nil
 }
 
-func (recordingBrowserManagerPackage) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
+func (recordingPackageObserver) Invoke(context.Context, PluginInvocation) (pluginprotocol.Result, error) {
 	return pluginprotocol.Result{Status: "ready", Observation: &pluginprotocol.Observation{
 		Packages: []pluginprotocol.PackageObservation{
 			{
 				ID: "package:manager/browser/chrome", Name: "Chrome", Kind: "browser",
-				Status: "available", Health: "available", Ready: true, Capabilities: []string{"browser.runtime"},
+				Roles: []string{"manager"}, Status: "available", Health: "available", Ready: true, Capabilities: []string{"browser.runtime"},
 			},
 			{
 				ID: "package:builder/browser-engine/chrome", Name: "Chromium Web Engine", Kind: "browser-engine",
@@ -515,7 +515,7 @@ func TestConfiguredCompositionDoesNotDirectlyProbeServiceBuilderCandidates(t *te
 	}
 }
 
-func TestRuntimeInventoryUsesStandaloneBrowserManagerPackage(t *testing.T) {
+func TestRuntimeInventoryUsesStandalonePackageObserver(t *testing.T) {
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -525,7 +525,7 @@ func TestRuntimeInventoryUsesStandaloneBrowserManagerPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
-	supervisor.SetPlugin(recordingBrowserManagerPackage{})
+	supervisor.SetPlugin(recordingPackageObserver{})
 	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
 	if err != nil {
@@ -549,6 +549,29 @@ func TestRuntimeInventoryUsesStandaloneBrowserManagerPackage(t *testing.T) {
 	}
 	if !managerFound || !builderFound || !hasRuntimeRelation(inventory.Relations, "package:manager/browser/chrome", "package:builder/browser-engine/chrome", "hosts") {
 		t.Fatalf("standalone browser Manager/Builder observation was not included: packages=%+v relations=%+v", inventory.Packages, inventory.Relations)
+	}
+}
+
+func TestConfiguredCompositionDoesNotUseKernelPackageFallback(t *testing.T) {
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.ControlPlane().Close()
+	if _, err := store.ControlPlane().PutEntity(EntityInput{ID: "entity-no-package-fallback", DisplayName: "No Package Fallback"}); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
+	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server.SetRuntimeComposition(RuntimeComposition{Configured: true, ID: "minimal"}, nil)
+	inventory, err := server.PublishLocalRuntimeInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range inventory.Packages {
+		if strings.EqualFold(value.SourceKind, "browser") || strings.Contains(strings.ToLower(value.ID), "/browser/") {
+			t.Fatalf("configured composition unexpectedly used a kernel browser fallback: %+v", value)
+		}
 	}
 }
 

@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.go
 transport: ipc
-executable: backend/bin/xallet-package-go-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: go
+      name: Go
+      kind: toolchain
+      commands:
+        - go
+      versionArgs:
+        - version
+      capabilities:
+        - runtime.go
+        - build.go
+  provides:
+    - builder.observe.go
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

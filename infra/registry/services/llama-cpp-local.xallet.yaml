@@ -19,6 +19,7 @@ runners:
   local:
     name: Start GGUF Server
     driver: process
+    implementation: xallet.io/process-runner
     action: start
     binary: llama-server
     args:
@@ -44,6 +45,7 @@ runners:
   check-binary:
     name: Check llama-server
     driver: process
+    implementation: xallet.io/process-runner
     action: check
     binary: llama-server
     args:

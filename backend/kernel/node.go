@@ -73,7 +73,7 @@ type NodeRecordInput struct {
 
 // NodePeer is one running participant attached to a Node. A Main peer owns
 // the local xalletd runtime, a Sync peer represents xalletd on a Guest Node,
-// and Link peers are clients such as the desktop app or browser extension.
+// and Link peers are user-facing client integrations.
 type NodePeer struct {
 	PeerID       string         `json:"peerId"`
 	PeerRole     PeerRole       `json:"peerRole"`

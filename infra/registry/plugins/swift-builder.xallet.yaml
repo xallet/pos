@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.swift
 transport: ipc
-executable: backend/bin/xallet-package-swift-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: swift
+      name: Swift
+      kind: toolchain
+      commands:
+        - swift
+      versionArgs:
+        - --version
+      capabilities:
+        - build.swift
+        - runtime.swift
+  provides:
+    - builder.observe.swift
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

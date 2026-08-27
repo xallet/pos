@@ -158,25 +158,38 @@ type RegistryManifest struct {
 }
 
 type RegistryRunner struct {
-	Name            string                       `json:"name"`
-	Driver          string                       `json:"driver"`
-	Supported       *bool                        `json:"supported"`
-	Message         string                       `json:"message"`
-	Action          string                       `json:"action"`
-	Provider        string                       `json:"provider"`
-	Component       string                       `json:"component"`
-	Project         string                       `json:"project"`
-	Command         string                       `json:"command"`
-	RemoveCommand   string                       `json:"removeCommand"`
-	RemoveArgs      []string                     `json:"removeArgs"`
-	CWD             string                       `json:"cwd"`
-	Binary          string                       `json:"binary"`
-	Approval        string                       `json:"approval"`
-	Args            []string                     `json:"args"`
-	Env             map[string]string            `json:"env"`
-	Detached        bool                         `json:"detached"`
-	TimeoutSeconds  int                          `json:"timeoutSeconds"`
-	Package         string                       `json:"package"`
+	Name   string `json:"name"`
+	Driver string `json:"driver"`
+	// Implementation selects the reusable Package that executes this runner.
+	// Driver remains the provider-neutral execution shape (process, OCI, VM,
+	// and so on); it is not a provider implementation.
+	Implementation        string            `json:"implementation"`
+	ImplementationVersion string            `json:"implementationVersion"`
+	Supported             *bool             `json:"supported"`
+	Message               string            `json:"message"`
+	Action                string            `json:"action"`
+	Provider              string            `json:"provider"`
+	Component             string            `json:"component"`
+	Project               string            `json:"project"`
+	Command               string            `json:"command"`
+	RemoveCommand         string            `json:"removeCommand"`
+	RemoveArgs            []string          `json:"removeArgs"`
+	CWD                   string            `json:"cwd"`
+	Binary                string            `json:"binary"`
+	Binaries              []string          `json:"binaries"`
+	Approval              string            `json:"approval"`
+	Args                  []string          `json:"args"`
+	Env                   map[string]string `json:"env"`
+	Detached              bool              `json:"detached"`
+	TimeoutSeconds        int               `json:"timeoutSeconds"`
+	Package               string            `json:"package"`
+	// Manager optionally selects the native package-manager route used by a
+	// package-install provisioning recipe. Empty or "host" delegates selection
+	// to the selected Installer Manager Package.
+	Manager string `json:"manager"`
+	// Capability optionally asks the selected Installer Manager to resolve a
+	// provider-neutral Builder capability into a native package recipe.
+	Capability      string                       `json:"capability"`
 	Permissions     []string                     `json:"permissions"`
 	Run             map[string]LoadScriptVariant `json:"run"`
 	Tasks           []LoadTask                   `json:"tasks"`
@@ -372,8 +385,47 @@ func validateRegistryRunner(id string, runner RegistryRunner) error {
 		if len(runner.Run) == 0 && len(runner.Tasks) == 0 {
 			return fmt.Errorf("scripted-load runner %s requires run or tasks", id)
 		}
+	case DriverPackageInstall:
+		if strings.TrimSpace(runner.Package) == "" && strings.TrimSpace(runner.Capability) == "" {
+			return fmt.Errorf("package-install runner %s requires package or capability", id)
+		}
+		if capability := strings.ToLower(strings.TrimSpace(runner.Capability)); capability != "" &&
+			!strings.HasPrefix(capability, "runtime.") && !strings.HasPrefix(capability, "build.") {
+			return fmt.Errorf("package-install runner %s capability must be a runtime. or build. capability", id)
+		}
+		action := strings.ToLower(strings.TrimSpace(runner.Action))
+		if action == "" {
+			action = "install"
+		}
+		if action != "install" {
+			return fmt.Errorf("package-install runner %s only supports action install", id)
+		}
+		if len(runner.Run) > 0 || len(runner.Tasks) > 0 {
+			return fmt.Errorf("package-install runner %s cannot declare run or tasks; use the reusable Installer Manager Package", id)
+		}
+	}
+	if strings.TrimSpace(runner.ImplementationVersion) != "" && strings.TrimSpace(runner.Implementation) == "" {
+		return fmt.Errorf("runner %s specifies implementationVersion without an implementation Package", id)
+	}
+	if runnerRequiresImplementation(DriverKind(runner.Driver)) && strings.TrimSpace(runner.Implementation) == "" {
+		return fmt.Errorf("runner %s requires an implementation Package", id)
 	}
 	return nil
+}
+
+// runnerRequiresImplementation identifies the service runner shapes whose
+// mechanics must be supplied by a selected Package. Registry services remain
+// declarative: the runner describes the neutral shape and implementation
+// names the reusable Package that performs it. Link-facing runners are
+// intentionally excluded because their implementation is selected by the
+// Link peer rather than by a host provisioning Package.
+func runnerRequiresImplementation(kind DriverKind) bool {
+	switch kind {
+	case DriverProcess, DriverScriptedLoad, DriverPackageInstall, DriverOCI, DriverDevContainer, DriverVirtualMachine, DriverDeployCommand:
+		return true
+	default:
+		return false
+	}
 }
 
 func validVMHypervisor(hypervisor VMHypervisor) bool {
@@ -446,7 +498,7 @@ func hostForRunner(id string, runner RegistryRunner) (HostKind, bool) {
 		return HostMobile, true
 	case isDeployRunner(runner) || runner.Driver == string(DriverRemoteControl):
 		return HostKind(id), true
-	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine) || runner.Driver == string(DriverDevContainer) || runner.Driver == string(DriverScriptedLoad):
+	case runner.Driver == string(DriverOCI) || runner.Driver == string(DriverProcess) || runner.Driver == string(DriverVirtualMachine) || runner.Driver == string(DriverDevContainer) || runner.Driver == string(DriverScriptedLoad) || runner.Driver == string(DriverPackageInstall):
 		return HostDesktop, true
 	default:
 		return "", false
@@ -475,7 +527,7 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 	switch DriverKind(runner.Driver) {
 	case DriverOCI:
 		return &Driver{
-			Kind:            DriverOCI,
+			Kind: DriverOCI, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 			Image:           runner.Image,
 			PullPolicy:      runner.PullPolicy,
 			Platform:        runner.Platform,
@@ -498,7 +550,9 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 		}
 	case DriverProcess:
 		return &Driver{
-			Kind:           DriverProcess,
+			Kind: DriverProcess, ImplementationPackage: runner.Implementation,
+			Package: firstNonEmpty(runner.Implementation, runner.Package), TargetPackage: runner.Package,
+			PluginVersion:  runner.ImplementationVersion,
 			Command:        runnerCommandBinary(runner),
 			Args:           runnerCommandArgs(runner),
 			CWD:            runner.CWD,
@@ -509,13 +563,14 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 		}
 	case DriverExtensionSpoke:
 		return &Driver{
-			Kind:     DriverExtensionSpoke,
-			Package:  runner.Package,
+			Kind:                  DriverExtensionSpoke,
+			ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
+			Package: runner.Package, TargetPackage: runner.Package,
 			Commands: runner.Commands,
 		}
 	case DriverWebContainer:
 		return &Driver{
-			Kind:           DriverWebContainer,
+			Kind: DriverWebContainer, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 			PreviewPort:    runner.PreviewPort,
 			StartCommand:   runner.StartCommand,
 			InstallCommand: runner.InstallCommand,
@@ -527,7 +582,7 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 		}
 	case DriverDeployCommand:
 		return &Driver{
-			Kind:          DriverDeployCommand,
+			Kind: DriverDeployCommand, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 			Provider:      provider,
 			Component:     runner.Component,
 			Project:       runner.Project,
@@ -542,11 +597,11 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 			reason = "Use " + runner.Target + " for this runner."
 		}
 		return &Driver{Kind: DriverRemoteControl, Reason: reason}
-	case DriverBrowserContext:
-		return &Driver{Kind: DriverBrowserContext, Commands: append([]string(nil), runner.Commands...)}
+	case DriverLinkContext:
+		return &Driver{Kind: DriverLinkContext, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion, Commands: append([]string(nil), runner.Commands...)}
 	case DriverVirtualMachine:
 		return &Driver{
-			Kind:        DriverVirtualMachine,
+			Kind: DriverVirtualMachine, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 			Image:       runner.Image,
 			Hypervisor:  runner.Hypervisor,
 			Disk:        runner.Disk,
@@ -567,7 +622,7 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 			_ = json.Unmarshal(runner.DevContainer, dc)
 		}
 		return &Driver{
-			Kind:         DriverDevContainer,
+			Kind: DriverDevContainer, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 			Platform:     runner.Platform,
 			Engine:       cloneEnginePlacement(runner.Engine),
 			Endpoints:    cloneEndpointSpecs(runner.Endpoints),
@@ -575,14 +630,23 @@ func driverForRunnerWithProvider(provider string, runner RegistryRunner) *Driver
 		}
 	case DriverScriptedLoad:
 		return &Driver{
-			Kind: DriverScriptedLoad, Action: runner.Action, Package: runner.Package, Binary: runner.Binary,
+			Kind: DriverScriptedLoad, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
+			Package: firstNonEmpty(runner.Implementation, runner.Package), TargetPackage: runner.Package,
+			Action: runner.Action, Binary: runner.Binary,
 			Permissions: append([]string(nil), runner.Permissions...),
 			Run:         cloneLoadScriptVariants(runner.Run), Tasks: append([]LoadTask(nil), runner.Tasks...),
+		}
+	case DriverPackageInstall:
+		return &Driver{
+			Kind: DriverPackageInstall, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
+			Package: runner.Package, TargetPackage: runner.Package, Manager: runner.Manager, Capability: runner.Capability,
+			Action: firstNonEmpty(strings.ToLower(strings.TrimSpace(runner.Action)), "install"), Binary: runner.Binary,
+			Binaries: append([]string(nil), runner.Binaries...),
 		}
 	default:
 		if isDeployRunner(runner) {
 			return &Driver{
-				Kind:          DriverDeployCommand,
+				Kind: DriverDeployCommand, ImplementationPackage: runner.Implementation, PluginVersion: runner.ImplementationVersion,
 				Provider:      provider,
 				Component:     runner.Component,
 				Project:       runner.Project,

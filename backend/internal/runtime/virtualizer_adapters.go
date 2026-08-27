@@ -112,7 +112,10 @@ func (s *Supervisor) virtualizerComponent(driver *Driver) (VirtualizerComponent,
 	if driver == nil || s.plugins == nil {
 		return nil, false
 	}
-	componentID := strings.TrimSpace(driver.Component)
+	componentID := strings.TrimSpace(driver.ImplementationPackage)
+	if componentID == "" {
+		componentID = strings.TrimSpace(driver.Component)
+	}
 	provider := strings.TrimSpace(driver.Provider)
 
 	// An explicit composition is authoritative. The plugin registry retains

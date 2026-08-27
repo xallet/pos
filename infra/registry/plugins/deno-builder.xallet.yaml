@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.deno
 transport: ipc
-executable: backend/bin/xallet-package-deno-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: deno
+      name: Deno
+      kind: runtime
+      commands:
+        - deno
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.deno
+        - runtime.javascript
+  provides:
+    - builder.observe.deno
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

@@ -267,9 +267,7 @@ func v1CapabilityFromEngine(engine EngineInventory, computerID string) V1Capabil
 
 func v1CapabilityFromPackage(pkg HostRuntimePackage, computerID string) V1Capability {
 	title, summary, action := pkg.Name+" is available", "Xallet can use this Package when a Pocket needs it.", "create_pocket"
-	if containsStringValue(pkg.Capabilities, "browser.runtime") {
-		title, summary, action = pkg.Name+" is available", "Connect a browser context when a Pocket needs browser work.", "connect_browser"
-	} else if containsStringValue(pkg.Capabilities, "oci.containers") {
+	if containsStringValue(pkg.Capabilities, "oci.containers") {
 		title, summary = "Container runtime available", "Xallet can use this runtime for container Pockets."
 	}
 	status := capabilityStatus(pkg.Status, "ready")

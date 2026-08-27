@@ -12,6 +12,7 @@ runners:
   desktop:
     name: Start host X11 display surface
     driver: process
+    implementation: xallet.io/process-runner
     command: sh
     args:
     - infra/image/x11/host-entrypoint.sh

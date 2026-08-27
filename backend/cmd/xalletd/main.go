@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -13,19 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	webvieworganizer "github.com/akive/xallet/backend/components/organizers/webview-organizer"
 	"github.com/akive/xallet/backend/internal/runtime"
-	webviewprotocol "github.com/akive/xallet/backend/protocol/webview"
 )
 
 func main() {
-	runtime.SetWebviewFallbackFactory(func(ctx context.Context, adapter, address string, options json.RawMessage) (webviewprotocol.Controller, error) {
-		return webvieworganizer.AttachController(ctx, webviewprotocol.Request{
-			Protocol: webviewprotocol.Version, RequestID: "fallback:" + adapter,
-			Operation: webviewprotocol.OperationAttach, SessionID: "fallback:" + adapter,
-			Adapter: adapter, Address: address, Options: options,
-		})
-	})
 	port := envOr("PORT", "8090")
 	bind := envOr("XALLET_BIND", net.JoinHostPort("127.0.0.1", port))
 	root := envOr("XALLET_ROOT", ".")

@@ -17,6 +17,9 @@ capabilities:
 provides:
   - package.install.action.pnpm
 transport: ipc
-executable: backend/bin/xallet-package-pnpm-manager
+driver: xallet.io/installer-manager
+config:
+  manager: pnpm
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

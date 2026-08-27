@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.python
 transport: ipc
-executable: backend/bin/xallet-package-python-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: python
+      name: Python
+      kind: interpreter
+      commands:
+        - python3
+        - python
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.python
+  provides:
+    - builder.observe.python
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

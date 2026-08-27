@@ -1,8 +1,18 @@
 # Xallet Components
 
 Each directory under `backend/components/` is an independently scoped Xallet
-Package project. A component owns one capability or active task and its local
-implementation, tests, manifest, and operational notes.
+Package implementation. A component owns one capability or active task and
+its local implementation, tests, protocol use, and operational notes. The
+registry Package definition is declarative and does not imply a unique binary:
+multiple Package manifests may select the same reusable driver process and
+provide different `config` values.
+
+The driver is the implementation boundary; the Package is the product and
+graph identity. Drivers communicate with xalletd through the versioned
+Package protocol and must not reach into the kernel database or another
+component's private implementation. See
+[Declarative Package Composition](../../doc/declarative-package-model.md) for
+the manifest and build contract.
 
 Components are grouped by Package role:
 
@@ -23,16 +33,20 @@ Each result carries its explicit `builder` role and source kind, and the
 default candidate catalog covers common interpreters, runtimes, compilers, and
 language toolchains.
 
-`organizers/shell-organizer` owns declared command health probes through the
-typed `xallet.shell.v1` contract. The runtime sends the working directory and
-command intent through the Package boundary; native command output stays
-inside the Organizer. Its bounded execution mechanics are shared through the
-public `backend/sdk/shellprobe` SDK.
+`organizers/shell-probe` is the reusable driver selected by the
+`xallet.io/shell-organizer` Package. It owns declared command health probes
+through the typed `xallet.shell.v1` contract. The runtime sends the working
+directory and command intent through the Package boundary; native command
+output stays inside the Organizer. Its bounded execution mechanics are
+shared through the public `backend/sdk/shellprobe` SDK.
 
-The first extracted Manager Package is
-`managers/browser-observer`. It observes installed browsers without exposing
-local application paths. Its native candidate and path detection are shared
-through the public `backend/sdk/browserprobe` SDK.
+The generic Package Observer Organizer uses the reusable
+`organizers/software-probe` driver selected by
+registry-defined Package Observer Packages. Each Package manifest supplies
+candidate identity, paths, roles, capabilities, related Packages, and
+relationships. Multiple definitions can share the driver, and the driver
+returns normalized facts without exposing local application paths; the kernel
+contains no software-family catalog or mapping.
 
 `managers/installer-observer` observes installer Managers, installed software,
 and `provides` relationships without exposing raw installer output.

@@ -53,6 +53,7 @@ func (a scriptTaskPackageAdapter) Execute(ctx context.Context, task LoadTask) (L
 		Operation:         pluginprotocol.OperationApply,
 		Kind:              pluginprotocol.KindWorker,
 		PackageID:         a.packageID,
+		TargetPackageID:   strings.TrimSpace(task.Package),
 		ApprovalID:        firstNonEmpty(task.Approval, loadID),
 		Load:              Manifest{ID: loadID, ItemID: a.packageID},
 		Driver:            &Driver{Command: command, Args: args, Component: "load-plan"},
@@ -125,6 +126,30 @@ func (s *Supervisor) scriptTaskAdapter() LoadTaskAdapter {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
 	return s.scriptTaskAdapterLocked()
+}
+
+// scriptTaskAdapterForPackage resolves a declarative service runner's exact
+// Script Worker Package. A service can therefore select a shared script
+// implementation without making the builder installer know a concrete
+// executable or provider name. An omitted implementation uses the active
+// composition default for older in-memory plans.
+func (s *Supervisor) scriptTaskAdapterForPackage(packageID string) LoadTaskAdapter {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return s.scriptTaskAdapter()
+	}
+	if s == nil {
+		return unavailableScriptTaskAdapter{}
+	}
+	plugin, found := s.resolveExecutionPlugin(packageID, "", "", PackageRoleWorker)
+	if !found || plugin == nil {
+		return unavailableScriptTaskAdapter{}
+	}
+	invoker, ok := plugin.(PluginInvoker)
+	if !ok {
+		return unavailableScriptTaskAdapter{}
+	}
+	return newScriptTaskPackageAdapter(invoker, packageID, s.publishWorkerEvents)
 }
 
 // scriptTaskAdapterLocked is used by reconciliation paths that already hold

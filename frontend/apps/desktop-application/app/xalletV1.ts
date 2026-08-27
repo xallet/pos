@@ -14,7 +14,7 @@ export type DesktopComputer = {
   packageCount?: number;
   managerPackageCount?: number;
   builderPackageCount?: number;
-  availableBrowserContextCount?: number;
+	availableLinkContextCount?: number;
 };
 
 export type DesktopComputerSoftware = {

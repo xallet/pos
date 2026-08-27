@@ -23,6 +23,7 @@ runners:
   oci:
     name: Start Chromium display target
     driver: oci
+    implementation: xallet.io/oci-manager
     image: xallet/chromium-target:local
     pullPolicy: never
     build:

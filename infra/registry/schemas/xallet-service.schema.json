@@ -176,6 +176,31 @@
           "if": {
             "properties": {
               "driver": {
+                "enum": [
+                  "process",
+                  "scripted-load",
+                  "package-install",
+                  "oci",
+                  "devcontainer",
+                  "virtual-machine",
+                  "deploy-command"
+                ]
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "required": [
+              "implementation"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "driver": {
                 "const": "oci"
               }
             },
@@ -467,6 +492,53 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "driver": {
+                "const": "package-install"
+              }
+            },
+            "required": [
+              "driver"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "package"
+                ]
+              },
+              {
+                "required": [
+                  "capability"
+                ]
+              }
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "install"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "run"
+                  ]
+                },
+                {
+                  "required": [
+                    "tasks"
+                  ]
+                }
+              ]
+            }
+          }
         }
       ],
       "not": {
@@ -493,6 +565,16 @@
           "type": "string",
           "minLength": 1
         },
+        "implementation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Selected reusable Package that executes this runner."
+        },
+        "implementationVersion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional version or compatible version range for the runner Package."
+        },
         "name": {
           "type": "string"
         },
@@ -510,6 +592,31 @@
         },
         "project": {
           "type": "string"
+        },
+        "manager": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional native package-manager route for a package-install runner; host selects the default when omitted."
+        },
+        "capability": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional provider-neutral Builder capability resolved by the selected Installer Manager."
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional native package identifier; omit it when the selected Installer Manager resolves the capability."
+        },
+        "binaries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Ordered executable names used for safe Builder discovery across platforms."
         },
           "action": {
             "type": "string",

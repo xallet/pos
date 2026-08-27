@@ -14,6 +14,29 @@ capabilities:
 provides:
   - builder.observe.java
 transport: ipc
-executable: backend/bin/xallet-package-java-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: java
+      name: Java
+      kind: runtime
+      commands:
+        - java
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.java
+    - id: javac
+      name: Java Compiler
+      kind: compiler
+      commands:
+        - javac
+      versionArgs:
+        - --version
+      capabilities:
+        - build.java
+  provides:
+    - builder.observe.java
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

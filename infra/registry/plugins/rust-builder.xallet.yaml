@@ -14,6 +14,21 @@ capabilities:
 provides:
   - builder.observe.rust
 transport: ipc
-executable: backend/bin/xallet-package-rust-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: rust
+      name: Rust
+      kind: toolchain
+      commands:
+        - rustc
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.rust
+        - build.rust
+  provides:
+    - builder.observe.rust
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

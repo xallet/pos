@@ -165,7 +165,7 @@ Docker Desktop on macOS, or a guest Computer without changing the Pocket YAML.
 2. Add an API view for an Item's resolution trail: selected Computer, Manager,
    required Package, approval status, and safe reason if unavailable.
 3. Wake reconciliation on Manager availability, Package verification, container
-   changes, guest Computer availability, and browser-context heartbeat events.
+   changes, guest Computer availability, and Link-context heartbeat events.
 4. Audit Manager-changing operations and all organizer decisions. Preserve
    existing grants and approvals; Manager availability never grants authority.
 5. Leave the desktop UI out of this migration; complete API and test coverage

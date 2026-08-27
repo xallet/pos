@@ -14,6 +14,22 @@ capabilities:
 provides:
   - builder.observe.clang
 transport: ipc
-executable: backend/bin/xallet-package-clang-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: clang
+      name: Clang
+      kind: compiler
+      commands:
+        - clang
+      versionArgs:
+        - --version
+      capabilities:
+        - build.c
+        - build.cpp
+        - build.objective-c
+  provides:
+    - builder.observe.clang
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

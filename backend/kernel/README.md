@@ -79,10 +79,11 @@ boundary. The kernel owns the Node/Entity envelope and observation timestamp;
 the runtime validates the Package graph and adapts its versioned payload to
 SQLite or another persistence implementation.
 
-`browser_store.go` defines the durable browser-Link control boundary. Binding
-and inbox records carry only routing identities and opaque command payloads;
-runtime owns browser-context eligibility, approval, signatures, capability
-validation, and command policy.
+`link_store.go` defines the durable Link control boundary. Binding and command
+records carry only routing identities and opaque payloads; runtime owns
+context eligibility, approval, signatures, capability checks, and command
+policy. A browser extension is one Package that can use this boundary, not a
+kernel concept.
 
 `node_endpoint_store.go` defines the durable endpoint boundary used for
 delivery, replication, and peer handoff. URL safety, Node trust, endpoint

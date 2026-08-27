@@ -32,13 +32,17 @@ type Plugin interface {
 // the original apply/remove boundary so organizers can use the same plugin
 // transport for validate, plan, observe, update, and health operations.
 type PluginInvocation struct {
-	Operation         string
-	Kind              pluginprotocol.Kind
-	Load              Manifest
-	Driver            *Driver
-	PocketID          string
-	ItemID            string
-	PackageID         string
+	Operation string
+	Kind      pluginprotocol.Kind
+	Load      Manifest
+	Driver    *Driver
+	PocketID  string
+	ItemID    string
+	PackageID string
+	// TargetPackageID identifies the Package being run or produced by the
+	// selected implementation Package. PackageID remains the execution
+	// boundary used for admission and transport identity.
+	TargetPackageID   string
 	NodeID            string
 	WorkerID          string
 	BuilderPackageID  string
@@ -276,6 +280,7 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 		Surface:           pluginprotocol.SurfaceForOperation(operation),
 		Plugin:            c.ID(),
 		PackageID:         firstNonEmpty(invocation.PackageID, c.ID()),
+		TargetPackageID:   firstNonEmpty(invocation.TargetPackageID, driver.TargetPackage),
 		NodeID:            invocation.NodeID,
 		WorkerID:          invocation.WorkerID,
 		BuilderPackageID:  invocation.BuilderPackageID,

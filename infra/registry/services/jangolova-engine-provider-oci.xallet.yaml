@@ -40,6 +40,7 @@ runners:
   oci:
     name: Start OCI engine provider
     driver: oci
+    implementation: xallet.io/oci-manager
     image: jangolova/engine-runtime:latest
     pullPolicy: never
     engine:

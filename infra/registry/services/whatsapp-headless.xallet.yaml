@@ -26,6 +26,7 @@ runners:
   local:
     name: Managed OCI
     driver: oci
+    implementation: xallet.io/oci-manager
     image: aldinokemal2104/go-whatsapp-web-multidevice:latest
     args:
     - rest

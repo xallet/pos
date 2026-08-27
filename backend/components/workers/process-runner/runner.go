@@ -372,7 +372,13 @@ func (h *Handler) observation(request pluginprotocol.Request, result processprot
 	if workerID == "" {
 		workerID = "worker:process/" + strconv.FormatUint(h.serial.Add(1), 10)
 	}
-	packageID := strings.TrimSpace(request.PackageID)
+	// The process-runner is the execution Package, but the observed Worker can
+	// represent a different declarative target Package. Keep the latter in the
+	// graph while retaining the former for protocol and authorization identity.
+	packageID := strings.TrimSpace(request.TargetPackageID)
+	if packageID == "" {
+		packageID = strings.TrimSpace(request.PackageID)
+	}
 	if packageID == "" {
 		packageID = h.config.PluginID
 	}

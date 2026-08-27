@@ -23,6 +23,7 @@ runners:
   local:
     name: Start Linux VM
     driver: virtual-machine
+    implementation: xallet.io/virtualizer-organizer
     action: start
     image: xallet-vm/ubuntu:24.04
     hypervisor: qemu

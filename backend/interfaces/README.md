@@ -32,8 +32,10 @@ outside the kernel contract.
   operations. The runtime/workload group exposes inventory, placement, Pocket,
   Load, Worker handoff, and engine operations. The storage group exposes
   managed volume, virtual disk, and provider drive operations. The Link group
-  carries browser/mobile inbox transport routes while durable inbox state and
-  routing remain behind the runtime facade.
+  carries generic Link transport routes while durable context state and
+  routing remain behind the runtime facade. Concrete Packages (for example a
+  browser, editor, or mobile integration) own their provider vocabulary at the
+  edge.
 - `acp/` contains the ACP bridge, router, and event sink Interface Package.
 - `vncgateway/` contains the authenticated WebSocket byte gateway for private
   VNC, RDP, and SPICE display streams. It owns transport framing only; viewer

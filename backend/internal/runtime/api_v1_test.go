@@ -54,7 +54,7 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewDisplayInterfacePlugin())
 	withoutLink := server.Routes()
 	link := httptest.NewRecorder()
-	withoutLink.ServeHTTP(link, httptest.NewRequest(http.MethodGet, "/api/browser/inbox/poll", nil))
+	withoutLink.ServeHTTP(link, httptest.NewRequest(http.MethodGet, "/api/link/commands/poll", nil))
 	if link.Code != http.StatusNotFound {
 		t.Fatalf("Link interface should be independently omittable: %d %s", link.Code, link.Body.String())
 	}
@@ -161,10 +161,10 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	server.SetRuntimeComposition(RuntimeComposition{
 		APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "desktop", Configured: true,
-		Packages: []CompositionPackageReference{{ID: "xallet.io/browser-observer"}},
-	}, []PluginManifest{{ID: "xallet.io/browser-observer", Name: "Browser Observer", Version: "0.1.0", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"observe"}, Executable: "/private/path/should-not-be-public"}})
+		Packages: []CompositionPackageReference{{ID: "xallet.io/package-observer"}},
+	}, []PluginManifest{{ID: "xallet.io/package-observer", Name: "Package Observer", Version: "0.1.0", Roles: []PackageRole{PackageRoleOrganizer}, Capabilities: []string{"observe"}, Executable: "/private/path/should-not-be-public"}})
 	response = request(http.MethodGet, "/v1/composition", nil)
-	if response.Code != http.StatusOK || bytes.Contains(response.Body.Bytes(), []byte("should-not-be-public")) || !bytes.Contains(response.Body.Bytes(), []byte("Browser Observer")) {
+	if response.Code != http.StatusOK || bytes.Contains(response.Body.Bytes(), []byte("should-not-be-public")) || !bytes.Contains(response.Body.Bytes(), []byte("Package Observer")) {
 		t.Fatalf("composition projection leaked or omitted active Package: %d %s", response.Code, response.Body.String())
 	}
 	response = request(http.MethodGet, "/v1/entity/security", nil)

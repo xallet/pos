@@ -147,7 +147,7 @@ func (f serverInterfaceFacade) DisplayRoutes() []InterfaceRoute {
 func (f serverInterfaceFacade) LinkRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/browser/inbox/poll", Handler: http.HandlerFunc(s.handleBrowserInboxPoll)},
-		{Pattern: "/api/browser/inbox/results", Handler: http.HandlerFunc(s.handleBrowserInboxResult)},
+		{Pattern: "/api/link/commands/poll", Handler: http.HandlerFunc(s.handleLinkCommandPoll)},
+		{Pattern: "/api/link/commands/results", Handler: http.HandlerFunc(s.handleLinkCommandResult)},
 	}
 }

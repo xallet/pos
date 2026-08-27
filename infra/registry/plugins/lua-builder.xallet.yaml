@@ -14,6 +14,20 @@ capabilities:
 provides:
   - builder.observe.lua
 transport: ipc
-executable: backend/bin/xallet-package-lua-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: lua
+      name: Lua
+      kind: interpreter
+      commands:
+        - lua
+      versionArgs:
+        - -v
+      capabilities:
+        - runtime.lua
+  provides:
+    - builder.observe.lua
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

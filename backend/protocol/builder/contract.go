@@ -32,6 +32,26 @@ type Candidate struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
+func (candidate Candidate) Validate() error {
+	if strings.TrimSpace(candidate.ID) == "" {
+		return fmt.Errorf("builder candidate id is required")
+	}
+	if len(candidate.Commands) == 0 {
+		return fmt.Errorf("builder candidate %s requires a command", candidate.ID)
+	}
+	for _, command := range candidate.Commands {
+		if strings.TrimSpace(command) == "" {
+			return fmt.Errorf("builder candidate %s contains an empty command", candidate.ID)
+		}
+	}
+	for _, argument := range candidate.VersionArgs {
+		if strings.TrimSpace(argument) == "" {
+			return fmt.Errorf("builder candidate %s contains an empty version argument", candidate.ID)
+		}
+	}
+	return nil
+}
+
 type Request struct {
 	Protocol   string      `json:"protocol"`
 	RequestID  string      `json:"requestId"`
@@ -57,8 +77,8 @@ func (r Request) Validate() error {
 		return fmt.Errorf("unsupported builder operation %q", r.Operation)
 	}
 	for _, candidate := range r.Candidates {
-		if strings.TrimSpace(candidate.ID) == "" || len(candidate.Commands) == 0 {
-			return fmt.Errorf("builder candidate id and command are required")
+		if err := candidate.Validate(); err != nil {
+			return err
 		}
 	}
 	return nil

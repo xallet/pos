@@ -74,7 +74,7 @@ func (s *Server) RequireAdminToken(token string) error {
 func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervisor) *Server {
 	if store != nil && store.ControlPlane() != nil && supervisor != nil {
 		store.ControlPlane().SetBuilderPackageObserver(supervisor.ObserveBuilderPackages)
-		store.ControlPlane().SetManagerPackageObserver(supervisor.ObserveBrowserManagerPackages)
+		store.ControlPlane().SetPackageObserver(supervisor.ObservePackageInventory)
 		store.ControlPlane().SetComputerPackageObserver(supervisor.ObserveComputer)
 		store.ControlPlane().SetInstallerPackageObserver(supervisor.ObserveInstallerManagerPackages)
 		store.ControlPlane().SetOCIPackageObserver(supervisor.ObserveOCIPackages)
@@ -125,7 +125,6 @@ func (s *Server) SetRuntimeComposition(composition RuntimeComposition, active []
 	if s.store != nil && s.store.ControlPlane() != nil {
 		s.store.ControlPlane().SetObservationPackagePolicies(composition, active)
 		s.store.ControlPlane().SetBuilderPackageFallback(!composition.Configured)
-		s.store.ControlPlane().SetManagerPackageFallback(!composition.Configured)
 		s.store.ControlPlane().SetComputerPackageFallback(!composition.Configured)
 		s.store.ControlPlane().SetInstallerPackageFallback(!composition.Configured)
 		s.store.ControlPlane().SetOCIPackageFallback(!composition.Configured)
@@ -213,7 +212,6 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 	if s.store != nil && s.store.ControlPlane() != nil {
 		s.store.ControlPlane().SetObservationPackagePolicies(accepted, active)
 		s.store.ControlPlane().SetBuilderPackageFallback(!accepted.Configured)
-		s.store.ControlPlane().SetManagerPackageFallback(!accepted.Configured)
 		s.store.ControlPlane().SetComputerPackageFallback(!accepted.Configured)
 		s.store.ControlPlane().SetInstallerPackageFallback(!accepted.Configured)
 		s.store.ControlPlane().SetOCIPackageFallback(!accepted.Configured)
@@ -1411,30 +1409,30 @@ func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := s.materializeBrowserContextEvents(r.Context(), result.Ingested); err != nil {
+	if err := s.materializeLinkContextEvents(r.Context(), result.Ingested); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, result, http.StatusCreated)
 }
 
-func (s *Server) materializeBrowserContextEvents(ctx context.Context, events []ControlEvent) error {
+func (s *Server) materializeLinkContextEvents(ctx context.Context, events []ControlEvent) error {
 	control, ok := s.routing()
 	if !ok {
 		return nil
 	}
 	for _, event := range events {
-		if event.Kind != ControlEventBrowserContextAvailable {
+		if event.Kind != ControlEventLinkContextAvailable {
 			continue
 		}
-		if err := control.ObserveLocalBrowserContext(event); err != nil {
+		if err := control.ObserveLocalLinkContext(event); err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if _, refreshErr := s.PublishLocalRuntimeInventory(ctx); refreshErr != nil {
 				return refreshErr
 			}
-			if retryErr := control.ObserveLocalBrowserContext(event); retryErr != nil {
+			if retryErr := control.ObserveLocalLinkContext(event); retryErr != nil {
 				return retryErr
 			}
 		}
@@ -1608,11 +1606,11 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 }
 
 type pocketItemActionInput struct {
-	Action     string                       `json:"action"`
-	Use        string                       `json:"use,omitempty"`
-	Target     BrowserBindingSelectionInput `json:"target,omitempty"`
-	Capability string                       `json:"capability,omitempty"`
-	Payload    any                          `json:"payload,omitempty"`
+	Action     string                    `json:"action"`
+	Use        string                    `json:"use,omitempty"`
+	Target     LinkBindingSelectionInput `json:"target,omitempty"`
+	Capability string                    `json:"capability,omitempty"`
+	Payload    any                       `json:"payload,omitempty"`
 }
 
 func (s *Server) handlePocketItem(w http.ResponseWriter, _ *http.Request, pocketID, itemID string) {
@@ -1631,8 +1629,8 @@ func (s *Server) handlePocketItem(w http.ResponseWriter, _ *http.Request, pocket
 }
 
 // handlePocketItemActions is the public interaction surface for every typed
-// Item use. Browser is currently the first resolver; no browser-specific API
-// path is part of the Pocket contract.
+// Item use. Link is a provider-neutral context surface; the selected Package
+// owns its command vocabulary.
 func (s *Server) handlePocketItemActions(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
 	if len(parts) != 0 || r.Method != http.MethodPost {
 		http.NotFound(w, r)
@@ -1647,22 +1645,22 @@ func (s *Server) handlePocketItemActions(w http.ResponseWriter, r *http.Request,
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	if input.Use != "browser" {
+	if input.Use != "link" {
 		http.Error(w, "unsupported Item use", http.StatusBadRequest)
 		return
 	}
 	var err error
 	switch input.Action {
 	case "select-use":
-		_, err = control.SelectBrowserBinding(pocketID, itemID, input.Target)
+		_, err = control.SelectLinkBinding(pocketID, itemID, input.Target)
 	case "approve-use":
-		_, err = control.DecideBrowserBinding(pocketID, itemID, true)
+		_, err = control.DecideLinkBinding(pocketID, itemID, true)
 	case "reject-use":
-		_, err = control.DecideBrowserBinding(pocketID, itemID, false)
+		_, err = control.DecideLinkBinding(pocketID, itemID, false)
 	case "release-use":
-		err = control.ReleaseBrowserBinding(pocketID, itemID)
+		err = control.ReleaseLinkBinding(pocketID, itemID)
 	case "invoke":
-		_, err = control.QueueBrowserInboxCommand(pocketID, itemID, input.Capability, input.Payload)
+		_, err = control.QueueLinkCommand(pocketID, itemID, input.Capability, input.Payload)
 	default:
 		http.Error(w, "unsupported Item action", http.StatusBadRequest)
 		return
@@ -1692,7 +1690,7 @@ func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 		return view, true
 	}
 	for index := range view.Items {
-		if view.Items[index].Uses.Browser == nil && len(view.Items[index].Uses.Builders) == 0 {
+		if view.Items[index].Uses.Link == nil && len(view.Items[index].Uses.Builders) == 0 {
 			continue
 		}
 		runtime, err := control.ItemUseRuntime(pocketID, view.Items[index].ID)
@@ -1703,21 +1701,21 @@ func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 	return view, true
 }
 
-func (s *Server) handleBrowserInboxPoll(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLinkCommandPoll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	control, ok := s.routing()
 	if !ok {
-		http.Error(w, "browser inbox unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "Link command interface unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var input BrowserInboxPollInput
+	var input LinkCommandPollInput
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	commands, err := control.PollBrowserInbox(input)
+	commands, err := control.PollLinkCommands(input)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
@@ -1725,21 +1723,21 @@ func (s *Server) handleBrowserInboxPoll(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, map[string]any{"commands": commands}, http.StatusOK)
 }
 
-func (s *Server) handleBrowserInboxResult(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLinkCommandResult(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	control, ok := s.routing()
 	if !ok {
-		http.Error(w, "browser inbox unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "Link command interface unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var input BrowserInboxResultInput
+	var input LinkCommandResultInput
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	if err := control.CompleteBrowserInboxCommand(input); err != nil {
+	if err := control.CompleteLinkCommand(input); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -1967,15 +1965,27 @@ func withCORS(next http.Handler) http.Handler {
 }
 
 func allowedCORSOrigin(origin string) bool {
+	origin = strings.TrimSpace(origin)
 	if origin == "" {
 		return true
 	}
-	return strings.HasPrefix(origin, "http://localhost:") ||
-		strings.HasPrefix(origin, "http://127.0.0.1:") ||
-		origin == "tauri://localhost" ||
-		strings.HasPrefix(origin, "chrome-extension://") ||
-		strings.HasPrefix(origin, "moz-extension://") ||
-		strings.HasPrefix(origin, "safari-web-extension://")
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Hostname())
+	switch scheme {
+	case "http":
+		return parsed.Port() != "" && (host == "localhost" || host == "127.0.0.1" || host == "::1")
+	case "tauri":
+		return host == "localhost" && parsed.Port() == ""
+	default:
+		// Link clients hosted by an extension runtime use an extension-origin
+		// scheme. The kernel authorizes the transport shape, not a catalog of
+		// client brands; the Link Package remains responsible for its client.
+		return strings.HasSuffix(scheme, "-extension") && parsed.Port() == ""
+	}
 }
 
 func validateNodeInput(input NodeRecordInput) error {
@@ -2057,11 +2067,7 @@ func (s *Server) discovery() NodeDiscovery {
 			"route.execution",
 			"entity.replication",
 			"account.binding",
-			"browser.context",
-			"browser.tabs",
-			"browser.scripting",
-			"browser.history",
-			"browser.index",
+			"link.context",
 			"link.outbox",
 			"mobile.shareSheet",
 			"approval.prompt",

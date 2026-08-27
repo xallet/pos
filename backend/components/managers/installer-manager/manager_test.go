@@ -119,6 +119,15 @@ func TestScopedHandlerRejectsOtherManager(t *testing.T) {
 	}
 }
 
+func TestManifestConfigValidatesManagerScope(t *testing.T) {
+	if err := (ManifestConfig{Manager: "npm"}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (ManifestConfig{}).Validate(); err == nil {
+		t.Fatal("expected an installer Manager config without a manager to fail")
+	}
+}
+
 func invokeRequest(handler Handler, operation string, input installerprotocol.Request, pluginID ...string) pluginprotocol.Response {
 	payload, _ := json.Marshal(input)
 	plugin := DefaultPluginID

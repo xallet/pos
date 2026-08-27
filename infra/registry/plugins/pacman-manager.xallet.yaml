@@ -19,6 +19,9 @@ provides:
 platforms:
   - linux
 transport: ipc
-executable: backend/bin/xallet-package-pacman-manager
+driver: xallet.io/installer-manager
+config:
+  manager: pacman
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

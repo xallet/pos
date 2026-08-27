@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +131,15 @@ func TestExecutableNetworkObserverPackageUsesPersistentIPC(t *testing.T) {
 
 func executablePackageForTest(t *testing.T, name string) string {
 	t.Helper()
+	// Declarative Builder and installer Manager definitions share reusable
+	// driver artifacts. Keep the acceptance cases keyed by Package identity,
+	// but resolve their executable through the current driver mapping.
+	switch {
+	case strings.HasSuffix(name, "-builder"):
+		name = "xallet-package-toolchain-observer"
+	case strings.HasSuffix(name, "-manager") && name != "xallet-package-installer-manager" && name != "xallet-package-oci-manager":
+		name = "xallet-package-installer-manager"
+	}
 	_, source, _, ok := goruntime.Caller(0)
 	if !ok {
 		t.Skip("cannot locate repository root for executable Package test")

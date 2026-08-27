@@ -24,6 +24,34 @@ const (
 // Candidate describes one toolchain family without exposing its local path.
 type Candidate = builderprotocol.Candidate
 
+// ManifestConfig is the typed declarative configuration accepted by the
+// reusable toolchain observer driver. Package identity remains outside this
+// object and is supplied by xalletd through the startup environment.
+type ManifestConfig struct {
+	Candidates []Candidate `json:"candidates,omitempty"`
+	Provides   []string    `json:"provides,omitempty"`
+}
+
+func (config ManifestConfig) Validate() error {
+	if len(config.Candidates) == 0 {
+		return fmt.Errorf("toolchain observer config requires at least one candidate")
+	}
+	for _, candidate := range config.Candidates {
+		if err := candidate.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(config.Provides) == 0 {
+		return fmt.Errorf("toolchain observer config requires at least one provided capability")
+	}
+	for _, capability := range config.Provides {
+		if strings.TrimSpace(capability) == "" {
+			return fmt.Errorf("toolchain observer config contains an empty provided capability")
+		}
+	}
+	return nil
+}
+
 // VersionRunner is the only execution seam needed by a Builder Package.
 type VersionRunner = toolchainprobe.VersionRunner
 type ExecVersionRunner = toolchainprobe.ExecVersionRunner

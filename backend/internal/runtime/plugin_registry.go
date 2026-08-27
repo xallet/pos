@@ -63,10 +63,18 @@ type PluginManifest struct {
 	Relationships     []packageprotocol.PackageRelationship `json:"relationships,omitempty" yaml:"relationships,omitempty"`
 	SecretRefs        []packageprotocol.SecretReference     `json:"secretRefs,omitempty" yaml:"secretRefs,omitempty"`
 	Platforms         []string                              `json:"platforms,omitempty"`
-	Executable        string                                `json:"executable,omitempty"`
-	Transport         string                                `json:"transport,omitempty"`
-	Artifacts         []PluginArtifact                      `json:"artifacts,omitempty"`
-	Permissions       []string                              `json:"permissions,omitempty"`
+	// Driver identifies the reusable implementation that hosts this Package
+	// definition. It is deliberately separate from the Package ID: many
+	// declarative Packages may share one driver process.
+	Driver string `json:"driver,omitempty" yaml:"driver,omitempty"`
+	// Config is Package-owned declarative configuration consumed by its Driver.
+	// It is signed with the manifest and passed to the external process only as
+	// startup configuration; secrets must use SecretRefs instead.
+	Config      json.RawMessage  `json:"config,omitempty" yaml:"config,omitempty"`
+	Executable  string           `json:"executable,omitempty"`
+	Transport   string           `json:"transport,omitempty"`
+	Artifacts   []PluginArtifact `json:"artifacts,omitempty"`
+	Permissions []string         `json:"permissions,omitempty"`
 }
 
 func (manifest PluginManifest) EffectiveTrust() PackageTrust {
@@ -216,6 +224,14 @@ func validatePluginManifest(manifest PluginManifest) error {
 	}
 	if len(manifest.Capabilities) == 0 {
 		return fmt.Errorf("plugin %s requires at least one capability", manifest.ID)
+	}
+	if pluginprotocol.ConfigPresent(manifest.Config) {
+		if strings.TrimSpace(manifest.Driver) == "" {
+			return fmt.Errorf("plugin %s declares config without a driver", manifest.ID)
+		}
+		if err := pluginprotocol.ValidateConfig(manifest.Config); err != nil {
+			return fmt.Errorf("plugin %s: %w", manifest.ID, err)
+		}
 	}
 	for _, role := range manifest.Roles {
 		switch role {

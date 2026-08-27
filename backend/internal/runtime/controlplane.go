@@ -54,8 +54,8 @@ type ControlPlane struct {
 	executionLeaseStore      packagekernel.ExecutionLeaseStore
 	passkeyStore             packagekernel.PasskeyStore
 	computerInventoryStore   packagekernel.ComputerInventoryStore
-	browserBindingStore      packagekernel.BrowserBindingStore
-	browserInboxStore        packagekernel.BrowserInboxStore
+	linkBindingStore         packagekernel.LinkBindingStore
+	linkCommandStore         packagekernel.LinkCommandStore
 	nodeEndpointStore        packagekernel.NodeEndpointStore
 	routeLeaseStore          packagekernel.RouteLeaseStore
 	loadStateStore           packagekernel.LoadStateStore
@@ -71,8 +71,7 @@ type ControlPlane struct {
 	builderObserverMu        sync.RWMutex
 	builderPackageObserver   BuilderPackageObserver
 	allowBuilderFallback     bool
-	managerPackageObserver   ManagerPackageObserver
-	allowManagerFallback     bool
+	packageObserver          PackageObserver
 	computerObserver         ComputerPackageObserver
 	allowComputerFallback    bool
 	installerObserver        InstallerPackageObserver
@@ -98,9 +97,10 @@ type ControlPlane struct {
 // facts. The callback never returns executable paths or provider output.
 type BuilderPackageObserver func(context.Context, time.Time, []builderprotocol.Candidate) ([]HostRuntimePackage, error)
 
-// ManagerPackageObserver is the narrow boundary used by the control plane to
-// ask a Manager Package for normalized local package and relationship facts.
-type ManagerPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error)
+// PackageObserver is the narrow boundary used by the control plane to ask a
+// registry-selected Package Observer for normalized local Package and
+// relationship facts. The callback contains no software-family vocabulary.
+type PackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimeRelation, error)
 
 // ComputerPackageObserver is the normalized boundary for the Organizer
 // Package that observes placement-safe host environment facts.
@@ -147,21 +147,12 @@ func (c *ControlPlane) SetBuilderPackageFallback(enabled bool) {
 	c.builderObserverMu.Unlock()
 }
 
-func (c *ControlPlane) SetManagerPackageObserver(observer ManagerPackageObserver) {
+func (c *ControlPlane) SetPackageObserver(observer PackageObserver) {
 	if c == nil {
 		return
 	}
 	c.builderObserverMu.Lock()
-	c.managerPackageObserver = observer
-	c.builderObserverMu.Unlock()
-}
-
-func (c *ControlPlane) SetManagerPackageFallback(enabled bool) {
-	if c == nil {
-		return
-	}
-	c.builderObserverMu.Lock()
-	c.allowManagerFallback = enabled
+	c.packageObserver = observer
 	c.builderObserverMu.Unlock()
 }
 
@@ -299,22 +290,13 @@ func (c *ControlPlane) builderPackageFallbackEnabled() bool {
 	return c.allowBuilderFallback
 }
 
-func (c *ControlPlane) managerPackageObserverSnapshot() ManagerPackageObserver {
+func (c *ControlPlane) packageObserverSnapshot() PackageObserver {
 	if c == nil {
 		return nil
 	}
 	c.builderObserverMu.RLock()
 	defer c.builderObserverMu.RUnlock()
-	return c.managerPackageObserver
-}
-
-func (c *ControlPlane) managerPackageFallbackEnabled() bool {
-	if c == nil {
-		return false
-	}
-	c.builderObserverMu.RLock()
-	defer c.builderObserverMu.RUnlock()
-	return c.allowManagerFallback
+	return c.packageObserver
 }
 
 func (c *ControlPlane) computerPackageObserverSnapshot() ComputerPackageObserver {
@@ -442,7 +424,7 @@ func OpenControlPlane(statePath string, store *Store, migrators ...DatabaseMigra
 		return nil, fmt.Errorf("open control plane: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	cp := &ControlPlane{db: db, now: func() time.Time { return time.Now().UTC() }, wake: make(chan struct{}, 1), stop: make(chan struct{}), store: store, identityStore: &sqliteIdentityStore{db: db}, authorizationStore: &sqliteAuthorizationStore{db: db}, profileStore: &sqliteProfileStore{db: db}, eventStore: &sqliteEventStore{db: db}, deliveryStore: &sqliteDeliveryStore{db: db}, auditStore: &sqliteAuditStore{db: db}, loadAuthorizationStore: &sqliteLoadAuthorizationStore{db: db}, operationStore: &sqliteOperationStore{db: db}, observationGrantStore: &sqliteObservationGrantStore{db: db}, externalObservationStore: &sqliteExternalObservationStore{db: db}, executionLeaseStore: &sqliteExecutionLeaseStore{db: db}, passkeyStore: &sqlitePasskeyStore{db: db}, computerInventoryStore: &sqliteComputerInventoryStore{db: db}, browserBindingStore: &sqliteBrowserBindingStore{db: db}, browserInboxStore: &sqliteBrowserInboxStore{db: db}, nodeEndpointStore: &sqliteNodeEndpointStore{db: db}, routeLeaseStore: &sqliteRouteLeaseStore{db: db}, loadStateStore: &sqliteLoadStateStore{db: db}, loadObservationStore: &sqliteLoadObservationStore{db: db}, remoteLoadCommandStore: &sqliteRemoteLoadCommandStore{db: db}, loadPlacementStore: &sqliteLoadPlacementStore{db: db}, entityIngressStore: &sqliteEntityIngressStore{db: db}, workerHandoffStore: &sqliteWorkerHandoffStore{db: db}, peerGatewayReceiptStore: &sqlitePeerGatewayReceiptStore{db: db}, loadReplicaStore: &sqliteLoadReplicaStore{db: db}, remoteLoadLogNonceStore: &sqliteRemoteLoadLogNonceStore{db: db}, replicationStore: &sqliteReplicationStore{db: db}, allowBuilderFallback: true, allowManagerFallback: true, allowComputerFallback: true, allowInstallerFallback: true, allowOCIFallback: true, allowVirtualizerFallback: true, allowProcessFallback: true, allowDisplayFallback: true, observationPolicies: map[string]observationPackagePolicy{}, observationManifests: map[string]PluginManifest{}}
+	cp := &ControlPlane{db: db, now: func() time.Time { return time.Now().UTC() }, wake: make(chan struct{}, 1), stop: make(chan struct{}), store: store, identityStore: &sqliteIdentityStore{db: db}, authorizationStore: &sqliteAuthorizationStore{db: db}, profileStore: &sqliteProfileStore{db: db}, eventStore: &sqliteEventStore{db: db}, deliveryStore: &sqliteDeliveryStore{db: db}, auditStore: &sqliteAuditStore{db: db}, loadAuthorizationStore: &sqliteLoadAuthorizationStore{db: db}, operationStore: &sqliteOperationStore{db: db}, observationGrantStore: &sqliteObservationGrantStore{db: db}, externalObservationStore: &sqliteExternalObservationStore{db: db}, executionLeaseStore: &sqliteExecutionLeaseStore{db: db}, passkeyStore: &sqlitePasskeyStore{db: db}, computerInventoryStore: &sqliteComputerInventoryStore{db: db}, linkBindingStore: &sqliteLinkBindingStore{db: db}, linkCommandStore: &sqliteLinkCommandStore{db: db}, nodeEndpointStore: &sqliteNodeEndpointStore{db: db}, routeLeaseStore: &sqliteRouteLeaseStore{db: db}, loadStateStore: &sqliteLoadStateStore{db: db}, loadObservationStore: &sqliteLoadObservationStore{db: db}, remoteLoadCommandStore: &sqliteRemoteLoadCommandStore{db: db}, loadPlacementStore: &sqliteLoadPlacementStore{db: db}, entityIngressStore: &sqliteEntityIngressStore{db: db}, workerHandoffStore: &sqliteWorkerHandoffStore{db: db}, peerGatewayReceiptStore: &sqlitePeerGatewayReceiptStore{db: db}, loadReplicaStore: &sqliteLoadReplicaStore{db: db}, remoteLoadLogNonceStore: &sqliteRemoteLoadLogNonceStore{db: db}, replicationStore: &sqliteReplicationStore{db: db}, allowBuilderFallback: true, allowComputerFallback: true, allowInstallerFallback: true, allowOCIFallback: true, allowVirtualizerFallback: true, allowProcessFallback: true, allowDisplayFallback: true, observationPolicies: map[string]observationPackagePolicy{}, observationManifests: map[string]PluginManifest{}}
 	cp.client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var migratedByWorker bool
 	for _, migrator := range migrators {
@@ -521,8 +503,8 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS remote_load_commands(id TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, load_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, package_id TEXT NOT NULL DEFAULT '', engine_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, desired_status TEXT NOT NULL, approval_id TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS remote_load_log_nonces(nonce TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, load_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS worker_handoffs(id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, worker_id TEXT NOT NULL, package_id TEXT NOT NULL, source_node_id TEXT NOT NULL, target_node_id TEXT NOT NULL, pocket_id TEXT NOT NULL DEFAULT '', item_id TEXT NOT NULL DEFAULT '', approval_id TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL, stage TEXT NOT NULL, target_load_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', retryable INTEGER NOT NULL DEFAULT 0, checkpoint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS browser_bindings(pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, computer_node_id TEXT NOT NULL, manager_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capabilities TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approved_at TEXT, rejected_at TEXT, released_at TEXT, PRIMARY KEY(pocket_id,item_id))`,
-		`CREATE TABLE IF NOT EXISTS browser_inbox_commands(id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, load_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capability TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, expires_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`,
+		`CREATE TABLE IF NOT EXISTS link_bindings(pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, computer_node_id TEXT NOT NULL, package_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capabilities TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approved_at TEXT, rejected_at TEXT, released_at TEXT, PRIMARY KEY(pocket_id,item_id))`,
+		`CREATE TABLE IF NOT EXISTS link_commands(id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL, item_id TEXT NOT NULL, load_id TEXT NOT NULL, context_id TEXT NOT NULL, link_node_id TEXT NOT NULL, capability TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, expires_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS audit_entries(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, resource_id TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '{}', occurred_at TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS idx_accounts_lookup ON account_links(adapter_id,provider,provider_account_id,status)`,

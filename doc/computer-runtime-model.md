@@ -91,7 +91,7 @@ discovered runtimes that are not safe for new placement.
 
 `GET /api/computers` is the compact entity-wide operator view. It lists every
 runtime Node in the active entity with its trust, last-seen, Computer health,
-inventory observation time, and safe Manager/Package/browser-context/guest
+inventory observation time, and safe Manager/Package/Link-context/guest
 counts. Its `loads` summary separately counts current-placement, unplanned
 local, and historical observations, as well as fresh and stale observations.
 Desired-running, running, starting, blocked, failed, and unhealthy totals cover
@@ -138,17 +138,17 @@ updated Computer record. A renewed inventory similarly persists and audits
 recovery. Without an elected coordinator, multi-host members do not compete to
 make that entity-wide decision; a sole host monitors itself.
 
-That coordinator pass also expires remote browser attachments by their own
+That coordinator pass also expires remote Link attachments by their own
 90-second heartbeat deadline. A peer Computer can therefore never keep showing
-an `available` browser context merely because its last replicated inventory is
+an `available` Link context merely because its last replicated inventory is
 still stored; the context becomes a durable, audited `stale` observation too.
 
-Browser contexts have a separate, shorter-lived attachment clock. A paired
-extension reports availability every 30 seconds; after 90 seconds without a
+Link contexts have a separate, shorter-lived attachment clock. A paired Link
+Package reports availability every 30 seconds; after 90 seconds without a
 heartbeat its Computer attachment is materialized as `stale`, audited, and any
-bound Browser Use proxy Load becomes `blocked`. A browser heartbeat refreshes
-only that attachment. It never refreshes the Computer inventory timestamp or
-masks stale OCI, Manager, Package, display, or package observations.
+bound Link proxy Load becomes `blocked`. A Link heartbeat refreshes only that
+attachment. It never refreshes the Computer inventory timestamp or masks
+stale OCI, Manager, Package, display, or package observations.
 
 Managed-container telemetry is similarly scoped. It updates the safe health,
 resource, and lifecycle observations of Xallet-owned containers, but it does
@@ -602,9 +602,9 @@ If that Package is unavailable, the Pocket Item is `blocked` with
 the missing foundation recorded in its derived runtime state. It does not
 silently choose a different engine or retry in a loop.
 
-Pocket asks for browser use
-  → Browser Manager exposes a paired, approved browser context
-  → Xallet uses that context without recording browser-private data
+Pocket asks for a Link capability
+  → a selected Package exposes a paired, approved Link context
+  → Xallet uses that context without recording provider-private data
 ```
 
 The built-in `xallet.shell` Organizer uses this portable shape:

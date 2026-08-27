@@ -14,6 +14,20 @@ capabilities:
 provides:
   - builder.observe.node
 transport: ipc
-executable: backend/bin/xallet-package-node-builder
+driver: xallet.io/toolchain-observer
+config:
+  candidates:
+    - id: node
+      name: Node.js
+      kind: interpreter
+      commands:
+        - node
+      versionArgs:
+        - --version
+      capabilities:
+        - runtime.node
+  provides:
+    - builder.observe.node
+executable: backend/bin/xallet-package-toolchain-observer
 permissions:
   - process

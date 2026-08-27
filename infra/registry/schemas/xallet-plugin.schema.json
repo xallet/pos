@@ -5,6 +5,12 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "version", "protocol", "roles", "kinds", "capabilities"],
+  "allOf": [
+    {
+      "if": {"required": ["config"]},
+      "then": {"required": ["driver"]}
+    }
+  ],
   "properties": {
     "id": {"type": "string", "minLength": 1},
     "name": {"type": "string"},
@@ -82,6 +88,8 @@
       "uniqueItems": true
     },
     "platforms": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "driver": {"type": "string", "minLength": 1},
+    "config": {"type": "object", "additionalProperties": true},
     "executable": {"type": "string"},
     "transport": {"enum": ["stdio", "ipc"]},
     "permissions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},

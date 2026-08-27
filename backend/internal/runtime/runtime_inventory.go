@@ -158,32 +158,32 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		ObservedAt:   observedAt,
 	}
 	var packageRelations []HostRuntimeRelation
-	var managerPackages []HostRuntimePackage
+	var installerPackages []HostRuntimePackage
 	var installations []HostRuntimeInstallation
-	var managerRelations []HostRuntimeRelation
+	var installerRelations []HostRuntimeRelation
 	if observer := c.installerPackageObserverSnapshot(); observer != nil {
 		var observeErr error
-		managerPackages, installations, managerRelations, observeErr = observer(ctx, observedAt)
+		installerPackages, installations, installerRelations, observeErr = observer(ctx, observedAt)
 		if observeErr != nil && c.installerPackageFallbackEnabled() {
-			managerPackages, installations, managerRelations = discoverPackageManagers(ctx)
+			installerPackages, installations, installerRelations = discoverPackageManagers(ctx)
 		}
 	} else if c.installerPackageFallbackEnabled() {
-		managerPackages, installations, managerRelations = discoverPackageManagers(ctx)
+		installerPackages, installations, installerRelations = discoverPackageManagers(ctx)
 	}
 	value.Installations = installations
-	value.Packages = append(value.Packages, managerPackages...)
-	browserPackages := []HostRuntimePackage(nil)
-	browserBuilderRelations := []HostRuntimeRelation(nil)
-	if observer := c.managerPackageObserverSnapshot(); observer != nil {
-		if observedPackages, observedRelations, observeErr := observer(ctx, observedAt); observeErr == nil {
-			browserPackages, browserBuilderRelations = observedPackages, observedRelations
-		} else if c.managerPackageFallbackEnabled() {
-			browserPackages, browserBuilderRelations = computerBrowserPackages(observedAt)
+	value.Packages = append(value.Packages, installerPackages...)
+	// Package observations are entirely composition-owned. There is no
+	// kernel-side software-family catalog or fallback: when the generic Package
+	// Observer is not selected, that part of the Computer graph is not observed.
+	observedPackages := []HostRuntimePackage(nil)
+	observedRelations := []HostRuntimeRelation(nil)
+	if observer := c.packageObserverSnapshot(); observer != nil {
+		if packagesFound, relationsFound, observeErr := observer(ctx, observedAt); observeErr == nil {
+			observedPackages = packagesFound
+			observedRelations = append(observedRelations, relationsFound...)
 		}
-	} else if c.managerPackageFallbackEnabled() {
-		browserPackages, browserBuilderRelations = computerBrowserPackages(observedAt)
 	}
-	value.Packages = append(value.Packages, browserPackages...)
+	value.Packages = append(value.Packages, observedPackages...)
 	value.Packages = append(value.Packages, displayRuntimeOrganizers(displayProbe, observedAt)...)
 	ociPackages := []HostRuntimePackage(nil)
 	if observer := c.ociPackageObserverSnapshot(); observer != nil {
@@ -216,15 +216,14 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	localPackages, localWorkers, localRelations := observeLocalRuntimeWorkers(c.store, identity.NodeID, observedAt)
 	value.Packages = append(value.Packages, localPackages...)
 	value.Workers = append(value.Workers, localWorkers...)
-	value.Relations = append(value.Relations, managerRelations...)
-	value.Relations = append(value.Relations, browserBuilderRelations...)
+	value.Relations = append(value.Relations, installerRelations...)
+	value.Relations = append(value.Relations, observedRelations...)
 	value.Relations = append(value.Relations, virtualizerRelations...)
 	value.Relations = append(value.Relations, localRelations...)
 	// The active composition is part of this Computer's software graph. It is
 	// added before package merging so selected Packages can participate in the
 	// same graph validation and later capability placement as observed Packages.
 	value.Packages = append(value.Packages, c.activeCompositionPackageObservations(observedAt)...)
-	value.Relations = append(value.Relations, browserManagerPackageRelations(value.Packages, value.Installations, observedAt)...)
 	value.Packages, packageRelations = linkToolchainPackages(value.Packages, value.Installations, observedAt)
 	value.Relations = append(value.Relations, packageRelations...)
 	value.Packages = mergeRuntimePackages(value.Packages)
@@ -232,7 +231,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	value.Relations = append(value.Relations, workerBuilderPackageRelations(value.Packages, value.Workers, observedAt)...)
 	value.Relations = mergeRuntimeRelations(value.Relations)
 	if previousErr == nil {
-		value.Computer.BrowserContexts = append([]ComputerBrowserContext(nil), previous.Computer.BrowserContexts...)
+		value.Computer.LinkContexts = append([]ComputerLinkContext(nil), previous.Computer.LinkContexts...)
 		value.Computer.GuestComputers = cloneComputerGuests(previous.Computer.GuestComputers)
 		value.Relations = append(value.Relations, guestComputerRelations(previous.Relations)...)
 	}
@@ -282,11 +281,16 @@ func (c *ControlPlane) builderServiceCandidates() []builderprotocol.Candidate {
 			continue
 		}
 		target, supported := service.Hosts[c.store.host]
-		if !supported || !target.Enabled || target.Driver == nil || target.Driver.Kind != DriverScriptedLoad {
+		if !supported || !target.Enabled || target.Driver == nil ||
+			(target.Driver.Kind != DriverScriptedLoad && target.Driver.Kind != DriverPackageInstall) {
 			continue
 		}
-		binary := strings.TrimSpace(target.Driver.Binary)
-		if binary == "" {
+		commands := append([]string{}, target.Driver.Binaries...)
+		if binary := strings.TrimSpace(target.Driver.Binary); binary != "" {
+			commands = append([]string{binary}, commands...)
+		}
+		commands = uniqueStringsInOrder(commands)
+		if len(commands) == 0 {
 			continue
 		}
 		serviceID := strings.TrimSpace(service.ServiceID)
@@ -299,11 +303,28 @@ func (c *ControlPlane) builderServiceCandidates() []builderprotocol.Candidate {
 		}
 		candidates = append(candidates, builderprotocol.Candidate{
 			ID: serviceID, PackageID: "package:service/" + serviceID, Name: name, Kind: "service",
-			Commands: []string{binary}, VersionArgs: []string{"--version"}, Capabilities: capabilities,
+			Commands: commands, VersionArgs: []string{"--version"}, Capabilities: capabilities,
 		})
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].ID < candidates[j].ID })
 	return candidates
+}
+
+func uniqueStringsInOrder(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
 }
 
 // RefreshObservedComputerHealth lets the entity coordinator materialize the
@@ -337,7 +358,7 @@ func (c *ControlPlane) RefreshObservedComputerHealth() error {
 			return previousErr
 		}
 		current := inventory.Computer.Health
-		staleContexts := markStaleBrowserContexts(&inventory, c.now())
+		staleContexts := markStaleLinkContexts(&inventory, c.now())
 		if computerHealthEquivalent(previous, current) && len(staleContexts) == 0 {
 			continue
 		}
@@ -346,7 +367,7 @@ func (c *ControlPlane) RefreshObservedComputerHealth() error {
 		}
 		c.recordComputerHealthTransition(entity.ID, inventory.NodeID, previous, current)
 		for _, contextID := range staleContexts {
-			c.audit(entity.ID, "BROWSER_CONTEXT_STALE", contextID, nil)
+			c.audit(entity.ID, "LINK_CONTEXT_STALE", contextID, nil)
 		}
 		c.control("HOST_RUNTIME_INVENTORY_UPDATED", entity.ID, map[string]any{"nodeId": inventory.NodeID})
 	}
@@ -703,11 +724,11 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 					entry.BuilderPackageCount++
 				}
 			}
-			entry.BrowserContextCount = len(inventory.Computer.BrowserContexts)
+			entry.LinkContextCount = len(inventory.Computer.LinkContexts)
 			entry.GuestComputerCount = len(inventory.Computer.GuestComputers)
-			for _, context := range inventory.Computer.BrowserContexts {
+			for _, context := range inventory.Computer.LinkContexts {
 				if context.Status == "available" {
-					entry.AvailableBrowserContextCount++
+					entry.AvailableLinkContextCount++
 				}
 			}
 			for _, guest := range inventory.Computer.GuestComputers {
@@ -787,9 +808,9 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 	display.Capabilities = append([]string{}, value.DisplayProbe.Capabilities...)
 	computer := value.Computer
 	computer.OCIResourceObservation.Engines = append([]ComputerContainerEngineObservation(nil), value.Computer.OCIResourceObservation.Engines...)
-	computer.BrowserContexts = append([]ComputerBrowserContext(nil), value.Computer.BrowserContexts...)
-	for index := range computer.BrowserContexts {
-		computer.BrowserContexts[index].Capabilities = append([]string(nil), value.Computer.BrowserContexts[index].Capabilities...)
+	computer.LinkContexts = append([]ComputerLinkContext(nil), value.Computer.LinkContexts...)
+	for index := range computer.LinkContexts {
+		computer.LinkContexts[index].Capabilities = append([]string(nil), value.Computer.LinkContexts[index].Capabilities...)
 	}
 	computer.GuestComputers = cloneComputerGuests(value.Computer.GuestComputers)
 	computer.Health.Reasons = append([]string(nil), value.Computer.Health.Reasons...)

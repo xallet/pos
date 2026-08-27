@@ -22,6 +22,6 @@ func runtimeInventoryObservedFresh(observedAt, now time.Time) bool {
 	return observedAtFresh(observedAt, now, runtimeInventoryFreshness)
 }
 
-func browserContextObservedFresh(observedAt, now time.Time) bool {
-	return observedAtFresh(observedAt, now, browserContextFreshFor)
+func linkContextObservedFresh(observedAt, now time.Time) bool {
+	return observedAtFresh(observedAt, now, linkContextFreshFor)
 }

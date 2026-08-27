@@ -104,7 +104,7 @@ type HostRuntimeInventory struct {
 	NodeID   string `json:"nodeId"`
 	EntityID string `json:"entityId"`
 	// Computer describes privacy-safe facts observed from the node itself.
-	// It does not contain host names, addresses, browser profiles, cookies, or
+	// It does not contain host names, addresses, private profiles, cookies, or
 	// any other account/session material. Node identity and declared
 	// capabilities remain separate from this current observation.
 	Computer      Computer                  `json:"computer"`
@@ -121,9 +121,8 @@ type HostRuntimeInventory struct {
 // Computer is the observed execution environment of a node. It is
 // deliberately narrower than a device fingerprint: it captures only the
 // facts Xallet needs for safe runtime placement and capability selection.
-// Browser entries report installed browser runtimes, not browser profiles or
-// extension sessions. A connected browser context remains an explicit link
-// capability and must be granted independently.
+// Link contexts are explicit capability attachments and are granted
+// independently of installed Package observations.
 type Computer struct {
 	Schema              string                     `json:"schema"`
 	Platform            string                     `json:"platform"`
@@ -153,11 +152,11 @@ type Computer struct {
 	// or disk path. A guest's own Xallet host inventory remains authoritative
 	// for its Packages once it is paired.
 	GuestComputers []ComputerGuest `json:"guestComputers,omitempty"`
-	// BrowserContexts are consented, paired browser-link attachments. Unlike
-	// Browsers, these say that an Xallet browser capability is currently being
-	// reported by a trusted link node; they never identify a browser profile.
-	BrowserContexts []ComputerBrowserContext `json:"browserContexts,omitempty"`
-	ObservedAt      time.Time                `json:"observedAt"`
+	// LinkContexts are consented, paired Link capability attachments. They
+	// contain only Package/context identities and declared capabilities; the
+	// selected Link Package owns any provider-specific meaning.
+	LinkContexts []ComputerLinkContext `json:"linkContexts,omitempty"`
+	ObservedAt   time.Time             `json:"observedAt"`
 }
 
 // ComputerNetwork reports routing-relevant network shape without
@@ -235,19 +234,17 @@ type ComputerHealth struct {
 	ObservedAt                      time.Time `json:"observedAt,omitempty"`
 }
 
-// ComputerBrowserContext is a paired link-node attachment to a host
-// environment. Its capabilities are an observed subset of the link node's
-// declared browser capabilities, so an event cannot grant new authority.
-type ComputerBrowserContext struct {
-	ID               string    `json:"id"`
-	ComputerNodeID   string    `json:"computerNodeId"`
-	Browser          string    `json:"browser"`
-	PackageID        string    `json:"packageId"`
-	ManagerPackageID string    `json:"managerPackageId,omitempty"`
-	LinkNodeID       string    `json:"linkNodeId"`
-	Status           string    `json:"status"`
-	Capabilities     []string  `json:"capabilities,omitempty"`
-	ObservedAt       time.Time `json:"observedAt"`
+// ComputerLinkContext is a paired Link-node attachment to a host Computer.
+// Its capabilities are an observed subset of the Link node's declared
+// capabilities, so an event cannot grant new authority.
+type ComputerLinkContext struct {
+	ID             string    `json:"id"`
+	ComputerNodeID string    `json:"computerNodeId"`
+	PackageID      string    `json:"packageId"`
+	LinkNodeID     string    `json:"linkNodeId"`
+	Status         string    `json:"status"`
+	Capabilities   []string  `json:"capabilities,omitempty"`
+	ObservedAt     time.Time `json:"observedAt"`
 }
 
 // ComputerGuest is the parent Computer's privacy-safe observation of a

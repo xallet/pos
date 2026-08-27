@@ -17,6 +17,9 @@ capabilities:
 provides:
   - package.install.action.composer
 transport: ipc
-executable: backend/bin/xallet-package-composer-manager
+driver: xallet.io/installer-manager
+config:
+  manager: composer
+executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process
