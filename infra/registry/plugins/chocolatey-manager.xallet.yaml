@@ -22,6 +22,11 @@ transport: ipc
 driver: xallet.io/installer-manager
 config:
   manager: chocolatey
+  recipes:
+    - capability: runtime.python
+      manager: chocolatey
+      package: python
+      binary: python
 executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

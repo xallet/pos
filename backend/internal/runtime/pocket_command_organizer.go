@@ -23,6 +23,7 @@ type pocketCommandOrganizerConfiguration struct {
 
 type pocketCommandOrganizerCommand struct {
 	ID      string                       `json:"id"`
+	Package string                       `json:"package,omitempty"`
 	Manager string                       `json:"manager,omitempty"`
 	Run     map[string]LoadScriptVariant `json:"run"`
 }
@@ -71,6 +72,7 @@ func parsePocketCommandOrganizerConfiguration(raw map[string]any) (pocketCommand
 		}
 		commandIDs[command.ID] = true
 		command.Manager = strings.TrimSpace(command.Manager)
+		command.Package = strings.TrimSpace(command.Package)
 		if command.Manager != "" && !strings.HasPrefix(command.Manager, "manager:") {
 			return pocketCommandOrganizerConfiguration{}, fmt.Errorf("command %q manager must be a stable manager: identifier", command.ID)
 		}
@@ -224,7 +226,7 @@ func pocketCommandOrganizerPlan(pocketID, itemID string, configuration pocketCom
 		// The shell is an execution variant of the xallet.shell Organizer. It
 		// is deliberately not an observed Manager and is never persisted as
 		// a manager dependency.
-		tasks = append(tasks, LoadTask{ID: command.ID, Action: LoadTaskShellScript, Run: cloneLoadScriptVariants(command.Run), Approval: "approved"})
+		tasks = append(tasks, LoadTask{ID: command.ID, Action: LoadTaskShellScript, Package: command.Package, Run: cloneLoadScriptVariants(command.Run), Approval: "approved"})
 	}
 	managerIDs = uniqueSortedStrings(managerIDs)
 	plan := LoadPlan{ID: "organizer-command:" + pocketID + ":" + itemID, Name: itemID, Kind: LoadKindTaskPlan, Desired: "ready", Tasks: tasks}

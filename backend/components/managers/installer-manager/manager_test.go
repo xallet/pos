@@ -98,6 +98,25 @@ func TestHandlerReturnsBuilderCatalogThroughTypedBoundary(t *testing.T) {
 	}
 }
 
+func TestHandlerUsesRegistryConfiguredBuilderRecipe(t *testing.T) {
+	handler := NewHandler(Config{
+		Manager: "homebrew",
+		Recipes: []installerprotocol.BuilderRecipe{{
+			Capability: "runtime.python", Manager: "homebrew", Package: "python@3.13", Binary: "python3",
+		}},
+	})
+	request := installerprotocol.NewRequest("catalog-registry-1", installerprotocol.OperationCatalog)
+	request.Capability = "runtime.python"
+	response := invokeRequest(handler, pluginprotocol.OperationObserve, request)
+	var catalog installerprotocol.Response
+	if !response.OK || response.Result == nil || json.Unmarshal(response.Result.Payload, &catalog) != nil {
+		t.Fatalf("unexpected configured catalog response: %+v", response)
+	}
+	if len(catalog.Recipes) != 1 || catalog.Recipes[0].Package != "python@3.13" {
+		t.Fatalf("expected registry recipe instead of SDK fallback: %+v", catalog.Recipes)
+	}
+}
+
 func TestHandlerDescriptorAndOperationSurface(t *testing.T) {
 	handler := NewHandler(Config{})
 	handshake := handler.Handle(pluginprotocol.Request{Protocol: pluginprotocol.Version, RequestID: "handshake-1", Operation: pluginprotocol.OperationHandshake})
@@ -125,6 +144,16 @@ func TestManifestConfigValidatesManagerScope(t *testing.T) {
 	}
 	if err := (ManifestConfig{}).Validate(); err == nil {
 		t.Fatal("expected an installer Manager config without a manager to fail")
+	}
+	if err := (ManifestConfig{Manager: "homebrew", Recipes: []installerprotocol.BuilderRecipe{{
+		Capability: "runtime.python", Manager: "apt", Package: "python3", Binary: "python3",
+	}}}).Validate(); err == nil || !strings.Contains(err.Error(), "belongs to Manager") {
+		t.Fatalf("expected recipe manager mismatch to fail, got %v", err)
+	}
+	if err := (ManifestConfig{Manager: "homebrew", Recipes: []installerprotocol.BuilderRecipe{{
+		Capability: "runtime.python", Manager: "homebrew", Package: "python@3.12", Binary: "python3",
+	}}}).Validate(); err != nil {
+		t.Fatalf("valid registry recipe rejected: %v", err)
 	}
 }
 

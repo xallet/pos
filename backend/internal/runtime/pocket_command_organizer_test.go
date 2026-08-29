@@ -6,6 +6,44 @@ import (
 	"testing"
 )
 
+func TestPocketProvisionLowersToApprovedShellOrganizer(t *testing.T) {
+	items, err := normalizePocketItems([]PocketItemInput{{
+		ID: "prepare-python", Kind: PocketItemOrganizer,
+		Provision: &PocketProvisionSpec{
+			Driver: "shell", Package: "python",
+			Run:    map[string]LoadScriptVariant{"darwin": {Shell: LoadShellBash, Script: "./install-python.sh"}},
+			Verify: PocketProvisionVerification{Builders: []PocketBuilderRequirement{{Capability: "runtime.python"}}},
+		},
+	}}, nil)
+	if err != nil {
+		t.Fatalf("normalize Pocket provision: %v", err)
+	}
+	if len(items) != 1 || items[0].Source != shellOrganizerID || items[0].Provision == nil {
+		t.Fatalf("provision did not become a shell Organizer Item: %+v", items)
+	}
+	configuration, err := parsePocketCommandOrganizerConfiguration(items[0].Configuration)
+	if err != nil || len(configuration.Commands) != 1 || configuration.Commands[0].Package != "python" {
+		t.Fatalf("unexpected lowered shell configuration: %+v (err=%v)", configuration, err)
+	}
+}
+
+func TestPocketProvisionRejectsNonOrganizerAndUnverifiedScripts(t *testing.T) {
+	_, err := normalizePocketItems([]PocketItemInput{{
+		ID: "worker", Kind: PocketItemWorker,
+		Provision: &PocketProvisionSpec{Driver: "shell", Package: "python", Run: map[string]LoadScriptVariant{"darwin": {Script: "true"}}},
+	}}, nil)
+	if err == nil {
+		t.Fatal("expected Worker provision to be rejected")
+	}
+	_, err = normalizePocketItems([]PocketItemInput{{
+		ID: "prepare", Kind: PocketItemOrganizer,
+		Provision: &PocketProvisionSpec{Driver: "shell", Package: "python", Run: map[string]LoadScriptVariant{"darwin": {Script: "true"}}},
+	}}, nil)
+	if err == nil {
+		t.Fatal("expected provision without Builder verification to be rejected")
+	}
+}
+
 func TestPocketCommandOrganizerRequiresApprovalThenVerifiesBuilderPackage(t *testing.T) {
 	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), filepath.Join(t.TempDir(), ".xallet", "state.json"))
 	if err != nil {

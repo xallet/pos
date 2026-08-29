@@ -27,12 +27,32 @@ const (
 // unscoped generic development Package; registry-scoped definitions must name
 // the manager they own.
 type ManifestConfig struct {
-	Manager string `json:"manager"`
+	Manager string                            `json:"manager"`
+	Recipes []installerprotocol.BuilderRecipe `json:"recipes,omitempty"`
 }
 
 func (config ManifestConfig) Validate() error {
-	if strings.TrimSpace(config.Manager) == "" {
+	manager := strings.ToLower(strings.TrimSpace(config.Manager))
+	if manager == "" {
 		return fmt.Errorf("installer Manager config requires manager")
+	}
+	seen := map[string]bool{}
+	for index := range config.Recipes {
+		recipe := config.Recipes[index]
+		recipe.Capability = strings.ToLower(strings.TrimSpace(recipe.Capability))
+		recipe.Manager = strings.ToLower(strings.TrimSpace(recipe.Manager))
+		recipe.Package = strings.TrimSpace(recipe.Package)
+		recipe.Binary = strings.TrimSpace(recipe.Binary)
+		if recipe.Capability == "" || recipe.Package == "" || recipe.Binary == "" {
+			return fmt.Errorf("installer recipe %d requires capability, package, and binary", index)
+		}
+		if recipe.Manager != manager {
+			return fmt.Errorf("installer recipe %q belongs to Manager %q, not %q", recipe.Capability, recipe.Manager, manager)
+		}
+		if seen[recipe.Capability] {
+			return fmt.Errorf("installer recipe for capability %q is duplicated", recipe.Capability)
+		}
+		seen[recipe.Capability] = true
 	}
 	return nil
 }
@@ -44,6 +64,7 @@ type Config struct {
 	PluginID string
 	Version  string
 	Manager  string
+	Recipes  []installerprotocol.BuilderRecipe
 	LookPath func(string) (string, error)
 	Runner   CommandRunner
 }
@@ -60,6 +81,7 @@ func NewHandler(config Config) Handler {
 		config.Version = DefaultPluginVersion
 	}
 	config.Manager = strings.ToLower(strings.TrimSpace(config.Manager))
+	config.Recipes = normalizeRecipes(config.Recipes, config.Manager)
 	if config.LookPath == nil {
 		config.LookPath = exec.LookPath
 	}
@@ -183,9 +205,22 @@ func (h Handler) execute(parent context.Context, request pluginprotocol.Request,
 }
 
 func (h Handler) builderRecipes(capability string) []installerprotocol.BuilderRecipe {
-	recipes := installerprobe.BuilderRecipesFor(capability)
+	recipes := h.config.Recipes
+	if len(recipes) == 0 {
+		// Development-only fallback for an unconfigured in-process handler. A
+		// selected registry Manager Package supplies its recipes through config.
+		recipes = installerprobe.BuilderRecipesFor(capability)
+	}
+	capability = strings.ToLower(strings.TrimSpace(capability))
+	filteredCapability := make([]installerprotocol.BuilderRecipe, 0, len(recipes))
+	for _, recipe := range recipes {
+		if strings.EqualFold(strings.TrimSpace(recipe.Capability), capability) {
+			filteredCapability = append(filteredCapability, recipe)
+		}
+	}
+	recipes = filteredCapability
 	if h.config.Manager == "" {
-		return recipes
+		return append([]installerprotocol.BuilderRecipe(nil), recipes...)
 	}
 	filtered := make([]installerprotocol.BuilderRecipe, 0, len(recipes))
 	for _, recipe := range recipes {
@@ -194,6 +229,24 @@ func (h Handler) builderRecipes(capability string) []installerprotocol.BuilderRe
 		}
 	}
 	return filtered
+}
+
+func normalizeRecipes(recipes []installerprotocol.BuilderRecipe, manager string) []installerprotocol.BuilderRecipe {
+	if len(recipes) == 0 {
+		return nil
+	}
+	result := make([]installerprotocol.BuilderRecipe, 0, len(recipes))
+	for _, recipe := range recipes {
+		recipe.Capability = strings.ToLower(strings.TrimSpace(recipe.Capability))
+		recipe.Manager = strings.ToLower(strings.TrimSpace(recipe.Manager))
+		recipe.Package = strings.TrimSpace(recipe.Package)
+		recipe.Binary = strings.TrimSpace(recipe.Binary)
+		if recipe.Manager == "" {
+			recipe.Manager = manager
+		}
+		result = append(result, recipe)
+	}
+	return result
 }
 
 func (h Handler) actions() installerprobe.Actions {

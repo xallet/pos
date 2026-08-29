@@ -22,6 +22,11 @@ transport: ipc
 driver: xallet.io/installer-manager
 config:
   manager: macports
+  recipes:
+    - capability: runtime.python
+      manager: macports
+      package: python312
+      binary: python3.12
 executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

@@ -28,6 +28,7 @@ func main() {
 			os.Exit(1)
 		}
 		config.Manager = declarative.Manager
+		config.Recipes = declarative.Recipes
 	}
 	handler := installermanager.NewHandler(config)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

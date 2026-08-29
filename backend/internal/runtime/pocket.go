@@ -102,6 +102,57 @@ type PocketItemUses struct {
 	Builders []PocketBuilderRequirement `json:"builders,omitempty"`
 }
 
+// PocketProvisionSpec is the user-facing preparation intent for an
+// Organizer Item. It is lowered to the existing approved shell Organizer
+// plan during Pocket normalization; shell remains a provisioning method, not
+// a general-purpose Load.
+type PocketProvisionSpec struct {
+	Driver  string                       `json:"driver"`
+	Package string                       `json:"package"`
+	Run     map[string]LoadScriptVariant `json:"run"`
+	Verify  PocketProvisionVerification  `json:"verify"`
+}
+
+type PocketProvisionVerification struct {
+	Builders []PocketBuilderRequirement `json:"builders"`
+}
+
+func (spec *PocketProvisionSpec) normalize() error {
+	if spec == nil {
+		return nil
+	}
+	spec.Driver = strings.ToLower(strings.TrimSpace(spec.Driver))
+	if spec.Driver != "shell" {
+		return errors.New("pocket provision driver must be shell")
+	}
+	spec.Package = strings.TrimSpace(spec.Package)
+	if spec.Package == "" {
+		return errors.New("pocket provision package is required")
+	}
+	if len(spec.Run) == 0 {
+		return errors.New("pocket provision requires run variants")
+	}
+	for platform, variant := range spec.Run {
+		if strings.TrimSpace(platform) == "" || strings.TrimSpace(variant.Script) == "" {
+			return errors.New("pocket provision has an incomplete run variant")
+		}
+		if !supportedOrganizerShell(variant.Shell) {
+			return fmt.Errorf("pocket provision uses unsupported shell %q", variant.Shell)
+		}
+	}
+	if len(spec.Verify.Builders) == 0 {
+		return errors.New("pocket provision requires at least one Builder verification")
+	}
+	for index := range spec.Verify.Builders {
+		requirement, err := normalizePocketBuilderRequirement(spec.Verify.Builders[index])
+		if err != nil {
+			return err
+		}
+		spec.Verify.Builders[index] = requirement
+	}
+	return nil
+}
+
 // PocketBuilderRequirement names a portable executable capability. It does not
 // carry a local executable path; that is resolved against a target Computer.
 // It accepts concise YAML such as `runtime.python>=3.12`.
@@ -337,6 +388,7 @@ type PocketItem struct {
 	DesiredStatus   string                    `json:"desiredStatus,omitempty"`
 	LoadIDs         []string                  `json:"loadIds,omitempty"`
 	Configuration   map[string]any            `json:"configuration,omitempty"`
+	Provision       *PocketProvisionSpec      `json:"provision,omitempty"`
 	Uses            PocketItemUses            `json:"uses,omitempty"`
 	Runtime         *PocketItemRuntime        `json:"runtime,omitempty"`
 	Connects        []PocketItemConnection    `json:"connects,omitempty"`
@@ -400,6 +452,7 @@ type PocketItemInput struct {
 	Replicas      int                    `json:"replicas,omitempty"`
 	DesiredStatus string                 `json:"desiredStatus,omitempty"`
 	Configuration map[string]any         `json:"configuration,omitempty"`
+	Provision     *PocketProvisionSpec   `json:"provision,omitempty"`
 	Uses          PocketItemUses         `json:"uses,omitempty"`
 	Connects      []PocketItemConnection `json:"connects,omitempty"`
 	Mode          string                 `json:"mode,omitempty"`
@@ -750,6 +803,7 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 		cloned[index].LoadIDs = append([]string(nil), item.LoadIDs...)
 		cloned[index].Plugin = clonePluginReference(item.Plugin)
 		cloned[index].Uses = clonePocketItemUses(item.Uses)
+		cloned[index].Provision = clonePocketProvision(item.Provision)
 		cloned[index].Runtime = clonePocketItemRuntime(item.Runtime)
 		cloned[index].Connects = clonePocketItemConnections(item.Connects)
 		if item.OrganizerState != nil {
@@ -768,6 +822,16 @@ func clonePocketItems(items []PocketItem) []PocketItem {
 		}
 	}
 	return cloned
+}
+
+func clonePocketProvision(provision *PocketProvisionSpec) *PocketProvisionSpec {
+	if provision == nil {
+		return nil
+	}
+	cloned := *provision
+	cloned.Run = cloneLoadScriptVariants(provision.Run)
+	cloned.Verify.Builders = append([]PocketBuilderRequirement(nil), provision.Verify.Builders...)
+	return &cloned
 }
 
 func clonePocketCore(core []PocketCore) []PocketCore {
@@ -985,6 +1049,29 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 		default:
 			return nil, errors.New("pocket item kind is unsupported")
 		}
+		if input.Provision != nil {
+			if input.Kind != PocketItemOrganizer {
+				return nil, fmt.Errorf("pocket Item %q provision must belong to an Organizer Item", id)
+			}
+			provision := *input.Provision
+			if err := provision.normalize(); err != nil {
+				return nil, fmt.Errorf("pocket Item %q provision: %w", id, err)
+			}
+			if strings.TrimSpace(input.Source) != "" && !isPocketCommandOrganizerInput(input) {
+				return nil, fmt.Errorf("pocket Item %q provision cannot be combined with another source", id)
+			}
+			if len(input.Configuration) > 0 {
+				return nil, fmt.Errorf("pocket Item %q provision cannot be combined with configuration", id)
+			}
+			input.Source = shellOrganizerID
+			input.Configuration = map[string]any{
+				"commands": []any{map[string]any{
+					"id": "install-" + id, "package": provision.Package, "run": provision.Run,
+				}},
+				"verify": map[string]any{"builders": provision.Verify.Builders},
+			}
+			input.Provision = &provision
+		}
 		group := PocketItemGroup(strings.ToLower(strings.TrimSpace(string(input.Group))))
 		if group == "" {
 			if isPocketCoreItemKind(input.Kind) {
@@ -1056,7 +1143,7 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 			ID: id, Group: group, Kind: input.Kind, Materialization: pocketItemMaterialization(input.Kind), Name: input.Name, Source: input.Source, Runner: input.Runner,
 			Provider: provider, Reference: strings.TrimSpace(input.Reference), Component: component, Plugin: clonePluginReference(input.Plugin),
 			Organizer: strings.TrimSpace(input.Organizer), Project: project, CWD: cwd, Approval: approval,
-			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration), Uses: uses, Connects: clonePocketItemConnections(input.Connects),
+			Replicas: input.Replicas, DesiredStatus: desiredStatus, Configuration: clonePocketConfiguration(input.Configuration), Provision: clonePocketProvision(input.Provision), Uses: uses, Connects: clonePocketItemConnections(input.Connects),
 			Mode: coreByID[id].Mode, Class: coreByID[id].Class, Driver: coreByID[id].Driver, Scope: coreByID[id].Scope, Access: coreByID[id].Access, Lifecycle: coreByID[id].Lifecycle, Placement: coreByID[id].Placement, Viewer: coreByID[id].Viewer,
 			Image: input.Image, Build: cloneImageBuildSpec(input.Build), PullPolicy: input.PullPolicy,
 			Platform: input.Platform, Command: append([]string(nil), input.Command...),

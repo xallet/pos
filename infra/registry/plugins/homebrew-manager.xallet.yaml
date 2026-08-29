@@ -23,6 +23,55 @@ transport: ipc
 driver: xallet.io/installer-manager
 config:
   manager: homebrew
+  recipes:
+    - capability: runtime.python
+      manager: homebrew
+      package: python@3.12
+      binary: python3
+    - capability: runtime.php
+      manager: homebrew
+      package: php
+      binary: php
+    - capability: runtime.perl
+      manager: homebrew
+      package: perl
+      binary: perl
+    - capability: runtime.node
+      manager: homebrew
+      package: node
+      binary: node
+    - capability: runtime.ruby
+      manager: homebrew
+      package: ruby
+      binary: ruby
+    - capability: runtime.java
+      manager: homebrew
+      package: openjdk
+      binary: java
+    - capability: runtime.go
+      manager: homebrew
+      package: go
+      binary: go
+    - capability: build.go
+      manager: homebrew
+      package: go
+      binary: go
+    - capability: build.c
+      manager: homebrew
+      package: gcc
+      binary: gcc
+    - capability: build.cpp
+      manager: homebrew
+      package: gcc
+      binary: g++
+    - capability: runtime.rust
+      manager: homebrew
+      package: rust
+      binary: rustc
+    - capability: build.rust
+      manager: homebrew
+      package: rust
+      binary: rustc
 executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process

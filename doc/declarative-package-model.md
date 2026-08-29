@@ -184,6 +184,54 @@ specific. Use an explicit `package` when the ID is stable, and use
 `scripted-load` only when a package cannot be provisioned through an existing
 Manager capability.
 
+Builder recipes belong to the selected Installer Manager Package's registry
+configuration, rather than to the kernel. For example, the Homebrew Manager
+definition can declare:
+
+```yaml
+config:
+  manager: homebrew
+  recipes:
+    - capability: runtime.python
+      manager: homebrew
+      package: python@3.12
+      binary: python3
+```
+
+The same `xallet.io/installer-manager` driver is reused by Homebrew, APT,
+WinGet, MacPorts, Chocolatey, Scoop, and other Manager Packages; each
+definition supplies its own native package identifiers. The Go installer
+catalogue is retained only for an unconfigured development handler. A
+composed runtime uses the selected Manager Package's registry recipes.
+
+When a Pocket needs preparation that no native Manager can express, it may
+declare a shell provisioning Organizer. This is still a declarative Pocket
+Item, not an unrestricted shell endpoint:
+
+```yaml
+items:
+  - id: prepare-python
+    kind: organizer
+    desiredStatus: running
+    provision:
+      driver: shell
+      package: python
+      run:
+        darwin:
+          shell: bash
+          script: ./install-python.sh
+      verify:
+        builders: [runtime.python]
+```
+
+Xallet lowers `provision` to the built-in `xallet.shell` Organizer, selects
+the current platform variant, fingerprints the exact plan, requests the
+Organizer approval, executes it through the Script Worker Package, refreshes
+Computer inventory, and requires the declared Builder Package to be observed
+afterward. If no suitable Manager or shell recipe is available, the Pocket
+remains blocked with an explanation; it does not run a hidden fallback
+command.
+
 The same reusable implementations are used by the registry's other
 provisioning shapes:
 

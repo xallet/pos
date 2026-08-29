@@ -22,6 +22,55 @@ transport: ipc
 driver: xallet.io/installer-manager
 config:
   manager: apt
+  recipes:
+    - capability: runtime.python
+      manager: apt
+      package: python3
+      binary: python3
+    - capability: runtime.php
+      manager: apt
+      package: php-cli
+      binary: php
+    - capability: runtime.perl
+      manager: apt
+      package: perl
+      binary: perl
+    - capability: runtime.node
+      manager: apt
+      package: nodejs
+      binary: node
+    - capability: runtime.ruby
+      manager: apt
+      package: ruby
+      binary: ruby
+    - capability: runtime.java
+      manager: apt
+      package: default-jre
+      binary: java
+    - capability: runtime.go
+      manager: apt
+      package: golang-go
+      binary: go
+    - capability: build.go
+      manager: apt
+      package: golang-go
+      binary: go
+    - capability: build.c
+      manager: apt
+      package: build-essential
+      binary: gcc
+    - capability: build.cpp
+      manager: apt
+      package: build-essential
+      binary: g++
+    - capability: runtime.rust
+      manager: apt
+      package: rustc
+      binary: rustc
+    - capability: build.rust
+      manager: apt
+      package: rustc
+      binary: rustc
 executable: backend/bin/xallet-package-installer-manager
 permissions:
   - process
