@@ -17,3 +17,11 @@ type RemoteLoadLogNonceStore interface {
 	PruneRemoteLoadLogNonces(olderThan time.Time) error
 	RecordRemoteLoadLogNonce(RemoteLoadLogNonce) (bool, error)
 }
+
+// RemoteLoadNonce and RemoteLoadNonceStore are the generic replay boundary
+// shared by signed remote Load operations. The original storage contract was
+// named for remote logs; retaining the aliases lets the existing SQLite table
+// protect other non-idempotent remote actions without adding another schema
+// migration or pretending that command output is durable state.
+type RemoteLoadNonce = RemoteLoadLogNonce
+type RemoteLoadNonceStore = RemoteLoadLogNonceStore

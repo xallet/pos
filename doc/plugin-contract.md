@@ -97,6 +97,13 @@ observers are selected from their advertised capability and role before an
 observation request is created. A Package that is removed from an explicit
 composition cannot be rediscovered through its old fixed identifier.
 
+Ingress certificate and public-DNS provisioning uses the typed
+`backend/protocol/ingress` contract. `xalletd` sends only Entity ingress intent
+through the normal `xallet.plugin.v1` action or reconciliation surface. DNS
+and certificate Organizer Packages return normalized readiness and safe secret
+references; ACME challenges, DNS credentials, private keys, and provider
+request bodies remain inside the selected Package.
+
 An explicit composition is also represented in the local Computer software
 graph. Each selected Package is projected with its manifest roles, version,
 provided capabilities, active status, and its own Package ID as provenance.

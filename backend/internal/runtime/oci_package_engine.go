@@ -36,6 +36,7 @@ func (e *packageContainerEngine) XRICapabilities() []XRIOperation {
 	return []XRIOperation{
 		XRIOperationPull, XRIOperationBuild, XRIOperationCreate,
 		XRIOperationStart, XRIOperationObserve, XRIOperationLogs,
+		XRIOperationExec,
 		XRIOperationStop, XRIOperationRemove,
 	}
 }

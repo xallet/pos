@@ -293,9 +293,9 @@ func TestV1InterfacePluginOwnsPocketAndLoadRoutes(t *testing.T) {
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create Pocket: %d %s", response.Code, response.Body.String())
 	}
-	var pocket PocketView
+	var pocket httpinterface.V1Pocket
 	decode(response, &pocket)
-	if pocket.PocketID == "" || pocket.Name != "Development" || len(pocket.Items) != 1 {
+	if pocket.PocketID == "" || pocket.Name != "Development" || len(pocket.Items) != 1 || pocket.Health.Status != string(PocketItemHealthStopped) {
 		t.Fatalf("unexpected Pocket projection: %#v", pocket)
 	}
 
@@ -304,7 +304,7 @@ func TestV1InterfacePluginOwnsPocketAndLoadRoutes(t *testing.T) {
 		t.Fatalf("read Pocket: %d %s", response.Code, response.Body.String())
 	}
 	decode(response, &pocket)
-	if pocket.PocketID == "" || len(pocket.Items) != 1 {
+	if pocket.PocketID == "" || len(pocket.Items) != 1 || pocket.Health.PocketID != pocket.PocketID {
 		t.Fatalf("Pocket projection did not preserve Items: %#v", pocket)
 	}
 

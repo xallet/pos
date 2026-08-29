@@ -33,6 +33,7 @@ func pocketCompositionSpec(pocket PocketRecord) (PocketSpec, bool, error) {
 	spec := PocketSpec{Name: pocket.PocketID, Networks: cloneNetworkSpecs(composition.Networks), Volumes: clonePocketVolumeSpecs(composition.Volumes), Items: make(map[string]PocketItem, len(pocket.Items))}
 	spec.Extension.Mode = composition.Mode
 	spec.Extension.Domain = composition.Domain
+	spec.Extension.Rollout = composition.Rollout
 	spec.Extension.Placement.Strategy = composition.Placement.Strategy
 	for _, item := range pocket.Items {
 		if item.Materialization == PocketItemMaterializesState {

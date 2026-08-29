@@ -180,3 +180,36 @@ func TestItemHealthViewExposesDependencyTopology(t *testing.T) {
 		t.Fatalf("expected db to have no dependencies, got %+v", db.DependsOn)
 	}
 }
+
+func TestBuildPocketHealthViewAggregatesItemReadiness(t *testing.T) {
+	now := time.Now().UTC()
+	items := []PocketItemHealthView{
+		{ItemID: "database", Status: PocketItemHealthHealthy, ObservedAt: now.Add(-time.Second)},
+		{ItemID: "api", Status: PocketItemHealthDegraded, Message: "one replica is unhealthy", ObservedAt: now},
+		{ItemID: "worker", Status: PocketItemHealthFailed, Message: "image pull failed", ObservedAt: now.Add(-2 * time.Second)},
+	}
+	view := buildPocketHealthView(PocketView{
+		PocketID: "workspace", Status: string(PocketRunning),
+	}, items)
+	if view.Status != PocketItemHealthDegraded {
+		t.Fatalf("expected degraded aggregate, got %s", view.Status)
+	}
+	if view.DesiredItems != 3 || view.ReadyItems != 1 || view.DegradedItems != 1 || view.FailedItems != 1 {
+		t.Fatalf("unexpected aggregate counts: %+v", view)
+	}
+	if view.Message != "one replica is unhealthy" {
+		t.Fatalf("expected first actionable message, got %q", view.Message)
+	}
+	if !view.ObservedAt.Equal(now) {
+		t.Fatalf("expected latest item observation, got %v", view.ObservedAt)
+	}
+}
+
+func TestBuildPocketHealthViewMarksPlannedPocketUnknown(t *testing.T) {
+	view := buildPocketHealthView(PocketView{PocketID: "pending", Status: string(PocketPlanned)}, []PocketItemHealthView{
+		{ItemID: "worker", Status: PocketItemHealthUnknown},
+	})
+	if view.Status != PocketItemHealthUnknown {
+		t.Fatalf("expected unknown planned health, got %s", view.Status)
+	}
+}

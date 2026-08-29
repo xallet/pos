@@ -55,11 +55,12 @@ func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 	return []InterfaceRoute{
 		{Pattern: "/api/inventories", Handler: http.HandlerFunc(s.handleRuntimeInventories)},
 		{Pattern: "/api/inventories/local", Handler: http.HandlerFunc(s.handleLocalRuntimeInventory)},
-		{Pattern: "/api/runtime/providers", Handler: http.HandlerFunc(s.handleRuntimeProviders)},
+		{Pattern: "/api/runtime/providers", Handler: httpinterface.NewRuntimeProviderHandler(runtimeProviderSource{server: s})},
 		{Pattern: "/api/route-leases", Handler: http.HandlerFunc(s.handleRouteLeases)},
 		{Pattern: "/api/route-leases/", Handler: http.HandlerFunc(s.handleRouteLeases)},
 		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
+		{Pattern: "/api/loads/exec", Handler: http.HandlerFunc(s.handleRemoteLoadExec)},
 		{Pattern: "/api/loads/", Handler: http.HandlerFunc(s.handleLoad)},
 		{Pattern: "/api/worker-handoffs", Handler: http.HandlerFunc(s.handleRemoteWorkerHandoffCommand)},
 		{Pattern: "/api/worker-handoffs/", Handler: http.HandlerFunc(s.handleWorkerHandoffActivation)},

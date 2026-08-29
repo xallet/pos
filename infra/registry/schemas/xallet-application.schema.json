@@ -66,6 +66,16 @@
               "enum": ["prefer-local"]
             }
           }
+        },
+        "rollout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {"const": "rolling"},
+            "progressDeadlineSeconds": {"type": "integer", "minimum": 0, "maximum": 86400},
+            "maxSurge": {"type": "integer", "minimum": 0, "maximum": 100},
+            "maxUnavailable": {"type": "integer", "minimum": 0, "maximum": 100}
+          }
         }
       }
     },

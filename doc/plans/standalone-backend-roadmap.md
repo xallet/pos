@@ -32,6 +32,44 @@ adapters. Docker, Podman, Apple Container, Ollama, provider credentials, and
 similar tools are runtime dependencies, not code that should be copied into
 `xalletd`.
 
+## Headless-First Priority
+
+The current implementation phase is backend-only. A stable headless
+`xalletd` must be usable through its HTTP and Package IPC/RPC contracts without
+the desktop application being installed. Backend work takes priority in this
+order:
+
+1. establish Entity, Profile, Identity, Main/Sync Node, and Peer state;
+2. observe the target Computer's Packages, Workers, Containers, and Resources;
+3. expose deterministic capability and health state;
+4. reconcile Pocket intent into approved provisioning Operations and Loads;
+5. persist approvals, operations, placements, events, and audit records across
+   restarts; and
+6. exercise the same flows through standalone HTTP and integration tests on
+   macOS, Linux, and Windows.
+
+The desktop client is not a prerequisite for any of these behaviors. It is a
+Link peer and presentation layer over the headless contracts.
+
+## Deferred Desktop Client Scope
+
+The desktop application can be improved after the headless backend is stable.
+Its work is intentionally client-facing:
+
+- first-run Entity/Profile setup and recovery-kit presentation;
+- passkey enrollment and approval prompts;
+- a product view of Computers, Packages, Workers, Containers, Resources,
+  Pockets, Loads, Operations, and Activity;
+- clear actions such as “Prepare Python” or “Start Pocket,” without exposing
+  Manager IDs, adapter names, route leases, or provider-native details;
+- live Operation progress and blocked/requires-approval explanations;
+- menu-bar/background-peer lifecycle and reconnect behavior; and
+- generated v1 client types and contract tests against the standalone API.
+
+The desktop must not duplicate reconciliation, package installation, process
+supervision, secrets, or placement logic. Those remain owned by `xalletd` and
+the selected standalone Packages.
+
 ## Cluster Control Model
 
 `xalletd` is the container control plane, not a wrapper around operator-run
@@ -85,7 +123,7 @@ Acceptance:
 
 ### Milestone 2: Health and reconciliation
 
-Status: in progress
+Status: implemented
 
 Turn runtime status from an action result into observed state.
 
@@ -121,13 +159,16 @@ Implemented in the current slice:
   `xalletd`; and
 - graceful standalone HTTP shutdown.
 
-Remaining in this milestone:
+Completed in the current slice:
 
-- per-service health inspection for multi-service application instances;
-- startup deadline and health-condition configuration beyond the current
-  failure threshold;
-- bounded parallel probing for large workload catalogs; and
-- structured application-instance health in addition to workload health.
+- bounded concurrent reconciliation for independent runtime Loads, with a
+  four-Load worker limit and cancellation-aware shutdown; and
+- startup readiness enforcement for Pocket Items, including configured
+  `service_started`/`service_healthy` conditions and per-Item deadlines before
+  a Pocket is reported as running; and
+- aggregate Pocket health in the v1 projection, with ready, degraded, and
+  failed Item counts plus the underlying per-Item detail available to a
+  headless client.
 
 ### Milestone 3: Client-owned nearby capability routing
 
@@ -223,17 +264,29 @@ Implemented in the current slice:
 - runtime endpoint capability publication for remote dispatch;
 - service/action/target-scoped workload grants and coordinator approvals;
 - replicated observed workload health and approved remote log reads;
+- lifecycle-safe cross-host replica scale-down, including signed remote stop
+  dispatch and approval continuation;
 - renewable workload leases and stale-host failover planning;
 - distinct-UUID cross-host replica sets; and
 - health-aware entity ingress with operator-provided TLS certificates.
 
 Remaining in this milestone:
 
-- automatic safe scale-down and richer replica rollout policy;
-- stateful volume migration;
-- capacity-aware placement beyond engine compatibility;
-- automatic ACME certificate provisioning and entity DNS; and
-- remote exec/removal with the same approval boundary used by logs.
+- additional rollout scheduling policy such as percentage budgets and
+  provider-aware parallelism (integer `maxSurge`/`maxUnavailable` batches are
+  implemented and are the safe default);
+- automatic ACME certificate provisioning and entity DNS through separately
+  installed Organizer Packages; the ownership boundary is documented in
+  `doc/ingress-provider-boundary.md`; and
+- remote removal is already represented by signed remote `stop` (which cleans
+  the runtime while preserving the declarative Load); remote `exec` now uses
+  the same signed placement and approval boundary as logs.
+
+Stateful volume movement is implemented as an explicit safety-first workflow:
+the source exports a stopped `transferable-local` snapshot, a trusted Link
+peer transfers it, the target verifies and restores it into an empty local
+volume, and an operator then submits the signed placement move. Automatic
+live-volume migration and automatic failover remain intentionally unsupported.
 
 ## Operator Surface
 
@@ -268,8 +321,10 @@ The CLI must not introduce behavior that is unavailable to other API clients.
 
 ## Current Implementation Slice
 
-Milestone 1 is complete. Milestone 2 now provides desired-versus-observed
-reconciliation for managed processes and OCI workloads. Registry workloads
-share the application controller used by multi-service applications, including
-engine placement, inspection, repair, logs, published ports, and volumes. The
-next slice adds startup deadlines and richer per-instance health.
+Milestones 1 and 2 are complete. The backend now provides
+desired-versus-observed reconciliation for managed processes and OCI
+workloads, startup readiness enforcement, bounded health inspection, repair,
+and aggregate Pocket health. Registry workloads share the application
+controller used by multi-service Pockets, including engine placement,
+inspection, repair, logs, published ports, and volumes. The next backend slice
+is the remaining local application runtime and cross-host control-plane depth.

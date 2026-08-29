@@ -49,15 +49,21 @@ func (s *Server) runV1LoadOperation(operationID string, request httpinterface.V1
 	case "restart":
 		result, err = s.supervisor.Restart(ctx, load)
 	case "scale":
-		var input struct {
-			Replicas int `json:"replicas"`
-		}
+		var input LoadReplicaScaleInput
 		_ = json.Unmarshal(request.Input, &input)
 		driver, driverErr := s.supervisor.driverFor(load)
 		if driverErr != nil {
 			err = driverErr
 		} else {
-			result, err = control.ScaleLoadAcrossHosts(load, driver, input.Replicas)
+			var approval *LoadApproval
+			result, approval, err = s.scaleLoadAcrossHosts(ctx, control, load, driver, input)
+			if err == nil && approval != nil {
+				_, _ = control.UpdateOperation(operationID, OperationRequiresApproval, "scale-down requires approval to stop one or more remote replica Loads", map[string]any{
+					"replicaSet": result,
+					"approval":   approval,
+				})
+				return
+			}
 		}
 	case "failover":
 		current, currentErr := control.GetLoadPlacement(load.ID)

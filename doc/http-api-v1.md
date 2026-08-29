@@ -48,10 +48,10 @@ GET /v1/openapi.json
 | Entity recovery | `POST /v1/entity/recovery` | Restore an empty local Xallet from an Xallet recovery phrase; legacy bundle recovery remains available for old Entities. |
 | Connections | `GET`, `POST /v1/connections`; `GET`, `PATCH /v1/connections/{id}` | Accounts and paired Computers/devices. |
 | Connection actions | `POST /v1/connections/actions` | Start or claim pairing. |
-| Pockets | `GET`, `POST /v1/pockets`; `GET`, `PATCH /v1/pockets/{id}` | Declare and maintain a named outcome. |
+| Pockets | `GET`, `POST /v1/pockets`; `GET`, `PATCH /v1/pockets/{id}` | Declare and maintain a named outcome. Pocket reads include aggregate health and live Loads. |
 | Pocket actions | `POST /v1/pockets/{id}/actions` | Start or stop all work in a Pocket. |
 | Loads | `GET /v1/loads`; `GET /v1/loads/{id}` | Observe live work and its state. |
-| Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. |
+| Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. A cross-Computer scale-down stops excess Loads before removing durable membership; remote stops may leave the Operation in `requires_approval`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
 | Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. A Computer detail includes observed Packages, their roles, live Workers, Containers, and installation evidence. |
@@ -101,6 +101,21 @@ curl -X POST http://127.0.0.1:8090/v1/pockets/POCKET_ID/actions \
 
 curl http://127.0.0.1:8090/v1/operations/OPERATION_ID
 ```
+
+Pocket health is returned directly on `GET /v1/pockets/{id}`. Its `health`
+summary gives one stable status for the Pocket (`unknown`, `starting`,
+`healthy`, `degraded`, `failed`, or intentional `stopped`) and counts ready,
+degraded, and failed Items; `loads` retains the per-instance observations
+needed for deeper diagnosis.
+
+Composed Pocket input may include `composition.rollout` with the supported
+`rolling` strategy and an optional `progressDeadlineSeconds` (maximum 86400;
+the default is five minutes). Optional absolute `maxSurge` and
+`maxUnavailable` limits bound concurrent replacement batches. A batch never
+creates more new Loads than `maxSurge`, and a zero-surge batch never retires
+more old Loads than `maxUnavailable`; every new batch waits for readiness. A
+timed-out or unhealthy replacement becomes a failed operation and the backend
+restores the prior healthy revision.
 
 The existing [`/api` reference](http-api.md) remains an implementation and
 compatibility reference while clients migrate to `/v1`.

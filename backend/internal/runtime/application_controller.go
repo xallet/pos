@@ -16,6 +16,9 @@ import (
 var engineNamePattern = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 
 const defaultStartupDeadline = 30 * time.Second
+const rolloutRollbackDeadline = 30 * time.Second
+
+var errPocketReadinessDeadline = errors.New("pocket readiness deadline exceeded")
 
 const probeConcurrency = 4
 
@@ -371,6 +374,13 @@ func (c *PocketController) Up(ctx context.Context, id string) (PocketRuntimeReco
 				return c.failStart(id, loads, fmt.Errorf("persist running service %s: %w", serviceID, err))
 			}
 		}
+		// A successful engine.Start only proves that the process was launched.
+		// Wait for the Item's configured readiness condition before exposing the
+		// Pocket as running, so headless callers receive an honest lifecycle
+		// result and dependent Items never race an unhealthy provider.
+		if err := c.waitForItemHealth(ctx, record.Spec, serviceID, loads); err != nil {
+			return c.failStart(id, loads, err)
+		}
 	}
 
 	if err := c.store.ReplacePocketLoads(id, loads); err != nil {
@@ -403,6 +413,16 @@ func (c *PocketController) Update(
 	if !pocketVolumeTopologyEqual(previous.Spec, spec) {
 		return previous, errors.New("rolling update cannot change logical volumes or mounts; stop the application before updating storage")
 	}
+	rolloutContext, cancel := context.WithTimeout(ctx, pocketRolloutProgressDeadline(spec.Extension.Rollout))
+	defer cancel()
+	maxSurge, maxUnavailable, err := pocketRolloutLimits(spec.Extension.Rollout)
+	if err != nil {
+		return previous, err
+	}
+	rollbackRecord := previous
+	activePrevious := previous
+	retiredPrevious := []Load{}
+	replacements := []Load{}
 
 	record, err := c.store.SavePocket(spec, plan)
 	if err != nil {
@@ -411,10 +431,10 @@ func (c *PocketController) Update(
 	if _, err := c.store.SetPocketDesired(spec.Name, PocketRunning); err != nil {
 		return previous, err
 	}
-	if err := c.ensureVolumes(ctx, record); err != nil {
+	if err := c.ensureVolumes(rolloutContext, record); err != nil {
 		return c.rollbackUpdate(ctx, previous, nil, err)
 	}
-	if err := c.ensureNetworks(ctx, record); err != nil {
+	if err := c.ensureNetworks(rolloutContext, record); err != nil {
 		return c.rollbackUpdate(ctx, previous, nil, err)
 	}
 
@@ -426,152 +446,125 @@ func (c *PocketController) Update(
 	for _, service := range record.Plan.Items {
 		planned[service.ItemID] = service
 	}
-	replacements := []Load{}
 	for _, serviceID := range order {
 		servicePlan, ok := planned[serviceID]
 		if !ok {
-			return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("service %s is missing from update plan", serviceID))
+			return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("service %s is missing from update plan", serviceID), retiredPrevious)
 		}
 		engine, ok := c.engines.Get(servicePlan.EngineID)
 		if !ok {
-			return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("engine adapter %s is unavailable", servicePlan.EngineID))
+			return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("engine adapter %s is unavailable", servicePlan.EngineID), retiredPrevious)
 		}
 		service := record.Spec.Items[serviceID]
-		if err := c.waitForDependencies(ctx, record.Spec, serviceID, replacements); err != nil {
-			return c.rollbackUpdate(ctx, previous, replacements, err)
+		if err := c.waitForDependencies(rolloutContext, record.Spec, serviceID, replacements); err != nil {
+			return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
 		}
 		if service.Build != nil {
 			if err := requireXRIOperation(engine, XRIOperationBuild); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("prepare update service %s: %w", serviceID, err))
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("prepare update service %s: %w", serviceID, err), retiredPrevious)
 			}
-			if err := engine.Build(ctx, service.Image, c.resolveBuild(*service.Build), service.Platform); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("build update service %s: %w", serviceID, err))
+			if err := engine.Build(rolloutContext, service.Image, c.resolveBuild(*service.Build), service.Platform); err != nil {
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("build update service %s: %w", serviceID, err), retiredPrevious)
 			}
 		} else if service.PullPolicy != "never" {
 			if err := requireXRIOperation(engine, XRIOperationPull); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("prepare update service %s: %w", serviceID, err))
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("prepare update service %s: %w", serviceID, err), retiredPrevious)
 			}
-			if err := engine.Pull(ctx, service.Image, service.Platform); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("pull update service %s: %w", serviceID, err))
+			if err := engine.Pull(rolloutContext, service.Image, service.Platform); err != nil {
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("pull update service %s: %w", serviceID, err), retiredPrevious)
 			}
 		}
 		secrets, err := c.resolveSecrets(service)
 		if err != nil {
-			return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("resolve update service %s secrets: %w", serviceID, err))
+			return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("resolve update service %s secrets: %w", serviceID, err), retiredPrevious)
 		}
-		for replica := 1; replica <= effectiveReplicas(service); replica++ {
-			now := time.Now().UTC()
-			loadID := pocketLoadID(record.ID, serviceID, replica)
-			containerID := containerIDForLoad(loadID)
-			instanceSpec := InstanceSpec{
-				Name:                 engineRevisionInstanceName(record.ID, serviceID, record.Revision, replica),
-				ContainerID:          containerID,
-				ApplicationID:        record.ID,
-				ServiceID:            serviceID,
-				Image:                service.Image,
-				Platform:             service.Platform,
-				Command:              append([]string(nil), service.Command...),
-				Environment:          c.pocketRuntimeRouteEnvironment(record.Plan, serviceID, service.Environment),
-				SensitiveEnvironment: secrets,
-				ExtraHosts:           c.pocketRouteHosts(record.Plan, serviceID),
-				Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
-				Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
-				Networks:             c.resolveNetworks(record.ID, service.Networks),
-				NetworkAliases:       []string{serviceID},
-				Resources:            service.Resources,
-				Devices:              append([]DeviceSpec(nil), service.Devices...),
-				Health:               cloneContainerHealthSpec(service.Health),
-				User:                 service.User,
-				WorkingDir:           service.WorkingDir,
-				ReadOnly:             service.ReadOnly,
-				Init:                 service.Init,
-				Privileged:           service.Privileged,
-				CapAdd:               append([]string(nil), service.CapAdd...),
-				SecurityOpt:          append([]string(nil), service.SecurityOpt...),
-				RunArgs:              append([]string(nil), service.RunArgs...),
-				PreStartCommands:     append([]string(nil), service.PreStartCommands...),
-				PostStartCommands:    append([]string(nil), service.PostStartCommands...),
+		batchSize := rolloutBatchSize(maxSurge, maxUnavailable, effectiveReplicas(service))
+		for firstReplica := 1; firstReplica <= effectiveReplicas(service); firstReplica += batchSize {
+			lastReplica := firstReplica + batchSize
+			if lastReplica > effectiveReplicas(service)+1 {
+				lastReplica = effectiveReplicas(service) + 1
 			}
-			if err := requireXRIOperation(engine, XRIOperationCreate); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("create update service %s: %w", serviceID, err))
+			batch := make([]rolloutReplica, 0, lastReplica-firstReplica)
+			for replica := firstReplica; replica < lastReplica; replica++ {
+				previousLoad, hasPreviousLoad := pocketLoadForReplica(activePrevious.Loads, serviceID, replica)
+				if hasPreviousLoad && maxSurge == 0 && maxUnavailable == 0 {
+					return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("rollout cannot replace service %s replica %d with both maxSurge and maxUnavailable set to zero", serviceID, replica), retiredPrevious)
+				}
+				batch = append(batch, rolloutReplica{ordinal: replica, previous: previousLoad, hasPrevious: hasPreviousLoad})
 			}
-			engineInstance, err := engine.Create(ctx, instanceSpec)
-			if err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("create update service %s replica %d: %w", serviceID, replica, err))
-			}
-			engineInstance.ContainerID = containerID
-			if len(instanceSpec.PreStartCommands) > 0 {
-				if operator, ok := engine.(ContainerOperator); ok {
-					for _, command := range instanceSpec.PreStartCommands {
-						fields := strings.Fields(command)
-						if len(fields) == 0 {
-							continue
-						}
-						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
-							c.store.AppendLog(record.ID, "pre-start command failed for %s: %v", serviceID, execErr)
-						}
+
+			// With no surge capacity, retire the old batch first. This is the
+			// only interval in which the rollout is allowed to have fewer
+			// ready replicas than desired, and the batch is bounded by
+			// maxUnavailable.
+			if maxSurge == 0 {
+				for _, replica := range batch {
+					if !replica.hasPrevious {
+						continue
 					}
+					if err := c.stopRolloutLoad(rolloutContext, replica.previous); err != nil {
+						return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("retire previous service %s replica %d: %w", serviceID, replica.ordinal, err), retiredPrevious)
+					}
+					markPocketLoadStatus(&activePrevious, replica.previous.ID, LoadStopped)
+					retiredPrevious = append(retiredPrevious, replica.previous)
+				}
+				if _, err := c.store.SetPocketRuntime(record.ID, PocketStarting, append(append([]Load(nil), activePrevious.Loads...), replacements...), "rolling update"); err != nil {
+					return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
 				}
 			}
-			instance := Load{
-				ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
-				LoadID:         loadID,
-				ContainerID:    containerID,
-				ServiceID:      serviceID,
-				PocketID:       servicePlan.PocketID,
-				Replica:        replica,
-				EngineID:       engine.ID(),
-				EngineNativeID: engineInstance.ID,
-				Status:         LoadCreated,
-				CreatedAt:      now,
-				UpdatedAt:      now,
-			}
-			replacements = append(replacements, instance)
-			if manager, ok := engine.(XNI); ok && len(instanceSpec.Networks) > 1 {
-				for _, network := range instanceSpec.Networks[1:] {
-					if err := manager.ConnectNetwork(ctx, engineInstance, network, instanceSpec.NetworkAliases); err != nil {
-						return c.rollbackUpdate(ctx, previous, replacements, err)
-					}
+
+			results := c.createRolloutReplicas(rolloutContext, record, serviceID, servicePlan, service, engine, secrets, batch)
+			batchLoads := make([]Load, 0, len(results))
+			var batchErr error
+			for _, result := range results {
+				if result.load.ID != "" {
+					replacements = append(replacements, result.load)
+					batchLoads = append(batchLoads, result.load)
+				}
+				if result.err != nil && batchErr == nil {
+					batchErr = fmt.Errorf("rollout service %s replica %d: %w", serviceID, result.ordinal, result.err)
 				}
 			}
-			if err := c.attachApplicationNetworks(record.ID, serviceID, instance, service.Networks, instanceSpec.NetworkAliases); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("persist update network attachments for service %s: %w", serviceID, err))
+			if batchErr != nil {
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, batchErr, retiredPrevious)
 			}
-			if err := requireXRIOperation(engine, XRIOperationStart); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("start update service %s: %w", serviceID, err))
-			}
-			if err := engine.Start(ctx, engineInstance); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, fmt.Errorf("start update service %s replica %d: %w", serviceID, replica, err))
-			}
-			replacements[len(replacements)-1].Status = LoadRunning
-			replacements[len(replacements)-1].UpdatedAt = time.Now().UTC()
-			if len(instanceSpec.PostStartCommands) > 0 {
-				if operator, ok := engine.(ContainerOperator); ok {
-					for _, command := range instanceSpec.PostStartCommands {
-						fields := strings.Fields(command)
-						if len(fields) == 0 {
-							continue
-						}
-						if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
-							c.store.AppendLog(record.ID, "post-start command failed for %s: %v", serviceID, execErr)
-						}
-					}
+			for _, instance := range batchLoads {
+				if err := c.attachApplicationNetworks(record.ID, serviceID, instance, service.Networks, []string{serviceID}); err != nil {
+					return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("persist update network attachments for service %s: %w", serviceID, err), retiredPrevious)
+				}
+				if err := c.attachApplicationVolumes(record.ID, serviceID, instance, service.Mounts); err != nil {
+					return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
 				}
 			}
-			if err := c.attachApplicationVolumes(record.ID, serviceID, replacements[len(replacements)-1], service.Mounts); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, err)
-			}
-			combined := append(append([]Load(nil), previous.Loads...), replacements...)
+			combined := append(append([]Load(nil), activePrevious.Loads...), replacements...)
 			if _, err := c.store.SetPocketRuntime(record.ID, PocketStarting, combined, "rolling update"); err != nil {
-				return c.rollbackUpdate(ctx, previous, replacements, err)
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
 			}
-		}
-		if err := c.waitForItemHealth(ctx, record.Spec, serviceID, replacements); err != nil {
-			return c.rollbackUpdate(ctx, previous, replacements, err)
+			if err := c.waitForItemReplicaHealth(rolloutContext, record.Spec, serviceID, batchLoads); err != nil {
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
+			}
+			// Once every new member in this batch is ready, retire its old
+			// counterpart. This maintains maxSurge while preserving the
+			// maxUnavailable bound when surge is available.
+			if maxSurge > 0 {
+				for _, replica := range batch {
+					if !replica.hasPrevious {
+						continue
+					}
+					if err := c.stopRolloutLoad(rolloutContext, replica.previous); err != nil {
+						return c.rollbackUpdate(ctx, rollbackRecord, replacements, fmt.Errorf("retire previous service %s replica %d: %w", serviceID, replica.ordinal, err), retiredPrevious)
+					}
+					markPocketLoadStatus(&activePrevious, replica.previous.ID, LoadStopped)
+					retiredPrevious = append(retiredPrevious, replica.previous)
+				}
+			}
+			if _, err := c.store.SetPocketRuntime(record.ID, PocketStarting, append(append([]Load(nil), activePrevious.Loads...), replacements...), "rolling update"); err != nil {
+				return c.rollbackUpdate(ctx, rollbackRecord, replacements, err, retiredPrevious)
+			}
 		}
 	}
 
-	remaining, cleanupErrors := c.cleanupLoads(ctx, previous.Loads)
+	remaining, cleanupErrors := c.cleanupLoads(rolloutContext, activePrevious.Loads)
 	if len(cleanupErrors) > 0 {
 		combined := append(remaining, replacements...)
 		message := "remove previous revision: " + strings.Join(cleanupErrors, "; ")
@@ -581,13 +574,176 @@ func (c *PocketController) Update(
 		}
 		return failed, errors.New(message)
 	}
-	if err := c.detachApplicationVolumes(record.ID, previous.Loads); err != nil {
+	if err := c.detachApplicationVolumes(record.ID, activePrevious.Loads); err != nil {
 		return PocketRuntimeRecord{}, err
 	}
-	if err := c.detachApplicationNetworks(record.ID, previous.Loads); err != nil {
+	if err := c.detachApplicationNetworks(record.ID, activePrevious.Loads); err != nil {
 		return PocketRuntimeRecord{}, err
 	}
 	return c.store.SetPocketRuntime(record.ID, PocketRunning, replacements, "")
+}
+
+type rolloutReplica struct {
+	ordinal     int
+	previous    Load
+	hasPrevious bool
+}
+
+type rolloutReplicaResult struct {
+	ordinal int
+	load    Load
+	err     error
+}
+
+// rolloutBatchSize is deliberately bounded by the declared rollout budget.
+// When surge is available it is the maximum number of new Loads that may be
+// created before their old counterparts are retired. When surge is zero,
+// maxUnavailable is the safe concurrent batch size because the old Loads must
+// be stopped first.
+func rolloutBatchSize(maxSurge, maxUnavailable, replicas int) int {
+	batchSize := maxSurge
+	if batchSize == 0 {
+		batchSize = maxUnavailable
+	}
+	if batchSize < 1 {
+		batchSize = 1
+	}
+	if replicas > 0 && batchSize > replicas {
+		batchSize = replicas
+	}
+	return batchSize
+}
+
+// createRolloutReplicas performs the provider-facing part of one rollout
+// batch concurrently. Durable attachment records are intentionally written by
+// the caller after all provider operations complete; otherwise concurrent
+// read-modify-write updates could lose another replica's attachment.
+func (c *PocketController) createRolloutReplicas(
+	ctx context.Context,
+	record PocketRuntimeRecord,
+	serviceID string,
+	servicePlan PlannedItem,
+	service PocketItem,
+	engine XRI,
+	secrets map[string]string,
+	batch []rolloutReplica,
+) []rolloutReplicaResult {
+	results := make([]rolloutReplicaResult, len(batch))
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(len(batch))
+	for index, replica := range batch {
+		index, replica := index, replica
+		go func() {
+			defer waitGroup.Done()
+			load, err := c.createRolloutReplica(ctx, record, serviceID, servicePlan, service, engine, secrets, replica.ordinal)
+			results[index] = rolloutReplicaResult{ordinal: replica.ordinal, load: load, err: err}
+		}()
+	}
+	waitGroup.Wait()
+	sort.Slice(results, func(i, j int) bool { return results[i].ordinal < results[j].ordinal })
+	return results
+}
+
+func (c *PocketController) createRolloutReplica(
+	ctx context.Context,
+	record PocketRuntimeRecord,
+	serviceID string,
+	servicePlan PlannedItem,
+	service PocketItem,
+	engine XRI,
+	secrets map[string]string,
+	replica int,
+) (Load, error) {
+	loadID := pocketLoadID(record.ID, serviceID, replica)
+	containerID := containerIDForLoad(loadID)
+	instanceSpec := InstanceSpec{
+		Name:                 engineRevisionInstanceName(record.ID, serviceID, record.Revision, replica),
+		ContainerID:          containerID,
+		ApplicationID:        record.ID,
+		ServiceID:            serviceID,
+		Image:                service.Image,
+		Platform:             service.Platform,
+		Command:              append([]string(nil), service.Command...),
+		Environment:          c.pocketRuntimeRouteEnvironment(record.Plan, serviceID, service.Environment),
+		SensitiveEnvironment: secrets,
+		ExtraHosts:           c.pocketRouteHosts(record.Plan, serviceID),
+		Endpoints:            cloneEndpointSpecs(service.Extension.Endpoints),
+		Volumes:              c.resolveServiceVolumes(record, service.Volumes, service.Mounts),
+		Networks:             c.resolveNetworks(record.ID, service.Networks),
+		NetworkAliases:       []string{serviceID},
+		Resources:            service.Resources,
+		Devices:              append([]DeviceSpec(nil), service.Devices...),
+		Health:               cloneContainerHealthSpec(service.Health),
+		User:                 service.User,
+		WorkingDir:           service.WorkingDir,
+		ReadOnly:             service.ReadOnly,
+		Init:                 service.Init,
+		Privileged:           service.Privileged,
+		CapAdd:               append([]string(nil), service.CapAdd...),
+		SecurityOpt:          append([]string(nil), service.SecurityOpt...),
+		RunArgs:              append([]string(nil), service.RunArgs...),
+		PreStartCommands:     append([]string(nil), service.PreStartCommands...),
+		PostStartCommands:    append([]string(nil), service.PostStartCommands...),
+	}
+	if err := requireXRIOperation(engine, XRIOperationCreate); err != nil {
+		return Load{}, fmt.Errorf("create update service %s: %w", serviceID, err)
+	}
+	engineInstance, err := engine.Create(ctx, instanceSpec)
+	if err != nil {
+		return Load{}, err
+	}
+	engineInstance.ContainerID = containerID
+	load := Load{
+		ID:             fmt.Sprintf("%s.%s.r%d.%d", record.ID, serviceID, record.Revision, replica),
+		LoadID:         loadID,
+		ContainerID:    containerID,
+		ServiceID:      serviceID,
+		PocketID:       servicePlan.PocketID,
+		Replica:        replica,
+		EngineID:       engine.ID(),
+		EngineNativeID: engineInstance.ID,
+		Status:         LoadCreated,
+		CreatedAt:      time.Now().UTC(),
+		UpdatedAt:      time.Now().UTC(),
+	}
+	if operator, ok := engine.(ContainerOperator); ok {
+		for _, command := range instanceSpec.PreStartCommands {
+			fields := strings.Fields(command)
+			if len(fields) == 0 {
+				continue
+			}
+			if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+				c.store.AppendLog(record.ID, "pre-start command failed for %s: %v", serviceID, execErr)
+			}
+		}
+	}
+	if manager, ok := engine.(XNI); ok && len(instanceSpec.Networks) > 1 {
+		for _, network := range instanceSpec.Networks[1:] {
+			if err := manager.ConnectNetwork(ctx, engineInstance, network, instanceSpec.NetworkAliases); err != nil {
+				return load, err
+			}
+		}
+	}
+	if err := requireXRIOperation(engine, XRIOperationStart); err != nil {
+		return load, fmt.Errorf("start update service %s: %w", serviceID, err)
+	}
+	if err := engine.Start(ctx, engineInstance); err != nil {
+		return load, err
+	}
+	load.Status = LoadRunning
+	load.UpdatedAt = time.Now().UTC()
+	if operator, ok := engine.(ContainerOperator); ok {
+		for _, command := range instanceSpec.PostStartCommands {
+			fields := strings.Fields(command)
+			if len(fields) == 0 {
+				continue
+			}
+			if _, execErr := operator.Exec(ctx, engineInstance, fields); execErr != nil {
+				c.store.AppendLog(record.ID, "post-start command failed for %s: %v", serviceID, execErr)
+			}
+		}
+	}
+	return load, nil
 }
 
 func (c *PocketController) rollbackUpdate(
@@ -595,18 +751,29 @@ func (c *PocketController) rollbackUpdate(
 	previous PocketRuntimeRecord,
 	replacements []Load,
 	cause error,
+	retired ...[]Load,
 ) (PocketRuntimeRecord, error) {
-	_, cleanupErrors := c.cleanupLoads(ctx, replacements)
+	cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), rolloutRollbackDeadline)
+	defer cancel()
+	_, cleanupErrors := c.cleanupLoads(cleanupContext, replacements)
 	if err := c.detachApplicationVolumes(previous.ID, replacements); err != nil {
 		cleanupErrors = append(cleanupErrors, "detach replacement volumes: "+err.Error())
 	}
 	if err := c.detachApplicationNetworks(previous.ID, replacements); err != nil {
 		cleanupErrors = append(cleanupErrors, "detach replacement networks: "+err.Error())
 	}
+	if len(retired) > 0 {
+		if restartErrors := c.restartRolloutLoads(cleanupContext, retired[0]); len(restartErrors) > 0 {
+			cleanupErrors = append(cleanupErrors, restartErrors...)
+		}
+	}
 	if _, err := c.store.SavePocket(previous.Spec, previous.Plan); err != nil {
 		return PocketRuntimeRecord{}, errors.Join(cause, err)
 	}
 	message := cause.Error()
+	if errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, errPocketReadinessDeadline) {
+		message = "pocket rollout progress deadline exceeded"
+	}
 	if len(cleanupErrors) > 0 {
 		message += "; rollback: " + strings.Join(cleanupErrors, "; ")
 	}
@@ -1000,6 +1167,64 @@ func (c *PocketController) cleanupLoads(
 	return remaining, failures
 }
 
+func (c *PocketController) stopRolloutLoad(ctx context.Context, load Load) error {
+	if load.Status != LoadRunning {
+		return nil
+	}
+	engine, ok := c.engines.Get(load.EngineID)
+	if !ok {
+		return fmt.Errorf("engine adapter %s is unavailable", load.EngineID)
+	}
+	if err := requireXRIOperation(engine, XRIOperationStop); err != nil {
+		return err
+	}
+	if err := engine.Stop(ctx, engineInstanceForLoad(load), 10); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *PocketController) restartRolloutLoads(ctx context.Context, loads []Load) []string {
+	errorsFound := []string{}
+	for _, load := range loads {
+		engine, ok := c.engines.Get(load.EngineID)
+		if !ok {
+			errorsFound = append(errorsFound, fmt.Sprintf("restart %s: engine adapter %s is unavailable", load.ServiceID, load.EngineID))
+			continue
+		}
+		if err := requireXRIOperation(engine, XRIOperationStart); err != nil {
+			errorsFound = append(errorsFound, fmt.Sprintf("restart %s: %v", load.ServiceID, err))
+			continue
+		}
+		if err := engine.Start(ctx, engineInstanceForLoad(load)); err != nil {
+			errorsFound = append(errorsFound, fmt.Sprintf("restart %s: %v", load.ServiceID, err))
+		}
+	}
+	return errorsFound
+}
+
+func pocketLoadForReplica(loads []Load, serviceID string, replica int) (Load, bool) {
+	for _, load := range loads {
+		if load.ServiceID == serviceID && load.Replica == replica {
+			return load, true
+		}
+	}
+	return Load{}, false
+}
+
+func markPocketLoadStatus(record *PocketRuntimeRecord, loadID string, status LoadStatus) {
+	if record == nil {
+		return
+	}
+	for index := range record.Loads {
+		if record.Loads[index].ID == loadID {
+			record.Loads[index].Status = status
+			record.Loads[index].UpdatedAt = time.Now().UTC()
+			return
+		}
+	}
+}
+
 // cleanupResidualContainers removes any engine containers still labelled for
 // this application that are not present in the persisted record. These arise
 // from crashes or interrupted starts and can hold published ports, so they
@@ -1096,6 +1321,24 @@ func (c *PocketController) waitForItemHealth(
 	return c.waitForItem(ctx, spec, serviceID, loads, ready, deadline)
 }
 
+func (c *PocketController) waitForItemReplicaHealth(
+	ctx context.Context,
+	spec PocketSpec,
+	serviceID string,
+	loads []Load,
+) error {
+	service := spec.Items[serviceID]
+	ready := readinessRunningAndHealthy
+	if policy := service.Startup; policy != nil && policy.Condition == "service_started" {
+		ready = readinessRunning
+	}
+	if service.Health == nil {
+		ready = readinessRunning
+	}
+	deadline := time.Now().Add(serviceStartupDeadline(service, ""))
+	return c.waitForItemCount(ctx, spec, serviceID, loads, len(loads), ready, deadline)
+}
+
 // waitForItem polls the running state of a service's replicas until every
 // replica satisfies ready, probing concurrently within a bounded window.
 func (c *PocketController) waitForItem(
@@ -1106,13 +1349,35 @@ func (c *PocketController) waitForItem(
 	ready func(EngineInstanceState) bool,
 	deadline time.Time,
 ) error {
-	target := effectiveReplicas(spec.Items[serviceID])
+	return c.waitForItemCount(ctx, spec, serviceID, loads, effectiveReplicas(spec.Items[serviceID]), ready, deadline)
+}
+
+func (c *PocketController) waitForItemCount(
+	ctx context.Context,
+	spec PocketSpec,
+	serviceID string,
+	loads []Load,
+	target int,
+	ready func(EngineInstanceState) bool,
+	deadline time.Time,
+) error {
+	readinessContext, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	deadlineError := func() error {
+		return fmt.Errorf("%w: service %s did not become ready before startup deadline", errPocketReadinessDeadline, serviceID)
+	}
 	for {
-		if time.Now().After(deadline) {
-			return fmt.Errorf("service %s did not become ready before startup deadline", serviceID)
+		if err := readinessContext.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return deadlineError()
+			}
+			return err
 		}
-		states, err := c.probeLoads(ctx, serviceID, loads)
+		states, err := c.probeLoads(readinessContext, serviceID, loads)
 		if err != nil {
+			if errors.Is(readinessContext.Err(), context.DeadlineExceeded) {
+				return deadlineError()
+			}
 			return err
 		}
 		readyCount := 0
@@ -1125,8 +1390,11 @@ func (c *PocketController) waitForItem(
 			return nil
 		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-readinessContext.Done():
+			if errors.Is(readinessContext.Err(), context.DeadlineExceeded) {
+				return deadlineError()
+			}
+			return readinessContext.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -1212,6 +1480,28 @@ func serviceStartupDeadline(service PocketItem, condition string) time.Duration 
 		return healthWaitLimit(health)
 	}
 	return defaultStartupDeadline
+}
+
+func pocketRolloutProgressDeadline(policy PocketRolloutPolicy) time.Duration {
+	seconds := policy.ProgressDeadlineSeconds
+	if seconds <= 0 {
+		seconds = DefaultPocketRolloutDeadlineSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func pocketRolloutLimits(policy PocketRolloutPolicy) (maxSurge, maxUnavailable int, err error) {
+	maxSurge = 1
+	if policy.MaxSurge != nil {
+		maxSurge = *policy.MaxSurge
+	}
+	if policy.MaxUnavailable != nil {
+		maxUnavailable = *policy.MaxUnavailable
+	}
+	if maxSurge < 0 || maxUnavailable < 0 || maxSurge > MaxPocketRolloutReplicas || maxUnavailable > MaxPocketRolloutReplicas {
+		return 0, 0, fmt.Errorf("rollout maxSurge and maxUnavailable must be between 0 and %d", MaxPocketRolloutReplicas)
+	}
+	return maxSurge, maxUnavailable, nil
 }
 
 func readinessRunningAndHealthy(state EngineInstanceState) bool {

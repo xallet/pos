@@ -10,7 +10,7 @@
     "/v1/connections": {"get": {"summary": "List connections"}, "post": {"summary": "Create an account connection"}},
     "/v1/connections/actions": {"post": {"summary": "Request a connection action"}},
     "/v1/pockets": {"get": {"summary": "List Pockets"}, "post": {"summary": "Create a Pocket"}},
-    "/v1/pockets/{id}": {"get": {"summary": "Read a Pocket"}, "patch": {"summary": "Update a Pocket"}},
+    "/v1/pockets/{id}": {"get": {"summary": "Read a Pocket, including aggregate health and live Loads"}, "patch": {"summary": "Update a Pocket"}},
     "/v1/pockets/{id}/actions": {"post": {"summary": "Request a Pocket action"}},
     "/v1/loads": {"get": {"summary": "List active Loads"}},
     "/v1/loads/{id}": {"get": {"summary": "Read a Load"}},

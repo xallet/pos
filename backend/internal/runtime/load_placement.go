@@ -162,6 +162,7 @@ func (c *ControlPlane) AssessWorkerLoadPlacement(load Manifest, driver *Driver, 
 			continue
 		}
 		view := LoadPlacementCandidate{ComputerNodeID: inventory.NodeID, PackageID: strings.TrimSpace(driver.Package)}
+		view.Capacity = placementCapacity(driver, inventory.Computer)
 		if !runtimeInventoryObservedFresh(inventory.ObservedAt, assessment.CheckedAt) {
 			view.Reason = "runtime inventory is stale"
 			assessment.Candidates = append(assessment.Candidates, view)
@@ -375,6 +376,7 @@ func (c *ControlPlane) AssessLoadPlacement(load Manifest, driver *Driver, input 
 			continue
 		}
 		view := LoadPlacementCandidate{ComputerNodeID: inventory.NodeID}
+		view.Capacity = placementCapacity(driver, inventory.Computer)
 		if !runtimeInventoryObservedFresh(inventory.ObservedAt, assessment.CheckedAt) {
 			view.Reason = "runtime inventory is stale"
 			assessment.Candidates = append(assessment.Candidates, view)
@@ -745,6 +747,27 @@ func validateComputerResourceCapacity(resources ResourceSpec, computer Computer)
 		return fmt.Errorf("requested memory limit %s exceeds Computer capacity", resources.Memory)
 	}
 	return nil
+}
+
+func placementCapacity(driver *Driver, computer Computer) *LoadPlacementCapacity {
+	if driver == nil {
+		return nil
+	}
+	capacity := &LoadPlacementCapacity{
+		CPUCapacity:         computerCPUCapacity(computer),
+		MemoryCapacityBytes: computer.MemoryCapacityBytes,
+		ManagedCPUPercent:   computer.Health.ManagedCPUPercent,
+		ManagedMemoryBytes:  computer.Health.ManagedMemoryBytes,
+		PressureKnown:       computer.Health.ResourcePressureKnown,
+		PressureReason:      computer.Health.ResourcePressureReason,
+	}
+	if requested, ok := parseResourceCPUCount(driver.Resources.CPUs); ok {
+		capacity.RequestedCPU = requested
+	}
+	if requested, ok := parseResourceMemoryBytes(driver.Resources.Memory); ok {
+		capacity.RequestedMemoryBytes = requested
+	}
+	return capacity
 }
 
 func computerCPUCapacity(computer Computer) float64 {

@@ -153,8 +153,9 @@ func TestServerListsCatalogAndStartsLoad(t *testing.T) {
 	}
 	want := []string{
 		"docker pull ghcr.io/xallet/telegram-bot-api:latest",
-		"docker create main",
+		"docker create main xallet-" + telegram.ID + "-main-1",
 		"docker start xallet-" + telegram.ID + "-main-1",
+		"docker inspect xallet-" + telegram.ID + "-main-1",
 	}
 	if strings.Join(*operations, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("unexpected OCI lifecycle\nwant:\n%s\n\ngot:\n%s", strings.Join(want, "\n"), strings.Join(*operations, "\n"))

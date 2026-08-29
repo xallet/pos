@@ -3,11 +3,37 @@ package runtime
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func TestBoundedManifestJobsLimitsConcurrentRuntimeWork(t *testing.T) {
+	loads := make([]Manifest, 16)
+	var active atomic.Int32
+	var maximum atomic.Int32
+	var completed atomic.Int32
+	runBoundedManifestJobs(context.Background(), loads, 4, func(_ context.Context, _ Manifest) {
+		current := active.Add(1)
+		for {
+			previous := maximum.Load()
+			if current <= previous || maximum.CompareAndSwap(previous, current) {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+		active.Add(-1)
+		completed.Add(1)
+	})
+	if maximum.Load() != 4 {
+		t.Fatalf("expected bounded concurrency of 4, observed %d", maximum.Load())
+	}
+	if completed.Load() != int32(len(loads)) {
+		t.Fatalf("expected all manifest jobs to complete, got %d/%d", completed.Load(), len(loads))
+	}
+}
 
 type fakeHealthProber struct {
 	mu      sync.Mutex

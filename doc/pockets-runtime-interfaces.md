@@ -287,6 +287,11 @@ spec:
   composition:
     mode: strict
     domain: support-stack.xt
+    rollout:
+      strategy: rolling
+      progressDeadlineSeconds: 300
+      maxSurge: 1
+      maxUnavailable: 0
   items:
     - id: api
       kind: container
@@ -441,6 +446,25 @@ Preparation is ordered:
 
 Rollback runs in reverse order. Desired state is idempotent: retrying the same
 revision must converge on the same Pocket rather than create another one.
+
+### Rollout policy
+
+A composed Pocket may declare `spec.composition.rollout`. The supported
+strategy is `rolling`: Xallet starts replacement Loads, waits for each Item's
+declared readiness condition, and only then retires the previous revision.
+`progressDeadlineSeconds` bounds the complete replacement, including image
+preparation and readiness checks. Omitting it uses a five-minute default; the
+maximum is 24 hours. If the deadline expires or a replacement fails, Xallet
+cleans up the replacement Loads and restores the previous healthy revision.
+`maxSurge` and `maxUnavailable` are absolute Load counts. The controller runs
+bounded replica batches, never creates more surge Loads than `maxSurge`, and
+never stops more old Loads in a zero-surge batch than `maxUnavailable`. It
+requires at least one of the two limits to be available when replacing an
+existing replica. Zero or omitted `maxSurge` defaults to one; zero
+`maxUnavailable` keeps the old Load running until its replacement batch is
+ready. Durable network and volume attachment records are written after a
+batch's provider work completes so concurrent provider calls cannot lose
+state.
 
 When an Item changes kind, source, runner, or configuration, Xallet retires its
 old Loads by setting them to `stopped`, materializes replacement Loads, and

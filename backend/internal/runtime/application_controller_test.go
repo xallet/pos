@@ -42,13 +42,20 @@ func TestApplicationControllerResolvesSecretsWithoutPersistingValues(t *testing.
 }
 
 type fakeContainerEngine struct {
-	id      EngineID
-	mu      *sync.Mutex
-	ops     *[]string
-	fail    map[string]error
-	inspect map[string]EngineInstanceState
-	logText string
-	specs   *[]InstanceSpec
+	id              EngineID
+	mu              *sync.Mutex
+	ops             *[]string
+	fail            map[string]error
+	inspect         map[string]EngineInstanceState
+	inspectSequence map[string][]EngineInstanceState
+	inspectCalls    map[string]int
+	inspectWait     chan struct{}
+	logText         string
+	specs           *[]InstanceSpec
+	createStarted   chan struct{}
+	createGate      chan struct{}
+	createActive    int
+	maxCreateActive int
 }
 
 type fakeVolumeContainerEngine struct {
@@ -109,8 +116,32 @@ func (e *fakeContainerEngine) Build(_ context.Context, image string, _ ImageBuil
 	return e.failure("build")
 }
 
-func (e *fakeContainerEngine) Create(_ context.Context, spec InstanceSpec) (EngineInstance, error) {
-	e.record("create " + spec.ServiceID)
+func (e *fakeContainerEngine) Create(ctx context.Context, spec InstanceSpec) (EngineInstance, error) {
+	e.record("create " + spec.ServiceID + " " + spec.Name)
+	e.mu.Lock()
+	e.createActive++
+	if e.createActive > e.maxCreateActive {
+		e.maxCreateActive = e.createActive
+	}
+	if e.createStarted != nil {
+		select {
+		case e.createStarted <- struct{}{}:
+		default:
+		}
+	}
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.createActive--
+		e.mu.Unlock()
+	}()
+	if e.createGate != nil {
+		select {
+		case <-e.createGate:
+		case <-ctx.Done():
+			return EngineInstance{}, ctx.Err()
+		}
+	}
 	if e.specs != nil {
 		e.mu.Lock()
 		*e.specs = append(*e.specs, spec)
@@ -142,10 +173,28 @@ func (e *fakeContainerEngine) Logs(_ context.Context, instance EngineInstance, t
 	return e.logText, e.failure("logs")
 }
 
-func (e *fakeContainerEngine) Inspect(_ context.Context, instance EngineInstance) (EngineInstanceState, error) {
+func (e *fakeContainerEngine) Inspect(ctx context.Context, instance EngineInstance) (EngineInstanceState, error) {
 	e.record("inspect " + instance.ID)
 	if err := e.failure("inspect"); err != nil {
 		return EngineInstanceState{}, err
+	}
+	if e.inspectWait != nil {
+		select {
+		case <-e.inspectWait:
+		case <-ctx.Done():
+			return EngineInstanceState{}, ctx.Err()
+		}
+	}
+	if sequence := e.inspectSequence[instance.ID]; len(sequence) > 0 {
+		if e.inspectCalls == nil {
+			e.inspectCalls = map[string]int{}
+		}
+		index := e.inspectCalls[instance.ID]
+		e.inspectCalls[instance.ID] = index + 1
+		if index >= len(sequence) {
+			index = len(sequence) - 1
+		}
+		return sequence[index], nil
 	}
 	if state, ok := e.inspect[instance.ID]; ok {
 		return state, nil
@@ -850,6 +899,60 @@ func TestApplicationControllerMarksConfiguredUnhealthyServiceFailed(t *testing.T
 	}
 }
 
+func TestApplicationControllerWaitsForItemReadinessBeforeRunning(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := PocketSpec{Name: "health-startup", Items: map[string]PocketItem{
+		"target": {
+			Image:     "example/target:1",
+			Health:    &ContainerHealthSpec{Command: []string{"check"}},
+			Startup:   &StartupPolicy{DeadlineSeconds: 2},
+			Extension: PocketItemExtension{Engine: EnginePlacement{Pin: EngineDocker}},
+		},
+	}}
+	plan := PocketPlan{PocketID: spec.Name, Name: spec.Name, Items: []PlannedItem{{ItemID: "target", EngineID: EngineDocker}}}
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatal(err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{
+		id: EngineDocker, mu: &sync.Mutex{}, ops: operations,
+		inspectSequence: map[string][]EngineInstanceState{
+			"xallet-health-startup-target-1": {
+				{Exists: true, Running: true, Healthy: false, Health: "starting", Status: "running"},
+				{Exists: true, Running: true, Healthy: true, Health: "healthy", Status: "running"},
+			},
+		},
+	}
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
+	record, err := controller.Up(context.Background(), spec.Name)
+	if err != nil {
+		t.Fatalf("up application: %v", err)
+	}
+	if record.Status != PocketRunning {
+		t.Fatalf("expected running after readiness, got %s", record.Status)
+	}
+	if engine.inspectCalls["xallet-health-startup-target-1"] < 2 {
+		t.Fatalf("expected startup readiness probes before running, got %d", engine.inspectCalls["xallet-health-startup-target-1"])
+	}
+}
+
+func TestApplicationControllerBoundsSlowReadinessProbeByDeadline(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	operations := &[]string{}
+	blocked := make(chan struct{})
+	engine := &fakeContainerEngine{
+		id: EngineDocker, mu: &sync.Mutex{}, ops: operations, inspectWait: blocked,
+	}
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
+	spec := PocketSpec{Items: map[string]PocketItem{"target": {}}}
+	loads := []Load{{ServiceID: "target", EngineID: EngineDocker, EngineNativeID: "target-1"}}
+	deadline := time.Now().Add(25 * time.Millisecond)
+	err := controller.waitForItem(context.Background(), spec, "target", loads, readinessRunning, deadline)
+	if err == nil || !strings.Contains(err.Error(), "did not become ready before startup deadline") {
+		t.Fatalf("expected bounded startup deadline error, got %v", err)
+	}
+}
+
 func TestApplicationControllerReturnsServiceLogs(t *testing.T) {
 	_, controller, operations := testApplicationController(t, nil)
 	if _, err := controller.Up(context.Background(), "mixed-runtime-demo"); err != nil {
@@ -1002,6 +1105,181 @@ func TestApplicationControllerRollsNetworkedServiceBeforeRemovingPreviousRevisio
 	stopOld := strings.Index(joined, "docker stop xallet-rolling-demo-api-1")
 	if startNew < 0 || stopOld < 0 || startNew > stopOld {
 		t.Fatalf("new revision must start before old revision stops:\n%s", joined)
+	}
+}
+
+func TestApplicationControllerRolloutDeadlineRollsBackHealthyPreviousRevision(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := PocketSpec{
+		Name: "rollout-deadline",
+		Extension: PocketExtension{Rollout: PocketRolloutPolicy{
+			Strategy:                DefaultPocketRolloutStrategy,
+			ProgressDeadlineSeconds: 1,
+		}},
+		Items: map[string]PocketItem{
+			"api": {Image: "example/api:1"},
+		},
+	}
+	inventory := []EngineInventory{{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Health:       "healthy",
+		Capabilities: []string{"image.oci", "health.container"},
+	}}
+	plan, err := (PocketPlanner{}).Plan(spec, inventory)
+	if err != nil {
+		t.Fatalf("plan initial revision: %v", err)
+	}
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatalf("save initial revision: %v", err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
+		t.Fatalf("start initial revision: %v", err)
+	}
+
+	engine.inspectWait = make(chan struct{})
+	releaseInspection := time.AfterFunc(1100*time.Millisecond, func() {
+		close(engine.inspectWait)
+	})
+	defer releaseInspection.Stop()
+	updated := spec
+	updated.Items = map[string]PocketItem{"api": {Image: "example/api:2", Health: &ContainerHealthSpec{Command: []string{"check"}}}}
+	updatedPlan, err := (PocketPlanner{}).Plan(updated, inventory)
+	if err != nil {
+		t.Fatalf("plan updated revision: %v", err)
+	}
+	record, err := controller.Update(context.Background(), updated, updatedPlan)
+	if err == nil || !strings.Contains(err.Error(), "rollout progress deadline exceeded") {
+		t.Fatalf("expected rollout deadline error, record=%+v err=%v", record, err)
+	}
+	if record.Status != PocketRunning || record.Spec.Items["api"].Image != "example/api:1" {
+		t.Fatalf("previous healthy revision was not restored: %+v", record)
+	}
+	joined := strings.Join(*operations, "\n")
+	if !strings.Contains(joined, "docker remove xallet-rollout-deadline-api-r2-1") {
+		t.Fatalf("timed out replacement was not cleaned up:\n%s", joined)
+	}
+}
+
+func TestApplicationControllerHonorsUnavailableRolloutLimit(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := PocketSpec{
+		Name: "rollout-limits",
+		Items: map[string]PocketItem{
+			"api": {Image: "example/api:1", Replicas: 2},
+		},
+	}
+	inventory := []EngineInventory{{
+		EngineID:     EngineDocker,
+		Available:    true,
+		Health:       "healthy",
+		Capabilities: []string{"image.oci"},
+	}}
+	plan, err := (PocketPlanner{}).Plan(spec, inventory)
+	if err != nil {
+		t.Fatalf("plan initial revision: %v", err)
+	}
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatalf("save initial revision: %v", err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
+		t.Fatalf("start initial revision: %v", err)
+	}
+
+	maxSurge, maxUnavailable := 0, 1
+	updated := spec
+	updated.Extension.Rollout = PocketRolloutPolicy{
+		Strategy:       DefaultPocketRolloutStrategy,
+		MaxSurge:       &maxSurge,
+		MaxUnavailable: &maxUnavailable,
+	}
+	updated.Items = map[string]PocketItem{"api": {Image: "example/api:2", Replicas: 2}}
+	updatedPlan, err := (PocketPlanner{}).Plan(updated, inventory)
+	if err != nil {
+		t.Fatalf("plan updated revision: %v", err)
+	}
+	if record, err := controller.Update(context.Background(), updated, updatedPlan); err != nil || record.Status != PocketRunning {
+		t.Fatalf("rollout with unavailable limit failed: record=%+v err=%v", record, err)
+	}
+	joined := strings.Join(*operations, "\n")
+	firstOldStop := strings.Index(joined, "docker stop xallet-rollout-limits-api-1")
+	firstNewCreate := strings.Index(joined, "docker create api xallet-rollout-limits-api-r2-1")
+	if firstOldStop < 0 || firstNewCreate < 0 || firstOldStop > firstNewCreate {
+		t.Fatalf("maxUnavailable=1,maxSurge=0 must retire an old replica before replacement creation:\n%s", joined)
+	}
+}
+
+func TestApplicationControllerRollsReplicaBatchesConcurrentlyWithinMaxSurge(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	spec := PocketSpec{
+		Name: "rollout-surge",
+		Items: map[string]PocketItem{
+			"api": {Image: "example/api:1", Replicas: 3},
+		},
+	}
+	inventory := []EngineInventory{{
+		EngineID: EngineDocker, Available: true, Health: "healthy",
+		Capabilities: []string{"image.oci"},
+	}}
+	plan, err := (PocketPlanner{}).Plan(spec, inventory)
+	if err != nil {
+		t.Fatalf("plan initial revision: %v", err)
+	}
+	if _, err := store.SavePocket(spec, plan); err != nil {
+		t.Fatalf("save initial revision: %v", err)
+	}
+	operations := &[]string{}
+	engine := &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: operations}
+	controller := NewPocketController(store, NewContainerEngineRegistry(engine))
+	if _, err := controller.Up(context.Background(), spec.Name); err != nil {
+		t.Fatalf("start initial revision: %v", err)
+	}
+
+	started := make(chan struct{}, 3)
+	gate := make(chan struct{})
+	engine.createStarted = started
+	engine.createGate = gate
+	maxSurge, maxUnavailable := 2, 0
+	updated := spec
+	updated.Extension.Rollout = PocketRolloutPolicy{
+		Strategy:       DefaultPocketRolloutStrategy,
+		MaxSurge:       &maxSurge,
+		MaxUnavailable: &maxUnavailable,
+	}
+	updated.Items = map[string]PocketItem{"api": {Image: "example/api:2", Replicas: 3}}
+	updatedPlan, err := (PocketPlanner{}).Plan(updated, inventory)
+	if err != nil {
+		t.Fatalf("plan updated revision: %v", err)
+	}
+	updateDone := make(chan error, 1)
+	go func() {
+		_, updateErr := controller.Update(context.Background(), updated, updatedPlan)
+		updateDone <- updateErr
+	}()
+	for count := 0; count < 2; count++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			close(gate)
+			t.Fatalf("maxSurge=2 did not start a two-replica rollout batch")
+		}
+	}
+	engine.mu.Lock()
+	maxConcurrent := engine.maxCreateActive
+	engine.mu.Unlock()
+	if maxConcurrent < 2 {
+		close(gate)
+		t.Fatalf("expected at least two concurrent provider creates, got %d", maxConcurrent)
+	}
+	close(gate)
+	if err := <-updateDone; err != nil {
+		t.Fatalf("concurrent rollout: %v", err)
 	}
 }
 

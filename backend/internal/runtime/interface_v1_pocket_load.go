@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -15,7 +16,11 @@ func (f serverInterfaceFacade) V1Pockets(serviceID string) ([]httpinterface.V1Po
 	values := f.server.store.ListPocketViews(strings.TrimSpace(serviceID))
 	result := make([]httpinterface.V1Pocket, 0, len(values))
 	for _, value := range values {
-		projection, err := v1PocketFromRuntime(value)
+		health, err := f.server.pocketController.HealthForPocket(context.Background(), value.PocketID)
+		if err != nil {
+			return nil, err
+		}
+		projection, err := v1PocketFromRuntime(value, health)
 		if err != nil {
 			return nil, err
 		}
@@ -29,7 +34,11 @@ func (f serverInterfaceFacade) V1Pocket(id string) (httpinterface.V1Pocket, bool
 	if !found {
 		return httpinterface.V1Pocket{}, false, nil
 	}
-	projection, err := v1PocketFromRuntime(value)
+	health, err := f.server.pocketController.HealthForPocket(context.Background(), value.PocketID)
+	if err != nil {
+		return httpinterface.V1Pocket{}, false, err
+	}
+	projection, err := v1PocketFromRuntime(value, health)
 	if err != nil {
 		return httpinterface.V1Pocket{}, false, err
 	}
@@ -51,7 +60,11 @@ func (f serverInterfaceFacade) V1CreatePocket(input httpinterface.V1PocketInput)
 	if !found {
 		return httpinterface.V1Pocket{}, errors.New("created Pocket could not be read")
 	}
-	return v1PocketFromRuntime(view)
+	health, err := f.server.pocketController.HealthForPocket(context.Background(), view.PocketID)
+	if err != nil {
+		return httpinterface.V1Pocket{}, err
+	}
+	return v1PocketFromRuntime(view, health)
 }
 
 func (f serverInterfaceFacade) V1UpdatePocket(id string, input httpinterface.V1PocketInput) (httpinterface.V1Pocket, bool, error) {
@@ -70,7 +83,11 @@ func (f serverInterfaceFacade) V1UpdatePocket(id string, input httpinterface.V1P
 	if !found {
 		return httpinterface.V1Pocket{}, false, nil
 	}
-	projection, err := v1PocketFromRuntime(view)
+	health, err := f.server.pocketController.HealthForPocket(context.Background(), view.PocketID)
+	if err != nil {
+		return httpinterface.V1Pocket{}, false, err
+	}
+	projection, err := v1PocketFromRuntime(view, health)
 	if err != nil {
 		return httpinterface.V1Pocket{}, false, err
 	}
@@ -175,7 +192,7 @@ func v1PocketInputToRuntime(input httpinterface.V1PocketInput) (PocketInput, err
 	return value, nil
 }
 
-func v1PocketFromRuntime(value PocketView) (httpinterface.V1Pocket, error) {
+func v1PocketFromRuntime(value PocketView, health PocketHealthView) (httpinterface.V1Pocket, error) {
 	composition, err := marshalOptionalJSON(value.Composition)
 	if err != nil {
 		return httpinterface.V1Pocket{}, err
@@ -199,7 +216,14 @@ func v1PocketFromRuntime(value PocketView) (httpinterface.V1Pocket, error) {
 	return httpinterface.V1Pocket{
 		PocketID: value.PocketID, ApplicationID: value.ApplicationID, Name: value.Name,
 		Composition: composition, Items: items, Status: value.Status,
-		DesiredStatus: value.DesiredStatus, Message: value.Message, Loads: loads,
+		DesiredStatus: value.DesiredStatus, Message: value.Message,
+		Health: httpinterface.V1PocketHealth{
+			PocketID: health.PocketID, Status: string(health.Status),
+			DesiredItems: health.DesiredItems, ReadyItems: health.ReadyItems,
+			DegradedItems: health.DegradedItems, FailedItems: health.FailedItems,
+			Message: health.Message, ObservedAt: health.ObservedAt,
+		},
+		Loads: loads,
 	}, nil
 }
 

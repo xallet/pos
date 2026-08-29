@@ -65,6 +65,7 @@ const (
 	XRIOperationStart   XRIOperation = "start"
 	XRIOperationObserve XRIOperation = "observe"
 	XRIOperationLogs    XRIOperation = "logs"
+	XRIOperationExec    XRIOperation = "exec"
 	XRIOperationStop    XRIOperation = "stop"
 	XRIOperationRemove  XRIOperation = "remove"
 )
@@ -193,6 +194,7 @@ func (e *CLIContainerEngine) XRICapabilities() []XRIOperation {
 	return []XRIOperation{
 		XRIOperationPull, XRIOperationBuild, XRIOperationCreate,
 		XRIOperationStart, XRIOperationObserve, XRIOperationLogs,
+		XRIOperationExec,
 		XRIOperationStop, XRIOperationRemove,
 	}
 }

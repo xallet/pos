@@ -40,6 +40,7 @@ const (
 	PocketItemHealthDegraded PocketItemHealth = "degraded"
 	PocketItemHealthHealthy  PocketItemHealth = "healthy"
 	PocketItemHealthFailed   PocketItemHealth = "failed"
+	PocketItemHealthStopped  PocketItemHealth = "stopped"
 )
 
 type LoadView struct {
@@ -51,6 +52,21 @@ type LoadView struct {
 	Healthy    bool       `json:"healthy"`
 	LastError  string     `json:"lastError,omitempty"`
 	ObservedAt time.Time  `json:"observedAt,omitempty"`
+}
+
+// PocketHealthView is the aggregate readiness projection for a multi-Item
+// Pocket. Loads remain the source of per-instance detail; this view gives
+// headless clients one stable decision for the Pocket as a whole.
+type PocketHealthView struct {
+	PocketID      string                 `json:"pocketId"`
+	Status        PocketItemHealth       `json:"status"`
+	DesiredItems  int                    `json:"desiredItems"`
+	ReadyItems    int                    `json:"readyItems"`
+	DegradedItems int                    `json:"degradedItems"`
+	FailedItems   int                    `json:"failedItems"`
+	Items         []PocketItemHealthView `json:"items"`
+	Message       string                 `json:"message,omitempty"`
+	ObservedAt    time.Time              `json:"observedAt,omitempty"`
 }
 
 // ItemHealth observes a Pocket, then returns one health view per planned Item,
@@ -100,6 +116,68 @@ func (c *PocketController) ItemHealthForPocket(_ context.Context, pocketID strin
 		views = buildPlannedItemViews(record)
 	}
 	return views, nil
+}
+
+// HealthForPocket returns the aggregate readiness state and the structured
+// per-Item health details for a canonical Pocket.
+func (c *PocketController) HealthForPocket(ctx context.Context, pocketID string) (PocketHealthView, error) {
+	items, err := c.ItemHealthForPocket(ctx, pocketID)
+	if err != nil {
+		return PocketHealthView{}, err
+	}
+	view, ok := c.store.GetPocketView(pocketID)
+	if !ok {
+		return PocketHealthView{}, ErrPocketNotFound
+	}
+	return buildPocketHealthView(view, items), nil
+}
+
+func buildPocketHealthView(view PocketView, items []PocketItemHealthView) PocketHealthView {
+	health := PocketHealthView{
+		PocketID:     view.PocketID,
+		DesiredItems: len(items),
+		Items:        append([]PocketItemHealthView(nil), items...),
+		Message:      view.Message,
+	}
+	for _, item := range items {
+		switch item.Status {
+		case PocketItemHealthHealthy:
+			health.ReadyItems++
+		case PocketItemHealthDegraded, PocketItemHealthStarting:
+			health.DegradedItems++
+		case PocketItemHealthFailed:
+			health.FailedItems++
+		}
+		if item.ObservedAt.After(health.ObservedAt) {
+			health.ObservedAt = item.ObservedAt
+		}
+		if health.Message == "" && item.Message != "" {
+			health.Message = item.Message
+		}
+	}
+
+	if len(items) == 0 || view.Status == string(PocketPlanned) {
+		health.Status = PocketItemHealthUnknown
+		return health
+	}
+	if view.Status == string(PocketStarting) {
+		health.Status = PocketItemHealthStarting
+		return health
+	}
+	if view.Status == string(PocketStopped) {
+		health.Status = PocketItemHealthStopped
+		return health
+	}
+	if health.FailedItems > 0 && health.ReadyItems == 0 {
+		health.Status = PocketItemHealthFailed
+		return health
+	}
+	if health.FailedItems > 0 || health.ReadyItems < health.DesiredItems {
+		health.Status = PocketItemHealthDegraded
+		return health
+	}
+	health.Status = PocketItemHealthHealthy
+	return health
 }
 
 func buildItemHealthViews(record PocketRuntimeRecord) []PocketItemHealthView {
@@ -186,6 +264,9 @@ func desiredReplicas(record PocketRuntimeRecord, serviceID string) int {
 
 func summarizeItemHealth(view PocketItemHealthView, record PocketRuntimeRecord) PocketItemHealth {
 	if view.Running == 0 && view.Ready == 0 && view.Failed == 0 {
+		if view.Stopped > 0 {
+			return PocketItemHealthStopped
+		}
 		return PocketItemHealthUnknown
 	}
 	switch record.Status {

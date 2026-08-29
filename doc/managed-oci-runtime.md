@@ -360,5 +360,8 @@ host, and dispatches signed start/stop intent for a UUID-addressed workload.
 Networked services can roll to a new revision before the previous instances
 are removed. Health-aware entity ingress and explicit per-Load cross-Computer
 placement are implemented. Distributed Pocket replicas, automatic scale-down,
-stateful volume migration, ACME certificate provisioning, and rolling
-replacement of fixed-host-port services remain future work.
+and explicit stateful snapshot handoff are implemented. Automatic live-volume
+migration, ACME certificate provisioning, and rolling replacement of
+fixed-host-port services remain future work. ACME and public DNS belong in
+separately installed Organizer Packages; see
+`doc/ingress-provider-boundary.md`.

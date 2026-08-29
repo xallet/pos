@@ -32,12 +32,31 @@ type PocketSpec struct {
 }
 
 type PocketExtension struct {
-	Mode      string `json:"mode,omitempty"`
-	Domain    string `json:"domain,omitempty"`
+	Mode      string              `json:"mode,omitempty"`
+	Domain    string              `json:"domain,omitempty"`
+	Rollout   PocketRolloutPolicy `json:"rollout,omitempty"`
 	Placement struct {
 		Strategy string `json:"strategy,omitempty"`
 	} `json:"placement,omitempty"`
 }
+
+// PocketRolloutPolicy controls replacement updates for a running Pocket.
+// Xallet currently supports health-gated rolling replacement. The progress
+// deadline bounds the complete replacement operation, including readiness
+// checks, so a changed Pocket cannot remain in an unbounded starting state.
+type PocketRolloutPolicy struct {
+	Strategy                string `json:"strategy,omitempty"`
+	ProgressDeadlineSeconds int    `json:"progressDeadlineSeconds,omitempty"`
+	MaxSurge                *int   `json:"maxSurge,omitempty"`
+	MaxUnavailable          *int   `json:"maxUnavailable,omitempty"`
+}
+
+const (
+	DefaultPocketRolloutStrategy        = "rolling"
+	DefaultPocketRolloutDeadlineSeconds = 300
+	MaxPocketRolloutDeadlineSeconds     = 86400
+	MaxPocketRolloutReplicas            = 100
+)
 
 type Dependency struct {
 	Condition string `json:"condition,omitempty"`
@@ -710,6 +729,18 @@ func validatePocketSpec(spec PocketSpec) error {
 	strategy := spec.Extension.Placement.Strategy
 	if strategy != "" && strategy != "prefer-local" {
 		return errors.New("x-xallet.placement.strategy must be prefer-local")
+	}
+	if strategy := spec.Extension.Rollout.Strategy; strategy != "" && strategy != DefaultPocketRolloutStrategy {
+		return fmt.Errorf("x-xallet.rollout.strategy must be %s", DefaultPocketRolloutStrategy)
+	}
+	if deadline := spec.Extension.Rollout.ProgressDeadlineSeconds; deadline < 0 || deadline > MaxPocketRolloutDeadlineSeconds {
+		return fmt.Errorf("x-xallet.rollout.progressDeadlineSeconds must be between 0 and %d", MaxPocketRolloutDeadlineSeconds)
+	}
+	if value := spec.Extension.Rollout.MaxSurge; value != nil && (*value < 0 || *value > MaxPocketRolloutReplicas) {
+		return fmt.Errorf("x-xallet.rollout.maxSurge must be between 0 and %d", MaxPocketRolloutReplicas)
+	}
+	if value := spec.Extension.Rollout.MaxUnavailable; value != nil && (*value < 0 || *value > MaxPocketRolloutReplicas) {
+		return fmt.Errorf("x-xallet.rollout.maxUnavailable must be between 0 and %d", MaxPocketRolloutReplicas)
 	}
 	if domain := strings.TrimSpace(spec.Extension.Domain); domain != "" &&
 		(!applicationNamePattern.MatchString(domain) || !strings.HasSuffix(domain, ".xt")) {

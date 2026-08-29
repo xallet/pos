@@ -132,6 +132,65 @@ spec:
 	}
 }
 
+func TestPocketCompositionCarriesRolloutPolicy(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: rollout-demo
+spec:
+  composition:
+    rollout:
+      strategy: rolling
+      progressDeadlineSeconds: 42
+      maxSurge: 0
+      maxUnavailable: 1
+  items:
+    - id: api
+      kind: container
+      image: example/api:1
+`))
+	if err != nil {
+		t.Fatalf("parse rollout policy: %v", err)
+	}
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(input)
+	if err != nil {
+		t.Fatalf("store rollout policy: %v", err)
+	}
+	spec, composed, err := pocketCompositionSpec(pocket)
+	if err != nil || !composed {
+		t.Fatalf("compile rollout policy: composed=%t err=%v", composed, err)
+	}
+	if spec.Extension.Rollout.Strategy != DefaultPocketRolloutStrategy || spec.Extension.Rollout.ProgressDeadlineSeconds != 42 || spec.Extension.Rollout.MaxSurge == nil || *spec.Extension.Rollout.MaxSurge != 0 || spec.Extension.Rollout.MaxUnavailable == nil || *spec.Extension.Rollout.MaxUnavailable != 1 {
+		t.Fatalf("rollout policy was not carried into controller spec: %#v", spec.Extension.Rollout)
+	}
+}
+
+func TestPocketCompositionRejectsUnsupportedRolloutStrategy(t *testing.T) {
+	input, err := ParsePocketYAML([]byte(`
+apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: invalid-rollout
+spec:
+  composition:
+    rollout:
+      strategy: recreate
+  items:
+    - id: api
+      kind: container
+      image: example/api:1
+`))
+	if err != nil {
+		t.Fatalf("parse rollout policy: %v", err)
+	}
+	_, err = NewStore(HostDesktop, NewCatalog(nil)).UpsertPocket(input)
+	if err == nil || err.Error() != "pocket composition rollout strategy must be rolling" {
+		t.Fatalf("expected unsupported rollout strategy error, got %v", err)
+	}
+}
+
 func TestPocketCompositionRejectsNonContainerItems(t *testing.T) {
 	pocket := PocketRecord{PocketID: "11111111-1111-4111-8111-111111111111", Composition: &PocketComposition{}, Items: []PocketItem{{ID: "worker", Kind: PocketItemWorker}}}
 	_, composed, err := pocketCompositionSpec(pocket)

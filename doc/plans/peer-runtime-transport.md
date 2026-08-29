@@ -61,8 +61,9 @@ Pocket Item -> local Xallet gateway -> signed HTTPS peer gateway
   their own firewall, lifecycle, and audit design.
 
 Entity DNS is therefore local resolver state backed by replicated route leases.
-Wildcard public DNS and ACME certificate issuance are later deployment
-providers; they are not assumptions in the Pocket YAML.
+Wildcard public DNS and ACME certificate issuance are separately selected
+Organizer Packages, not assumptions in Pocket YAML or provider code in
+`xalletd`. See `doc/ingress-provider-boundary.md` for the contract.
 
 ## XSI transfer lifecycle
 
@@ -86,9 +87,9 @@ snapshot -> requested -> received -> imported -> restored -> placement move
   volume or live migration.
 
 The backend records signed `received`, `imported`, and `restored` state
-transitions. The desktop Link now implements the concrete source offer and
-target receive/stage/import path through Nearby, while target xalletd signs
-and submits the latter two attestations after its own digest verification.
+transitions. A Link client implements the concrete source offer and target
+receive/stage/import path through Nearby, while target xalletd signs and
+submits the latter two attestations after its own digest verification.
 An explicit placement move remains a separate XSI operation; transfer
 completion must never start or relocate a Pocket by itself. Starting the
 relocated Load is a separate approval-aware placement dispatch.

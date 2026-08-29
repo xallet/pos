@@ -49,6 +49,7 @@ type PocketComposition struct {
 	Mode      string                      `json:"mode,omitempty"`
 	Domain    string                      `json:"domain,omitempty"`
 	Placement PocketPlacement             `json:"placement,omitempty"`
+	Rollout   PocketRolloutPolicy         `json:"rollout,omitempty"`
 	Networks  map[string]NetworkSpec      `json:"networks,omitempty"`
 	Volumes   map[string]PocketVolumeSpec `json:"volumes,omitempty"`
 }
@@ -1406,6 +1407,19 @@ func normalizePocketComposition(input *PocketComposition) (*PocketComposition, e
 		return nil, errors.New("pocket composition mode must be strict or loose")
 	}
 	composition.Domain = strings.ToLower(strings.TrimSpace(composition.Domain))
+	composition.Rollout.Strategy = strings.ToLower(strings.TrimSpace(composition.Rollout.Strategy))
+	if composition.Rollout.Strategy != "" && composition.Rollout.Strategy != DefaultPocketRolloutStrategy {
+		return nil, fmt.Errorf("pocket composition rollout strategy must be %s", DefaultPocketRolloutStrategy)
+	}
+	if composition.Rollout.ProgressDeadlineSeconds < 0 || composition.Rollout.ProgressDeadlineSeconds > MaxPocketRolloutDeadlineSeconds {
+		return nil, fmt.Errorf("pocket composition rollout progressDeadlineSeconds must be between 0 and %d", MaxPocketRolloutDeadlineSeconds)
+	}
+	if value := composition.Rollout.MaxSurge; value != nil && (*value < 0 || *value > MaxPocketRolloutReplicas) {
+		return nil, fmt.Errorf("pocket composition rollout maxSurge must be between 0 and %d", MaxPocketRolloutReplicas)
+	}
+	if value := composition.Rollout.MaxUnavailable; value != nil && (*value < 0 || *value > MaxPocketRolloutReplicas) {
+		return nil, fmt.Errorf("pocket composition rollout maxUnavailable must be between 0 and %d", MaxPocketRolloutReplicas)
+	}
 	composition.Placement.Strategy = strings.ToLower(strings.TrimSpace(composition.Placement.Strategy))
 	switch composition.Placement.Strategy {
 	case "", "prefer-local", "distributed":

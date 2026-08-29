@@ -455,16 +455,31 @@ type LoadPlacementMoveResult struct {
 	TargetVolumeID   string        `json:"targetVolumeId"`
 }
 
+// LoadPlacementCapacity is a privacy-safe capacity explanation for one
+// placement candidate. Values are aggregate observations only; it never
+// exposes host paths, process identities, engine sockets, or native IDs.
+type LoadPlacementCapacity struct {
+	RequestedCPU         float64 `json:"requestedCpu,omitempty"`
+	RequestedMemoryBytes uint64  `json:"requestedMemoryBytes,omitempty"`
+	CPUCapacity          float64 `json:"cpuCapacity,omitempty"`
+	MemoryCapacityBytes  uint64  `json:"memoryCapacityBytes,omitempty"`
+	ManagedCPUPercent    float64 `json:"managedCpuPercent,omitempty"`
+	ManagedMemoryBytes   uint64  `json:"managedMemoryBytes,omitempty"`
+	PressureKnown        bool    `json:"pressureKnown"`
+	PressureReason       string  `json:"pressureReason,omitempty"`
+}
+
 // LoadPlacementCandidate is a privacy-safe explanation of one Computer's
 // suitability for an OCI or direct Worker Load. It never exposes engine
 // sockets, native object IDs, paths, or raw probe output.
 type LoadPlacementCandidate struct {
-	ComputerNodeID   string   `json:"computerNodeId"`
-	PackageID        string   `json:"packageId,omitempty"`
-	BuilderPackageID string   `json:"builderPackageId,omitempty"`
-	EngineID         EngineID `json:"engineId,omitempty"`
-	Eligible         bool     `json:"eligible"`
-	Reason           string   `json:"reason"`
+	ComputerNodeID   string                 `json:"computerNodeId"`
+	PackageID        string                 `json:"packageId,omitempty"`
+	BuilderPackageID string                 `json:"builderPackageId,omitempty"`
+	EngineID         EngineID               `json:"engineId,omitempty"`
+	Eligible         bool                   `json:"eligible"`
+	Reason           string                 `json:"reason"`
+	Capacity         *LoadPlacementCapacity `json:"capacity,omitempty"`
 }
 
 // LoadPlacementAssessment lets an operator inspect placement before changing
@@ -620,6 +635,32 @@ type RemoteLoadLogResult struct {
 	PocketID   string    `json:"pocketId,omitempty"`
 	NodeID     string    `json:"nodeId"`
 	Logs       []string  `json:"logs"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+// RemoteLoadExecInput is the signed host-to-host request for executing an
+// argument vector in a running Container Load. It deliberately carries the
+// stable Xallet Load identity and replica ordinal, never an engine-native
+// Container ID or shell string.
+type RemoteLoadExecInput struct {
+	SourceNodeID      string        `json:"sourceNodeId"`
+	LoadID            string        `json:"loadId"`
+	PocketID          string        `json:"pocketId,omitempty"`
+	PlacementRevision int           `json:"placementRevision"`
+	ApprovalID        string        `json:"approvalId"`
+	Replica           int           `json:"replica,omitempty"`
+	Command           []string      `json:"command"`
+	Nonce             string        `json:"nonce"`
+	Approval          *LoadApproval `json:"approval,omitempty"`
+	Signature         string        `json:"signature"`
+}
+
+type RemoteLoadExecResult struct {
+	LoadID     string    `json:"loadId"`
+	PocketID   string    `json:"pocketId,omitempty"`
+	NodeID     string    `json:"nodeId"`
+	Replica    int       `json:"replica"`
+	Output     string    `json:"output,omitempty"`
 	ObservedAt time.Time `json:"observedAt"`
 }
 

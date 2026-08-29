@@ -13,6 +13,12 @@ outside the kernel contract.
   legacy, registry, Entity control-plane, runtime/workload, storage,
   display-control, and Link route groups are independently selectable HTTP
   Interface Packages.
+  The legacy runtime-provider route is also implemented here: it receives a
+  normalized provider projection through `RuntimeProviderSource`, while the
+  kernel retains only inventory lookup and translation. This is the migration
+  shape for the remaining legacy routes: HTTP methods, filtering, and wire
+  representation move here; authority and provider mechanics stay behind a
+  narrow facade.
   The public V1 response projections and the V1 OpenAPI document are owned by
   this package as wire-level contracts. Runtime code adapts kernel and host
   records into these models; clients do not receive runtime or kernel types.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	packagekernel "github.com/akive/xallet/backend/kernel"
@@ -13,6 +14,12 @@ import (
 const defaultReconcileInterval = 10 * time.Second
 
 const defaultOrphanSweepInterval = 30 * time.Second
+
+// Runtime reconciliation is bounded so one slow Package, health probe, or
+// engine call cannot serialize every Load on a headless host. The supervisor
+// still owns one reconciliation pass at a time; only independent runtime
+// Loads within that pass are processed concurrently.
+const defaultRuntimeReconcileConcurrency = 4
 
 func (s *Supervisor) StartReconciler(ctx context.Context, catalog Catalog, interval time.Duration) {
 	if interval <= 0 {
@@ -75,28 +82,75 @@ func (s *Supervisor) ReconcileOnce(ctx context.Context, catalog Catalog) {
 		s.peerRouteGateway.Prune(control)
 	}
 
-	for _, load := range s.store.ListRuntimeManifestsForHost(s.host) {
-		if ctx.Err() != nil {
-			return
-		}
-		if !s.organizerAllowsLoad(load) {
-			s.publishLoadObservation(load.ID)
-			continue
-		}
-		if s.loadManagedByOrganizer(load) {
-			s.publishLoadObservation(load.ID)
-			continue
-		}
-		driver, err := s.driverFor(load)
-		if err != nil {
-			continue
-		}
-		probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-		s.reconcileLoad(probeContext, load, driver)
-		cancel()
-		s.publishReconciledLoadState(load.ID)
-	}
+	s.reconcileRuntimeLoads(ctx, s.store.ListRuntimeManifestsForHost(s.host))
 	s.reconcileOrphans(ctx)
+}
+
+func (s *Supervisor) reconcileRuntimeLoads(ctx context.Context, loads []Manifest) {
+	runBoundedManifestJobs(ctx, loads, defaultRuntimeReconcileConcurrency, func(ctx context.Context, load Manifest) {
+		s.reconcileRuntimeLoad(ctx, load)
+	})
+}
+
+func runBoundedManifestJobs(ctx context.Context, loads []Manifest, concurrency int, work func(context.Context, Manifest)) {
+	if len(loads) == 0 || ctx.Err() != nil || work == nil {
+		return
+	}
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	if concurrency > len(loads) {
+		concurrency = len(loads)
+	}
+	jobs := make(chan Manifest)
+	var workers sync.WaitGroup
+	workers.Add(concurrency)
+	for index := 0; index < concurrency; index++ {
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case load, ok := <-jobs:
+					if !ok {
+						return
+					}
+					work(ctx, load)
+				}
+			}
+		}()
+	}
+	for _, load := range loads {
+		select {
+		case <-ctx.Done():
+			close(jobs)
+			workers.Wait()
+			return
+		case jobs <- load:
+		}
+	}
+	close(jobs)
+	workers.Wait()
+}
+
+func (s *Supervisor) reconcileRuntimeLoad(ctx context.Context, load Manifest) {
+	if !s.organizerAllowsLoad(load) {
+		s.publishLoadObservation(load.ID)
+		return
+	}
+	if s.loadManagedByOrganizer(load) {
+		s.publishLoadObservation(load.ID)
+		return
+	}
+	driver, err := s.driverFor(load)
+	if err != nil {
+		return
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 8*time.Second)
+	s.reconcileLoad(probeContext, load, driver)
+	cancel()
+	s.publishReconciledLoadState(load.ID)
 }
 
 const computerMonitorInterval = 30 * time.Second

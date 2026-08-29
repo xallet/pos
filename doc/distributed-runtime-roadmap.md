@@ -192,8 +192,11 @@ observation is fresh and running, and excludes unhealthy endpoints.
 `tls: required` rejects plaintext ingress traffic. `xalletd` terminates TLS
 when both `XALLET_TLS_CERT_FILE` and `XALLET_TLS_KEY_FILE` are configured, and
 defaults its advertised control URL to HTTPS in that mode. Automated ACME
-issuance, wildcard entity DNS, and stateful volume migration remain future
-work.
+issuance and wildcard entity DNS are separate Organizer Package work; the
+ownership and IPC boundary is documented in
+`doc/ingress-provider-boundary.md`. Stateful volume movement already has an
+explicit snapshot/handoff/import/restore/placement-move workflow. Automatic
+live-volume migration and automatic failover remain out of scope.
 
 ### Phase 6 — discovery and key protection
 

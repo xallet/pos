@@ -19,6 +19,10 @@ func (c *ControlPlane) remoteLoadCommandRepository() packagekernel.RemoteLoadCom
 	return &sqliteRemoteLoadCommandStore{db: c.db}
 }
 
+func (c *ControlPlane) remoteLoadNonceRepository() packagekernel.RemoteLoadNonceStore {
+	return c.remoteLoadLogNonceRepository()
+}
+
 func (s *sqliteRemoteLoadCommandStore) GetRemoteLoadCommand(idempotencyKey string) (packagekernel.RemoteLoadCommandRecord, error) {
 	var value packagekernel.RemoteLoadCommandRecord
 	var accepted string

@@ -338,7 +338,7 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 		// placement revision in handleRemoteLoadCommand. They must remain
 		// reachable by a paired host even when the local gateway requires an
 		// admin token for ordinary control-plane mutations.
-		if r.Method == http.MethodPost && r.URL.Path == "/api/loads" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/loads" || r.URL.Path == "/api/loads/exec") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -797,6 +797,10 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
 		s.handleLoadFailover(w, r, load)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "exec" {
+		s.handleLoadExec(w, r, load)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "handoff" {

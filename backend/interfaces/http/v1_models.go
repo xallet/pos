@@ -274,7 +274,21 @@ type V1Pocket struct {
 	Status        string            `json:"status,omitempty"`
 	DesiredStatus string            `json:"desiredStatus,omitempty"`
 	Message       string            `json:"message,omitempty"`
+	Health        V1PocketHealth    `json:"health"`
 	Loads         []V1Load          `json:"loads"`
+}
+
+// V1PocketHealth is the stable aggregate readiness projection for a Pocket.
+// Per-Load observations remain available in the Pocket's Loads collection.
+type V1PocketHealth struct {
+	PocketID      string    `json:"pocketId"`
+	Status        string    `json:"status"`
+	DesiredItems  int       `json:"desiredItems"`
+	ReadyItems    int       `json:"readyItems"`
+	DegradedItems int       `json:"degradedItems"`
+	FailedItems   int       `json:"failedItems"`
+	Message       string    `json:"message,omitempty"`
+	ObservedAt    time.Time `json:"observedAt,omitempty"`
 }
 
 // V1Load is the public projection of a live Load. Spec and observation remain

@@ -168,22 +168,48 @@ the Pocket YAML/JSON contract.
 | `GET` | `/api/pockets/{pocketId}/route-leases` | List local route leases owned by the Pocket. |
 | `GET`, `POST` | `/api/pockets/{pocketId}/grants` | Read/create Pocket-scoped lifecycle grants. |
 | `GET`, `POST` | `/api/pockets/{pocketId}/approvals` | Read/create Pocket-scoped approvals. |
+
+For a composed Pocket, `composition.rollout` declares the replacement policy.
+The current backend supports `strategy: rolling` and an optional
+`progressDeadlineSeconds` from 1 to 86400 (zero or omitted uses the five-minute
+default). Optional absolute `maxSurge` and `maxUnavailable` Load limits bound
+replacement pressure; the controller runs bounded replica batches. A running
+Pocket starts a replacement batch, waits for every member's declared
+readiness, then retires the prior revision members. Deadline or readiness
+failure triggers cleanup and restores the previous revision; it does not
+silently leave a partial rollout active.
 | `GET` | `/api/loads` | List all live/known Loads. |
 | `GET` | `/api/loads/{loadId}` | Read one Load and its observed state. |
 | `GET` | `/api/loads/by-service-id/{serviceId}` | Resolve a Load by service ID. |
 | `GET` | `/api/loads/{loadId}/status` | Current reconciliation state. |
 | `GET` | `/api/loads/{loadId}/logs` | Local Load logs. |
+| `POST` | `/api/loads/{loadId}/exec` | Execute a bounded argument vector in a running local Container Load; remote execution requires a Load grant and approval. |
 | `PUT` | `/api/loads/{loadId}/desired` | Set desired status, normally `running` or `stopped`; reconciliation is asynchronous. |
 | `POST` | `/api/loads/{loadId}/start`, `/stop`, `/restart` | Request an immediate lifecycle action. |
 | `GET` | `/api/loads/{loadId}/placement` | Current placement decision. |
 | `GET` | `/api/loads/{loadId}/placement/candidates` | Explain every Computer candidate, chosen runtime, and blocking reason. |
 | `POST` | `/api/loads/{loadId}/placement/failover` | Request an authorized failover. |
 | `GET` | `/api/loads/{loadId}/observations` | Safe local/peer observations for the Load. |
-| `GET`, `PUT` | `/api/loads/{loadId}/replicas` | Inspect or set the desired replica count. |
+| `GET`, `POST` | `/api/loads/{loadId}/replicas` | Inspect or set the desired replica count. Scale-down stops each excess Load first; an off-device stop may return `202` with the approval required to continue. |
 | `GET`, `POST` | `/api/loads/{loadId}/grants` | Read/create Load-scoped lifecycle grants. |
 | `GET`, `POST` | `/api/loads/{loadId}/approvals` | Read/create Load-scoped approvals. |
 
-`POST /api/loads` is reserved for the signed remote lifecycle protocol. General
+Placement candidates include a privacy-safe `capacity` summary with requested
+resources, observed Computer capacity, aggregate managed usage, and whether
+pressure telemetry is known. This makes a blocked decision distinguishable
+from stale inventory or an unavailable runtime without exposing host-private
+process or engine details.
+
+`POST /api/loads` is reserved for the signed remote lifecycle protocol. The
+internal `POST /api/loads/exec` callback is reserved for a signed coordinator
+request and is not a shell endpoint. Commands are argument vectors, bounded in
+size, bound to the current placement and approval, and protected by a durable
+single-use nonce. Output is returned to the requesting client and is not
+persisted in Load state or audit records. Remote `stop` is the removal
+primitive: it removes the target runtime while retaining the declarative Load
+with desired state `stopped`.
+
+General
 clients should declare a Pocket or update an existing Load's desired state;
 they should not synthesize remote Load commands.
 
