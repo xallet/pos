@@ -92,6 +92,73 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	}
 }
 
+func TestV1ObservationModeClaimsTheSameComputer(t *testing.T) {
+	store, control := newRoutingTestStore(t)
+	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := control.PublishLocalRuntimeInventory(nil)
+	if err != nil {
+		t.Fatalf("observe before ownership: %v", err)
+	}
+	if inventory.NodeID != identity.NodeID || inventory.EntityID != "" {
+		t.Fatalf("unexpected provisional inventory identity: %#v", inventory)
+	}
+	if _, exists := store.GetNode(identity.NodeID); exists {
+		t.Fatal("observation-only mode must not create an Entity Node membership")
+	}
+
+	handler := server.Routes()
+	request := func(method, path string, body any) *httptest.ResponseRecorder {
+		payload, _ := json.Marshal(body)
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	response := request(http.MethodGet, "/v1/status", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership":"unowned"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"mode":"observe"`)) {
+		t.Fatalf("observation status: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodGet, "/v1/computers", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(identity.NodeID)) || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership":"unowned"`)) || bytes.Contains(response.Body.Bytes(), []byte(`"trustLevel"`)) {
+		t.Fatalf("provisional Computer: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodGet, "/v1/activity", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"computer.updated"`)) {
+		t.Fatalf("local activity: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodGet, "/v1/pockets", nil)
+	if response.Code != http.StatusConflict || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership_required"`)) {
+		t.Fatalf("unowned control guard: %d %s", response.Code, response.Body.String())
+	}
+
+	response = request(http.MethodPut, "/v1/entity", ProfileSetupInput{Profile: ProfileInput{DisplayName: "Ada"}, Identity: ProfileIdentityInput{Kind: ProfileIdentityPerson, Label: "Ada"}})
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(identity.NodeID)) {
+		t.Fatalf("claim Computer: %d %s", response.Code, response.Body.String())
+	}
+	node, exists := store.GetNode(identity.NodeID)
+	if !exists || node.EntityID == "" {
+		t.Fatalf("claimed Computer did not become an Entity Node: %#v", node)
+	}
+	claimed, err := control.GetHostRuntimeInventory(identity.NodeID)
+	if err != nil || claimed.EntityID != node.EntityID {
+		t.Fatalf("claimed inventory: %#v err=%v", claimed, err)
+	}
+	response = request(http.MethodGet, "/v1/status", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership":"owned"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"mode":"control"`)) {
+		t.Fatalf("owned status: %d %s", response.Code, response.Body.String())
+	}
+	response = request(http.MethodGet, "/v1/activity", nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"computer.updated"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"entity.established"`)) {
+		t.Fatalf("preserved activity: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))

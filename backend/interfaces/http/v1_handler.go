@@ -14,6 +14,12 @@ type V1CompositionSource interface {
 	V1Composition() V1CompositionView
 }
 
+// V1StatusSource exposes the ownership boundary used by the Interface Package
+// to keep a fresh install safely read-only until an Entity claims it.
+type V1StatusSource interface {
+	V1Status() (V1Status, error)
+}
+
 // V1ActivitySource is the narrow host projection used by the HTTP Interface
 // Package for the user-facing activity endpoint.
 type V1ActivitySource interface {
@@ -151,7 +157,7 @@ type v1InterfaceErrorEnvelope struct {
 	} `json:"error"`
 }
 
-var v1Resources = []string{"entity", "connections", "pockets", "loads", "worker-handoffs", "permissions", "computers", "composition", "capabilities", "activity", "operations"}
+var v1Resources = []string{"status", "entity", "connections", "pockets", "loads", "worker-handoffs", "permissions", "computers", "composition", "capabilities", "activity", "operations"}
 
 // NewV1Handler owns the HTTP-specific dispatch that has been extracted from
 // the runtime. Unmigrated V1 routes are delegated to the host's legacy V1
@@ -165,6 +171,7 @@ func NewV1Handler(facade Facade) http.Handler {
 		fallback = http.NotFoundHandler()
 	}
 	composition, _ := facade.(V1CompositionSource)
+	statusSource, _ := facade.(V1StatusSource)
 	activity, _ := facade.(V1ActivitySource)
 	capabilities, _ := facade.(V1CapabilitySource)
 	operations, _ := facade.(V1OperationSource)
@@ -202,6 +209,33 @@ func NewV1Handler(facade Facade) http.Handler {
 			w.Header().Set("Content-Type", "application/vnd.oai.openapi+json;version=3.1")
 			_, _ = w.Write(OpenAPIV1())
 			return
+		}
+		var runtimeStatus V1Status
+		if statusSource != nil {
+			var err error
+			runtimeStatus, err = statusSource.V1Status()
+			if err != nil {
+				writeV1InterfaceError(w, http.StatusServiceUnavailable, "unavailable", "runtime status is unavailable")
+				return
+			}
+		}
+		if path == "status" && statusSource != nil {
+			if r.Method != http.MethodGet {
+				writeV1InterfaceError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				return
+			}
+			writeV1Response(w, runtimeStatus, http.StatusOK)
+			return
+		}
+		if statusSource != nil && runtimeStatus.Ownership == "unowned" {
+			if path == "entity" && r.Method == http.MethodGet {
+				writeV1InterfaceError(w, http.StatusNotFound, "entity_not_established", "this Computer is observing locally; establish an Entity to enable control")
+				return
+			}
+			if !v1AllowedBeforeOwnership(path, r.Method) {
+				writeV1InterfaceError(w, http.StatusConflict, "ownership_required", "establish an Entity before using control, pairing, permissions, or remote features")
+				return
+			}
 		}
 		if path == "entity" && entity != nil {
 			switch r.Method {
@@ -717,6 +751,20 @@ func NewV1Handler(facade Facade) http.Handler {
 		}
 		fallback.ServeHTTP(w, r)
 	})
+}
+
+func v1AllowedBeforeOwnership(path, method string) bool {
+	if path == "entity" && method == http.MethodPut {
+		return true
+	}
+	if path == "entity/recovery" && method == http.MethodPost {
+		return true
+	}
+	if method != http.MethodGet {
+		return false
+	}
+	return path == "activity" || path == "capabilities" || path == "capabilities/explain" || path == "composition" ||
+		path == "computers" || strings.HasPrefix(path, "computers/")
 }
 
 func writeV1Response(w http.ResponseWriter, value any, status int) {

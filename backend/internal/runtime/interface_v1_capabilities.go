@@ -55,7 +55,7 @@ func isProductSoftwarePackage(pkg HostRuntimePackage) bool {
 }
 
 func (s *Server) publicV1Capabilities(control *ControlPlane) ([]V1Capability, map[string][]V1CapabilityReason, error) {
-	inventories, err := control.ListHostRuntimeInventories()
+	inventories, err := s.visibleV1Inventories(control)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -123,7 +123,7 @@ func (s *Server) resolveV1Capability(control *ControlPlane, value V1Capability) 
 			Capabilities: uniqueSortedStrings(append(append([]string(nil), manifest.Capabilities...), value.ID)), Status: "available",
 		})
 	}
-	inventories, err := control.ListHostRuntimeInventories()
+	inventories, err := s.visibleV1Inventories(control)
 	if err != nil {
 		return packagekernel.ResolutionTrail{}, err
 	}
@@ -144,6 +144,31 @@ func (s *Server) resolveV1Capability(control *ControlPlane, value V1Capability) 
 	return packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
 		ID: value.ID, Capability: value.ID, NodeID: value.ComputerID,
 	}, candidates)
+}
+
+func (s *Server) visibleV1Inventories(control *ControlPlane) ([]HostRuntimeInventory, error) {
+	inventories, err := control.ListHostRuntimeInventories()
+	if err != nil {
+		return nil, err
+	}
+	entity, entityErr := control.GetEntity()
+	if entityErr != nil && !errors.Is(entityErr, ErrControlPlaneNotConfigured) {
+		return nil, entityErr
+	}
+	identity, err := s.store.LocalIdentity()
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]HostRuntimeInventory, 0, len(inventories))
+	for _, inventory := range inventories {
+		if entityErr == nil && inventory.EntityID == entity.ID {
+			visible = append(visible, inventory)
+		}
+		if errors.Is(entityErr, ErrControlPlaneNotConfigured) && inventory.EntityID == "" && inventory.NodeID == identity.NodeID {
+			visible = append(visible, inventory)
+		}
+	}
+	return visible, nil
 }
 
 func v1CapabilityMatchesPackage(capabilityID string, pkg HostRuntimePackage, nodeID string) bool {

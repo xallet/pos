@@ -145,6 +145,44 @@ func TestV1HandlerOwnsEntryRoutes(t *testing.T) {
 	}
 }
 
+type observationModeFacade struct{ compositionFacade }
+
+func (observationModeFacade) V1Status() (V1Status, error) {
+	return V1Status{Ownership: "unowned", Mode: "observe", ComputerID: "computer:local", AllowedActions: []string{"establish_entity"}}, nil
+}
+
+func TestV1HandlerRestrictsObservationMode(t *testing.T) {
+	routes := NewV1Plugin().Routes(observationModeFacade{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+	response := httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"mode":"observe"`) {
+		t.Fatalf("status route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/composition", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("safe observation route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/entity", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), `"entity_not_established"`) {
+		t.Fatalf("unowned Entity route: %d %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/pockets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"ownership_required"`) {
+		t.Fatalf("control route guard: %d %s", response.Code, response.Body.String())
+	}
+}
+
 type entityFacade struct{ testFacade }
 
 func (entityFacade) V1Entity() (V1ProfileSetup, error) {

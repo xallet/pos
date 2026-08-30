@@ -203,27 +203,7 @@ func (c *apiClient) request(ctx context.Context, method, path string, input any)
 }
 
 func commandStatus(ctx context.Context, client *apiClient, stdout io.Writer) error {
-	paths := map[string]string{
-		"api":          "/v1",
-		"entity":       "/v1/entity",
-		"computers":    "/v1/computers",
-		"loads":        "/v1/loads",
-		"capabilities": "/v1/capabilities",
-	}
-	result := make(map[string]any, len(paths))
-	for name, path := range paths {
-		value, err := client.request(ctx, http.MethodGet, path, nil)
-		if err != nil {
-			var apiErr *apiError
-			if errors.As(err, &apiErr) {
-				result[name] = map[string]any{"available": false, "status": apiErr.Status, "code": apiErr.Code, "message": apiErr.Message}
-				continue
-			}
-			return err
-		}
-		result[name] = json.RawMessage(value)
-	}
-	return writeJSON(stdout, result)
+	return getAndWrite(ctx, client, "/v1/status", stdout)
 }
 
 func commandEntity(ctx context.Context, client *apiClient, args []string, stdout, stderr io.Writer) error {

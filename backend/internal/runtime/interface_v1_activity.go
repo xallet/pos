@@ -19,9 +19,14 @@ func (f serverInterfaceFacade) V1Activity() ([]httpinterface.V1Activity, error) 
 	if err != nil {
 		return nil, err
 	}
-	operations, err := control.ListOperations(100)
-	if err != nil {
-		return nil, err
+	operations := []Operation{}
+	if _, entityErr := control.GetEntity(); entityErr == nil {
+		operations, err = control.ListOperations(100)
+		if err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(entityErr, ErrControlPlaneNotConfigured) {
+		return nil, entityErr
 	}
 	values := make([]httpinterface.V1Activity, 0, len(audit)+len(operations))
 	for _, entry := range audit {

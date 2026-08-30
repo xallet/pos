@@ -41,6 +41,22 @@ func TestEntityCreateUsesProductEndpointAndDefaults(t *testing.T) {
 	}
 }
 
+func TestCommandStatusReadsOwnershipMode(t *testing.T) {
+	client := testAPIClient(t, func(request *http.Request) *http.Response {
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/status" {
+			t.Fatalf("request = %s %s", request.Method, request.URL.Path)
+		}
+		return testResponse(request, http.StatusOK, `{"data":{"ownership":"unowned","mode":"observe","computerId":"computer:local","allowedActions":["establish_entity"]}}`)
+	})
+	var stdout strings.Builder
+	if err := commandStatus(context.Background(), client, &stdout); err != nil {
+		t.Fatalf("command status: %v", err)
+	}
+	if !strings.Contains(stdout.String(), `"mode": "observe"`) || !strings.Contains(stdout.String(), `"computerId": "computer:local"`) {
+		t.Fatalf("stdout: %s", stdout.String())
+	}
+}
+
 func TestLoadActionSendsTypedActionEnvelope(t *testing.T) {
 	client := testAPIClient(t, func(r *http.Request) *http.Response {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/loads/load-1/actions" {

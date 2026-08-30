@@ -40,9 +40,10 @@ func computerInventoryObservationContext(ctx context.Context) (context.Context, 
 func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, engines []EngineInventory) (HostRuntimeInventory, error) {
 	ctx, cancel := computerInventoryObservationContext(ctx)
 	defer cancel()
-	entity, err := c.GetEntity()
-	if err != nil {
-		return HostRuntimeInventory{}, err
+	entity, entityErr := c.GetEntity()
+	owned := entityErr == nil
+	if entityErr != nil && !errors.Is(entityErr, ErrControlPlaneNotConfigured) {
+		return HostRuntimeInventory{}, entityErr
 	}
 	identity, err := c.store.LocalIdentity()
 	if err != nil {
@@ -97,7 +98,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		}
 	}
 	if existing, ok := c.store.GetNode(identity.NodeID); ok {
-		if existing.EntityID != entity.ID {
+		if !owned || existing.EntityID != entity.ID {
 			return HostRuntimeInventory{}, errors.New("local node belongs to another entity")
 		}
 		capabilities = append(capabilities, existing.Capabilities...)
@@ -110,20 +111,22 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		}
 		syncCursor = existing.SyncCursor
 	}
-	if _, err := c.store.UpsertNode(NodeRecordInput{
-		NodeID:       identity.NodeID,
-		EntityID:     entity.ID,
-		NodeKind:     nodeKind,
-		PeerRole:     peerRole,
-		ParentNodeID: parentNodeID,
-		Placement:    placement,
-		Platform:     platform,
-		Capabilities: uniqueSortedStrings(capabilities),
-		PublicKey:    identity.PublicKey,
-		TrustLevel:   NodeTrustTrusted,
-		SyncCursor:   syncCursor,
-	}); err != nil {
-		return HostRuntimeInventory{}, err
+	if owned {
+		if _, err := c.store.UpsertNode(NodeRecordInput{
+			NodeID:       identity.NodeID,
+			EntityID:     entity.ID,
+			NodeKind:     nodeKind,
+			PeerRole:     peerRole,
+			ParentNodeID: parentNodeID,
+			Placement:    placement,
+			Platform:     platform,
+			Capabilities: uniqueSortedStrings(capabilities),
+			PublicKey:    identity.PublicKey,
+			TrustLevel:   NodeTrustTrusted,
+			SyncCursor:   syncCursor,
+		}); err != nil {
+			return HostRuntimeInventory{}, err
+		}
 	}
 	computer := Computer{Schema: computerSchema, Platform: runtime.GOOS, ObservedAt: observedAt}
 	if observer := c.computerPackageObserverSnapshot(); observer != nil {
@@ -238,9 +241,15 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	if err := c.applyHostRuntimeInventory(value); err != nil {
 		return HostRuntimeInventory{}, err
 	}
-	c.audit(entity.ID, "HOST_RUNTIME_INVENTORY_UPDATED", identity.NodeID, map[string]any{"engineCount": len(engines)})
+	ownership := "unowned"
+	if owned {
+		ownership = "owned"
+	}
+	c.audit(entity.ID, "HOST_RUNTIME_INVENTORY_UPDATED", identity.NodeID, map[string]any{"engineCount": len(engines), "ownership": ownership})
 	c.recordComputerHealthTransition(entity.ID, identity.NodeID, previousHealth, value.Computer.Health)
-	c.control("HOST_RUNTIME_INVENTORY_UPDATED", entity.ID, map[string]any{"nodeId": identity.NodeID})
+	if owned {
+		c.control("HOST_RUNTIME_INVENTORY_UPDATED", entity.ID, map[string]any{"nodeId": identity.NodeID})
+	}
 	return cloneHostRuntimeInventory(value), nil
 }
 
@@ -262,11 +271,13 @@ func (c *ControlPlane) recordComputerHealthTransition(entityID, nodeID string, p
 		"reasons":                append([]string(nil), current.Reasons...),
 		"observedAt":             current.ObservedAt,
 	})
-	c.control("COMPUTER_HEALTH_CHANGED", entityID, map[string]any{
-		"nodeId": nodeID, "previousStatus": previous.Status, "status": current.Status,
-		"previousPlacementReady": previous.PlacementReady, "placementReady": current.PlacementReady,
-		"resourcePressureKnown": current.ResourcePressureKnown, "resourcePressureReason": current.ResourcePressureReason,
-	})
+	if entityID != "" {
+		c.control("COMPUTER_HEALTH_CHANGED", entityID, map[string]any{
+			"nodeId": nodeID, "previousStatus": previous.Status, "status": current.Status,
+			"previousPlacementReady": previous.PlacementReady, "placementReady": current.PlacementReady,
+			"resourcePressureKnown": current.ResourcePressureKnown, "resourcePressureReason": current.ResourcePressureReason,
+		})
+	}
 }
 
 func (c *ControlPlane) builderServiceCandidates() []builderprotocol.Candidate {
@@ -443,12 +454,31 @@ func computerHealthEquivalent(left, right ComputerHealth) bool {
 
 func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) error {
 	normalizeRuntimeObservationProvenance(&value)
-	node, ok := c.store.GetNode(value.NodeID)
-	if !ok {
-		return ErrNodeNotFound
-	}
-	if value.EntityID == "" || node.EntityID != value.EntityID || !isRuntimePeer(node) {
-		return errors.New("runtime inventory must belong to a host node in the entity")
+	if value.EntityID == "" {
+		identity, err := c.store.LocalIdentity()
+		if err != nil {
+			return err
+		}
+		if value.NodeID != identity.NodeID {
+			return errors.New("unowned runtime inventory must describe the local Computer")
+		}
+		if _, err := c.GetEntity(); !errors.Is(err, ErrControlPlaneNotConfigured) {
+			if err != nil {
+				return err
+			}
+			return errors.New("owned runtime inventory must identify its Entity")
+		}
+		if _, exists := c.store.GetNode(value.NodeID); exists {
+			return errors.New("unowned runtime inventory cannot use an Entity Node membership")
+		}
+	} else {
+		node, ok := c.store.GetNode(value.NodeID)
+		if !ok {
+			return ErrNodeNotFound
+		}
+		if node.EntityID != value.EntityID || !isRuntimePeer(node) {
+			return errors.New("runtime inventory must belong to a host node in the entity")
+		}
 	}
 	if err := c.filterRuntimeObservation(&value); err != nil {
 		return err
@@ -660,18 +690,38 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 	return values, nil
 }
 
-// ListComputerMonitorEntries returns the compact operator view for every host
-// node in the active entity. A host without an inventory is intentionally kept
-// in the result: unknown inventory must be visible to an operator, rather than
-// being mistaken for a healthy Computer that simply disappeared from a list.
+// ListComputerMonitorEntries returns the compact operator view for every owned
+// host Computer. Before ownership is established it returns only the local
+// provisionally observed Computer; that observation is not a Node membership.
+// An owned host without inventory is intentionally kept in the result so
+// unknown health cannot be mistaken for a Computer that disappeared.
 func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, error) {
-	entity, err := c.GetEntity()
-	if err != nil {
-		return nil, err
-	}
 	inventories, err := c.ListHostRuntimeInventories()
 	if err != nil {
 		return nil, err
+	}
+	entity, entityErr := c.GetEntity()
+	if errors.Is(entityErr, ErrControlPlaneNotConfigured) {
+		identity, identityErr := c.store.LocalIdentity()
+		if identityErr != nil {
+			return nil, identityErr
+		}
+		for _, inventory := range inventories {
+			if inventory.NodeID != identity.NodeID || inventory.EntityID != "" {
+				continue
+			}
+			entry := ComputerMonitorEntry{
+				NodeID: identity.NodeID, Platform: inventory.Computer.Platform,
+				Ownership: "unowned", Placement: NodePlacementDevice,
+				LastSeen: inventory.ObservedAt,
+			}
+			populateComputerMonitorInventory(&entry, inventory)
+			return []ComputerMonitorEntry{entry}, nil
+		}
+		return []ComputerMonitorEntry{}, nil
+	}
+	if entityErr != nil {
+		return nil, entityErr
 	}
 	placements, err := c.ListLoadPlacements()
 	if err != nil {
@@ -697,6 +747,7 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 		entry := ComputerMonitorEntry{
 			NodeID:     node.NodeID,
 			Platform:   node.Platform,
+			Ownership:  "owned",
 			Placement:  node.Placement,
 			TrustLevel: node.TrustLevel,
 			LastSeen:   node.LastSeen,
@@ -712,33 +763,37 @@ func (c *ControlPlane) ListComputerMonitorEntries() ([]ComputerMonitorEntry, err
 		}
 		entry.Loads = loads
 		if inventory, found := byNodeID[node.NodeID]; found {
-			entry.ObservedAt = inventory.ObservedAt
-			entry.Health = inventory.Computer.Health
-			entry.PackageCount = len(inventory.Computer.Packages)
-			for _, pkg := range inventory.Computer.Packages {
-				if packageHasRole(pkg, PackageRoleManager) && pkg.SourceKind != "virtualization" {
-					entry.ManagerPackageCount++
-				}
-				if packageHasRole(pkg, PackageRoleBuilder) {
-					entry.BuilderPackageCount++
-				}
-			}
-			entry.LinkContextCount = len(inventory.Computer.LinkContexts)
-			entry.GuestComputerCount = len(inventory.Computer.GuestComputers)
-			for _, context := range inventory.Computer.LinkContexts {
-				if context.Status == "available" {
-					entry.AvailableLinkContextCount++
-				}
-			}
-			for _, guest := range inventory.Computer.GuestComputers {
-				if guest.Status == string(StatusRunning) {
-					entry.RunningGuestComputerCount++
-				}
-			}
+			populateComputerMonitorInventory(&entry, inventory)
 		}
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+func populateComputerMonitorInventory(entry *ComputerMonitorEntry, inventory HostRuntimeInventory) {
+	entry.ObservedAt = inventory.ObservedAt
+	entry.Health = inventory.Computer.Health
+	entry.PackageCount = len(inventory.Computer.Packages)
+	for _, pkg := range inventory.Computer.Packages {
+		if packageHasRole(pkg, PackageRoleManager) && pkg.SourceKind != "virtualization" {
+			entry.ManagerPackageCount++
+		}
+		if packageHasRole(pkg, PackageRoleBuilder) {
+			entry.BuilderPackageCount++
+		}
+	}
+	entry.LinkContextCount = len(inventory.Computer.LinkContexts)
+	entry.GuestComputerCount = len(inventory.Computer.GuestComputers)
+	for _, context := range inventory.Computer.LinkContexts {
+		if context.Status == "available" {
+			entry.AvailableLinkContextCount++
+		}
+	}
+	for _, guest := range inventory.Computer.GuestComputers {
+		if guest.Status == string(StatusRunning) {
+			entry.RunningGuestComputerCount++
+		}
+	}
 }
 
 func (c *ControlPlane) computerLoadSummary(nodeID, entityID string, placements map[string]LoadPlacement) (ComputerLoadSummary, error) {
@@ -1097,8 +1152,12 @@ func (s *Server) PublishLocalRuntimeInventory(ctx context.Context) (HostRuntimeI
 	if err != nil {
 		return HostRuntimeInventory{}, err
 	}
-	if err := s.publishRemoteLoadEndpoint(control, value.NodeID); err != nil {
-		return HostRuntimeInventory{}, err
+	// Observation-only Computers are local and do not advertise control,
+	// replication, handoff, or peer-gateway endpoints.
+	if value.EntityID != "" {
+		if err := s.publishRemoteLoadEndpoint(control, value.NodeID); err != nil {
+			return HostRuntimeInventory{}, err
+		}
 	}
 	return value, nil
 }

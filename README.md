@@ -12,8 +12,10 @@ you—not quietly absorbed into whichever AI tool you try next.
 
 With Xallet, you can:
 
-- connect the things you already use—accounts, browsers, files, apps, and
-  devices;
+- install it and immediately inspect a privacy-safe view of the software and
+  execution environment on this computer, without creating an account or
+  ownership profile;
+- connect accounts, other Computers, and external services you choose;
 - see what is running or watching on your behalf;
 - give an AI helper access to exactly what it needs, for exactly as long as it
   needs it;
@@ -28,6 +30,15 @@ chosen account. Xallet makes each connection visible and asks before the
 assistant crosses a boundary you have not already allowed.
 
 ## The simple model
+
+Xallet starts in **Observe mode**. It detects this Computer, its Packages,
+active Xallet-managed Workers and Containers, and available Resources. This is
+local and read-only; no Entity or Profile is created.
+
+When you want Xallet to control work, connect other peers, or keep permissions,
+you establish ownership. Xallet creates a Profile backed by an Entity and a
+managing Identity, claims the already-observed Computer without changing its
+ID, and enters **Control mode**.
 
 You should only need to think about four things:
 
@@ -58,8 +69,9 @@ not finished—regardless of how capable the underlying runtime is.
 
 ## Current direction
 
-Xallet runs locally on a computer and can optionally connect trusted browsers,
-phones, other computers, and remote services. It currently supports monitoring
+Xallet runs locally on a computer and can optionally connect trusted peers,
+other Computers, accounts, and remote services. Browsers are observed Manager
+Packages on a Computer, not Connections. Xallet currently supports monitoring
 and managing declared work, provider connections, approvals, display/storage
 needs, and safe state across trusted Computers.
 
@@ -87,9 +99,11 @@ XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./cmd/xalletd
 
 # Use the headless client in a second terminal.
 go run ./cmd/xallet status
-go run ./cmd/xallet entity create
 go run ./cmd/xallet computers list
 go run ./cmd/xallet packages list
+
+# Optional: establish ownership when control features are needed.
+go run ./cmd/xallet entity create
 ```
 
 `xallet` is a thin client of the public `/v1` interface: it never opens

@@ -165,9 +165,6 @@ func main() {
 	if controlPlane := store.ControlPlane(); controlPlane != nil {
 		defer controlPlane.Close()
 		publishRuntimeInventory := func() {
-			if _, entityErr := controlPlane.GetEntity(); entityErr != nil {
-				return
-			}
 			publishContext, cancelPublish := context.WithTimeout(ctx, 15*time.Second)
 			defer cancelPublish()
 			if _, publishErr := server.PublishLocalRuntimeInventory(publishContext); publishErr != nil {

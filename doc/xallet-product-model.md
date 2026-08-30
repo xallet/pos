@@ -41,6 +41,16 @@ These three concepts are deliberately separate:
   delegate allowed to manage a Profile. It is not a browser account and it is
   not a peer signing key.
 
+They are also optional for local monitoring. A fresh Xallet begins in
+**Observe mode**: it creates only a stable local peer identity and a
+privacy-safe observation of this Computer. It does not invent an Entity,
+Profile, managing Identity, or Node membership.
+
+Establishing ownership changes Xallet to **Control mode**. The new Entity
+claims the same local Computer ID and its existing Activity; it does not create
+a second Computer. Control mode enables Pockets, Permissions, pairing,
+routing, synchronization, and remote access.
+
 Security follows the same boundary:
 
 - The **Entity** has a recovery seed: a 24-word phrase that deterministically
@@ -50,10 +60,10 @@ Security follows the same boundary:
 - An **Identity** has passkeys. Their private material stays in the user's
   authenticator; Xallet stores and verifies only the WebAuthn credential record.
 
-On first setup, the user creates a Profile. Xallet generates a recovery phrase,
+When the user chooses to establish ownership, they create a Profile. Xallet generates a recovery phrase,
 asks the user to back it up, derives the backing Entity and first managing
 Identity, and immediately attaches the local Main peer through a Computer
-inventory refresh. The client then enrolls a passkey for the owner Identity.
+inventory claim and refresh. The client then enrolls a passkey for the owner Identity.
 Read [Xallet Seed v1](xallet-seed.md) for the recovery and derivation contract.
 
 ### Software on a Computer

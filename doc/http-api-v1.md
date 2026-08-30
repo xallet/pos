@@ -70,10 +70,25 @@ client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 - A non-loopback daemon accepts either `Authorization: Bearer <XALLET_ADMIN_TOKEN>`
   or a short-lived bearer returned after a verified Identity passkey ceremony.
 
+## Ownership modes
+
+`GET /v1/status` is the first request a client should make. A fresh daemon
+returns `ownership: unowned` and `mode: observe`. In this mode Xallet
+automatically maintains the local Computer inventory and Activity without an
+Entity or Profile. The read-only `status`, `computers`, `capabilities`,
+`composition`, and `activity` resources are available.
+
+Control, pairing, permissions, routing, synchronization, and remote features
+return `409 ownership_required`. `GET /v1/entity` returns
+`404 entity_not_established`; `PUT /v1/entity` and `POST /v1/entity/recovery`
+remain available. Establishing or recovering an Entity claims the same local
+Computer ID and preserves its pre-ownership observation Activity.
+
 ## Resources
 
 | Resource | Endpoints | Use |
 | --- | --- | --- |
+| Status | `GET /v1/status` | Read `unowned`/`owned` ownership and `observe`/`control` mode. |
 | Entity | `GET`, `PUT /v1/entity` | Read or establish this Entity's Profile, owner Identity, and deterministic recovery seed. |
 | Entity security | `GET /v1/entity/security`; `POST /v1/entity/security/actions` | Inspect recovery-seed readiness, export its non-secret recovery kit, and enroll an Identity passkey. |
 | Passkey authentication | `POST /v1/entity/security/authentication` | Begin or finish a self-hosted WebAuthn authentication ceremony. |
@@ -86,7 +101,7 @@ client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. A cross-Computer scale-down stops excess Loads before removing durable membership; remote stops may leave the Operation in `requires_approval`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
-| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring of trusted Computers. A Computer detail includes observed Packages, their roles, live Workers, Containers, and installation evidence. |
+| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. A Computer detail includes observed Packages, their roles, live Workers, Containers, and installation evidence. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Packages, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
@@ -94,9 +109,17 @@ client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
 ## Examples
 
-Create your Profile. Xallet creates the backing Entity, attaches the first
+Start by reading local status and the automatically observed Computer:
+
+```sh
+curl http://127.0.0.1:8090/v1/status
+curl http://127.0.0.1:8090/v1/computers
+```
+
+Ownership is optional for those monitoring reads. When control is needed,
+create your Profile. Xallet creates the backing Entity, attaches the first
 managing Identity, returns a one-time 24-word recovery phrase for backup, and
-immediately checks this Computer:
+claims and refreshes this same Computer:
 
 ```sh
 curl -X PUT http://127.0.0.1:8090/v1/entity \

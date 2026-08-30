@@ -5,6 +5,17 @@ import (
 	"time"
 )
 
+// V1Status describes whether this local runtime is only observing its
+// Computer or is attached to an Entity and able to apply control intent.
+type V1Status struct {
+	Ownership      string    `json:"ownership"`
+	Mode           string    `json:"mode"`
+	ComputerID     string    `json:"computerId"`
+	EntityID       string    `json:"entityId,omitempty"`
+	ObservedAt     time.Time `json:"observedAt,omitempty"`
+	AllowedActions []string  `json:"allowedActions"`
+}
+
 // These are public HTTP projections, not kernel records. They intentionally
 // use wire-level strings for roles and trust so the Interface Package does not
 // depend on runtime or kernel implementation types.
@@ -409,8 +420,9 @@ type V1ComputerLoadSummary struct {
 type V1ComputerMonitorEntry struct {
 	NodeID                    string                `json:"nodeId"`
 	Platform                  string                `json:"platform,omitempty"`
+	Ownership                 string                `json:"ownership"`
 	Placement                 string                `json:"placement"`
-	TrustLevel                string                `json:"trustLevel"`
+	TrustLevel                string                `json:"trustLevel,omitempty"`
 	LastSeen                  time.Time             `json:"lastSeen,omitempty"`
 	ObservedAt                time.Time             `json:"observedAt,omitempty"`
 	Health                    V1ComputerHealth      `json:"health"`

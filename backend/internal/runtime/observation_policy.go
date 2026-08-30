@@ -137,6 +137,15 @@ func (c *ControlPlane) observationDecision(packageID, nodeID string) (observatio
 	case PackageTrustUntrusted:
 		return observationSourceDecision{External: true}, nil
 	case PackageTrustTrusted:
+		// Before an Entity exists there is no owner who can issue a durable
+		// observation grant. A trusted Package selected by the local composition
+		// may still provide the privacy-safe Computer inventory that makes
+		// observation-only mode useful. Untrusted Packages remain quarantined.
+		if _, err := c.GetEntity(); errors.Is(err, ErrControlPlaneNotConfigured) {
+			return observationSourceDecision{Detailed: true}, nil
+		} else if err != nil {
+			return observationSourceDecision{}, err
+		}
 		grant, found, err := c.GetObservationGrant(packageID, nodeID)
 		if err != nil {
 			return observationSourceDecision{}, err
@@ -189,7 +198,7 @@ func (c *ControlPlane) filterRuntimeObservation(value *HostRuntimeInventory) err
 			return fmt.Errorf("evaluate observation Package %s: %w", source, err)
 		}
 		decisions[source] = decision
-		if decision.External {
+		if decision.External && value.EntityID != "" {
 			if err := c.recordExternalRuntimeObservation(value.EntityID, value.NodeID, source, records, value.ObservedAt); err != nil {
 				return err
 			}

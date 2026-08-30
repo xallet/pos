@@ -6,6 +6,12 @@
 - `xalletd` is the Xallet shell/node runtime. It is the Main peer on a Host Node or the Sync peer on a Guest Node, including inside/beside macOS, Windows, Linux, and cloud/server placements.
 - Desktop, browser extensions, and the iOS app are Link peers. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
 - Xallet owns the Entity graph, Profiles, managing Identities, provider account links, peer membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. A Profile is the user-facing subject within an Entity; a managing Identity is distinct from a peer's cryptographic identity.
+- Entity ownership is optional for local monitoring. A fresh `xalletd` starts in
+  `observe` mode, persists only its privacy-safe local Computer graph under the
+  stable local peer identity, and creates no Entity, Profile, managing Identity,
+  or Node membership. `PUT /v1/entity` claims that same Computer and history,
+  changing the runtime to `control` mode. Pockets, actions, permissions,
+  pairing, routing, sync, and remote access require ownership.
 - Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software performing an active task). A running Package is a Worker instance; Container describes an isolation boundary and is managed by a Manager. The retired generic runtime term is not a product concept.
 - Package graph relationships use only `provides`, `requires`, `hosts`,
   `creates`, `contains`, `observes`, and `uses`; capability or role requirements

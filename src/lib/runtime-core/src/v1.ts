@@ -14,6 +14,15 @@ export type XalletV1Resource<T> = { data: T };
 export type XalletV1Collection<T> = { data: T[]; nextCursor?: string };
 export type XalletV1Error = { error: { code: string; message: string; details?: unknown } };
 
+export type XalletV1Status = {
+  ownership: 'unowned' | 'owned';
+  mode: 'observe' | 'control';
+  computerId: string;
+  entityId?: string;
+  observedAt?: string;
+  allowedActions: string[];
+};
+
 export type XalletV1Connection = {
   id: string;
   kind: 'account' | 'computer' | 'device';

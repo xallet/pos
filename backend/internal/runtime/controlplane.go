@@ -1389,10 +1389,28 @@ func (c *ControlPlane) RetryDelivery(id string) (Delivery, error) {
 
 func (c *ControlPlane) ListAudit() ([]AuditEntry, error) {
 	entity, err := c.GetEntity()
+	if errors.Is(err, ErrControlPlaneNotConfigured) {
+		return c.auditRepository().ListAuditEntries("", 500)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return c.auditRepository().ListAuditEntries(entity.ID, 500)
+	owned, err := c.auditRepository().ListAuditEntries(entity.ID, 500)
+	if err != nil {
+		return nil, err
+	}
+	// Local observation starts before ownership and remains part of this
+	// Computer's history after the Entity claims it.
+	local, err := c.auditRepository().ListAuditEntries("", 500)
+	if err != nil {
+		return nil, err
+	}
+	values := append(owned, local...)
+	sort.Slice(values, func(i, j int) bool { return values[i].OccurredAt.After(values[j].OccurredAt) })
+	if len(values) > 500 {
+		values = values[:500]
+	}
+	return values, nil
 }
 func (c *ControlPlane) audit(entityID, kind, resourceID string, details map[string]any) {
 	_ = c.auditRepository().AppendAuditEntry(packagekernel.AuditEntry{ID: routingID("audit"), EntityID: entityID, Kind: kind, ResourceID: resourceID, Details: details, OccurredAt: c.now()})

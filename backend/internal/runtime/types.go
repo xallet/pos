@@ -398,8 +398,9 @@ type NodeTopologyDetail struct {
 type ComputerMonitorEntry struct {
 	NodeID                    string              `json:"nodeId"`
 	Platform                  string              `json:"platform,omitempty"`
+	Ownership                 string              `json:"ownership"`
 	Placement                 NodePlacement       `json:"placement"`
-	TrustLevel                NodeTrustLevel      `json:"trustLevel"`
+	TrustLevel                NodeTrustLevel      `json:"trustLevel,omitempty"`
 	LastSeen                  time.Time           `json:"lastSeen,omitempty"`
 	ObservedAt                time.Time           `json:"observedAt,omitempty"`
 	Health                    ComputerHealth      `json:"health"`
