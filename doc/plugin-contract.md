@@ -560,6 +560,26 @@ structured `secretRefs` such as `VERCEL_TOKEN` scoped to `action`, but they
 never carry a secret value. The host resolves only declared references into
 the Package process environment after capability and approval checks.
 
+## Host capability enforcement
+
+Native Worker actions have a second, explicit boundary after kernel Package
+admission. `xalletd` issues an identity-bound authorization context, then the
+selected `xallet.io/host-broker` Organizer Package evaluates the required
+`xallet.host.v1` capability before the Worker Package is invoked. The request
+binds Package, Node, Worker, optional Container, Pocket Item, Load, approval,
+and capability identity; mismatches are rejected.
+
+The initial `host.process.spawn` capability protects Process Runner and Script
+Runner apply operations. A missing or denying broker blocks the Load before
+native execution and records a safe Activity/audit decision. The bounded
+command, arguments, and working directory are inspected by the Host Broker;
+environment, credentials, output, and process handles remain outside its
+request. An allowed decision carries a short-lived permit bound to both the
+execution identity and native-intent digest. Process Runner and Script Runner
+validate that permit immediately before execution. See
+[Host Capability Broker](host-capability-broker.md) for the enforcement model
+and current platform limitations.
+
 ## Host lifecycle
 
 The Package host reports `configured`, `starting`, `ready`, `stopped`, and

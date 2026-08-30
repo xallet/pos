@@ -46,6 +46,8 @@
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `backend/components/organizers/computer-observer/`: Organizer Package for
   placement-safe host Computer environment observation.
+- `backend/components/organizers/host-broker/`: Organizer Package for
+  identity-bound native capability enforcement after kernel admission.
 - `src/lib/runtime-core/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
 - `src/lib/runtime-abi/`: stable C declarations for native runtime and registry contracts.
 - `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
@@ -72,6 +74,7 @@
 ## Build, Test, And Development Commands
 - Install JS workspace deps: `npm install`.
 - Build all JS workspaces: `npm run build`.
+- Build the standalone headless CLI: `npm run build:cli`.
 - Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.

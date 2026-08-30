@@ -1,0 +1,33 @@
+package hostbroker
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
+)
+
+type platformProcessInspector struct{}
+
+func (platformProcessInspector) InspectProcess(_ context.Context, intent hostprotocol.ProcessIntent) ProcessInspection {
+	if err := intent.Validate(); err != nil {
+		return ProcessInspection{Code: "host.process.invalid", Reason: "Host process intent is invalid"}
+	}
+	if strings.TrimSpace(intent.WorkDir) != "" {
+		info, err := os.Stat(intent.WorkDir)
+		if err != nil || !info.IsDir() {
+			return ProcessInspection{Code: "host.process.workdir_unavailable", Reason: "Host process working directory is unavailable"}
+		}
+	}
+	path, err := exec.LookPath(intent.Command)
+	if err != nil {
+		return ProcessInspection{Code: "host.process.executable_unavailable", Reason: "Host process executable is unavailable"}
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ProcessInspection{Code: "host.process.executable_invalid", Reason: "Host process executable is not a regular file"}
+	}
+	return inspectPlatformExecutable(path, info)
+}

@@ -17,6 +17,10 @@ capabilities:
   - health
 provides:
   - worker.local-process
+requires:
+  - packageId: xallet.io/host-broker
+    capability: host.capability.enforce
+    role: organizer
 transport: ipc
 executable: backend/bin/xallet-package-process-runner
 permissions:

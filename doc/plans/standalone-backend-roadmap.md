@@ -48,8 +48,23 @@ order:
 6. exercise the same flows through standalone HTTP and integration tests on
    macOS, Linux, and Windows.
 
+The first Host-policy loop is implemented for managed local process spawning:
+kernel admission issues a scoped authorization context, the Host Capability
+Broker independently allows or denies `host.process.spawn`, and Xallet audits
+the decision before invoking Process Runner or Script Runner. Process permits
+are short-lived and bound to the exact command intent; the platform broker
+rejects unavailable, elevated Unix, and implicit Windows shell executables.
+Kernel-level sandbox enforcement for file, network, display, peripheral, and
+finer process capabilities remains the next Host-integration depth.
+
 The desktop client is not a prerequisite for any of these behaviors. It is a
 Link peer and presentation layer over the headless contracts.
+
+The repository also ships `backend/cmd/xallet`, a thin headless `/v1` client.
+It establishes or inspects Entity ownership, observes Computers and Package
+graphs, submits Pocket JSON, requests Load/Pocket actions, and follows durable
+Operations without accessing the control-plane database or Package IPC. Build
+it at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
 ## Deferred Desktop Client Scope
 

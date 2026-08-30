@@ -110,6 +110,9 @@ func (s *Supervisor) startWorkerPackageWithAuthorization(
 		if errors.Is(err, ErrWorkerAuthorizationRequired) {
 			return s.store.SetStatus(load.ID, StatusApprovalRequired, err.Error()), err
 		}
+		if errors.Is(err, ErrHostCapabilityBrokerUnavailable) || errors.Is(err, ErrHostCapabilityDenied) {
+			return s.store.SetStatus(load.ID, StatusBlocked, err.Error()), err
+		}
 		state := s.scheduleRestart(load, "Worker Package failed: "+err.Error())
 		return state, err
 	}
@@ -228,6 +231,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		workerID = s.store.WorkerIDForLoad(load.ID)
 	}
 	workerCapability := "worker." + strings.TrimSpace(operation)
+	hostCapabilities := workerHostCapabilities(worker.Descriptor(), operation)
 	authorizationRequestID := load.ID + ":" + operation
 	authorizationRequest := packageprotocol.AuthorizationRequest{
 		Protocol:  packageprotocol.AuthorizationProtocolVersion,
@@ -236,7 +240,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		PackageID: driver.Package, NodeID: identity.NodeID,
 		WorkerID: workerID, BuilderPackageID: builderPackageID,
 		PocketID: pocketID, ItemID: load.ItemID, ApprovalID: approvalID,
-		CapabilityContext: append([]string(nil), load.Capabilities...),
+		CapabilityContext: uniqueSortedStrings(append(append([]string(nil), load.Capabilities...), hostCapabilities...)),
 	}
 	decision := packageprotocol.AuthorizationDecisionRecord{
 		Protocol:  packageprotocol.AuthorizationProtocolVersion,
@@ -299,7 +303,7 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 			PackageID: driver.Package, NodeID: identity.NodeID, WorkerID: workerID,
 			BuilderPackageID: builderPackageID,
 			PocketID:         pocketID, ItemID: load.ItemID, ApprovalID: approvalID,
-			CapabilityContext: append([]string(nil), load.Capabilities...),
+			CapabilityContext: append([]string(nil), authorizationRequest.CapabilityContext...),
 		},
 		[]packagekernel.ResolutionCandidate{resolutionCandidate},
 		decisionForAdmission,
@@ -316,6 +320,10 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 	if (operation == pluginprotocol.OperationApply || operation == pluginprotocol.OperationUpdate) && !admission.Allowed {
 		return pluginprotocol.Result{}, ErrWorkerAuthorizationRequired
 	}
+	hostDecisions, err := s.enforceWorkerHostCapabilities(ctx, load, driver, driver.Package, authorization, hostCapabilities)
+	if err != nil {
+		return pluginprotocol.Result{}, err
+	}
 	// Keep the selected Builder attached to the durable Worker projection. A
 	// subsequent Computer inventory can then explain the active composition
 	// from state, even after the Package request has completed.
@@ -325,7 +333,8 @@ func (s *Supervisor) invokeWorkerPackageWithAuthorizationAndCheckpoint(
 		PocketID: pocketID, ItemID: load.ItemID, PackageID: driver.Package, TargetPackageID: driver.TargetPackage, NodeID: authorization.NodeID,
 		WorkerID: authorization.WorkerID, BuilderPackageID: authorization.BuilderPackageID, ApprovalID: approvalID,
 		CapabilityContext: append([]string(nil), authorization.CapabilityContext...), Authorization: &authorization,
-		Checkpoint: checkpoint,
+		HostDecisions: hostDecisions,
+		Checkpoint:    checkpoint,
 	})
 	s.publishWorkerEvents(load, result)
 	return result, invokeErr

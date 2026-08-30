@@ -45,6 +45,10 @@ func v1ActivityFromAudit(entry AuditEntry) httpinterface.V1Activity {
 		value.Kind, value.Title, value.Summary, value.Action = "computer.needs_attention", "This Computer still needs checking", "Xallet will retry its local capability check shortly.", "refresh_computer"
 	case "COMPUTER_HEALTH_CHANGED":
 		value.Kind, value.Title, value.Summary, value.Action = "computer.health_changed", "Computer health changed", "One or more capabilities may need attention.", "view_computer"
+	case "HOST_CAPABILITY_ALLOWED":
+		value.Kind, value.Title, value.Summary, value.Action = "worker.capability_allowed", "Xallet allowed protected work", "An approved Worker received the Host capability it needed.", "view_load"
+	case "HOST_CAPABILITY_DENIED":
+		value.Kind, value.Title, value.Summary, value.Action = "worker.capability_denied", "Xallet blocked protected work", "A Worker was stopped before using a Host capability.", "view_load"
 	}
 	return value
 }

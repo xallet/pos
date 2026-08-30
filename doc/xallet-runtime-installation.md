@@ -6,9 +6,9 @@ and other clients attach to it.
 
 ```text
 One OS user / one Xallet runtime
-├─ xalletd       local control plane and Main peer
-├─ Xallet Host   native OS integration (when installed)
-└─ Link clients  Desktop, menu bar, browser extension, CLI, and mobile links
+├─ xalletd             local policy control plane and Main peer
+├─ Host Broker Package native capability enforcement
+└─ Link clients        Desktop, menu bar, browser extension, CLI, and mobile links
 ```
 
 The desktop bundle includes the `xalletd` executable so a new installation can
@@ -16,6 +16,11 @@ start immediately. That does not make the desktop window the owner of the
 runtime. If a compatible `xalletd` is already running, the desktop attaches to
 it. If it starts the bundled daemon as a bootstrap fallback, the daemon stays
 available after the desktop window closes.
+
+The Host Broker is not a second control plane. It is a supervised Organizer
+Package selected by the runtime composition. `xalletd` decides whether an
+action is authorized; the broker enforces the approved native capability
+immediately before a Worker Package can act.
 
 ## Runtime ownership
 

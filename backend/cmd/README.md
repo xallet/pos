@@ -8,6 +8,11 @@ The main daemon is `backend/cmd/xalletd`. It starts the Xallet kernel and
 exposes the control plane. Other `cmd` projects are standalone Package
 processes or development tools that connect to Xallet through IPC/RPC.
 
+`backend/cmd/xallet` is the standalone headless client. It communicates only
+with xalletd's public `/v1` HTTP interface; it has no database, Package IPC,
+or provider implementation dependency. Build it into `dist/` with
+`npm run build:cli` or run it in development with `go run ./cmd/xallet --help`.
+
 `backend/cmd/xallet-package-shell-probe` starts the reusable Shell Probe
 driver selected by the Shell Organizer Package; it owns declared command
 health probes and returns only typed health state.
@@ -18,6 +23,10 @@ approved load-plan scripts and local Worker actions use its Worker boundary.
 `backend/cmd/xallet-package-process-runner` starts the persistent Process
 Worker Package; long-running native process Loads use its Worker lifecycle
 boundary over local Package IPC.
+
+`backend/cmd/xallet-package-host-broker` starts the Host Capability Broker
+Organizer Package. It enforces identity-bound `xallet.host.v1` capabilities
+after kernel admission and before a Worker Package performs a native action.
 
 `backend/cmd/xallet-package-process-observer` starts the Process Observer
 Organizer Package; its native process probe is kept behind the Package

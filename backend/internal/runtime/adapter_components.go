@@ -15,6 +15,7 @@ import (
 	"time"
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	"github.com/akive/xallet/backend/protocol/plugin"
 	transportipc "github.com/akive/xallet/backend/transport/ipc"
 )
@@ -50,6 +51,7 @@ type PluginInvocation struct {
 	ApprovalID        string
 	CapabilityContext []string
 	Authorization     *packageprotocol.AuthorizationContext
+	HostDecisions     []hostprotocol.EnforcementDecision
 	SecretRefs        []packageprotocol.SecretReference
 	// SecretEnvironment is host-only process configuration. Values are merged
 	// into the Package process environment and are never serialized into the
@@ -288,6 +290,7 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 		ApprovalID:        invocation.ApprovalID,
 		CapabilityContext: append([]string(nil), invocation.CapabilityContext...),
 		Authorization:     cloneAuthorizationContext(invocation.Authorization),
+		HostDecisions:     cloneHostDecisions(invocation.HostDecisions),
 		SecretRefs:        append([]packageprotocol.SecretReference(nil), invocation.SecretRefs...),
 		Provider:          driver.Provider,
 		Kind:              kind,
@@ -320,6 +323,20 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	}
 	c.markPluginReady(resultHealthStatus(operation, response.Result))
 	return dereferenceResult(response.Result), nil
+}
+
+func cloneHostDecisions(values []hostprotocol.EnforcementDecision) []hostprotocol.EnforcementDecision {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := append([]hostprotocol.EnforcementDecision(nil), values...)
+	for index := range cloned {
+		if cloned[index].Permit != nil {
+			permit := *cloned[index].Permit
+			cloned[index].Permit = &permit
+		}
+	}
+	return cloned
 }
 
 func cloneAuthorizationContext(value *packageprotocol.AuthorizationContext) *packageprotocol.AuthorizationContext {

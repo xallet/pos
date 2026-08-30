@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	processprotocol "github.com/akive/xallet/backend/protocol/process"
 )
@@ -68,14 +70,53 @@ func (p *fakeProcess) ExitCode() *int {
 }
 
 func processRequest(operation string) pluginprotocol.Request {
-	return pluginprotocol.Request{
+	request := pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "process-request:" + operation,
 		Operation: operation, Surface: pluginprotocol.SurfaceForOperation(operation),
-		Plugin: DefaultPluginID, PackageID: DefaultPluginID, WorkerID: "worker:example",
+		Plugin: DefaultPluginID, PackageID: DefaultPluginID, NodeID: "node:main", WorkerID: "worker:example",
 		BuilderPackageID: "package:builder/process",
-		LoadID:           "load:example", Kind: pluginprotocol.KindWorker,
+		PocketID:         "pocket:example", ItemID: "worker", LoadID: "load:example", Kind: pluginprotocol.KindWorker,
 		ApprovalID: "approval:example", Command: "example-server", Args: []string{"--serve"},
 		WorkDir: "/tmp/example",
+	}
+	if operation == pluginprotocol.OperationApply {
+		request.Authorization = &packageprotocol.AuthorizationContext{
+			Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: request.RequestID,
+			Decision: packageprotocol.AuthorizationApproved, Action: operation, Capability: "worker." + operation,
+			PackageID: request.PackageID, NodeID: request.NodeID, WorkerID: request.WorkerID, BuilderPackageID: request.BuilderPackageID,
+			PocketID: request.PocketID, ItemID: request.ItemID, ApprovalID: request.ApprovalID,
+			CapabilityContext: []string{string(hostprotocol.CapabilityProcessSpawn)},
+		}
+		request.HostDecisions = []hostprotocol.EnforcementDecision{allowedHostDecision(request)}
+	}
+	return request
+}
+
+func allowedHostDecision(request pluginprotocol.Request) hostprotocol.EnforcementDecision {
+	hostRequest := hostprotocol.EnforcementRequest{
+		Protocol: hostprotocol.Version, RequestID: request.Authorization.RequestID, Operation: hostprotocol.OperationEnforce,
+		Capability: hostprotocol.CapabilityProcessSpawn, PackageID: request.PackageID, NodeID: request.NodeID,
+		WorkerID: request.WorkerID, PocketID: request.PocketID, ItemID: request.ItemID, LoadID: request.LoadID,
+		Authorization: *request.Authorization,
+		Process:       &hostprotocol.ProcessIntent{Command: request.Command, Args: append([]string(nil), request.Args...), WorkDir: request.WorkDir},
+	}
+	permit, err := hostprotocol.NewCapabilityPermit(hostRequest, time.Now().UTC(), time.Minute)
+	if err != nil {
+		panic(err)
+	}
+	return hostprotocol.EnforcementDecision{
+		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
+		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,
+	}
+}
+
+func TestHandlerRejectsCommandChangedAfterHostInspection(t *testing.T) {
+	starter := &fakeStarter{}
+	request := processRequest(pluginprotocol.OperationApply)
+	request.Args = append(request.Args, "--changed")
+	response := NewHandler(Config{Starter: starter}).Handle(request)
+	if response.OK || starter.starts != 0 {
+		t.Fatalf("changed command crossed Host permit boundary: response=%+v starts=%d", response, starter.starts)
 	}
 }
 

@@ -1,0 +1,20 @@
+id: xallet.io/host-broker
+name: Xallet Host Capability Broker
+version: 0.1.0
+protocol: xallet.plugin.v1
+roles:
+  - organizer
+kinds:
+  - organizer
+surfaces:
+  - action
+capabilities:
+  - apply
+  - health
+provides:
+  - host.capability.enforce
+  - host.process.spawn
+transport: ipc
+executable: backend/bin/xallet-package-host-broker
+permissions:
+  - process

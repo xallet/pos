@@ -90,7 +90,7 @@ curl "$XALLET_URL/api/computers"
 | `GET` | `/api/registry/plugins` | Installed/available plugin metadata. |
 | `GET` | `/api/computers` | Privacy-safe Computer monitor records for the Entity. |
 | `GET` | `/api/inventories` | Replicated Computer runtime inventories. |
-| `GET` | `/api/inventories/local` | Local Computer inventory only. |
+| `PUT` | `/api/inventories/local` | Refresh and publish the local Computer inventory. |
 | `GET` | `/api/runtime/providers` | Runtimes/providers Xallet can select on this Computer. |
 | `GET` | `/api/engines` | OCI engine inventory and health. |
 | `POST` | `/api/engines/probe` | Refresh engine and Computer inventory, then wake reconciliation. |
@@ -100,6 +100,12 @@ curl "$XALLET_URL/api/computers"
 The intended normal-user use of these endpoints is monitoring: a client should
 explain what is installed, available, blocked, or unhealthy without exposing
 or taking control of unrelated operating-system processes.
+
+The legacy runtime observation endpoints are implemented by the Runtime HTTP
+Interface Package. `xalletd` supplies normalized, privacy-safe inventory,
+provider, route-lease, and OCI-engine views through narrow sources; it keeps
+probing, reconciliation, route derivation, persistence, and gateway admission
+behind the kernel boundary.
 
 ### Entity, Computers, and pairing
 

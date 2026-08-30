@@ -56,6 +56,7 @@ type AuthorizationDecisionRecord struct {
 // replacement for the kernel's durable approval and audit records.
 type AuthorizationContext struct {
 	Protocol          string                `json:"protocol"`
+	RequestID         string                `json:"requestId,omitempty"`
 	Decision          AuthorizationDecision `json:"decision"`
 	Action            string                `json:"action"`
 	Capability        string                `json:"capability"`
@@ -128,4 +129,20 @@ func (context AuthorizationContext) Validate() error {
 
 func (context AuthorizationContext) AllowsAction() bool {
 	return context.Decision == AuthorizationApproved || context.Decision == AuthorizationNotRequired
+}
+
+// AllowsCapability reports whether a concrete capability is present in this
+// authorization's exact execution scope. It does not imply that the action is
+// allowed; callers must check AllowsAction independently.
+func (context AuthorizationContext) AllowsCapability(capability string) bool {
+	capability = strings.TrimSpace(capability)
+	if capability == "" {
+		return false
+	}
+	for _, candidate := range context.CapabilityContext {
+		if strings.EqualFold(strings.TrimSpace(candidate), capability) {
+			return true
+		}
+	}
+	return false
 }

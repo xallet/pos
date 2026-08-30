@@ -85,9 +85,20 @@ app is optional.
 cd backend
 XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./cmd/xalletd
 
-# Inspect the local runtime.
-curl http://127.0.0.1:8090/v1/entity
+# Use the headless client in a second terminal.
+go run ./cmd/xallet status
+go run ./cmd/xallet entity create
+go run ./cmd/xallet computers list
+go run ./cmd/xallet packages list
 ```
+
+`xallet` is a thin client of the public `/v1` interface: it never opens
+Xallet's database or invokes a Package directly. Its output is JSON, so it is
+safe to use interactively or in automation. When `entity create` generates a
+new recovery phrase, save it offline immediately; it is returned once only.
+Use `XALLET_URL` to target another trusted daemon and `XALLET_TOKEN` (or
+`XALLET_ADMIN_TOKEN`) for a protected non-loopback daemon. Build a distributable
+CLI at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
 The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON

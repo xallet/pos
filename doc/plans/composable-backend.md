@@ -1018,10 +1018,13 @@ Managers and Builders without changing its portable declaration.
   legacy, control-plane, runtime/workload, storage, registry, display, and
   Link route families are independently selectable today, but most of their
   handler closures and provider-facing projections still have runtime
-  ownership. The runtime-provider route is now the first migrated example:
-  HTTP filtering and representation live in `backend/interfaces/http`, while
-  runtime exposes only a narrow normalized source. Apply this same facade and
-  wire-model boundary to the remaining families before moving their handlers.
+  ownership. The runtime provider, Computer inventory, route-lease, and
+  engine-observation routes, local peer identity/Computer monitoring, and the
+  legacy host/catalog inspection routes are the first migrated examples: HTTP
+  methods, filtering, and wire representation live in
+  `backend/interfaces/http`, while runtime exposes only narrow normalized
+  sources. Apply this same facade and wire-model boundary to the remaining
+  families before moving their handlers.
 - [x] Update OpenAPI, shared TypeScript types, schemas, and examples together
   for the Worker handoff contract and `/v1/worker-handoffs` projection.
 

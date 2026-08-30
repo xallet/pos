@@ -456,55 +456,6 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.discovery(), http.StatusOK)
 }
 
-func (s *Server) handleIdentity(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/identity" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	identity, err := s.store.LocalIdentity()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, identity, http.StatusOK)
-}
-
-func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"active": s.host,
-		"hosts":  s.catalog.Hosts(s.host),
-	}, http.StatusOK)
-}
-
-func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
-	host := HostKind(r.URL.Query().Get("host"))
-	if host == "" {
-		writeJSON(w, s.catalog.List(), http.StatusOK)
-		return
-	}
-	writeJSON(w, s.catalog.ForHost(host), http.StatusOK)
-}
-
-func (s *Server) handleRegistryServices(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/registry/services" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, RegistryBundle{
-		Schema:   "xallet.registry.bundle.v1",
-		Source:   s.catalog.RegistrySource(),
-		Services: s.catalog.RegistryEntries(),
-	}, http.StatusOK)
-}
-
 func (s *Server) handleRegistryPlugins(w http.ResponseWriter, r *http.Request) {
 	const prefix = "/api/registry/plugins"
 	if r.URL.Path != prefix && !strings.HasPrefix(r.URL.Path, prefix+"/") {
@@ -968,28 +919,6 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
-}
-
-func (s *Server) handleComputers(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/computers" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	entries, err := control.ListComputerMonitorEntries()
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"computers": entries}, http.StatusOK)
 }
 
 func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {

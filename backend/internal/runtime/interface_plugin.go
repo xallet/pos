@@ -45,19 +45,19 @@ func (f serverInterfaceFacade) LegacyRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
 		{Pattern: "/api/discovery", Handler: http.HandlerFunc(s.handleDiscovery)},
-		{Pattern: "/api/hosts", Handler: http.HandlerFunc(s.handleHosts)},
-		{Pattern: "/api/catalog", Handler: http.HandlerFunc(s.handleCatalog)},
+		{Pattern: "/api/hosts", Handler: httpinterface.NewLegacyHostsHandler(legacyCatalogSource{server: s})},
+		{Pattern: "/api/catalog", Handler: httpinterface.NewLegacyCatalogHandler(legacyCatalogSource{server: s})},
 	}
 }
 
 func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/inventories", Handler: http.HandlerFunc(s.handleRuntimeInventories)},
-		{Pattern: "/api/inventories/local", Handler: http.HandlerFunc(s.handleLocalRuntimeInventory)},
+		{Pattern: "/api/inventories", Handler: httpinterface.NewRuntimeInventoriesHandler(runtimeInventorySource{server: s})},
+		{Pattern: "/api/inventories/local", Handler: httpinterface.NewLocalRuntimeInventoryHandler(runtimeInventorySource{server: s})},
 		{Pattern: "/api/runtime/providers", Handler: httpinterface.NewRuntimeProviderHandler(runtimeProviderSource{server: s})},
-		{Pattern: "/api/route-leases", Handler: http.HandlerFunc(s.handleRouteLeases)},
-		{Pattern: "/api/route-leases/", Handler: http.HandlerFunc(s.handleRouteLeases)},
+		{Pattern: "/api/route-leases", Handler: httpinterface.NewRouteLeaseHandler(routeLeaseSource{server: s})},
+		{Pattern: "/api/route-leases/", Handler: httpinterface.NewRouteLeaseHandler(routeLeaseSource{server: s})},
 		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
 		{Pattern: "/api/loads/exec", Handler: http.HandlerFunc(s.handleRemoteLoadExec)},
@@ -70,9 +70,9 @@ func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 		{Pattern: "/api/host-loads/", Handler: http.HandlerFunc(s.handleHostLoads)},
 		{Pattern: "/api/pockets", Handler: http.HandlerFunc(s.handlePockets)},
 		{Pattern: "/api/pockets/", Handler: http.HandlerFunc(s.handlePocket)},
-		{Pattern: "/api/engines", Handler: http.HandlerFunc(s.handleEngines)},
+		{Pattern: "/api/engines", Handler: httpinterface.NewEngineInventoriesHandler(engineInventorySource{server: s})},
 		{Pattern: "/api/engines/", Handler: http.HandlerFunc(s.handleEngineOperation)},
-		{Pattern: "/api/engines/probe", Handler: http.HandlerFunc(s.handleEngineProbe)},
+		{Pattern: "/api/engines/probe", Handler: httpinterface.NewEngineProbeHandler(engineInventorySource{server: s})},
 	}
 }
 
@@ -91,11 +91,11 @@ func (f serverInterfaceFacade) StorageRoutes() []InterfaceRoute {
 func (f serverInterfaceFacade) ControlPlaneRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/identity", Handler: http.HandlerFunc(s.handleIdentity)},
+		{Pattern: "/api/identity", Handler: httpinterface.NewLocalPeerIdentityHandler(computerMonitorSource{server: s})},
 		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
 		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
 		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
-		{Pattern: "/api/computers", Handler: http.HandlerFunc(s.handleComputers)},
+		{Pattern: "/api/computers", Handler: httpinterface.NewComputerMonitorHandler(computerMonitorSource{server: s})},
 		{Pattern: "/api/entity", Handler: http.HandlerFunc(s.handleEntity)},
 		{Pattern: "/api/account-links", Handler: http.HandlerFunc(s.handleAccountLinks)},
 		{Pattern: "/api/account-links/", Handler: http.HandlerFunc(s.handleAccountLinks)},
@@ -123,7 +123,7 @@ func (f serverInterfaceFacade) ControlPlaneRoutes() []InterfaceRoute {
 func (f serverInterfaceFacade) RegistryRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/registry/services", Handler: http.HandlerFunc(s.handleRegistryServices)},
+		{Pattern: "/api/registry/services", Handler: httpinterface.NewRegistryServicesHandler(registryServicesSource{server: s})},
 		{Pattern: "/api/registry/plugins", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
 		{Pattern: "/api/registry/plugins/", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
 		{Pattern: "/api/registry/composition", Handler: http.HandlerFunc(s.handleRegistryComposition)},

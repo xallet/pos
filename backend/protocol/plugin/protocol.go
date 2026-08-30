@@ -10,6 +10,7 @@ import (
 	"time"
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	workerprotocol "github.com/akive/xallet/backend/protocol/worker"
 )
 
@@ -128,6 +129,7 @@ type Request struct {
 	ApprovalID        string                                `json:"approvalId,omitempty"`
 	CapabilityContext []string                              `json:"capabilityContext,omitempty"`
 	Authorization     *packageprotocol.AuthorizationContext `json:"authorization,omitempty"`
+	HostDecisions     []hostprotocol.EnforcementDecision    `json:"hostDecisions,omitempty"`
 	SecretRefs        []packageprotocol.SecretReference     `json:"secretRefs,omitempty"`
 	Deadline          time.Time                             `json:"deadline,omitempty"`
 	Provider          string                                `json:"provider,omitempty"`

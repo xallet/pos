@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"runtime"
 	"sort"
@@ -1083,42 +1082,6 @@ func mergeRuntimeRelations(values []HostRuntimeRelation) []HostRuntimeRelation {
 		return result[i].From < result[j].From
 	})
 	return result
-}
-
-func (s *Server) handleRuntimeInventories(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	values, err := control.ListHostRuntimeInventories()
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"inventories": values}, http.StatusOK)
-}
-
-func (s *Server) handleLocalRuntimeInventory(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	value, err := s.PublishLocalRuntimeInventory(r.Context())
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	// An explicit inventory refresh is an operator action as well as a monitor
-	// update. Reconcile immediately so newly available (or newly blocked)
-	// Computer foundations are reflected in Pocket Items without waiting for
-	// the periodic supervisor tick.
-	s.supervisor.WakeReconciler()
-	writeJSON(w, value, http.StatusOK)
 }
 
 func (s *Server) PublishLocalRuntimeInventory(ctx context.Context) (HostRuntimeInventory, error) {

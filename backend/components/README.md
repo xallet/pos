@@ -24,6 +24,12 @@ Components are grouped by Package role:
 - `workers/` perform active tasks, such as provider adapters or database
   migrations.
 
+`organizers/host-broker` owns the `xallet.host.v1` native capability boundary.
+For process spawning it inspects the exact executable intent with
+platform-specific rules and returns a short-lived identity-bound permit. The
+bundled Process and Script Workers verify that permit immediately before
+execution; environment values and credentials never enter the permit.
+
 The first extracted Builder Package is
 `builders/toolchain-observer`. It observes the local interpreter/compiler
 surface and reports normalized Package facts over `xallet.builder.v1` inside

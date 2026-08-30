@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -28,9 +30,10 @@ func TestHandlerRunsApprovedWorkerAndReturnsNormalizedObservation(t *testing.T) 
 	request := pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "worker-1", Plugin: DefaultPluginID,
 		Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply,
-		PackageID: "package:worker/local-script", WorkerID: "worker:script/one", BuilderPackageID: "package:builder/node", ApprovalID: "approval-1",
-		WorkDir: "/private/project", Command: "node", Args: []string{"index.js"},
+		PackageID: DefaultPluginID, NodeID: "node:main", WorkerID: "worker:script/one", BuilderPackageID: "package:builder/node", ApprovalID: "approval-1",
+		LoadID: "load:script/one", WorkDir: "/private/project", Command: "node", Args: []string{"index.js"},
 	}
+	approveRequest(&request)
 	response := handler.Handle(request)
 	if !response.OK || response.Result == nil || response.Result.Status != "completed" {
 		t.Fatalf("unexpected response: %+v", response)
@@ -70,11 +73,12 @@ func TestHandlerRejectsPendingAuthorizationContext(t *testing.T) {
 	handler := NewHandler(Config{Runner: &recordingRunner{output: []byte("should not run")}})
 	request := pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "pending", Plugin: DefaultPluginID,
-		Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply,
-		PackageID: "package:worker/local-script", ApprovalID: "approval-1", Command: "node",
+		Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply, NodeID: "node:main", WorkerID: "worker:pending",
+		PackageID: DefaultPluginID, ApprovalID: "approval-1", Command: "node",
 		Authorization: &packageprotocol.AuthorizationContext{
-			Protocol: packageprotocol.AuthorizationProtocolVersion, Decision: packageprotocol.AuthorizationPending,
-			Action: "apply", Capability: "worker.apply", PackageID: "package:worker/local-script", ApprovalID: "approval-1",
+			Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: "pending", Decision: packageprotocol.AuthorizationPending,
+			Action: "apply", Capability: "worker.apply", PackageID: DefaultPluginID, NodeID: "node:main", WorkerID: "worker:pending", ApprovalID: "approval-1",
+			CapabilityContext: []string{string(hostprotocol.CapabilityProcessSpawn)},
 		},
 	}
 	response := handler.Handle(request)
@@ -85,11 +89,41 @@ func TestHandlerRejectsPendingAuthorizationContext(t *testing.T) {
 
 func TestHandlerDoesNotExposeCommandFailureDetails(t *testing.T) {
 	handler := NewHandler(Config{Runner: &recordingRunner{err: errors.New("/private/project: secret failure")}})
-	request := pluginprotocol.Request{Protocol: pluginprotocol.Version, RequestID: "failed", Plugin: DefaultPluginID, Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply, ApprovalID: "approval-1", Command: "node"}
+	request := pluginprotocol.Request{Protocol: pluginprotocol.Version, RequestID: "failed", Plugin: DefaultPluginID, PackageID: DefaultPluginID, NodeID: "node:main", WorkerID: "worker:failed", LoadID: "load:failed", Kind: pluginprotocol.KindWorker, Operation: pluginprotocol.OperationApply, ApprovalID: "approval-1", Command: "node"}
+	approveRequest(&request)
 	response := handler.Handle(request)
 	if response.OK || response.Error != "Worker command failed" {
 		t.Fatalf("unexpected failure response: %+v", response)
 	}
+}
+
+func approvedAuthorization(request pluginprotocol.Request) *packageprotocol.AuthorizationContext {
+	return &packageprotocol.AuthorizationContext{
+		Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: request.RequestID,
+		Decision: packageprotocol.AuthorizationApproved, Action: request.Operation, Capability: "worker." + request.Operation,
+		PackageID: request.PackageID, NodeID: request.NodeID, WorkerID: request.WorkerID, BuilderPackageID: request.BuilderPackageID,
+		PocketID: request.PocketID, ItemID: request.ItemID, ApprovalID: request.ApprovalID,
+		CapabilityContext: []string{string(hostprotocol.CapabilityProcessSpawn)},
+	}
+}
+
+func approveRequest(request *pluginprotocol.Request) {
+	request.Authorization = approvedAuthorization(*request)
+	hostRequest := hostprotocol.EnforcementRequest{
+		Protocol: hostprotocol.Version, RequestID: request.Authorization.RequestID, Operation: hostprotocol.OperationEnforce,
+		Capability: hostprotocol.CapabilityProcessSpawn, PackageID: request.PackageID, NodeID: request.NodeID,
+		WorkerID: request.WorkerID, PocketID: request.PocketID, ItemID: request.ItemID, LoadID: request.LoadID,
+		Authorization: *request.Authorization,
+		Process:       &hostprotocol.ProcessIntent{Command: request.Command, Args: append([]string(nil), request.Args...), WorkDir: request.WorkDir},
+	}
+	permit, err := hostprotocol.NewCapabilityPermit(hostRequest, time.Now().UTC(), time.Minute)
+	if err != nil {
+		panic(err)
+	}
+	request.HostDecisions = []hostprotocol.EnforcementDecision{{
+		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
+		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,
+	}}
 }
 
 func TestHandlerHandshakeDescribesWorkerPackage(t *testing.T) {

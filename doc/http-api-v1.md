@@ -26,6 +26,38 @@ The machine-readable contract is available from every daemon at:
 GET /v1/openapi.json
 ```
 
+## Headless CLI
+
+The shipped `xallet` command is the reference headless client. It is a thin
+consumer of this `/v1` contract—not another daemon, a provider tool, or a
+database client. It works with a local runtime by default:
+
+```sh
+cd backend
+go run ./cmd/xallet status
+go run ./cmd/xallet entity create
+go run ./cmd/xallet computers list
+go run ./cmd/xallet packages list
+```
+
+It emits JSON for both interactive inspection and automation. Use
+`XALLET_URL` to select a trusted remote daemon. For a protected non-loopback
+daemon, provide `XALLET_TOKEN` or `XALLET_ADMIN_TOKEN`; the command passes it
+as a bearer credential and leaves listener, TLS, CORS, approval, and audit
+policy with `xalletd`.
+
+Pocket intent stays declarative. Submit a JSON Pocket file and follow the
+returned Operation rather than managing a process or a Container directly:
+
+```sh
+go run ./cmd/xallet pockets apply ./jangolova-pocket.json
+go run ./cmd/xallet pockets start jangolova-browser-workspace
+go run ./cmd/xallet operations show OPERATION_ID
+```
+
+Run `xallet help` for the complete supported command surface. Build a portable
+client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
+
 ## Conventions
 
 - The default local URL is `http://127.0.0.1:8090`.

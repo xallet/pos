@@ -30,6 +30,7 @@ func BuildAuthorizationContext(request protocol.AuthorizationRequest, decision p
 	grantID := firstNonEmpty(decision.GrantID, request.GrantID)
 	value := protocol.AuthorizationContext{
 		Protocol:          protocol.AuthorizationProtocolVersion,
+		RequestID:         request.RequestID,
 		Decision:          decision.Decision,
 		Action:            request.Action,
 		Capability:        request.Capability,

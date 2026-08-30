@@ -6,6 +6,8 @@ packages:
     optional: true
   - id: xallet.io/computer-observer
     optional: true
+  - id: xallet.io/host-broker
+    optional: true
   - id: xallet.io/script-runner
     optional: true
   - id: xallet.io/process-runner
