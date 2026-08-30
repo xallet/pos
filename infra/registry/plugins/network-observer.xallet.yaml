@@ -13,6 +13,7 @@ capabilities:
   - health
 provides:
   - network.probe
+  - packet.observe.network
 executable: backend/bin/xallet-package-network-observer
 transport: ipc
 permissions:

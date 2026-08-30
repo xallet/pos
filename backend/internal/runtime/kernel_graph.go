@@ -6,7 +6,7 @@ import (
 )
 
 // kernelGraphFromInventory projects the runtime observation DTOs into the
-// neutral Package/Worker/Container graph. The runtime still owns observation
+// neutral Package/Worker/Container/Packet graph. The runtime still owns observation
 // nodes that have not been extracted into kernel contracts, such as installed
 // package observations and guest Computer records; those edges are therefore
 // intentionally left in the runtime graph and are validated there.
@@ -15,6 +15,7 @@ func kernelGraphFromInventory(inventory HostRuntimeInventory) packagekernel.Grap
 		Packages:      make([]packagekernel.Package, 0, len(inventory.Packages)),
 		Workers:       make([]packagekernel.Worker, 0, len(inventory.Workers)),
 		Containers:    make([]packagekernel.Container, 0, len(inventory.Containers)),
+		Packets:       make([]packagekernel.Packet, 0, len(inventory.Packets)),
 		Relationships: make([]packageprotocol.GraphRelationship, 0, len(inventory.Relations)),
 	}
 
@@ -53,8 +54,14 @@ func kernelGraphFromInventory(inventory HostRuntimeInventory) packagekernel.Grap
 			Ownership:        observed.Ownership,
 		})
 	}
+	for _, observed := range inventory.Packets {
+		graph.Packets = append(graph.Packets, packagekernel.Packet{
+			ID: observed.ID, Kind: observed.Kind, Name: observed.Name, Status: observed.Status,
+			Capabilities: append([]string(nil), observed.Capabilities...),
+		})
+	}
 
-	known := make(map[string]struct{}, len(graph.Packages)+len(graph.Workers)+len(graph.Containers))
+	known := make(map[string]struct{}, len(graph.Packages)+len(graph.Workers)+len(graph.Containers)+len(graph.Packets))
 	for _, observed := range graph.Packages {
 		known[observed.ID] = struct{}{}
 	}
@@ -62,6 +69,9 @@ func kernelGraphFromInventory(inventory HostRuntimeInventory) packagekernel.Grap
 		known[observed.ID] = struct{}{}
 	}
 	for _, observed := range graph.Containers {
+		known[observed.ID] = struct{}{}
+	}
+	for _, observed := range graph.Packets {
 		known[observed.ID] = struct{}{}
 	}
 	for _, observed := range inventory.Relations {
@@ -80,7 +90,7 @@ func kernelGraphFromInventory(inventory HostRuntimeInventory) packagekernel.Grap
 	return graph
 }
 
-func validateKernelSoftwareGraph(inventory HostRuntimeInventory) error {
+func validateKernelComputerGraph(inventory HostRuntimeInventory) error {
 	if err := kernelGraphFromInventory(inventory).Validate(); err != nil {
 		return err
 	}

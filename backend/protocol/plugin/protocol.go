@@ -11,6 +11,7 @@ import (
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
 	hostprotocol "github.com/akive/xallet/backend/protocol/host"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	workerprotocol "github.com/akive/xallet/backend/protocol/worker"
 )
 
@@ -253,6 +254,7 @@ type Observation struct {
 	Installations []InstallationObservation    `json:"installations,omitempty"`
 	Relations     []PackageRelationObservation `json:"relations,omitempty"`
 	Workers       []WorkerObservation          `json:"workers,omitempty"`
+	Packets       []packetprotocol.Observation `json:"packets,omitempty"`
 }
 
 // PlanChange is the safe, provider-neutral description of one desired-state
@@ -349,6 +351,16 @@ func ValidateResponse(request Request, response Response) error {
 		}
 	}
 	if response.Result != nil {
+		if response.Result.Observation != nil {
+			if len(response.Result.Observation.Packets) > 4096 {
+				return fmt.Errorf("plugin observation contains too many Packets")
+			}
+			for _, packet := range response.Result.Observation.Packets {
+				if err := packet.Validate(); err != nil {
+					return fmt.Errorf("plugin Packet observation: %w", err)
+				}
+			}
+		}
 		if response.Result.Plan != nil {
 			if err := response.Result.Plan.Validate(); err != nil {
 				return fmt.Errorf("plugin plan: %w", err)

@@ -207,19 +207,32 @@ func v1ComputerPackets(inventory HostRuntimeInventory) V1ComputerPackets {
 	packets.Networks.ManagedCount = inventory.Computer.Health.ManagedNetworkCount
 	packets.Networks.ExternalCount = inventory.Computer.Health.ExternalNetworkCount
 	packets.Networks.ObservedAt = inventory.ObservedAt
-	capabilities := []string{}
-	status := "unavailable"
-	if inventory.Computer.Network.Online {
-		status = "available"
-		capabilities = append(capabilities, "network.online")
+	for _, packet := range inventory.Packets {
+		item := V1Packet{
+			ID: packet.ID, Kind: string(packet.Kind), Name: packet.Name, Status: packet.Status,
+			Capabilities: append([]string(nil), packet.Capabilities...), ObservedByPackageID: packet.ObservedByPackageID,
+			ObservedAt: packet.ObservedAt,
+		}
+		var collection *V1PacketCollection
+		switch item.Kind {
+		case "volume":
+			collection = &packets.Volumes
+		case "network":
+			collection = &packets.Networks
+		case "peripheral":
+			collection = &packets.Peripherals
+		default:
+			continue
+		}
+		collection.Items = append(collection.Items, item)
+		collection.Status = "complete"
+		if packet.ObservedAt.After(collection.ObservedAt) {
+			collection.ObservedAt = packet.ObservedAt
+		}
 	}
-	if inventory.Computer.Network.PrivateNetwork {
-		capabilities = append(capabilities, "network.private")
+	for _, collection := range []*V1PacketCollection{&packets.Volumes, &packets.Networks, &packets.Peripherals} {
+		sort.Slice(collection.Items, func(i, j int) bool { return collection.Items[i].ID < collection.Items[j].ID })
 	}
-	packets.Networks.Items = append(packets.Networks.Items, V1Packet{
-		ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: status,
-		Capabilities: capabilities, ObservedAt: inventory.ObservedAt,
-	})
 	return packets
 }
 

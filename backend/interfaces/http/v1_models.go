@@ -596,12 +596,13 @@ type V1PacketCollection struct {
 }
 
 type V1Packet struct {
-	ID           string    `json:"id"`
-	Kind         string    `json:"kind"`
-	Name         string    `json:"name"`
-	Status       string    `json:"status"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	ObservedAt   time.Time `json:"observedAt"`
+	ID                  string    `json:"id"`
+	Kind                string    `json:"kind"`
+	Name                string    `json:"name"`
+	Status              string    `json:"status"`
+	Capabilities        []string  `json:"capabilities,omitempty"`
+	ObservedByPackageID string    `json:"observedByPackageId"`
+	ObservedAt          time.Time `json:"observedAt"`
 }
 
 type V1SoftwareRelation struct {

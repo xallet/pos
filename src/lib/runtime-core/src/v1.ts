@@ -87,6 +87,7 @@ export type XalletV1Packet = {
   name: string;
   status: string;
   capabilities?: string[];
+  observedByPackageId: string;
   observedAt: string;
 };
 

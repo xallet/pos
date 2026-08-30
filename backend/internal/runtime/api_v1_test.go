@@ -218,10 +218,18 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 			Health:                 ComputerHealth{ManagedNetworkCount: 1, ManagedVolumeCount: 1},
 		},
 		Packages:      []HostRuntimePackage{{ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerPackageID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
+		Packets:       []HostRuntimePacket{{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available", Capabilities: []string{"network.online", "network.private"}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt}, {ID: "packet:volume:system", Kind: "volume", Name: "System volume", Status: "available", Capabilities: []string{"storage.local"}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt}},
 		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerPackageID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
 		Relations:     []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "package:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	persistedInventory, err := control.GetHostRuntimeInventory(setup.ComputerRegistration.ComputerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persistedInventory.Packets) != 2 {
+		t.Fatalf("Packet observations were not persisted: %#v", persistedInventory.Packets)
 	}
 	response = request(http.MethodGet, "/v1/computers/"+setup.ComputerRegistration.ComputerID, nil)
 	if response.Code != http.StatusOK {

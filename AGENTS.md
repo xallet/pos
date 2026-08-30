@@ -18,6 +18,9 @@
   or Peripheral. A Packet is not a Package role and is not a generic synonym
   for CPU/memory limits, HTTP resources, provider-native objects, or network
   traffic. Product APIs and clients use `packet`/`packets` for this branch.
+  Organizer Packages report privacy-safe Packets through `xallet.packet.v1`;
+  native paths, addresses, interface names, serials, and provider IDs remain
+  inside the Package process.
 - Package graph relationships use only `provides`, `requires`, `hosts`,
   `creates`, `contains`, `observes`, and `uses`; capability or role requirements
   that do not name a graph object remain structured requirements.
@@ -65,9 +68,14 @@
 - `backend/components/organizers/webview-organizer/`: the standalone Webview
   Organizer Package for CDP and page-scene sessions.
 - `backend/components/organizers/filesystem-observer/`: the standalone
-  Filesystem Observer Organizer Package for host and OCI usage probes.
+  Filesystem Observer Organizer Package for host and OCI usage probes and the
+  privacy-safe system Volume Packet.
 - `backend/components/organizers/network-observer/`: the standalone Network
-  Observer Organizer Package for declared HTTP health probes.
+  Observer Organizer Package for declared HTTP health probes and the
+  privacy-safe aggregate Computer Network Packet.
+- `backend/components/organizers/display-observer/`: the standalone Display
+  Observer Organizer Package for host display readiness and the privacy-safe
+  Display Peripheral Packet.
 - `backend/components/organizers/software-probe/`: the reusable generic
   Package Observer driver. Registry configuration supplies software
   candidates and relationships; the kernel has no software-family catalog.

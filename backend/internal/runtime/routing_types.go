@@ -5,6 +5,7 @@ import (
 
 	packagekernel "github.com/akive/xallet/backend/kernel"
 	packageprotocol "github.com/akive/xallet/backend/protocol"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 )
 
 type EntityStatus = packagekernel.EntityStatus
@@ -112,6 +113,7 @@ type HostRuntimeInventory struct {
 	Packages      []HostRuntimePackage      `json:"packages"`
 	Workers       []HostRuntimeWorker       `json:"workers"`
 	Containers    []HostRuntimeContainer    `json:"containers"`
+	Packets       []HostRuntimePacket       `json:"packets"`
 	Relations     []HostRuntimeRelation     `json:"relations"`
 	Installations []HostRuntimeInstallation `json:"installationObservations,omitempty"`
 	DisplayProbe  HostRuntimeDisplay        `json:"displayProbe"`
@@ -138,6 +140,7 @@ type Computer struct {
 	Packages            []HostRuntimePackage       `json:"packages,omitempty"`
 	Workers             []HostRuntimeWorker        `json:"workers,omitempty"`
 	Containers          []HostRuntimeContainer     `json:"containers,omitempty"`
+	Packets             []HostRuntimePacket        `json:"packets,omitempty"`
 	Installations       []HostRuntimeInstallation  `json:"installationObservations,omitempty"`
 	// OCIResourceObservation describes the completeness of the most recent
 	// read-only OCI Container, Network, and Volume enumeration. It is separate
@@ -325,6 +328,20 @@ type HostRuntimeContainer struct {
 	MemoryObserved      bool      `json:"memoryObserved,omitempty"`
 	ObservedByPackageID string    `json:"observedByPackageId"`
 	ObservedAt          time.Time `json:"observedAt"`
+}
+
+// HostRuntimePacket is one privacy-safe non-software part of a Computer.
+// Organizer Packages observe Packets without copying paths, addresses,
+// hardware serials, or other native identifiers into the Entity graph.
+type HostRuntimePacket struct {
+	Schema              string              `json:"schema"`
+	ID                  string              `json:"id"`
+	Kind                packetprotocol.Kind `json:"kind"`
+	Name                string              `json:"name,omitempty"`
+	Status              string              `json:"status"`
+	Capabilities        []string            `json:"capabilities,omitempty"`
+	ObservedByPackageID string              `json:"observedByPackageId"`
+	ObservedAt          time.Time           `json:"observedAt"`
 }
 
 type HostRuntimeRelation struct {

@@ -26,6 +26,7 @@ type externalRuntimeObservationPayload struct {
 	Packages      []HostRuntimePackage      `json:"packages,omitempty"`
 	Workers       []HostRuntimeWorker       `json:"workers,omitempty"`
 	Containers    []HostRuntimeContainer    `json:"containers,omitempty"`
+	Packets       []HostRuntimePacket       `json:"packets,omitempty"`
 	Installations []HostRuntimeInstallation `json:"installations,omitempty"`
 	Relations     []HostRuntimeRelation     `json:"relations,omitempty"`
 }
@@ -34,6 +35,7 @@ type observationSourceRecords struct {
 	packages      []HostRuntimePackage
 	workers       []HostRuntimeWorker
 	containers    []HostRuntimeContainer
+	packets       []HostRuntimePacket
 	installations []HostRuntimeInstallation
 	relations     []HostRuntimeRelation
 }
@@ -184,6 +186,9 @@ func (c *ControlPlane) filterRuntimeObservation(value *HostRuntimeInventory) err
 	for _, item := range value.Containers {
 		groupFor(item.ObservedByPackageID).containers = append(groupFor(item.ObservedByPackageID).containers, item)
 	}
+	for _, item := range value.Packets {
+		groupFor(item.ObservedByPackageID).packets = append(groupFor(item.ObservedByPackageID).packets, item)
+	}
 	for _, item := range value.Installations {
 		groupFor(item.ObservedByPackageID).installations = append(groupFor(item.ObservedByPackageID).installations, item)
 	}
@@ -208,6 +213,7 @@ func (c *ControlPlane) filterRuntimeObservation(value *HostRuntimeInventory) err
 	value.Packages = filterObservedPackages(value.Packages, decisions)
 	value.Workers = filterObservedWorkers(value.Workers, decisions)
 	value.Containers = filterObservedContainers(value.Containers, decisions)
+	value.Packets = filterObservedPackets(value.Packets, decisions)
 	value.Installations = filterObservedInstallations(value.Installations, decisions)
 	value.Relations = filterObservedRelations(value.Relations, decisions)
 	pruneRuntimeObservationGraph(value)
@@ -247,6 +253,17 @@ func filterObservedContainers(values []HostRuntimeContainer, decisions map[strin
 	return result
 }
 
+func filterObservedPackets(values []HostRuntimePacket, decisions map[string]observationSourceDecision) []HostRuntimePacket {
+	result := make([]HostRuntimePacket, 0, len(values))
+	for _, value := range values {
+		decision := decisions[value.ObservedByPackageID]
+		if !decision.External {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
 func filterObservedInstallations(values []HostRuntimeInstallation, decisions map[string]observationSourceDecision) []HostRuntimeInstallation {
 	result := make([]HostRuntimeInstallation, 0, len(values))
 	for _, value := range values {
@@ -274,6 +291,7 @@ func pruneRuntimeObservationGraph(value *HostRuntimeInventory) {
 	workers := map[string]bool{}
 	containers := map[string]bool{}
 	installations := map[string]bool{}
+	packets := map[string]bool{}
 	for _, item := range value.Packages {
 		packages[item.ID] = true
 	}
@@ -291,6 +309,9 @@ func pruneRuntimeObservationGraph(value *HostRuntimeInventory) {
 		if packages[item.PackageID] {
 			installations[item.ID] = true
 		}
+	}
+	for _, item := range value.Packets {
+		packets[item.ID] = true
 	}
 	keptWorkers := value.Workers[:0]
 	for _, item := range value.Workers {
@@ -315,7 +336,7 @@ func pruneRuntimeObservationGraph(value *HostRuntimeInventory) {
 	value.Installations = keptInstallations
 	keptRelations := value.Relations[:0]
 	for _, item := range value.Relations {
-		if packages[item.From] || packages[item.To] || workers[item.From] || workers[item.To] || containers[item.From] || containers[item.To] || installations[item.From] || installations[item.To] {
+		if packages[item.From] || packages[item.To] || workers[item.From] || workers[item.To] || containers[item.From] || containers[item.To] || packets[item.From] || packets[item.To] || installations[item.From] || installations[item.To] {
 			keptRelations = append(keptRelations, item)
 		}
 	}
@@ -404,7 +425,7 @@ func (c *ControlPlane) ListObservationGrants() ([]ObservationGrant, error) {
 func (c *ControlPlane) recordExternalRuntimeObservation(entityID, nodeID, packageID string, records *observationSourceRecords, observedAt time.Time) error {
 	payload, err := json.Marshal(externalRuntimeObservationPayload{
 		Packages: records.packages, Workers: records.workers, Containers: records.containers,
-		Installations: records.installations, Relations: records.relations,
+		Packets: records.packets, Installations: records.installations, Relations: records.relations,
 	})
 	if err != nil {
 		return err

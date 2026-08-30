@@ -3,9 +3,12 @@ package filesystemobserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	filesystemprotocol "github.com/akive/xallet/backend/protocol/filesystem"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -35,6 +38,29 @@ func TestHandlerReturnsOnlyTypedFilesystemUsage(t *testing.T) {
 	}
 	if result.UsedBytes != 8192 || !result.Available || result.RequestID != input.RequestID {
 		t.Fatalf("unexpected filesystem usage: %+v", result)
+	}
+}
+
+func TestHandlerReturnsPrivacySafeSystemVolumePacket(t *testing.T) {
+	now := time.Date(2026, 8, 30, 12, 0, 0, 0, time.UTC)
+	handler := NewHandler(Config{SystemVolumeAvailable: func(context.Context) bool { return true }, ObservedAt: func() time.Time { return now }})
+	input := packetprotocol.NewRequest("packets:volume", packetprotocol.KindVolume)
+	payload, _ := json.Marshal(input)
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "plugin:volume", Operation: pluginprotocol.OperationObserve,
+		Surface: pluginprotocol.SurfaceObservation, Plugin: DefaultPluginID, PackageID: DefaultPluginID,
+		Kind: pluginprotocol.KindOrganizer, Intent: payload,
+	})
+	if !response.OK || response.Result == nil || response.Result.Observation == nil || len(response.Result.Observation.Packets) != 1 {
+		t.Fatalf("unexpected Packet response: %+v", response)
+	}
+	packet := response.Result.Observation.Packets[0]
+	if packet.ID != "packet:volume:system" || packet.Kind != packetprotocol.KindVolume || packet.Status != "available" {
+		t.Fatalf("unexpected Volume Packet: %+v", packet)
+	}
+	encoded, _ := json.Marshal(response)
+	if strings.Contains(string(encoded), "/private/") || strings.Contains(string(encoded), `C:\\Users\\`) {
+		t.Fatalf("Volume Packet leaked a host path: %s", encoded)
 	}
 }
 

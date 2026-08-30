@@ -143,7 +143,11 @@ and Packet IDs must be percent-encoded when placed in a path segment.
 Packet collections report observation completeness even when privacy prevents
 Xallet from exposing individual identities. For example, Xallet can report an
 aggregate external Volume count without disclosing its mount path or
-engine-native name.
+engine-native name. An individually exposed Packet includes
+`observedByPackageId`, allowing a client to explain which selected Organizer
+reported it without exposing that Organizer's native probe data. Packet IDs
+are stable Xallet identities; a refresh removes observations no longer
+reported by the active Organizer Packages.
 
 ## Examples
 

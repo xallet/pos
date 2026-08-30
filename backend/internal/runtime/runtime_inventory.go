@@ -197,6 +197,13 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		}
 	}
 	value.Packages = append(value.Packages, observedPackages...)
+	if observer := c.packetPackageObserverSnapshot(); observer != nil {
+		if packetPackages, packets, packetRelations, observeErr := observer(ctx, observedAt); observeErr == nil {
+			value.Packages = append(value.Packages, packetPackages...)
+			value.Packets = mergeRuntimePackets(packets)
+			value.Relations = append(value.Relations, packetRelations...)
+		}
+	}
 	value.Packages = append(value.Packages, displayRuntimeOrganizers(displayProbe, observedAt)...)
 	ociPackages := []HostRuntimePackage(nil)
 	if observer := c.ociPackageObserverSnapshot(); observer != nil {
@@ -497,7 +504,7 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err := validateContainerOwnership(value.Containers); err != nil {
 		return err
 	}
-	if err := validateRuntimeSoftwareGraph(value); err != nil {
+	if err := validateRuntimeComputerGraph(value); err != nil {
 		return err
 	}
 	c.syncComputerInventory(&value)
@@ -533,7 +540,7 @@ func validateContainerOwnership(containers []HostRuntimeContainer) error {
 	return nil
 }
 
-func validateRuntimeSoftwareGraph(inventory HostRuntimeInventory) error {
+func validateRuntimeComputerGraph(inventory HostRuntimeInventory) error {
 	normalizeRuntimeObservationProvenance(&inventory)
 	packages := map[string]HostRuntimePackage{}
 	for _, pkg := range inventory.Packages {
@@ -561,6 +568,16 @@ func validateRuntimeSoftwareGraph(inventory HostRuntimeInventory) error {
 		}
 		workers[worker.ID] = true
 	}
+	packets := map[string]bool{}
+	for _, packet := range inventory.Packets {
+		if packet.ID == "" || !packet.Kind.Valid() || strings.TrimSpace(packet.Status) == "" {
+			return errors.New("every observed Packet requires an identity, kind, and status")
+		}
+		if packets[packet.ID] {
+			return fmt.Errorf("Computer graph contains duplicate Packet %s", packet.ID)
+		}
+		packets[packet.ID] = true
+	}
 	installations := map[string]bool{}
 	for _, installation := range inventory.Installations {
 		if installation.ID == "" || installation.PackageID == "" {
@@ -579,14 +596,14 @@ func validateRuntimeSoftwareGraph(inventory HostRuntimeInventory) error {
 	}
 	for _, relation := range inventory.Relations {
 		if relation.From == "" || relation.To == "" || relation.Kind == "" {
-			return errors.New("software relation requires from, to, and kind")
+			return errors.New("Computer relation requires from, to, and kind")
 		}
 		_, fromPackage := packages[relation.From]
 		_, toPackage := packages[relation.To]
-		fromKnown := fromPackage || containers[relation.From] || workers[relation.From] || installations[relation.From] || guestComputers[relation.From]
-		toKnown := toPackage || containers[relation.To] || workers[relation.To] || installations[relation.To] || guestComputers[relation.To]
+		fromKnown := fromPackage || containers[relation.From] || workers[relation.From] || packets[relation.From] || installations[relation.From] || guestComputers[relation.From]
+		toKnown := toPackage || containers[relation.To] || workers[relation.To] || packets[relation.To] || installations[relation.To] || guestComputers[relation.To]
 		if !fromKnown || !toKnown {
-			return fmt.Errorf("software relation %s points outside the observed graph", relation.Kind)
+			return fmt.Errorf("Computer relation %s points outside the observed graph", relation.Kind)
 		}
 		switch relation.Kind {
 		case packageRelationProvides:
@@ -631,16 +648,20 @@ func validateRuntimeSoftwareGraph(inventory HostRuntimeInventory) error {
 			if !containers[relation.From] || !workers[relation.To] {
 				return errors.New("contains must relate a Container to a Worker")
 			}
-		case packageRelationObserves, packageRelationUses:
+		case packageRelationObserves:
 			if !fromPackage || !toKnown {
-				return fmt.Errorf("%s must originate from a Package and target a known graph object", relation.Kind)
+				return errors.New("observes must originate from a Package and target a known graph object")
+			}
+		case packageRelationUses:
+			if (!fromPackage && !workers[relation.From]) || !toKnown {
+				return errors.New("uses must originate from a Package or Worker and target a known graph object")
 			}
 		default:
 			return fmt.Errorf("unsupported Package relationship %q", relation.Kind)
 		}
 	}
-	if err := validateKernelSoftwareGraph(inventory); err != nil {
-		return fmt.Errorf("kernel Package graph: %w", err)
+	if err := validateKernelComputerGraph(inventory); err != nil {
+		return fmt.Errorf("kernel Computer graph: %w", err)
 	}
 	return nil
 }
@@ -884,6 +905,7 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 	value.Packages = cloneHostRuntimePackages(value.Packages)
 	value.Workers = append([]HostRuntimeWorker(nil), value.Workers...)
 	value.Containers = append([]HostRuntimeContainer(nil), value.Containers...)
+	value.Packets = cloneHostRuntimePackets(value.Packets)
 	value.Installations = append([]HostRuntimeInstallation(nil), value.Installations...)
 	value.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
 	value.Computer = computer
@@ -922,6 +944,12 @@ func normalizeRuntimeObservationProvenance(value *HostRuntimeInventory) {
 		container := &value.Containers[index]
 		if strings.TrimSpace(container.ObservedByPackageID) == "" {
 			container.ObservedByPackageID = firstNonEmpty(container.ManagerPackageID, localRuntimePackageID)
+		}
+	}
+	for index := range value.Packets {
+		packet := &value.Packets[index]
+		if strings.TrimSpace(packet.ObservedByPackageID) == "" {
+			packet.ObservedByPackageID = localRuntimePackageID
 		}
 	}
 	for index := range value.Installations {
@@ -966,6 +994,7 @@ func (c *ControlPlane) syncComputerInventory(value *HostRuntimeInventory) {
 	value.Computer.Packages = cloneHostRuntimePackages(value.Packages)
 	value.Computer.Workers = cloneComputerWorkers(value.Workers)
 	value.Computer.Containers = append([]HostRuntimeContainer(nil), value.Containers...)
+	value.Computer.Packets = cloneHostRuntimePackets(value.Packets)
 	value.Computer.Relations = append([]HostRuntimeRelation(nil), value.Relations...)
 	value.Computer.DisplayProbe = value.DisplayProbe
 	value.Computer.Health = summarizeComputerHealth(*value, c.now())
@@ -1092,6 +1121,14 @@ func cloneHostRuntimePackages(values []HostRuntimePackage) []HostRuntimePackage 
 	return cloned
 }
 
+func cloneHostRuntimePackets(values []HostRuntimePacket) []HostRuntimePacket {
+	cloned := append([]HostRuntimePacket(nil), values...)
+	for index := range cloned {
+		cloned[index].Capabilities = append([]string(nil), values[index].Capabilities...)
+	}
+	return cloned
+}
+
 func uniquePackageRoles(values []PackageRole) []PackageRole {
 	seen := map[PackageRole]bool{}
 	result := make([]PackageRole, 0, len(values))
@@ -1121,6 +1158,26 @@ func mergeRuntimePackages(values []HostRuntimePackage) []HostRuntimePackage {
 	result := make([]HostRuntimePackage, 0, len(byID))
 	for _, pkg := range byID {
 		result = append(result, pkg)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
+func mergeRuntimePackets(values []HostRuntimePacket) []HostRuntimePacket {
+	byID := map[string]HostRuntimePacket{}
+	for _, packet := range values {
+		if packet.ID == "" {
+			continue
+		}
+		if existing, ok := byID[packet.ID]; ok && existing.ObservedAt.After(packet.ObservedAt) {
+			continue
+		}
+		packet.Capabilities = uniqueSortedStrings(packet.Capabilities)
+		byID[packet.ID] = packet
+	}
+	result := make([]HostRuntimePacket, 0, len(byID))
+	for _, packet := range byID {
+		result = append(result, packet)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result

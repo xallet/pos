@@ -49,7 +49,7 @@ func TestWorkerBuilderPackageRelationsFollowPortableCapabilities(t *testing.T) {
 	if !hasRuntimeRelation(relations, "package:toolchain/python", "package:worker/process/agent", "hosts") {
 		t.Fatalf("Builder dependency was not projected into the graph: %+v", relations)
 	}
-	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{
+	if err := validateRuntimeComputerGraph(HostRuntimeInventory{
 		Packages: []HostRuntimePackage{
 			{ID: "package:toolchain/python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.4"},
 			{ID: "package:worker/process/agent", Roles: []PackageRole{PackageRoleWorker}, Capabilities: []string{"runtime.python>=3.12"}},
@@ -175,7 +175,7 @@ func TestBrowserApplicationExposesManagerToBuilderRelationship(t *testing.T) {
 	if !hasRuntimeRelation(relations, managerID, builderID, "hosts") {
 		t.Fatalf("browser Manager does not host its Builder: %+v", relations)
 	}
-	if err := validateRuntimeSoftwareGraph(HostRuntimeInventory{Packages: packages, Relations: relations}); err != nil {
+	if err := validateRuntimeComputerGraph(HostRuntimeInventory{Packages: packages, Relations: relations}); err != nil {
 		t.Fatalf("browser application graph is invalid: %v", err)
 	}
 }

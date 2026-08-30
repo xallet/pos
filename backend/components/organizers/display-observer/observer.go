@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/displayprobe"
 )
@@ -80,7 +81,7 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"computer.display"}, Permissions: []string{"display:read"},
+		Provides:     []string{"computer.display", "packet.observe.peripheral"}, Permissions: []string{"display:read"},
 	}
 }
 
@@ -91,7 +92,28 @@ func (h Handler) observe(request pluginprotocol.Request) pluginprotocol.Response
 	if err != nil {
 		return pluginprotocol.ErrorResponse(request, errors.New("display observation response encoding failed"))
 	}
-	return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "complete", Payload: payload})
+	result := pluginprotocol.Result{Status: "complete", Payload: payload}
+	var packetRequest packetprotocol.Request
+	if json.Unmarshal(request.Intent, &packetRequest) == nil && packetRequest.Protocol == packetprotocol.Version {
+		if err := packetRequest.Validate(); err != nil {
+			return pluginprotocol.ErrorResponse(request, err)
+		}
+		if packetRequest.Wants(packetprotocol.KindPeripheral) {
+			status := "unavailable"
+			if value.Native || value.X11.Available || value.Wayland.Available {
+				status = "available"
+			}
+			observedAt := time.Now().UTC()
+			if h.config.ObservedAt != nil {
+				observedAt = h.config.ObservedAt().UTC()
+			}
+			result.Observation = &pluginprotocol.Observation{Packets: []packetprotocol.Observation{{
+				ID: "packet:peripheral:display", Kind: packetprotocol.KindPeripheral, Name: "Display",
+				Status: status, Capabilities: append([]string(nil), value.Capabilities...), ObservedAt: observedAt,
+			}}}
+		}
+	}
+	return pluginprotocol.NewResponse(request, result)
 }
 
 func requestID(request pluginprotocol.Request) string {

@@ -55,6 +55,29 @@ Observer Package ──observes──> Packet
 This is an operational relationship, not an assertion that an Organizer owns
 the Computer or that a Container is software.
 
+### Packet observation
+
+Packet observation crosses the versioned `xallet.packet.v1` Package contract.
+The kernel does not inspect filesystems, enumerate network interfaces, or
+query display APIs itself. The active composition selects Organizer Packages:
+
+- the Filesystem Observer reports `packet:volume:system`;
+- the Network Observer reports `packet:network:computer`; and
+- the Display Observer reports `packet:peripheral:display`.
+
+These IDs are Xallet-owned and stable within a Computer. Observations contain
+only kind, product name, availability, capabilities, observer Package, and
+time. Paths, interface names, IP/MAC addresses, hardware serials, display
+handles, and provider-native IDs do not cross the Package boundary. An
+Organizer's successful observation creates an `observes` relationship to its
+Packet. Package and Worker `uses` relationships can connect active work to the
+same Packet identity.
+
+The Packet set is replaced on each Computer refresh. A Packet omitted by the
+next observation is removed instead of remaining as stale environment state.
+The normalized Packet branch is persisted with the Computer inventory, so
+every interface reads the same graph after restart.
+
 ## Terms
 
 ### Computer

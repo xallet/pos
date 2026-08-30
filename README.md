@@ -36,6 +36,11 @@ active Xallet-managed Workers and Containers, and available Packets. Packets
 are the Computer's Volumes, Networks, and Peripherals. This is
 local and read-only; no Entity or Profile is created.
 
+Packet discovery is composable: selected Filesystem, Network, and Display
+Organizer Packages report privacy-safe facts over a versioned contract.
+Filesystem paths, network addresses, interface names, and hardware serials do
+not enter the Computer graph.
+
 When you want Xallet to control work, connect other peers, or keep permissions,
 you establish ownership. Xallet creates a Profile backed by an Entity and a
 managing Identity, claims the already-observed Computer without changing its

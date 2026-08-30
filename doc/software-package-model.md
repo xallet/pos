@@ -51,6 +51,13 @@ Packages and Workers may have `uses` relationships to Packets, and observer
 Packages may have `observes` relationships to Packets, through the same typed
 graph.
 
+Organizer Packages report Packets through `xallet.packet.v1`. The initial host
+observers provide one privacy-safe system Volume, aggregate Computer Network,
+and display Peripheral. Stable Packet IDs are owned by Xallet; native paths,
+addresses, interface names, serials, and provider identifiers remain inside
+the observing Package. Packet observations are durable but replace-on-refresh,
+so an omitted Packet cannot survive indefinitely as stale state.
+
 Package relationships use a small canonical vocabulary:
 
 - `provides` — the source Package supplies or publishes the target Package.

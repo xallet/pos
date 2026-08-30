@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	filesystemprotocol "github.com/akive/xallet/backend/protocol/filesystem"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/filesystemprobe"
 )
@@ -31,9 +35,11 @@ func (NativeUsageObserver) Usage(_ context.Context, path string) (int64, bool) {
 }
 
 type Config struct {
-	PluginID string
-	Version  string
-	Observer UsageObserver
+	PluginID              string
+	Version               string
+	Observer              UsageObserver
+	SystemVolumeAvailable func(context.Context) bool
+	ObservedAt            func() time.Time
 }
 
 type Handler struct {
@@ -49,6 +55,15 @@ func NewHandler(config Config) Handler {
 	}
 	if config.Observer == nil {
 		config.Observer = NativeUsageObserver{}
+	}
+	if config.SystemVolumeAvailable == nil {
+		config.SystemVolumeAvailable = func(context.Context) bool {
+			_, err := os.Stat(systemVolumeRoot())
+			return err == nil
+		}
+	}
+	if config.ObservedAt == nil {
+		config.ObservedAt = func() time.Time { return time.Now().UTC() }
 	}
 	return Handler{config: config}
 }
@@ -90,13 +105,22 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"filesystem.usage"}, Permissions: []string{"filesystem:observe"},
+		Provides:     []string{"filesystem.usage", "packet.observe.volume"}, Permissions: []string{"filesystem:observe"},
 	}
 }
 
 func (h Handler) observe(ctx context.Context, request pluginprotocol.Request) pluginprotocol.Response {
 	if len(request.Intent) == 0 {
 		return pluginprotocol.ErrorResponse(request, errors.New("filesystem observation intent is required"))
+	}
+	var envelope struct {
+		Protocol string `json:"protocol"`
+	}
+	if err := json.Unmarshal(request.Intent, &envelope); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("filesystem observation intent is invalid"))
+	}
+	if envelope.Protocol == packetprotocol.Version {
+		return h.observeSystemVolume(ctx, request)
 	}
 	var input filesystemprotocol.Request
 	if err := json.Unmarshal(request.Intent, &input); err != nil {
@@ -115,6 +139,43 @@ func (h Handler) observe(ctx context.Context, request pluginprotocol.Request) pl
 		return pluginprotocol.ErrorResponse(request, errors.New("encode filesystem observation response"))
 	}
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: status(available), Message: "filesystem usage observed", Payload: payload})
+}
+
+func (h Handler) observeSystemVolume(ctx context.Context, request pluginprotocol.Request) pluginprotocol.Response {
+	var input packetprotocol.Request
+	if err := json.Unmarshal(request.Intent, &input); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("Packet observation intent is invalid"))
+	}
+	if err := input.Validate(); err != nil {
+		return pluginprotocol.ErrorResponse(request, err)
+	}
+	if !input.Wants(packetprotocol.KindVolume) {
+		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "complete", Observation: &pluginprotocol.Observation{}})
+	}
+	available := h.config.SystemVolumeAvailable(ctx)
+	packetStatus := "unavailable"
+	capabilities := []string{}
+	if available {
+		packetStatus = "available"
+		capabilities = []string{"storage.local"}
+	}
+	observation := packetprotocol.Observation{
+		ID: "packet:volume:system", Kind: packetprotocol.KindVolume, Name: "System volume",
+		Status: packetStatus, Capabilities: capabilities, ObservedAt: h.config.ObservedAt().UTC(),
+	}
+	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
+		Status: "complete", Message: "system Volume observed",
+		Observation: &pluginprotocol.Observation{Packets: []packetprotocol.Observation{observation}},
+	})
+}
+
+func systemVolumeRoot() string {
+	if runtime.GOOS == "windows" {
+		if volume := filepath.VolumeName(os.TempDir()); volume != "" {
+			return volume + string(os.PathSeparator)
+		}
+	}
+	return string(os.PathSeparator)
 }
 
 func status(available bool) string {

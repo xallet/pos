@@ -87,6 +87,7 @@ type ControlPlane struct {
 	displayObserverMu        sync.RWMutex
 	displayObserver          DisplayPackageObserver
 	allowDisplayFallback     bool
+	packetObserver           PacketPackageObserver
 	observationPolicyMu      sync.RWMutex
 	observationPolicies      map[string]observationPackagePolicy
 	observationManifests     map[string]PluginManifest
@@ -126,6 +127,10 @@ type ComputerProcessPackageObserver func(context.Context, time.Time) (ComputerPr
 // DisplayPackageObserver is the normalized boundary for the display
 // observation Organizer Package.
 type DisplayPackageObserver func(context.Context, time.Time) (HostRuntimeDisplay, error)
+
+// PacketPackageObserver is the boundary for Organizer Packages that observe
+// privacy-safe Volume, Network, and Peripheral facts.
+type PacketPackageObserver func(context.Context, time.Time) ([]HostRuntimePackage, []HostRuntimePacket, []HostRuntimeRelation, error)
 
 func (c *ControlPlane) SetBuilderPackageObserver(observer BuilderPackageObserver) {
 	if c == nil {
@@ -259,6 +264,15 @@ func (c *ControlPlane) SetDisplayPackageObserver(observer DisplayPackageObserver
 	}
 	c.displayObserverMu.Lock()
 	c.displayObserver = observer
+	c.displayObserverMu.Unlock()
+}
+
+func (c *ControlPlane) SetPacketPackageObserver(observer PacketPackageObserver) {
+	if c == nil {
+		return
+	}
+	c.displayObserverMu.Lock()
+	c.packetObserver = observer
 	c.displayObserverMu.Unlock()
 }
 
@@ -399,6 +413,15 @@ func (c *ControlPlane) displayPackageObserverSnapshot() DisplayPackageObserver {
 	return c.displayObserver
 }
 
+func (c *ControlPlane) packetPackageObserverSnapshot() PacketPackageObserver {
+	if c == nil {
+		return nil
+	}
+	c.displayObserverMu.RLock()
+	defer c.displayObserverMu.RUnlock()
+	return c.packetObserver
+}
+
 func (c *ControlPlane) displayPackageFallbackEnabled() bool {
 	if c == nil {
 		return false
@@ -486,7 +509,7 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS replication_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, origin_node_id TEXT NOT NULL, entity_id TEXT NOT NULL, kind TEXT NOT NULL, resource_id TEXT NOT NULL, body BLOB NOT NULL, occurred_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS resource_versions(kind TEXT NOT NULL, resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, origin_node_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))`,
 		`CREATE TABLE IF NOT EXISTS replication_peers(node_id TEXT PRIMARY KEY, pull_cursor INTEGER NOT NULL DEFAULT 0, push_cursor INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_sync_at TEXT)`,
-		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, environment TEXT NOT NULL DEFAULT '{}', engines TEXT NOT NULL, packages TEXT NOT NULL DEFAULT '[]', workers TEXT NOT NULL DEFAULT '[]', containers TEXT NOT NULL DEFAULT '[]', relations TEXT NOT NULL DEFAULT '[]', installations TEXT NOT NULL DEFAULT '[]', display TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS host_runtime_inventories(node_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, environment TEXT NOT NULL DEFAULT '{}', engines TEXT NOT NULL, packages TEXT NOT NULL DEFAULT '[]', workers TEXT NOT NULL DEFAULT '[]', containers TEXT NOT NULL DEFAULT '[]', packets TEXT NOT NULL DEFAULT '[]', relations TEXT NOT NULL DEFAULT '[]', installations TEXT NOT NULL DEFAULT '[]', display TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS package_observation_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, package_id TEXT NOT NULL, node_id TEXT NOT NULL DEFAULT '', allow_details INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(entity_id,package_id,node_id))`,
 		`CREATE TABLE IF NOT EXISTS external_runtime_observations(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, node_id TEXT NOT NULL, package_id TEXT NOT NULL, payload TEXT NOT NULL, observed_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS load_placements(load_id TEXT PRIMARY KEY, pocket_id TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, target_node_id TEXT NOT NULL, guest_computer_id TEXT NOT NULL DEFAULT '', package_id TEXT NOT NULL DEFAULT '', engine_id TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -563,7 +586,7 @@ func (c *ControlPlane) migrate() error {
 	if err := c.ensureColumn("host_runtime_inventories", "environment", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return err
 	}
-	for _, column := range []string{"packages", "workers", "containers", "relations", "installations"} {
+	for _, column := range []string{"packages", "workers", "containers", "packets", "relations", "installations"} {
 		if err := c.ensureColumn("host_runtime_inventories", column, "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return err
 		}

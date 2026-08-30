@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/akive/xallet/backend/protocol"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 )
 
 type Package struct {
@@ -37,10 +38,19 @@ type Container struct {
 	Ownership        string `json:"ownership"`
 }
 
+type Packet struct {
+	ID           string              `json:"id"`
+	Kind         packetprotocol.Kind `json:"kind"`
+	Name         string              `json:"name,omitempty"`
+	Status       string              `json:"status"`
+	Capabilities []string            `json:"capabilities,omitempty"`
+}
+
 type Graph struct {
 	Packages      []Package                    `json:"packages"`
 	Workers       []Worker                     `json:"workers"`
 	Containers    []Container                  `json:"containers"`
+	Packets       []Packet                     `json:"packets"`
 	Relationships []protocol.GraphRelationship `json:"relationships"`
 }
 
@@ -77,6 +87,28 @@ func (graph Graph) Validate() error {
 			return fmt.Errorf("Package graph identity %s is used by both a Package and a Container", id)
 		}
 	}
+	packets := make(map[string]Packet, len(graph.Packets))
+	for _, packet := range graph.Packets {
+		if strings.TrimSpace(packet.ID) == "" {
+			return fmt.Errorf("Computer graph contains a Packet without an id")
+		}
+		if !packet.Kind.Valid() {
+			return fmt.Errorf("Packet %s has unsupported kind %q", packet.ID, packet.Kind)
+		}
+		if strings.TrimSpace(packet.Status) == "" {
+			return fmt.Errorf("Packet %s must declare a status", packet.ID)
+		}
+		if _, exists := packets[packet.ID]; exists {
+			return fmt.Errorf("Computer graph contains duplicate Packet %s", packet.ID)
+		}
+		if _, exists := packages[packet.ID]; exists {
+			return fmt.Errorf("Computer graph identity %s is used by both a Package and a Packet", packet.ID)
+		}
+		if _, exists := containers[packet.ID]; exists {
+			return fmt.Errorf("Computer graph identity %s is used by both a Container and a Packet", packet.ID)
+		}
+		packets[packet.ID] = packet
+	}
 	workers := make(map[string]Worker, len(graph.Workers))
 	for _, worker := range graph.Workers {
 		if strings.TrimSpace(worker.ID) == "" {
@@ -87,6 +119,9 @@ func (graph Graph) Validate() error {
 		}
 		if _, containerFound := containers[worker.ID]; containerFound {
 			return fmt.Errorf("Package graph identity %s is used by both a Container and a Worker", worker.ID)
+		}
+		if _, packetFound := packets[worker.ID]; packetFound {
+			return fmt.Errorf("Computer graph identity %s is used by both a Packet and a Worker", worker.ID)
 		}
 		if _, exists := workers[worker.ID]; exists {
 			return fmt.Errorf("Package graph contains duplicate Worker %s", worker.ID)
@@ -118,14 +153,15 @@ func (graph Graph) Validate() error {
 		_, packageFound := packages[id]
 		_, workerFound := workers[id]
 		_, containerFound := containers[id]
-		return packageFound || workerFound || containerFound
+		_, packetFound := packets[id]
+		return packageFound || workerFound || containerFound || packetFound
 	}
 	for _, relationship := range graph.Relationships {
 		if err := relationship.Validate(); err != nil {
 			return err
 		}
 		if !known(relationship.From) || !known(relationship.To) {
-			return fmt.Errorf("relationship %s -> %s points outside the Package graph", relationship.From, relationship.To)
+			return fmt.Errorf("relationship %s -> %s points outside the Computer graph", relationship.From, relationship.To)
 		}
 		switch relationship.Kind {
 		case protocol.RelationshipHosts:
@@ -160,9 +196,15 @@ func (graph Graph) Validate() error {
 				}
 			}
 		case protocol.RelationshipObserves, protocol.RelationshipProvides,
-			protocol.RelationshipRequires, protocol.RelationshipUses:
+			protocol.RelationshipRequires:
 			if _, fromPackage := packages[relationship.From]; !fromPackage {
 				return fmt.Errorf("%s must originate from a Package", relationship.Kind)
+			}
+		case protocol.RelationshipUses:
+			_, fromPackage := packages[relationship.From]
+			_, fromWorker := workers[relationship.From]
+			if !fromPackage && !fromWorker {
+				return fmt.Errorf("uses must originate from a Package or Worker")
 			}
 		}
 	}

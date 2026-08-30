@@ -12,7 +12,9 @@ import (
 	"time"
 
 	networkprotocol "github.com/akive/xallet/backend/protocol/network"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
+	"github.com/akive/xallet/backend/sdk/computerprobe"
 	"github.com/akive/xallet/backend/sdk/networkprobe"
 )
 
@@ -25,10 +27,12 @@ type HTTPClient = networkprobe.HTTPClient
 type NativeHTTPClient = networkprobe.NativeHTTPClient
 
 type Config struct {
-	PluginID string
-	Version  string
-	Client   HTTPClient
-	Now      func() time.Time
+	PluginID   string
+	Version    string
+	Client     HTTPClient
+	Now        func() time.Time
+	Interfaces computerprobe.Interfaces
+	Addrs      computerprobe.InterfaceAddrs
 }
 
 type Handler struct {
@@ -83,13 +87,22 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"network.probe"}, Permissions: []string{"network:observe"},
+		Provides:     []string{"network.probe", "packet.observe.network"}, Permissions: []string{"network:observe"},
 	}
 }
 
 func (h Handler) probe(ctx context.Context, request pluginprotocol.Request) pluginprotocol.Response {
 	if len(request.Intent) == 0 {
 		return pluginprotocol.ErrorResponse(request, errors.New("network observation intent is required"))
+	}
+	var envelope struct {
+		Protocol string `json:"protocol"`
+	}
+	if err := json.Unmarshal(request.Intent, &envelope); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("network observation intent is invalid"))
+	}
+	if envelope.Protocol == packetprotocol.Version {
+		return h.observeComputerNetwork(request)
 	}
 	var input networkprotocol.Request
 	if err := json.Unmarshal(request.Intent, &input); err != nil {
@@ -113,6 +126,41 @@ func (h Handler) probe(ctx context.Context, request pluginprotocol.Request) plug
 	}
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
 		Status: status(observed.Healthy), Message: observed.Message, Payload: payload,
+	})
+}
+
+func (h Handler) observeComputerNetwork(request pluginprotocol.Request) pluginprotocol.Response {
+	var input packetprotocol.Request
+	if err := json.Unmarshal(request.Intent, &input); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("Packet observation intent is invalid"))
+	}
+	if err := input.Validate(); err != nil {
+		return pluginprotocol.ErrorResponse(request, err)
+	}
+	if !input.Wants(packetprotocol.KindNetwork) {
+		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "complete", Observation: &pluginprotocol.Observation{}})
+	}
+	value := computerprobe.ObserveNetwork(h.config.Interfaces, h.config.Addrs)
+	packetStatus := "unavailable"
+	capabilities := []string{}
+	if value.Online {
+		packetStatus = "available"
+		capabilities = append(capabilities, "network.online")
+	}
+	if value.PrivateNetwork {
+		capabilities = append(capabilities, "network.private")
+	}
+	observedAt := time.Now().UTC()
+	if h.config.Now != nil {
+		observedAt = h.config.Now().UTC()
+	}
+	observation := packetprotocol.Observation{
+		ID: "packet:network:computer", Kind: packetprotocol.KindNetwork, Name: "Computer network",
+		Status: packetStatus, Capabilities: capabilities, ObservedAt: observedAt,
+	}
+	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
+		Status: "complete", Message: "Computer Network observed",
+		Observation: &pluginprotocol.Observation{Packets: []packetprotocol.Observation{observation}},
 	})
 }
 

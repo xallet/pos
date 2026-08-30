@@ -10,6 +10,7 @@ import (
 	"time"
 
 	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -239,7 +240,8 @@ func TestExplicitCompositionDoesNotInvokeRemovedWorkerPackage(t *testing.T) {
 }
 
 func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
-	binary := executableWorkerPackageForTest(t, "xallet-package-script-runner")
+	workerBinary := executableWorkerPackageForTest(t, "xallet-package-script-runner")
+	brokerBinary := executableWorkerPackageForTest(t, "xallet-package-host-broker")
 	root := packageIPCWorkspaceForTest(t)
 	command, args := directWorkerCommand()
 	store := NewStore(HostDesktop, NewCatalog(nil))
@@ -261,7 +263,7 @@ func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
 	}
 
 	supervisor := NewSupervisor(root, HostDesktop, store, nil)
-	manifest := PluginManifest{
+	workerManifest := PluginManifest{
 		ID: "xallet.io/script-runner", Version: "0.1.0", Protocol: pluginprotocol.Version,
 		Roles: []PackageRole{PackageRoleWorker}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindWorker},
 		Surfaces: []pluginprotocol.Surface{
@@ -269,11 +271,21 @@ func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
 			pluginprotocol.SurfaceReconciliation, pluginprotocol.SurfaceEventSource,
 		},
 		Capabilities: []string{"apply", "observe", "update", "remove", "health"},
-		Provides:     []string{"worker.local-script"}, Executable: binary, Transport: "ipc",
+		Provides:     []string{"worker.local-script"}, Requires: []PackageRequirement{{
+			PackageID: hostBrokerPackageID, Capability: "host.capability.enforce", Role: PackageRoleOrganizer,
+		}}, Permissions: []string{"process"}, Executable: workerBinary, Transport: "ipc",
+	}
+	brokerManifest := PluginManifest{
+		ID: hostBrokerPackageID, Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []PackageRole{PackageRoleOrganizer}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction},
+		Capabilities: []string{"apply", "health"},
+		Provides:     []string{"host.capability.enforce", string(hostprotocol.CapabilityProcessSpawn)},
+		Permissions:  []string{"process"}, Executable: brokerBinary, Transport: "ipc",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := supervisor.ConfigurePlugins(ctx, root, []PluginManifest{manifest}); err != nil {
+	if err := supervisor.ConfigurePlugins(ctx, root, []PluginManifest{workerManifest, brokerManifest}); err != nil {
 		t.Fatalf("start executable Worker Package: %v", err)
 	}
 	t.Cleanup(func() {
@@ -284,7 +296,7 @@ func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
 		}
 	})
 
-	endpoint, err := packageIPCEndpoint(root, manifest.ID)
+	endpoint, err := packageIPCEndpoint(root, workerManifest.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +310,7 @@ func TestExecutableWorkerPackageRunsDirectlyOnComputer(t *testing.T) {
 	if state.Status != StatusStopped || state.DesiredStatus != StatusStopped || state.Message != "Worker completed" {
 		t.Fatalf("unexpected direct Worker state: %+v", state)
 	}
-	lifecycle, err := supervisor.CheckPluginHealth(ctx, manifest.ID)
+	lifecycle, err := supervisor.CheckPluginHealth(ctx, workerManifest.ID)
 	if err != nil || lifecycle.Status != PluginStatusReady || !lifecycle.Ready {
 		t.Fatalf("Worker Package was not healthy after action: state=%+v err=%v", lifecycle, err)
 	}

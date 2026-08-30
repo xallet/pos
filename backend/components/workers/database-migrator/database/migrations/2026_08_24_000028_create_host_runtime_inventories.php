@@ -19,6 +19,7 @@ return new class extends Migration {
             $table->text('packages')->default('[]');
             $table->text('workers')->default('[]');
             $table->text('containers')->default('[]');
+            $table->text('packets')->default('[]');
             $table->text('relations')->default('[]');
             $table->text('installations')->default('[]');
             $table->text('display')->default('{}');
@@ -29,6 +30,7 @@ return new class extends Migration {
             'packages' => '[]',
             'workers' => '[]',
             'containers' => '[]',
+            'packets' => '[]',
             'relations' => '[]',
             'installations' => '[]',
             'display' => '{}',

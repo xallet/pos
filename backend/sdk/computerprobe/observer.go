@@ -91,7 +91,7 @@ func (p Probe) Observe(ctx context.Context, request computerprotocol.Request) (c
 		Schema: Schema, Platform: p.config.OS, Architecture: p.config.Arch,
 		Runtime: p.config.Runtime, CPUCount: cpuCount,
 		CPUCapacity: p.cpuCapacity(float64(cpuCount)), MemoryCapacityBytes: p.memoryCapacity(ctx),
-		Containerized: p.containerized(), Network: p.network(), ObservedAt: observedAt,
+		Containerized: p.containerized(), Network: ObserveNetwork(p.config.Interfaces, p.config.Addrs), ObservedAt: observedAt,
 	}, nil
 }
 
@@ -117,8 +117,16 @@ func (p Probe) memoryCapacity(ctx context.Context) uint64 {
 	}
 }
 
-func (p Probe) network() computerprotocol.Network {
-	interfaces, err := p.config.Interfaces()
+// ObserveNetwork returns routing-relevant shape without exposing interface
+// names, addresses, MAC addresses, gateways, or DNS configuration.
+func ObserveNetwork(interfacesFn Interfaces, addrsFn InterfaceAddrs) computerprotocol.Network {
+	if interfacesFn == nil {
+		interfacesFn = net.Interfaces
+	}
+	if addrsFn == nil {
+		addrsFn = func(iface net.Interface) ([]net.Addr, error) { return iface.Addrs() }
+	}
+	interfaces, err := interfacesFn()
 	if err != nil {
 		return computerprotocol.Network{}
 	}
@@ -128,7 +136,7 @@ func (p Probe) network() computerprotocol.Network {
 			continue
 		}
 		value.Online = true
-		addresses, addressErr := p.config.Addrs(iface)
+		addresses, addressErr := addrsFn(iface)
 		if addressErr != nil {
 			continue
 		}

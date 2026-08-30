@@ -3,11 +3,14 @@ package networkobserver
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	networkprotocol "github.com/akive/xallet/backend/protocol/network"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -40,6 +43,40 @@ func TestHandlerReturnsTypedNetworkObservation(t *testing.T) {
 	}
 	if observed.Protocol != networkprotocol.Version || observed.RequestID != input.RequestID || !observed.Healthy || observed.StatusCode != http.StatusNoContent {
 		t.Fatalf("unexpected network observation: %+v", observed)
+	}
+}
+
+type testAddress string
+
+func (value testAddress) Network() string { return "ip" }
+func (value testAddress) String() string  { return string(value) }
+
+func TestHandlerReturnsPrivacySafeComputerNetworkPacket(t *testing.T) {
+	now := time.Date(2026, 8, 30, 12, 0, 0, 0, time.UTC)
+	handler := NewHandler(Config{
+		Now: func() time.Time { return now },
+		Interfaces: func() ([]net.Interface, error) {
+			return []net.Interface{{Name: "secret-wifi-name", Flags: net.FlagUp}}, nil
+		},
+		Addrs: func(net.Interface) ([]net.Addr, error) { return []net.Addr{testAddress("192.168.55.9/24")}, nil },
+	})
+	input := packetprotocol.NewRequest("packets:network", packetprotocol.KindNetwork)
+	payload, _ := json.Marshal(input)
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "plugin:network", Operation: pluginprotocol.OperationObserve,
+		Surface: pluginprotocol.SurfaceObservation, Plugin: DefaultPluginID, PackageID: DefaultPluginID,
+		Kind: pluginprotocol.KindOrganizer, Intent: payload,
+	})
+	if !response.OK || response.Result == nil || response.Result.Observation == nil || len(response.Result.Observation.Packets) != 1 {
+		t.Fatalf("unexpected Packet response: %+v", response)
+	}
+	packet := response.Result.Observation.Packets[0]
+	if packet.ID != "packet:network:computer" || packet.Status != "available" {
+		t.Fatalf("unexpected Network Packet: %+v", packet)
+	}
+	encoded, _ := json.Marshal(response)
+	if strings.Contains(string(encoded), "secret-wifi-name") || strings.Contains(string(encoded), "192.168.55.9") {
+		t.Fatalf("Network Packet leaked native network detail: %s", encoded)
 	}
 }
 

@@ -81,6 +81,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		store.ControlPlane().SetVirtualizerPackageObserver(supervisor.ObserveVirtualizerPackages)
 		store.ControlPlane().SetComputerProcessPackageObserver(supervisor.ObserveComputerProcesses)
 		store.ControlPlane().SetDisplayPackageObserver(supervisor.ObserveHostDisplay)
+		store.ControlPlane().SetPacketPackageObserver(supervisor.ObserveComputerPackets)
 	}
 	surfaceRuntime := NewDisplaySurfaceRuntime(store, supervisor)
 	if supervisor != nil {

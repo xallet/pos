@@ -25,12 +25,12 @@ func (c *ControlPlane) computerInventoryRepository() packagekernel.ComputerInven
 }
 
 func (s *sqliteComputerInventoryStore) GetComputerInventory(nodeID string) (packagekernel.ComputerInventoryRecord, error) {
-	row := s.db.QueryRow(`SELECT node_id,entity_id,environment,engines,packages,workers,containers,relations,installations,display,observed_at FROM host_runtime_inventories WHERE node_id=?`, nodeID)
+	row := s.db.QueryRow(`SELECT node_id,entity_id,environment,engines,packages,workers,containers,packets,relations,installations,display,observed_at FROM host_runtime_inventories WHERE node_id=?`, nodeID)
 	return scanComputerInventory(row)
 }
 
 func (s *sqliteComputerInventoryStore) ListComputerInventories() ([]packagekernel.ComputerInventoryRecord, error) {
-	rows, err := s.db.Query(`SELECT node_id,entity_id,environment,engines,packages,workers,containers,relations,installations,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
+	rows, err := s.db.Query(`SELECT node_id,entity_id,environment,engines,packages,workers,containers,packets,relations,installations,display,observed_at FROM host_runtime_inventories ORDER BY node_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +69,8 @@ type computerInventoryScanner interface {
 
 func scanComputerInventory(scanner computerInventoryScanner) (packagekernel.ComputerInventoryRecord, error) {
 	var value HostRuntimeInventory
-	var environment, engines, packages, workers, containers, relations, installations, displayPayload, observed string
-	if err := scanner.Scan(&value.NodeID, &value.EntityID, &environment, &engines, &packages, &workers, &containers, &relations, &installations, &displayPayload, &observed); err != nil {
+	var environment, engines, packages, workers, containers, packets, relations, installations, displayPayload, observed string
+	if err := scanner.Scan(&value.NodeID, &value.EntityID, &environment, &engines, &packages, &workers, &containers, &packets, &relations, &installations, &displayPayload, &observed); err != nil {
 		return packagekernel.ComputerInventoryRecord{}, err
 	}
 	if environment != "" {
@@ -84,6 +84,7 @@ func scanComputerInventory(scanner computerInventoryScanner) (packagekernel.Comp
 	_ = json.Unmarshal([]byte(packages), &value.Packages)
 	_ = json.Unmarshal([]byte(workers), &value.Workers)
 	_ = json.Unmarshal([]byte(containers), &value.Containers)
+	_ = json.Unmarshal([]byte(packets), &value.Packets)
 	_ = json.Unmarshal([]byte(relations), &value.Relations)
 	_ = json.Unmarshal([]byte(installations), &value.Installations)
 	if displayPayload != "" {
@@ -125,6 +126,10 @@ func writeComputerInventory(db *sql.DB, value HostRuntimeInventory) error {
 	if err != nil {
 		return err
 	}
+	packetsPayload, err := json.Marshal(value.Packets)
+	if err != nil {
+		return err
+	}
 	relationsPayload, err := json.Marshal(value.Relations)
 	if err != nil {
 		return err
@@ -138,7 +143,7 @@ func writeComputerInventory(db *sql.DB, value HostRuntimeInventory) error {
 		return err
 	}
 	_, err = db.Exec(
-		`INSERT INTO host_runtime_inventories(node_id,entity_id,environment,engines,packages,workers,containers,relations,installations,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,environment=excluded.environment,engines=excluded.engines,packages=excluded.packages,workers=excluded.workers,containers=excluded.containers,relations=excluded.relations,installations=excluded.installations,display=excluded.display,observed_at=excluded.observed_at`,
+		`INSERT INTO host_runtime_inventories(node_id,entity_id,environment,engines,packages,workers,containers,packets,relations,installations,display,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET entity_id=excluded.entity_id,environment=excluded.environment,engines=excluded.engines,packages=excluded.packages,workers=excluded.workers,containers=excluded.containers,packets=excluded.packets,relations=excluded.relations,installations=excluded.installations,display=excluded.display,observed_at=excluded.observed_at`,
 		value.NodeID,
 		value.EntityID,
 		string(environmentPayload),
@@ -146,6 +151,7 @@ func writeComputerInventory(db *sql.DB, value HostRuntimeInventory) error {
 		string(packagesPayload),
 		string(workersPayload),
 		string(containersPayload),
+		string(packetsPayload),
 		string(relationsPayload),
 		string(installationsPayload),
 		string(displayPayload),
