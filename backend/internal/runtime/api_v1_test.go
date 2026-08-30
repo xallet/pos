@@ -121,7 +121,7 @@ func TestV1ObservationModeClaimsTheSameComputer(t *testing.T) {
 	}
 
 	response := request(http.MethodGet, "/v1/status", nil)
-	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership":"unowned"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"mode":"observe"`)) {
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership":"unowned"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"mode":"observe"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`"refresh_computer"`)) {
 		t.Fatalf("observation status: %d %s", response.Code, response.Body.String())
 	}
 	response = request(http.MethodGet, "/v1/computers", nil)
@@ -131,6 +131,14 @@ func TestV1ObservationModeClaimsTheSameComputer(t *testing.T) {
 	response = request(http.MethodGet, "/v1/activity", nil)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"computer.updated"`)) {
 		t.Fatalf("local activity: %d %s", response.Code, response.Body.String())
+	}
+	localOperation, err := control.CreateOperation("computer.refresh", "computer:"+identity.NodeID)
+	if err != nil || localOperation.EntityID != "" {
+		t.Fatalf("local observation Operation: %#v err=%v", localOperation, err)
+	}
+	response = request(http.MethodGet, "/v1/operations/"+localOperation.ID, nil)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(localOperation.ID)) {
+		t.Fatalf("local observation Operation status: %d %s", response.Code, response.Body.String())
 	}
 	response = request(http.MethodGet, "/v1/pockets", nil)
 	if response.Code != http.StatusConflict || !bytes.Contains(response.Body.Bytes(), []byte(`"ownership_required"`)) {
@@ -204,6 +212,11 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	observedAt := time.Now().UTC()
 	if err := control.applyHostRuntimeInventory(HostRuntimeInventory{
 		NodeID: setup.ComputerRegistration.ComputerID, EntityID: setup.Entity.ID, ObservedAt: observedAt,
+		Computer: Computer{
+			Network:                ComputerNetwork{InterfaceCount: 2, Online: true, PrivateNetwork: true},
+			OCIResourceObservation: ComputerOCIResourceObservation{NetworkComplete: true, VolumeComplete: true, ObservedAt: observedAt},
+			Health:                 ComputerHealth{ManagedNetworkCount: 1, ManagedVolumeCount: 1},
+		},
 		Packages:      []HostRuntimePackage{{ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerPackageID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
 		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerPackageID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
 		Relations:     []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "package:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
@@ -216,15 +229,26 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	var computer V1ComputerDetail
 	decode(response, &computer)
-	if len(computer.Software.Packages) != 2 || len(computer.Software.Installations) != 1 || !slices.Contains(computer.Software.Installations[0].Provides, "package:toolchain/python") {
-		t.Fatalf("computer software did not retain Package relationships: %#v", computer.Software)
+	if len(computer.Packages) != 2 {
+		t.Fatalf("Computer did not expose Package hierarchy: %#v", computer.Packages)
 	}
-	if len(computer.Software.Relations) != 1 || computer.Software.Relations[0].From != "package:homebrew/python@3.12" {
-		t.Fatalf("computer software did not expose graph relationships: %#v", computer.Software.Relations)
+	var manager V1ComputerPackage
+	for _, pkg := range computer.Packages {
+		if pkg.ID == packageManagerPackageID("homebrew") {
+			manager = pkg
+		}
 	}
-	if computer.Software.Packages[0].ObservedByPackageID == "" || computer.Software.Packages[0].ObservedAt.IsZero() ||
-		computer.Software.Installations[0].ObservedByPackageID == "" || computer.Software.Relations[0].ObservedByPackageID == "" {
-		t.Fatalf("computer software did not expose observation provenance: %#v", computer.Software)
+	if len(manager.Installations) != 1 || !slices.Contains(manager.Installations[0].Provides, "package:toolchain/python") {
+		t.Fatalf("installation evidence was not nested beneath its Manager Package: %#v", manager)
+	}
+	if len(computer.Relations) != 1 || computer.Relations[0].From != "package:homebrew/python@3.12" {
+		t.Fatalf("Computer did not expose typed relationships: %#v", computer.Relations)
+	}
+	if manager.ObservedByPackageID == "" || manager.ObservedAt.IsZero() || manager.Installations[0].ObservedByPackageID == "" || computer.Relations[0].ObservedByPackageID == "" {
+		t.Fatalf("Computer hierarchy did not expose observation provenance: %#v", computer)
+	}
+	if len(computer.Packets.Networks.Items) != 1 || computer.Packets.Networks.Items[0].Kind != "network" || computer.Packets.Volumes.Status != "complete" {
+		t.Fatalf("Computer did not expose Packet hierarchy: %#v", computer.Packets)
 	}
 	server.SetRuntimeComposition(RuntimeComposition{
 		APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "desktop", Configured: true,

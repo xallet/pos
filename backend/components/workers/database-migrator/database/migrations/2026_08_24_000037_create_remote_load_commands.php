@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'remote_load_commands', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('source_node_id');
@@ -43,6 +43,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'remote_load_commands');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'remote_load_commands');
     }
 };

@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        xallet_create_table($this->getConnection()->getSchemaBuilder(), 'node_endpoints', static function (Blueprint $table): void {
+        xallet_create_table(xallet_connection()->getSchemaBuilder(), 'node_endpoints', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('node_id');
             $table->text('capability');
@@ -27,6 +27,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'node_endpoints');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'node_endpoints');
     }
 };

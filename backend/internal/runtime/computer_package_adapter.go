@@ -21,10 +21,10 @@ func (s *Supervisor) ObserveComputer(ctx context.Context, observedAt time.Time) 
 	if s == nil || s.plugins == nil {
 		return Computer{}, fmt.Errorf("computer observer Package registry is unavailable")
 	}
-	s.reconcileMu.Lock()
+	s.computerPackageMu.RLock()
 	observer := s.computerPackage
 	packageID := s.computerPackageID
-	s.reconcileMu.Unlock()
+	s.computerPackageMu.RUnlock()
 	if observer == nil {
 		return Computer{}, fmt.Errorf("computer observer Package is not installed")
 	}

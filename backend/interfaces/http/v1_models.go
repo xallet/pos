@@ -436,11 +436,14 @@ type V1ComputerMonitorEntry struct {
 	RunningGuestComputerCount int                   `json:"runningGuestComputerCount,omitempty"`
 }
 
-// V1ComputerDetail combines the monitor entry with the observed Package,
-// Worker, Container, and relationship graph for a single Computer.
+// V1ComputerDetail is the complete privacy-safe Computer hierarchy. Packages
+// own their live Worker instances, Manager-created Containers, and installation
+// evidence. Packets are the separate non-software branch.
 type V1ComputerDetail struct {
 	V1ComputerMonitorEntry
-	Software V1ComputerSoftware `json:"software"`
+	Packages  []V1ComputerPackage  `json:"packages"`
+	Packets   V1ComputerPackets    `json:"packets"`
+	Relations []V1SoftwareRelation `json:"relations"`
 }
 
 // V1PairingToken is the public projection returned when a Computer pairing
@@ -513,18 +516,6 @@ type V1CapabilityExplanation struct {
 	Resolution V1CapabilityResolution `json:"resolution"`
 }
 
-// V1ComputerSoftware is the safe, product-level view of software Xallet
-// observed on a Computer. Every software unit is a Package; role-bearing
-// Packages can be installed evidence, execution environments, or active work
-// definitions. Workers and Containers are separate live observations.
-type V1ComputerSoftware struct {
-	Packages      []V1SoftwarePackage   `json:"packages"`
-	Workers       []V1SoftwareWorker    `json:"workers"`
-	Containers    []V1SoftwareContainer `json:"containers"`
-	Installations []V1Installation      `json:"installations"`
-	Relations     []V1SoftwareRelation  `json:"relations"`
-}
-
 type V1SoftwarePackage struct {
 	ID                  string    `json:"id"`
 	Name                string    `json:"name"`
@@ -539,6 +530,16 @@ type V1SoftwarePackage struct {
 	Provides            []string  `json:"provides,omitempty"`
 	ObservedByPackageID string    `json:"observedByPackageId"`
 	ObservedAt          time.Time `json:"observedAt"`
+}
+
+// V1ComputerPackage places runtime observations beneath the Package that owns
+// their identity or lifecycle. Workers instantiate this Package; Containers
+// appear only beneath the Manager Package that created them.
+type V1ComputerPackage struct {
+	V1SoftwarePackage
+	Workers       []V1SoftwareWorker    `json:"workers"`
+	Containers    []V1SoftwareContainer `json:"containers"`
+	Installations []V1Installation      `json:"installations"`
 }
 
 type V1Installation struct {
@@ -574,6 +575,33 @@ type V1SoftwareContainer struct {
 	Ownership           string    `json:"ownership,omitempty"`
 	ObservedByPackageID string    `json:"observedByPackageId"`
 	ObservedAt          time.Time `json:"observedAt"`
+	WorkerIDs           []string  `json:"workerIds"`
+}
+
+// V1ComputerPackets is the non-software half of the Computer hierarchy.
+// Packet identities are exposed only when an observer can report them without
+// leaking a path, address, serial number, or provider-native identifier.
+type V1ComputerPackets struct {
+	Volumes     V1PacketCollection `json:"volumes"`
+	Networks    V1PacketCollection `json:"networks"`
+	Peripherals V1PacketCollection `json:"peripherals"`
+}
+
+type V1PacketCollection struct {
+	Status        string     `json:"status"`
+	ManagedCount  int        `json:"managedCount,omitempty"`
+	ExternalCount int        `json:"externalCount,omitempty"`
+	Items         []V1Packet `json:"items"`
+	ObservedAt    time.Time  `json:"observedAt,omitempty"`
+}
+
+type V1Packet struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	ObservedAt   time.Time `json:"observedAt"`
 }
 
 type V1SoftwareRelation struct {

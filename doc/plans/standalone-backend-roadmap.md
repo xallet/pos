@@ -40,7 +40,7 @@ the desktop application being installed. Backend work takes priority in this
 order:
 
 1. establish Entity, Profile, Identity, Main/Sync Node, and Peer state;
-2. observe the target Computer's Packages, Workers, Containers, and Resources;
+2. observe the target Computer's Packages, Workers, Containers, and Packets;
 3. expose deterministic capability and health state;
 4. reconcile Pocket intent into approved provisioning Operations and Loads;
 5. persist approvals, operations, placements, events, and audit records across
@@ -73,7 +73,7 @@ Its work is intentionally client-facing:
 
 - first-run Entity/Profile setup and recovery-kit presentation;
 - passkey enrollment and approval prompts;
-- a product view of Computers, Packages, Workers, Containers, Resources,
+- a product view of Computers, Packages, Workers, Containers, Packets,
   Pockets, Loads, Operations, and Activity;
 - clear actions such as “Prepare Python” or “Start Pocket,” without exposing
   Manager IDs, adapter names, route leases, or provider-native details;

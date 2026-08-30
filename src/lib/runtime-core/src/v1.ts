@@ -23,6 +23,111 @@ export type XalletV1Status = {
   allowedActions: string[];
 };
 
+export type XalletV1SoftwarePackage = {
+  id: string;
+  name: string;
+  roles: Array<'organizer' | 'manager' | 'builder' | 'worker' | string>;
+  sourceKind?: string;
+  version?: string;
+  installedBy?: string;
+  runtimeId?: string;
+  capabilities?: string[];
+  status?: string;
+  ownership?: string;
+  provides?: string[];
+  observedByPackageId: string;
+  observedAt: string;
+};
+
+export type XalletV1Installation = {
+  id: string;
+  name: string;
+  version?: string;
+  status: string;
+  packageId: string;
+  provides?: string[];
+  observedByPackageId: string;
+  observedAt: string;
+};
+
+export type XalletV1Worker = {
+  id: string;
+  packageId: string;
+  builderPackageId?: string;
+  containerId?: string;
+  managerPackageId?: string;
+  status: string;
+  health?: string;
+  ownership?: string;
+  observedByPackageId: string;
+  observedAt: string;
+};
+
+export type XalletV1Container = {
+  id: string;
+  managerPackageId: string;
+  runtimeId?: string;
+  status: string;
+  health?: string;
+  ownership?: string;
+  observedByPackageId: string;
+  observedAt: string;
+  workerIds: string[];
+};
+
+export type XalletV1ComputerPackage = XalletV1SoftwarePackage & {
+  workers: XalletV1Worker[];
+  containers: XalletV1Container[];
+  installations: XalletV1Installation[];
+};
+
+export type XalletV1Packet = {
+  id: string;
+  kind: 'volume' | 'network' | 'peripheral';
+  name: string;
+  status: string;
+  capabilities?: string[];
+  observedAt: string;
+};
+
+export type XalletV1PacketCollection = {
+  status: 'complete' | 'partial' | 'not_observed' | 'unsupported' | string;
+  managedCount?: number;
+  externalCount?: number;
+  items: XalletV1Packet[];
+  observedAt?: string;
+};
+
+export type XalletV1ComputerPackets = {
+  volumes: XalletV1PacketCollection;
+  networks: XalletV1PacketCollection;
+  peripherals: XalletV1PacketCollection;
+};
+
+export type XalletV1ComputerRelation = {
+  from: string;
+  to: string;
+  kind: 'provides' | 'requires' | 'hosts' | 'creates' | 'contains' | 'observes' | 'uses' | string;
+  evidence?: string[];
+  confidence?: string;
+  observedByPackageId: string;
+  observedAt: string;
+};
+
+export type XalletV1Computer = {
+  nodeId: string;
+  platform?: string;
+  ownership: string;
+  placement: string;
+  trustLevel?: string;
+  lastSeen?: string;
+  observedAt?: string;
+  health: Record<string, unknown>;
+  packages: XalletV1ComputerPackage[];
+  packets: XalletV1ComputerPackets;
+  relations: XalletV1ComputerRelation[];
+};
+
 export type XalletV1Connection = {
   id: string;
   kind: 'account' | 'computer' | 'device';

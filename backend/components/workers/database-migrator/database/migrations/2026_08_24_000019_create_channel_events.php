@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'channel_events', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('account_link_id')->default('');
@@ -28,13 +28,13 @@ return new class extends Migration {
         xallet_add_column($schema, 'channel_events', 'logical_key', static function (Blueprint $table): void {
             $table->text('logical_key')->default('');
         });
-        $connection = $this->getConnection();
+        $connection = xallet_connection();
         $connection->statement("UPDATE channel_events SET logical_key=id WHERE logical_key=''");
         $connection->statement('CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_events_logical_key ON channel_events(logical_key)');
     }
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'channel_events');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'channel_events');
     }
 };

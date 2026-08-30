@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'package_observation_grants', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('entity_id');
@@ -35,7 +35,7 @@ return new class extends Migration {
 
     public function down(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_drop_table($schema, 'external_runtime_observations');
         xallet_drop_table($schema, 'package_observation_grants');
     }

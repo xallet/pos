@@ -2,7 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Builder;
+
+function xallet_connection(?string $name = null): Connection
+{
+    return Capsule::connection($name);
+}
 
 function xallet_create_table(Builder $schema, string $table, \Closure $definition): void
 {

@@ -7,7 +7,7 @@ of the `xallet-api-legacy` compatibility plugin: a host may expose either or
 both without changing the control plane.
 
 The daemon owns the HTTP listener, TLS, CORS, bearer-token checks, and audit
-boundary. The plugin only presents product resources through a narrow internal
+boundary. The plugin only presents product views through a narrow internal
 facade; it cannot access an engine socket, the control-plane database, a
 provider credential, or an unredacted host observation.
 
@@ -61,7 +61,7 @@ client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 ## Conventions
 
 - The default local URL is `http://127.0.0.1:8090`.
-- A resource response is `{ "data": { … } }`; a collection is
+- A single-object response is `{ "data": { … } }`; a collection is
   `{ "data": [ … ], "nextCursor": "…" }`.
 - Errors are `{ "error": { "code", "message", "details" } }`.
 - Actions return `202 Accepted` and a durable Operation. Read
@@ -76,7 +76,11 @@ client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 returns `ownership: unowned` and `mode: observe`. In this mode Xallet
 automatically maintains the local Computer inventory and Activity without an
 Entity or Profile. The read-only `status`, `computers`, `capabilities`,
-`composition`, and `activity` resources are available.
+`composition`, and `activity` views are available. The local Computer's
+`refresh` action is also available because it only repeats privacy-safe local
+observation; it does not establish authority or enable control. The returned
+Operation is durable with no Entity owner and can be followed through its
+individual Operation endpoint.
 
 Control, pairing, permissions, routing, synchronization, and remote features
 return `409 ownership_required`. `GET /v1/entity` returns
@@ -84,9 +88,9 @@ return `409 ownership_required`. `GET /v1/entity` returns
 remain available. Establishing or recovering an Entity claims the same local
 Computer ID and preserves its pre-ownership observation Activity.
 
-## Resources
+## Endpoint catalog
 
-| Resource | Endpoints | Use |
+| Surface | Endpoints | Use |
 | --- | --- | --- |
 | Status | `GET /v1/status` | Read `unowned`/`owned` ownership and `observe`/`control` mode. |
 | Entity | `GET`, `PUT /v1/entity` | Read or establish this Entity's Profile, owner Identity, and deterministic recovery seed. |
@@ -101,11 +105,45 @@ Computer ID and preserves its pre-ownership observation Activity.
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. A cross-Computer scale-down stops excess Loads before removing durable membership; remote stops may leave the Operation in `requires_approval`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
-| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. A Computer detail includes observed Packages, their roles, live Workers, Containers, and installation evidence. |
+| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. The detail endpoint returns the complete hierarchy: Packages with their Workers, Manager-created Containers, and installation evidence; Packets grouped as Volumes, Networks, and Peripherals; and typed cross-branch relationships. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Packages, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
 | Operations | `GET /v1/operations/{id}` | Durable state for a requested action. |
+
+### Computer hierarchy
+
+`GET /v1/computers/{id}` is the composed Computer view. There is no separate
+`/graph` or `/snapshot` endpoint: clients receive the complete privacy-safe
+hierarchy in one request and may use nested routes only for focused reads.
+
+```text
+/v1/computers/{computerId}
+├── /packages
+│   └── /{packageId}
+│       ├── /workers
+│       │   └── /{workerId}
+│       │       └── /packets
+│       └── /containers
+│           └── /{containerId}
+│               └── /workers
+└── /packets
+    ├── /volumes
+    │   └── /{packetId}
+    ├── /networks
+    │   └── /{packetId}
+    └── /peripherals
+        └── /{packetId}
+```
+
+Package roles are filters because a Package may have more than one role:
+`GET /v1/computers/{id}/packages?role=manager`. Package, Worker, Container,
+and Packet IDs must be percent-encoded when placed in a path segment.
+
+Packet collections report observation completeness even when privacy prevents
+Xallet from exposing individual identities. For example, Xallet can report an
+aggregate external Volume count without disclosing its mount path or
+engine-native name.
 
 ## Examples
 

@@ -10,8 +10,12 @@ Computer
   │   ├─ Organizer
   │   ├─ Manager
   │   ├─ Builder
-  │   └─ Worker
-  └─ Containers (created only for a Pocket)
+  │   ├─ Worker
+  │   └─ Containers (created only for a Pocket)
+  └─ Packets
+      ├─ Volumes
+      ├─ Networks
+      └─ Peripherals
 ```
 
 - **Computer** is the observed host or guest environment.
@@ -24,6 +28,8 @@ Computer
 - **Container** is materialized only when a Pocket asks for it. Its live state
   belongs to a Load/monitoring view, never the availability catalog. It is a
   Manager-created isolation boundary, not a Package role.
+- **Packet** is an observed non-software unit available to work. Volumes,
+  Networks, and Peripherals are Packet kinds; Packets have no Package role.
 
 Engines and runtimes are observed through their Packages. For example, Docker
 is a Manager Package that creates Containers. A virtualizer is an Organizer

@@ -5,7 +5,6 @@ declare(strict_types=1);
 
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Migrations\DatabaseMigrationRepository;
-use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Filesystem\Filesystem;
@@ -65,6 +64,9 @@ try {
     if (!is_dir($parent) && !mkdir($parent, 0755, true) && !is_dir($parent)) {
         throw new RuntimeException("unable to create database directory: {$parent}");
     }
+    if (!is_file($database) && !touch($database)) {
+        throw new RuntimeException("unable to create SQLite database: {$database}");
+    }
 
     $capsule = new Capsule();
     $capsule->addConnection([
@@ -75,7 +77,6 @@ try {
     ]);
     $capsule->setAsGlobal();
     $capsule->bootEloquent();
-    Migration::setConnectionResolver($capsule->getDatabaseManager());
 
     $connection = $capsule->getConnection();
     $connection->statement('PRAGMA busy_timeout = 5000');
@@ -92,8 +93,8 @@ try {
     $migrator = new Migrator(
         $repository,
         $capsule->getDatabaseManager(),
-        new Dispatcher(),
-        new Filesystem()
+        new Filesystem(),
+        new Dispatcher()
     );
     $migrator->run([$migrationsPath]);
 

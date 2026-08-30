@@ -10,13 +10,16 @@ import (
 var ErrOperationNotFound = errors.New("operation not found")
 
 func (c *ControlPlane) CreateOperation(kind, subject string) (Operation, error) {
+	entityID := ""
 	entity, err := c.GetEntity()
-	if err != nil {
+	if err == nil {
+		entityID = entity.ID
+	} else if !errors.Is(err, ErrControlPlaneNotConfigured) {
 		return Operation{}, err
 	}
 	now := c.now()
 	value := Operation{
-		ID: routingID("operation"), EntityID: entity.ID,
+		ID: routingID("operation"), EntityID: entityID,
 		Kind: strings.TrimSpace(kind), Subject: strings.TrimSpace(subject),
 		Status: OperationAccepted, CreatedAt: now, UpdatedAt: now,
 	}
@@ -26,7 +29,9 @@ func (c *ControlPlane) CreateOperation(kind, subject string) (Operation, error) 
 	if err := c.operationRepository().CreateOperation(value); err != nil {
 		return Operation{}, err
 	}
-	c.audit(entity.ID, "OPERATION_CREATED", value.ID, map[string]any{"kind": value.Kind, "subject": value.Subject})
+	if entityID != "" {
+		c.audit(entityID, "OPERATION_CREATED", value.ID, map[string]any{"kind": value.Kind, "subject": value.Subject})
+	}
 	return value, nil
 }
 

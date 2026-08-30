@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'account_bindings', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('entity_id');
@@ -34,11 +34,11 @@ return new class extends Migration {
         xallet_add_column($schema, 'account_bindings', 'provider_account_id', static function (Blueprint $table): void {
             $table->text('provider_account_id')->default('');
         });
-        $this->getConnection()->statement('CREATE INDEX IF NOT EXISTS idx_bindings_account ON account_bindings(account_link_id,status)');
+        xallet_connection()->statement('CREATE INDEX IF NOT EXISTS idx_bindings_account ON account_bindings(account_link_id,status)');
     }
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'account_bindings');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'account_bindings');
     }
 };

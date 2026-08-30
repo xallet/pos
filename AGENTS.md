@@ -13,6 +13,11 @@
   changing the runtime to `control` mode. Pockets, actions, permissions,
   pairing, routing, sync, and remote access require ownership.
 - Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software performing an active task). A running Package is a Worker instance; Container describes an isolation boundary and is managed by a Manager. The retired generic runtime term is not a product concept.
+- Computer environment vocabulary: every observed non-software unit made
+  available to work is a Packet. Packets are categorized as Volume, Network,
+  or Peripheral. A Packet is not a Package role and is not a generic synonym
+  for CPU/memory limits, HTTP resources, provider-native objects, or network
+  traffic. Product APIs and clients use `packet`/`packets` for this branch.
 - Package graph relationships use only `provides`, `requires`, `hosts`,
   `creates`, `contains`, `observes`, and `uses`; capability or role requirements
   that do not name a graph object remain structured requirements.

@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        xallet_create_table($this->getConnection()->getSchemaBuilder(), 'remote_load_log_nonces', static function (Blueprint $table): void {
+        xallet_create_table(xallet_connection()->getSchemaBuilder(), 'remote_load_log_nonces', static function (Blueprint $table): void {
             $table->text('nonce')->primary();
             $table->text('source_node_id');
             $table->text('load_id');
@@ -20,6 +20,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'remote_load_log_nonces');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'remote_load_log_nonces');
     }
 };

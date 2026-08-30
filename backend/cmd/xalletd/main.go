@@ -172,18 +172,6 @@ func main() {
 			}
 		}
 		publishRuntimeInventory()
-		go func() {
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					publishRuntimeInventory()
-				}
-			}
-		}()
 		controlPlane.StartWorker()
 	}
 	// Reconciliation begins only after the control URL is known. A QEMU guest

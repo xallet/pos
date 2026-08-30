@@ -77,9 +77,15 @@ automation, or service work.
 
 A **Container** is an optional isolation boundary managed by a Manager. A
 running Package is observed as a Worker instance with health, capabilities,
-resource state, and events. Reusable execution capabilities belong to Builder
+Packet use, and events. Reusable execution capabilities belong to Builder
   Packages; the package model is defined in
   [Software Package Model](software-package-model.md).
+
+The other side of a Computer is its **Packets**: non-software units available
+to work. A Packet is a **Volume**, **Network**, or **Peripheral**. Packages and
+Workers can use Packets, while trusted Organizer Packages observe or control
+them. Packet is the product name for this branch; CPU/memory limits and
+provider-native objects keep their narrower implementation terminology.
 
 ### What you can do with it
 

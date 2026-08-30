@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"time"
 
 	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 )
@@ -51,10 +52,7 @@ func (f serverInterfaceFacade) V1Computer(id string) (httpinterface.V1ComputerDe
 			if monitorErr != nil {
 				return httpinterface.V1ComputerDetail{}, false, monitorErr
 			}
-			return httpinterface.V1ComputerDetail{
-				V1ComputerMonitorEntry: monitor,
-				Software:               emptyV1ComputerSoftware(),
-			}, true, nil
+			return emptyV1ComputerDetail(monitor), true, nil
 		}
 		value, detailErr := v1ComputerDetail(entry, inventory)
 		if detailErr != nil {
@@ -108,65 +106,129 @@ func v1ComputerMonitorFromRuntime(value ComputerMonitorEntry) (httpinterface.V1C
 	return result, nil
 }
 
-func emptyV1ComputerSoftware() V1ComputerSoftware {
-	return V1ComputerSoftware{
-		Packages: []V1SoftwarePackage{}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{},
-		Installations: []V1Installation{}, Relations: []V1SoftwareRelation{},
+func emptyV1ComputerDetail(monitor httpinterface.V1ComputerMonitorEntry) V1ComputerDetail {
+	return V1ComputerDetail{
+		V1ComputerMonitorEntry: monitor,
+		Packages:               []V1ComputerPackage{},
+		Packets:                emptyV1ComputerPackets(),
+		Relations:              []V1SoftwareRelation{},
+	}
+}
+
+func emptyV1ComputerPackets() V1ComputerPackets {
+	empty := func(status string) V1PacketCollection {
+		return V1PacketCollection{Status: status, Items: []V1Packet{}}
+	}
+	return V1ComputerPackets{
+		Volumes: empty("not_observed"), Networks: empty("not_observed"), Peripherals: empty("unsupported"),
 	}
 }
 
 func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) (V1ComputerDetail, error) {
-	software := V1ComputerSoftware{
-		Packages:      make([]V1SoftwarePackage, 0, len(inventory.Packages)),
-		Workers:       make([]V1SoftwareWorker, 0, len(inventory.Workers)),
-		Containers:    make([]V1SoftwareContainer, 0, len(inventory.Containers)),
-		Installations: make([]V1Installation, 0, len(inventory.Installations)),
-		Relations:     make([]V1SoftwareRelation, 0, len(inventory.Relations)),
-	}
+	packages := make([]V1ComputerPackage, 0, len(inventory.Packages))
+	packageIndexes := make(map[string]int, len(inventory.Packages))
+	relations := make([]V1SoftwareRelation, 0, len(inventory.Relations))
 	provides := map[string][]string{}
 	for _, relation := range inventory.Relations {
 		if relation.Kind == "provides" {
 			provides[relation.From] = append(provides[relation.From], relation.To)
 		}
-	}
-	for _, pkg := range inventory.Installations {
-		software.Installations = append(software.Installations, V1Installation{
-			ID: pkg.ID, Name: pkg.Name, Version: pkg.Version, Status: pkg.Status, PackageID: pkg.PackageID,
-			Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
-		})
+		relations = append(relations, V1SoftwareRelation{From: relation.From, To: relation.To, Kind: relation.Kind, Evidence: append([]string(nil), relation.Evidence...), Confidence: relation.Confidence, ObservedByPackageID: relation.ObservedByPackageID, ObservedAt: relation.ObservedAt})
 	}
 	for _, pkg := range inventory.Packages {
-		software.Packages = append(software.Packages, V1SoftwarePackage{
+		packageIndexes[pkg.ID] = len(packages)
+		packages = append(packages, V1ComputerPackage{V1SoftwarePackage: V1SoftwarePackage{
 			ID: pkg.ID, Name: pkg.Name, Roles: packageRoleStrings(pkg.Roles), SourceKind: pkg.SourceKind, Version: pkg.Version,
 			InstalledBy: pkg.InstalledBy, RuntimeID: string(pkg.RuntimeID), Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status,
 			Ownership: pkg.Ownership, Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
+		}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}})
+	}
+	for _, installation := range inventory.Installations {
+		index, ok := packageIndexes[installation.PackageID]
+		if !ok {
+			continue
+		}
+		packages[index].Installations = append(packages[index].Installations, V1Installation{
+			ID: installation.ID, Name: installation.Name, Version: installation.Version, Status: installation.Status, PackageID: installation.PackageID,
+			Provides: append([]string(nil), provides[installation.ID]...), ObservedByPackageID: installation.ObservedByPackageID, ObservedAt: installation.ObservedAt,
 		})
 	}
 	for _, worker := range inventory.Workers {
-		software.Workers = append(software.Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
+		index, ok := packageIndexes[worker.PackageID]
+		if !ok {
+			continue
+		}
+		packages[index].Workers = append(packages[index].Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
 	}
 	for _, container := range inventory.Containers {
-		software.Containers = append(software.Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt})
-	}
-	for _, relation := range inventory.Relations {
-		software.Relations = append(software.Relations, V1SoftwareRelation{From: relation.From, To: relation.To, Kind: relation.Kind, Evidence: append([]string(nil), relation.Evidence...), Confidence: relation.Confidence, ObservedByPackageID: relation.ObservedByPackageID, ObservedAt: relation.ObservedAt})
-	}
-	sort.Slice(software.Installations, func(i, j int) bool { return software.Installations[i].ID < software.Installations[j].ID })
-	sort.Slice(software.Packages, func(i, j int) bool { return software.Packages[i].ID < software.Packages[j].ID })
-	sort.Slice(software.Workers, func(i, j int) bool { return software.Workers[i].ID < software.Workers[j].ID })
-	sort.Slice(software.Containers, func(i, j int) bool { return software.Containers[i].ID < software.Containers[j].ID })
-	sort.Slice(software.Relations, func(i, j int) bool {
-		if software.Relations[i].From != software.Relations[j].From {
-			return software.Relations[i].From < software.Relations[j].From
+		index, ok := packageIndexes[container.ManagerPackageID]
+		if !ok {
+			continue
 		}
-		if software.Relations[i].To != software.Relations[j].To {
-			return software.Relations[i].To < software.Relations[j].To
+		workerIDs := make([]string, 0)
+		for _, worker := range inventory.Workers {
+			if worker.ContainerID == container.ID {
+				workerIDs = append(workerIDs, worker.ID)
+			}
 		}
-		return software.Relations[i].Kind < software.Relations[j].Kind
+		sort.Strings(workerIDs)
+		packages[index].Containers = append(packages[index].Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt, WorkerIDs: workerIDs})
+	}
+	for index := range packages {
+		sort.Slice(packages[index].Installations, func(i, j int) bool { return packages[index].Installations[i].ID < packages[index].Installations[j].ID })
+		sort.Slice(packages[index].Workers, func(i, j int) bool { return packages[index].Workers[i].ID < packages[index].Workers[j].ID })
+		sort.Slice(packages[index].Containers, func(i, j int) bool { return packages[index].Containers[i].ID < packages[index].Containers[j].ID })
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	sort.Slice(relations, func(i, j int) bool {
+		if relations[i].From != relations[j].From {
+			return relations[i].From < relations[j].From
+		}
+		if relations[i].To != relations[j].To {
+			return relations[i].To < relations[j].To
+		}
+		return relations[i].Kind < relations[j].Kind
 	})
 	monitor, err := v1ComputerMonitorFromRuntime(entry)
 	if err != nil {
 		return V1ComputerDetail{}, err
 	}
-	return V1ComputerDetail{V1ComputerMonitorEntry: monitor, Software: software}, nil
+	return V1ComputerDetail{V1ComputerMonitorEntry: monitor, Packages: packages, Packets: v1ComputerPackets(inventory), Relations: relations}, nil
+}
+
+func v1ComputerPackets(inventory HostRuntimeInventory) V1ComputerPackets {
+	observation := inventory.Computer.OCIResourceObservation
+	packets := emptyV1ComputerPackets()
+	packets.Volumes.Status = v1PacketObservationStatus(observation.VolumeComplete, observation.ObservedAt)
+	packets.Volumes.ManagedCount = inventory.Computer.Health.ManagedVolumeCount
+	packets.Volumes.ExternalCount = inventory.Computer.Health.ExternalVolumeCount
+	packets.Volumes.ObservedAt = observation.ObservedAt
+	packets.Networks.Status = v1PacketObservationStatus(observation.NetworkComplete, inventory.ObservedAt)
+	packets.Networks.ManagedCount = inventory.Computer.Health.ManagedNetworkCount
+	packets.Networks.ExternalCount = inventory.Computer.Health.ExternalNetworkCount
+	packets.Networks.ObservedAt = inventory.ObservedAt
+	capabilities := []string{}
+	status := "unavailable"
+	if inventory.Computer.Network.Online {
+		status = "available"
+		capabilities = append(capabilities, "network.online")
+	}
+	if inventory.Computer.Network.PrivateNetwork {
+		capabilities = append(capabilities, "network.private")
+	}
+	packets.Networks.Items = append(packets.Networks.Items, V1Packet{
+		ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: status,
+		Capabilities: capabilities, ObservedAt: inventory.ObservedAt,
+	})
+	return packets
+}
+
+func v1PacketObservationStatus(complete bool, observedAt time.Time) string {
+	if complete {
+		return "complete"
+	}
+	if observedAt.IsZero() {
+		return "not_observed"
+	}
+	return "partial"
 }

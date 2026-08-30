@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'account_links', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('entity_id');
@@ -24,12 +24,12 @@ return new class extends Migration {
             $table->text('updated_at');
             $table->unique(['entity_id', 'adapter_id', 'provider', 'provider_account_id']);
         });
-        $this->getConnection()->statement('CREATE INDEX IF NOT EXISTS idx_accounts_lookup ON account_links(adapter_id,provider,provider_account_id,status)');
-        $this->getConnection()->statement('CREATE UNIQUE INDEX IF NOT EXISTS idx_account_links_logical_identity ON account_links(entity_id,provider,provider_account_id)');
+        xallet_connection()->statement('CREATE INDEX IF NOT EXISTS idx_accounts_lookup ON account_links(adapter_id,provider,provider_account_id,status)');
+        xallet_connection()->statement('CREATE UNIQUE INDEX IF NOT EXISTS idx_account_links_logical_identity ON account_links(entity_id,provider,provider_account_id)');
     }
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'account_links');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'account_links');
     }
 };

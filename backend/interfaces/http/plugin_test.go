@@ -518,11 +518,31 @@ func (computerFacade) V1Computer(id string) (V1ComputerDetail, bool, error) {
 	if id != "computer:one" {
 		return V1ComputerDetail{}, false, nil
 	}
-	return V1ComputerDetail{V1ComputerMonitorEntry: V1ComputerMonitorEntry{NodeID: id, Platform: "desktop"}, Software: V1ComputerSoftware{}}, true, nil
+	return V1ComputerDetail{
+		V1ComputerMonitorEntry: V1ComputerMonitorEntry{NodeID: id, Platform: "desktop"},
+		Packages: []V1ComputerPackage{{
+			V1SoftwarePackage: V1SoftwarePackage{ID: "xallet.io/manager", Name: "Manager", Roles: []string{"manager", "worker"}},
+			Workers:           []V1SoftwareWorker{{ID: "worker:one", PackageID: "xallet.io/manager", ContainerID: "container:one"}},
+			Containers:        []V1SoftwareContainer{{ID: "container:one", ManagerPackageID: "xallet.io/manager", WorkerIDs: []string{"worker:one"}}},
+			Installations:     []V1Installation{},
+		}},
+		Packets: V1ComputerPackets{
+			Volumes:     V1PacketCollection{Status: "not_observed", Items: []V1Packet{}},
+			Networks:    V1PacketCollection{Status: "complete", Items: []V1Packet{{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available"}}},
+			Peripherals: V1PacketCollection{Status: "unsupported", Items: []V1Packet{}},
+		},
+		Relations: []V1SoftwareRelation{{From: "worker:one", To: "packet:network:computer", Kind: "uses"}},
+	}, true, nil
 }
 
 func (computerFacade) V1ComputerAction(id string, input V1ActionInput) (V1Operation, error) {
 	return V1Operation{ID: "operation:" + id, Kind: "computer." + input.Action, Status: "accepted"}, nil
+}
+
+type observationComputerFacade struct{ computerFacade }
+
+func (observationComputerFacade) V1Status() (V1Status, error) {
+	return V1Status{Ownership: "unowned", Mode: "observe", ComputerID: "computer:one"}, nil
 }
 
 func TestV1HandlerOwnsComputerRoutes(t *testing.T) {
@@ -533,12 +553,39 @@ func TestV1HandlerOwnsComputerRoutes(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"computer:one"`) {
 		t.Fatalf("computer list: %d %s", response.Code, response.Body.String())
 	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packages"`) || !strings.Contains(response.Body.String(), `"packets"`) || strings.Contains(response.Body.String(), `"software"`) {
+		t.Fatalf("Computer hierarchy: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packages/xallet.io%2Fmanager/workers", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"worker:one"`) {
+		t.Fatalf("nested Package Workers: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packets/networks/packet:network:computer", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"kind":"network"`) {
+		t.Fatalf("nested Network Packet: %d %s", response.Code, response.Body.String())
+	}
 	request = httptest.NewRequest(http.MethodPost, "/v1/computers/computer:one/actions", strings.NewReader(`{"action":"refresh"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response = httptest.NewRecorder()
 	routes[0].Handler.ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"computer.refresh"`) {
 		t.Fatalf("computer action: %d %s", response.Code, response.Body.String())
+	}
+
+	routes = NewV1Plugin().Routes(observationComputerFacade{})
+	request = httptest.NewRequest(http.MethodPost, "/v1/computers/computer:one/actions", strings.NewReader(`{"action":"refresh"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"computer.refresh"`) {
+		t.Fatalf("observation-mode Computer refresh: %d %s", response.Code, response.Body.String())
 	}
 }
 

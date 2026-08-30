@@ -315,36 +315,28 @@ func commandPackages(ctx context.Context, client *apiClient, args []string, stdo
 			if strings.TrimSpace(computer.NodeID) == "" {
 				continue
 			}
-			value, err := client.request(ctx, http.MethodGet, "/v1/computers/"+url.PathEscape(computer.NodeID), nil)
+			value, err := client.request(ctx, http.MethodGet, "/v1/computers/"+url.PathEscape(computer.NodeID)+"/packages", nil)
 			if err != nil {
 				return err
 			}
-			result = append(result, value)
+			encoded, err := json.Marshal(map[string]any{"computerId": computer.NodeID, "packages": json.RawMessage(value)})
+			if err != nil {
+				return err
+			}
+			result = append(result, encoded)
 		}
 		return writeJSON(stdout, result)
-	case "graph":
-		if len(args) != 2 {
-			return errors.New("usage: xallet packages graph COMPUTER_ID")
-		}
-		return packagesForComputer(ctx, client, args[1], stdout)
 	default:
 		return fmt.Errorf("unknown packages command %q", args[0])
 	}
 }
 
 func packagesForComputer(ctx context.Context, client *apiClient, computerID string, stdout io.Writer) error {
-	value, err := client.request(ctx, http.MethodGet, "/v1/computers/"+url.PathEscape(computerID), nil)
+	value, err := client.request(ctx, http.MethodGet, "/v1/computers/"+url.PathEscape(computerID)+"/packages", nil)
 	if err != nil {
 		return err
 	}
-	var detail struct {
-		NodeID   string          `json:"nodeId"`
-		Software json.RawMessage `json:"software"`
-	}
-	if err := json.Unmarshal(value, &detail); err != nil {
-		return fmt.Errorf("decode Computer: %w", err)
-	}
-	return writeJSON(stdout, map[string]any{"computerId": detail.NodeID, "software": json.RawMessage(detail.Software)})
+	return writeJSON(stdout, map[string]any{"computerId": computerID, "packages": json.RawMessage(value)})
 }
 
 func commandCapabilities(ctx context.Context, client *apiClient, args []string, stdout io.Writer) error {
@@ -548,7 +540,7 @@ Commands:
   status                                  Read the local Xallet's product status
   entity show|security|create              Establish or inspect Entity ownership
   computers list|show|refresh              Inspect or refresh trusted Computers
-  packages list|graph                      Inspect observed Package graphs
+  packages list                            Inspect observed Package hierarchies
   capabilities list|explain                Inspect available or blocked abilities
   pockets list|show|apply|start|stop       Declare and control Pocket intent
   loads list|show|start|stop|restart       Inspect and control live work
@@ -581,7 +573,7 @@ func writeComputersUsage(writer io.Writer) {
 }
 
 func writePackagesUsage(writer io.Writer) {
-	fmt.Fprint(writer, "Usage:\n  xallet packages list [COMPUTER_ID]\n  xallet packages graph COMPUTER_ID\n\nA Package graph includes installed Packages, live Workers, managed Containers, and their safe relationships.\n")
+	fmt.Fprint(writer, "Usage:\n  xallet packages list [COMPUTER_ID]\n\nEach Package includes its installation evidence, live Workers, and Manager-created Containers.\n")
 }
 
 func writePocketsUsage(writer io.Writer) {

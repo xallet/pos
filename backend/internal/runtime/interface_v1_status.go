@@ -22,7 +22,7 @@ func (f serverInterfaceFacade) V1Status() (httpinterface.V1Status, error) {
 		Ownership:      "unowned",
 		Mode:           "observe",
 		ComputerID:     identity.NodeID,
-		AllowedActions: []string{"establish_entity", "recover_entity"},
+		AllowedActions: []string{"refresh_computer", "establish_entity", "recover_entity"},
 	}
 	if inventory, inventoryErr := control.GetHostRuntimeInventory(identity.NodeID); inventoryErr == nil {
 		value.ObservedAt = inventory.ObservedAt

@@ -77,6 +77,37 @@ func TestObserveComputerUsesSelectedOrganizerPackage(t *testing.T) {
 	}
 }
 
+func TestObserveComputerDoesNotReenterReconcileLock(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	observer := &recordingComputerObserverPackage{}
+	supervisor.plugins.Register(observer)
+	if err := supervisor.ApplyPluginComposition(context.Background(), []PluginManifest{{
+		ID: computerObserverPackageID, Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []PackageRole{PackageRoleOrganizer}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
+		Surfaces: []pluginprotocol.Surface{pluginprotocol.SurfaceObservation}, Provides: []string{"computer.environment"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	supervisor.reconcileMu.Lock()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := supervisor.ObserveComputer(context.Background(), time.Now().UTC())
+		finished <- err
+	}()
+	select {
+	case err := <-finished:
+		supervisor.reconcileMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		supervisor.reconcileMu.Unlock()
+		t.Fatal("Computer observation re-entered the reconciliation lock")
+	}
+}
+
 func TestExplicitCompositionWithoutComputerObserverDoesNotProbeHostDirectly(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)

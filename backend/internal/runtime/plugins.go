@@ -502,6 +502,8 @@ func (s *Supervisor) configureVirtualizerOrganizerPackagesLocked(manifests []Plu
 }
 
 func (s *Supervisor) configureComputerObserverPackagesLocked(manifests []PluginManifest) {
+	s.computerPackageMu.Lock()
+	defer s.computerPackageMu.Unlock()
 	s.computerPackage = nil
 	s.computerPackageID = ""
 	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "computer.environment", packageprotocol.RoleOrganizer)

@@ -36,6 +36,21 @@ by a Manager Package, and may contain zero or more Workers. It is never a
 Package role. A Worker may also run directly on a Computer or inside a virtual
 Computer.
 
+Software is only one branch of a Computer observation. An observed non-software
+unit made available to Packages and Workers is a **Packet**. Packets have one
+of three kinds:
+
+- **Volume** — durable or temporary storage;
+- **Network** — a connectivity boundary; or
+- **Peripheral** — a physical or virtual device capability.
+
+A Packet is not a Package and has no Package role. It is also not a generic
+replacement for implementation uses of “resource,” such as CPU and memory
+limits, HTTP response objects, provider-native objects, or network traffic.
+Packages and Workers may have `uses` relationships to Packets, and observer
+Packages may have `observes` relationships to Packets, through the same typed
+graph.
+
 Package relationships use a small canonical vocabulary:
 
 - `provides` — the source Package supplies or publishes the target Package.
@@ -115,10 +130,15 @@ The public inventory shape is:
 
 ```text
 Computer
-  ├─ Packages (roles: Organizer, Manager, Builder, Worker)
-  ├─ Workers (live instances of Worker Packages)
-  ├─ Containers (Manager-created isolation boundaries)
-  ├─ installation observations
+  ├─ Packages
+  │   ├─ roles: Organizer, Manager, Builder, Worker
+  │   ├─ Workers (live instances of Worker Packages)
+  │   ├─ Containers (Manager-created isolation boundaries)
+  │   └─ installation observations
+  ├─ Packets
+  │   ├─ Volumes
+  │   ├─ Networks
+  │   └─ Peripherals
   └─ typed relationships
 ```
 

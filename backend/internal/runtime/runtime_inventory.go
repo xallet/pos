@@ -40,6 +40,17 @@ func computerInventoryObservationContext(ctx context.Context) (context.Context, 
 func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, engines []EngineInventory) (HostRuntimeInventory, error) {
 	ctx, cancel := computerInventoryObservationContext(ctx)
 	defer cancel()
+
+	// Observer Packages are persistent JSON-lines processes. Keep one complete
+	// inventory request in flight at a time so periodic reconciliation, an
+	// explicit client refresh, and startup discovery cannot interleave requests
+	// on the same Package IPC stream.
+	select {
+	case c.inventoryObservation <- struct{}{}:
+		defer func() { <-c.inventoryObservation }()
+	case <-ctx.Done():
+		return HostRuntimeInventory{}, fmt.Errorf("wait for current Computer observation: %w", ctx.Err())
+	}
 	entity, entityErr := c.GetEntity()
 	owned := entityErr == nil
 	if entityErr != nil && !errors.Is(entityErr, ErrControlPlaneNotConfigured) {

@@ -23,15 +23,16 @@ The model is deliberately small:
 
 ```text
 Computer
-  ├─ Xallet Runtime
-  │   └─ Organizers
-  ├─ Managers
   ├─ Packages
   │   ├─ Organizers
   │   ├─ Managers
   │   ├─ Builders
-  │   └─ Workers
-  └─ Containers
+  │   ├─ Workers
+  │   └─ Containers
+  └─ Packets
+      ├─ Volumes
+      ├─ Networks
+      └─ Peripherals
 ```
 
 Every software unit observed on a Computer is a **Package**. Its role describes
@@ -39,9 +40,16 @@ what it does; its runtime state describes whether it is installed, available,
 or running. A running Package is a **Worker** instance. A **Container** is an
 optional isolation boundary around a Worker, not a software role.
 
+Every observed non-software unit made available to that work is a **Packet**.
+A Packet is a Volume, Network, or Peripheral. “Resource” remains an
+implementation term for concepts such as CPU/memory limits and provider-native
+objects; it is not the name of this product branch.
+
 ```text
 Organizer → Manager → Builder → Worker
 Manager ──creates/manages──> Container ──contains──> Worker
+Package or Worker ──uses──> Packet
+Observer Package ──observes──> Packet
 ```
 
 This is an operational relationship, not an assertion that an Organizer owns

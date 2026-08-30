@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        xallet_create_table($this->getConnection()->getSchemaBuilder(), 'load_replica_members', static function (Blueprint $table): void {
+        xallet_create_table(xallet_connection()->getSchemaBuilder(), 'load_replica_members', static function (Blueprint $table): void {
             $table->text('parent_load_id');
             $table->integer('ordinal');
             $table->text('load_id')->unique();
@@ -22,6 +22,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'load_replica_members');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'load_replica_members');
     }
 };

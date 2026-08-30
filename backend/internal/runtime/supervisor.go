@@ -79,6 +79,7 @@ type Supervisor struct {
 	intentionalStops               map[string]bool
 	reconcileMu                    sync.Mutex
 	packageSelectionMu             sync.RWMutex
+	computerPackageMu              sync.RWMutex
 	reconcileWake                  chan struct{}
 	vmMu                           sync.Mutex
 	driveMountMu                   sync.Mutex

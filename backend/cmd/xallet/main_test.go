@@ -91,8 +91,8 @@ func TestPackagesListReadsComputerDetailsThroughV1(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/computers":
 			return testResponse(r, http.StatusOK, `{"data":[{"nodeId":"computer:one"}]}`)
-		case "/v1/computers/computer:one":
-			return testResponse(r, http.StatusOK, `{"data":{"nodeId":"computer:one","software":{"packages":[{"id":"pkg:git","roles":["manager"]}],"workers":[],"containers":[],"installations":[],"relations":[]}}}`)
+		case "/v1/computers/computer:one/packages":
+			return testResponse(r, http.StatusOK, `{"data":[{"id":"pkg:git","roles":["manager"],"workers":[],"containers":[],"installations":[]}]}`)
 		default:
 			t.Fatalf("unexpected request: %s", r.URL.Path)
 			return nil
@@ -103,7 +103,7 @@ func TestPackagesListReadsComputerDetailsThroughV1(t *testing.T) {
 	if err := commandPackages(context.Background(), client, []string{"list"}, &stdout); err != nil {
 		t.Fatalf("command packages: %v", err)
 	}
-	if got, want := strings.Join(requests, ","), "/v1/computers,/v1/computers/computer:one"; got != want {
+	if got, want := strings.Join(requests, ","), "/v1/computers,/v1/computers/computer:one/packages"; got != want {
 		t.Fatalf("requests = %s, want %s", got, want)
 	}
 	if !strings.Contains(stdout.String(), `"pkg:git"`) {

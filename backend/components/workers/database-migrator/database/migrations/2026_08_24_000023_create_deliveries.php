@@ -10,7 +10,7 @@ require_once __DIR__ . '/../migration_support.php';
 return new class extends Migration {
     public function up(): void
     {
-        $schema = $this->getConnection()->getSchemaBuilder();
+        $schema = xallet_connection()->getSchemaBuilder();
         xallet_create_table($schema, 'deliveries', static function (Blueprint $table): void {
             $table->text('id')->primary();
             $table->text('entity_id');
@@ -37,7 +37,7 @@ return new class extends Migration {
         xallet_add_column($schema, 'deliveries', 'content_id', static function (Blueprint $table): void {
             $table->text('content_id')->default('');
         });
-        $connection = $this->getConnection();
+        $connection = xallet_connection();
         $connection->statement('CREATE INDEX IF NOT EXISTS idx_deliveries_work ON deliveries(status,next_attempt_at)');
         $connection->statement("UPDATE deliveries SET content_id=event_id WHERE content_id=''");
         $connection->statement("UPDATE deliveries SET status='queued',last_error='recovered after runtime restart',next_attempt_at=NULL WHERE status='delivering'");
@@ -45,6 +45,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        xallet_drop_table($this->getConnection()->getSchemaBuilder(), 'deliveries');
+        xallet_drop_table(xallet_connection()->getSchemaBuilder(), 'deliveries');
     }
 };

@@ -32,7 +32,8 @@ assistant crosses a boundary you have not already allowed.
 ## The simple model
 
 Xallet starts in **Observe mode**. It detects this Computer, its Packages,
-active Xallet-managed Workers and Containers, and available Resources. This is
+active Xallet-managed Workers and Containers, and available Packets. Packets
+are the Computer's Volumes, Networks, and Peripherals. This is
 local and read-only; no Entity or Profile is created.
 
 When you want Xallet to control work, connect other peers, or keep permissions,
