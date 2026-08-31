@@ -76,6 +76,14 @@ health and inventory probes through `xallet.oci.v1`; the runtime receives only
 normalized facts for the Computer graph and placement. The shared engine
 parsing lives in the public `backend/sdk/ociprobe` SDK.
 
+`managers/environment-activator` is the reusable action boundary for installed
+Manager Packages whose runtime service is not ready. Registry definitions own
+the provider-specific detect, readiness, and activation commands. The driver
+returns a bounded `xallet.package.activation.v1` plan; the kernel performs
+capability resolution and approval, and `organizers/host-broker` binds a
+short-lived permit to that exact process before apply. The driver never exposes
+native output or paths and does not stop independently started providers.
+
 `organizers/virtualizer-observer` observes virtualizers as Organizer Packages
 that provide guest Computer capabilities; lifecycle actions remain in the
 independently scoped `organizers/virtualizer-organizer` Package. The

@@ -424,6 +424,36 @@ runtime exposes no built-in Docker, Podman, or Apple Container execution
 adapter. Native engine adapters are development-only fallbacks for an
 unconfigured runtime.
 
+## Package activation Manager
+
+Package installation and runtime readiness are different observations. A
+Pocket that requires an unavailable execution capability may resolve an
+installed Manager Package that provides `package.activation` and the matching
+runtime capability, such as `runtime.oci.docker` or `runtime.oci.podman`.
+
+The selected Package uses `xallet.package.activation.v1` inside the normal
+plugin envelope:
+
+- `observe` reports only installed/ready state, priority, runtime identity, and
+  normalized capabilities;
+- `plan` returns the exact bounded `host.ProcessIntent` needed to make the
+  provider ready;
+- `activate` accepts only the matching kernel authorization and Host Broker
+  permit, starts the provider, and waits for its declared readiness probe.
+
+An activation that outlives one reconciliation deadline returns `activating`.
+The durable Operation remains `running`, and later reconciliation observes the
+provider without repeating the start command before the declared activation
+timeout.
+
+The kernel creates or resumes a durable `package.activation` Operation and
+keeps the Pocket Item in `approval-required` until an approval reference is
+present. It refreshes Computer inventory and retries placement after a ready
+observation. Provider commands and native output do not enter operations,
+Computer records, Pocket state, or public APIs. Activation does not imply that
+Xallet owns the provider's lifetime, so there is no automatic deactivate action
+in this contract version.
+
 The operator control plane accepts a revisioned composition mutation at
 `PUT /api/registry/composition` with `{ "composition": { ... },
 "expectedRevision": 3 }`. Xallet resolves and verifies the requested Package

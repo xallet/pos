@@ -343,7 +343,11 @@ func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
 		if message == "" {
 			message = "container execution foundation is unavailable"
 		}
-		s.store.SetStatus(load.ID, StatusBlocked, message)
+		status := StatusBlocked
+		if container.Status == string(StatusApprovalRequired) {
+			status = StatusApprovalRequired
+		}
+		s.store.SetStatus(load.ID, status, message)
 		return false
 	}
 	return true

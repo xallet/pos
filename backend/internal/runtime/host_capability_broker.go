@@ -48,6 +48,27 @@ func (s *Supervisor) enforceWorkerHostCapabilities(
 	authorization packageprotocol.AuthorizationContext,
 	capabilities []string,
 ) ([]hostprotocol.EnforcementDecision, error) {
+	var process *hostprotocol.ProcessIntent
+	if driver != nil {
+		intent := hostprotocol.ProcessIntent{
+			Command: driver.Command, Args: append([]string(nil), driver.Args...), WorkDir: workerProcessWorkDir(s.root, driver),
+		}
+		process = &intent
+	}
+	return s.enforcePackageHostCapabilities(ctx, load, packageID, authorization, capabilities, process)
+}
+
+// enforcePackageHostCapabilities is the shared native boundary for any
+// Package role. Workers and Manager activation Packages receive the same
+// identity-bound permit model; the role does not weaken Host enforcement.
+func (s *Supervisor) enforcePackageHostCapabilities(
+	ctx context.Context,
+	load Manifest,
+	packageID string,
+	authorization packageprotocol.AuthorizationContext,
+	capabilities []string,
+	process *hostprotocol.ProcessIntent,
+) ([]hostprotocol.EnforcementDecision, error) {
 	if len(capabilities) == 0 {
 		return nil, nil
 	}
@@ -65,10 +86,10 @@ func (s *Supervisor) enforceWorkerHostCapabilities(
 			PocketID: authorization.PocketID, ItemID: authorization.ItemID, LoadID: load.ID,
 			Authorization: authorization,
 		}
-		if capability == string(hostprotocol.CapabilityProcessSpawn) && driver != nil {
-			request.Process = &hostprotocol.ProcessIntent{
-				Command: driver.Command, Args: append([]string(nil), driver.Args...), WorkDir: workerProcessWorkDir(s.root, driver),
-			}
+		if capability == string(hostprotocol.CapabilityProcessSpawn) && process != nil {
+			intent := *process
+			intent.Args = append([]string(nil), process.Args...)
+			request.Process = &intent
 		}
 		if err := request.Validate(); err != nil {
 			s.recordHostCapabilityDecision(load, capability, false, "host.request.invalid", err.Error())

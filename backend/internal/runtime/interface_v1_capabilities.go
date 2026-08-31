@@ -293,9 +293,14 @@ func v1CapabilityFromEngine(engine EngineInventory, computerID string) V1Capabil
 func v1CapabilityFromPackage(pkg HostRuntimePackage, computerID string) V1Capability {
 	title, summary, action := pkg.Name+" is available", "Xallet can use this Package when a Pocket needs it.", "create_pocket"
 	if containsStringValue(pkg.Capabilities, "oci.containers") {
-		title, summary = "Container runtime available", "Xallet can use this runtime for container Pockets."
+		title = pkg.Name + " Package is installed"
+		summary = "Xallet detected this Container Manager Package. Its OCI runtime service readiness is reported separately."
+		action = "check_computer"
 	}
 	status := capabilityStatus(pkg.Status, "ready")
+	if containsStringValue(pkg.Capabilities, "oci.containers") && (status == "available" || status == "ready") {
+		status = "installed"
+	}
 	return V1Capability{ID: "package:" + pkg.ID + ":" + computerID, Kind: "package", Name: pkg.Name, Status: status, Title: title, Summary: capabilityStatusSummary(status, summary), NextAction: action, ComputerID: computerID, Capabilities: append([]string(nil), pkg.Capabilities...), UpdatedAt: pkg.ObservedAt}
 }
 

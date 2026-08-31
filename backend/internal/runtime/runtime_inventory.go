@@ -1103,13 +1103,30 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 	}
 	health.PlacementReady = health.InventoryFresh && health.ReadyRuntimeCount > 0
 	if !health.PlacementReady {
-		if health.AvailableRuntimeCount == 0 {
-			health.PlacementReasons = append(health.PlacementReasons, "no OCI runtime is available for new placement")
-		} else {
-			health.PlacementReasons = append(health.PlacementReasons, "no available OCI runtime is ready for new placement")
+		switch {
+		case health.AvailableRuntimeCount > 0:
+			health.PlacementReasons = append(health.PlacementReasons, "OCI runtime services were found, but none is healthy enough for new placement")
+		case computerHasInstalledOCIManagerPackage(inventory):
+			health.PlacementReasons = append(health.PlacementReasons, "Container Manager Packages are installed, but no OCI runtime service is ready for new placement")
+		default:
+			health.PlacementReasons = append(health.PlacementReasons, "no Container Manager Package or OCI runtime service is available for new placement")
 		}
 	}
 	return health
+}
+
+// computerHasInstalledOCIManagerPackage distinguishes software discovery from
+// runtime-service readiness. A Docker, Podman, or Apple Container command can
+// be installed while its daemon, machine, or platform service cannot accept
+// new work; Package presence must remain visible without making placement
+// appear ready.
+func computerHasInstalledOCIManagerPackage(inventory HostRuntimeInventory) bool {
+	for _, pkg := range inventory.Packages {
+		if pkg.RuntimeID != "" || containsStringValue(pkg.Capabilities, "oci.containers") {
+			return true
+		}
+	}
+	return false
 }
 
 func cloneHostRuntimePackages(values []HostRuntimePackage) []HostRuntimePackage {

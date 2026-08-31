@@ -108,17 +108,36 @@ safe reasons. This is the operator's compact view; detailed inventory remains
 available for planning.
 
 The summary separately reports `readyRuntimeCount` and `placementReady`.
-`availableRuntimeCount` means an engine was discovered; it does not mean new
-work may start there. `placementReady` is true only when the Computer is fresh
-and at least one observed OCI engine satisfies the same readiness rule used by
-placement (not unavailable, failed, unhealthy, or degraded). This lets an
-operator distinguish a healthy general-purpose Computer from one that can
-accept a new container Load.
+An observed Container Manager Package means its software command is installed;
+it does not mean the corresponding daemon, machine, or platform service can
+accept work. `availableRuntimeCount` counts runtime services that answered an
+engine probe, while `readyRuntimeCount` counts those that are also healthy.
+`placementReady` is true only when the Computer is fresh and at least one
+observed OCI engine satisfies the same readiness rule used by placement (not
+unavailable, failed, unhealthy, or degraded). This lets an operator distinguish
+installed Container tooling from a Computer that can accept a new container
+Load.
+
+When a Pocket needs an OCI runtime and only the Manager software is installed,
+Xallet may ask an activation Manager Package to make that service ready. The
+provider is selected by `package.activation` plus `runtime.oci.<engine>`; names,
+commands, application paths, and readiness probes remain in registry config
+and the selected Package process. The process returns a bounded activation plan
+over `xallet.package.activation.v1`. The kernel records a durable
+`package.activation` Operation, requires Pocket approval, and asks the Host
+Broker to authorize that exact process intent before apply. Once ready, Xallet
+refreshes Computer inventory and retries the unchanged Pocket plan.
+
+Activation establishes readiness, not ownership of the external application.
+Xallet therefore does not stop OrbStack, Docker Desktop, Podman Machine, or a
+similar Manager merely because a Pocket stops; a future lease model may stop a
+provider only when Xallet can prove it started and exclusively owns it.
 
 When placement is not ready, `placementReasons` says why without copying an
 engine command error, socket path, address, or other host-private detail. The
-current reasons distinguish stale inventory, no discovered OCI runtime, and
-discovered runtimes that are not safe for new placement.
+current reasons distinguish stale inventory, no installed Container Manager,
+installed Manager Packages whose runtime services are unavailable, and runtime
+services that answered but are not healthy enough for new placement.
 
 `GET /api/computers` is the compact entity-wide operator view. It lists every
 runtime Node in the active entity with its trust, last-seen, Computer health,

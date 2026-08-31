@@ -37,6 +37,15 @@
 - Package lifecycle is host-owned: expose configured/starting/ready/stopped/
   failed state, health, restart/failure counts, and safe timestamps; provider
   code must not own kernel lifecycle state.
+- Installed software and ready execution are separate facts. When a Pocket
+  needs an installed Manager to start its runtime service, resolve a Package
+  that provides `package.activation` plus the requested capability. The
+  reusable environment-activator driver returns a bounded
+  `xallet.package.activation.v1` plan; kernel approval and the Host Broker
+  must authorize that exact native process before apply. Provider names,
+  commands, paths, and readiness probes belong to registry config and the
+  Package process, never to xalletd. Xallet does not automatically stop a
+  provider it may not own.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 - SQLite schema evolution belongs to the scoped
   `backend/components/workers/database-migrator` Package. It uses PHP
@@ -79,6 +88,9 @@
 - `backend/components/organizers/software-probe/`: the reusable generic
   Package Observer driver. Registry configuration supplies software
   candidates and relationships; the kernel has no software-family catalog.
+- `backend/components/managers/environment-activator/`: the reusable Manager
+  driver that makes an installed execution provider ready after Pocket
+  approval and Host Broker enforcement.
 - `infra/registry/services/`: development filesystem source for service manifests; runtime hosts must resolve through xalletd registry sources.
 - `infra/registry/schemas/`: JSON schema for service manifests.
 - `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.

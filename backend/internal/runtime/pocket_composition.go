@@ -241,6 +241,20 @@ func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket Pock
 	if !currentExists || !reflect.DeepEqual(current.Spec, spec) {
 		plan, err = s.planPocket(ctx, spec)
 		if err != nil {
+			activation := s.ensurePocketContainerRuntimeReady(ctx, pocket, spec)
+			if activation.RequiresApproval {
+				s.setPocketActivationState(pocket, activation)
+				return nil
+			}
+			if activation.Ready {
+				plan, err = s.planPocket(ctx, spec)
+			}
+			if err != nil && activation.Attempted {
+				s.blockPocketContainerFoundations(pocket, formatPackageActivationFailure(activation, err))
+				return nil
+			}
+		}
+		if err != nil {
 			s.blockPocketContainerFoundations(pocket, "container execution is blocked: "+err.Error())
 			return nil
 		}
@@ -302,6 +316,26 @@ func (s *Supervisor) resolveDistributedPocketContainerFoundations(ctx context.Co
 			itemSpec.Volumes = clonePocketVolumeSpecs(pocket.Composition.Volumes)
 		}
 		plan, planErr := s.planPocket(ctx, itemSpec)
+		if planErr != nil {
+			activation := s.ensurePocketContainerRuntimeReady(ctx, pocket, itemSpec)
+			if activation.RequiresApproval {
+				state = PocketContainerRuntime{Status: string(StatusApprovalRequired), Message: activation.Message}
+				if _, err := s.store.SetPocketItemContainerRuntime(pocket.PocketID, item.ID, state); err != nil {
+					return err
+				}
+				continue
+			}
+			if activation.Ready {
+				plan, planErr = s.planPocket(ctx, itemSpec)
+			}
+			if planErr != nil && activation.Attempted {
+				state = PocketContainerRuntime{Status: string(StatusBlocked), Message: formatPackageActivationFailure(activation, planErr)}
+				if _, err := s.store.SetPocketItemContainerRuntime(pocket.PocketID, item.ID, state); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if planErr != nil {
 			state = PocketContainerRuntime{Status: string(StatusBlocked), Message: "container execution is blocked: " + planErr.Error()}
 		} else if len(plan.Items) != 1 {
