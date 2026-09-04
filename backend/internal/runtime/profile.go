@@ -35,9 +35,19 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 		if seedErr != nil {
 			return ProfileSetup{}, seedErr
 		}
+		defer material.clear()
+		localPeer, identityErr := c.store.LocalIdentity()
+		if identityErr != nil {
+			return ProfileSetup{}, identityErr
+		}
+		coordinator, bindingErr := signEntityPeerAuthority(material, localPeer, PeerRoleMain, nowAt)
+		if bindingErr != nil {
+			return ProfileSetup{}, bindingErr
+		}
 		seedMaterial = &material
-		entity = Entity{ID: material.entityID, DisplayName: input.Profile.DisplayName, Status: EntityActive, CreatedAt: nowAt, UpdatedAt: nowAt}
+		entity = Entity{ID: material.entityID, DisplayName: input.Profile.DisplayName, CoordinatorNodeID: localPeer.NodeID, Status: EntityActive, CreatedAt: nowAt, UpdatedAt: nowAt}
 		input.Profile.ID, input.Identity.ID = material.profileID, material.identityID
+		material.coordinator = &coordinator
 	} else if err != nil {
 		return ProfileSetup{}, err
 	} else if strings.TrimSpace(input.Security.RecoveryPhrase) != "" || input.Security.RecoveryPassphrase != "" {
@@ -59,7 +69,7 @@ func (c *ControlPlane) EstablishProfile(input ProfileSetupInput) (ProfileSetup, 
 		Membership:   ProfileIdentityMembership{ProfileID: profile.ID, IdentityID: identity.ID, Role: ProfileIdentityOwner, CreatedAt: nowAt},
 	}
 	if seedMaterial != nil {
-		records.Seed = &packagekernel.EntitySeedRecord{EntityID: entity.ID, Schema: entitySeedSchema, WordEncoding: entitySeedWordEncoding, WordCount: entitySeedWordCount, Derivation: entitySeedDerivation, EntityPublicKey: seedMaterial.entityPublicKey, OwnerPublicKey: seedMaterial.ownerPublicKey, Fingerprint: seedMaterial.fingerprint, CreatedAt: nowAt, UpdatedAt: nowAt}
+		records.Seed = &packagekernel.EntitySeedRecord{EntityID: entity.ID, Schema: entitySeedSchema, WordEncoding: entitySeedWordEncoding, WordCount: entitySeedWordCount, Derivation: entitySeedDerivation, EntityPublicKey: seedMaterial.entityPublicKey, OwnerPublicKey: seedMaterial.ownerPublicKey, Fingerprint: seedMaterial.fingerprint, Coordinator: seedMaterial.coordinator, CreatedAt: nowAt, UpdatedAt: nowAt}
 	}
 	if err = c.profileRepository().PutProfileSetup(records); err != nil {
 		return ProfileSetup{}, err

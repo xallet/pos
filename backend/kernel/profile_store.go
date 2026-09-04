@@ -6,16 +6,17 @@ import "time"
 // Recovery phrases, passphrases, private keys, and encrypted recovery payloads
 // do not cross this repository contract.
 type EntitySeedRecord struct {
-	EntityID        string    `json:"entityId"`
-	Schema          string    `json:"schema"`
-	WordEncoding    string    `json:"wordEncoding"`
-	WordCount       int       `json:"wordCount"`
-	Derivation      string    `json:"derivation"`
-	EntityPublicKey string    `json:"entityPublicKey"`
-	OwnerPublicKey  string    `json:"ownerPublicKey"`
-	Fingerprint     string    `json:"fingerprint"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	EntityID        string                      `json:"entityId"`
+	Schema          string                      `json:"schema"`
+	WordEncoding    string                      `json:"wordEncoding"`
+	WordCount       int                         `json:"wordCount"`
+	Derivation      string                      `json:"derivation"`
+	EntityPublicKey string                      `json:"entityPublicKey"`
+	OwnerPublicKey  string                      `json:"ownerPublicKey"`
+	Fingerprint     string                      `json:"fingerprint"`
+	Coordinator     *EntityPeerAuthorityBinding `json:"coordinator,omitempty"`
+	CreatedAt       time.Time                   `json:"createdAt"`
+	UpdatedAt       time.Time                   `json:"updatedAt"`
 }
 
 // EntitySecurityRecord contains only protected recovery storage material.

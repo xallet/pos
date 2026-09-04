@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"database/sql"
+	"encoding/json"
 
 	packagekernel "github.com/akive/xallet/backend/kernel"
 )
@@ -69,10 +70,17 @@ func (s *sqliteProfileStore) GetProfileSetup(entityID string) (packagekernel.Pro
 
 func (s *sqliteProfileStore) GetEntitySeed(entityID string) (packagekernel.EntitySeedRecord, error) {
 	var value packagekernel.EntitySeedRecord
-	var created, updated string
-	err := s.db.QueryRow(`SELECT entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,created_at,updated_at FROM entity_seeds WHERE entity_id=?`, entityID).Scan(&value.EntityID, &value.Schema, &value.WordEncoding, &value.WordCount, &value.Derivation, &value.EntityPublicKey, &value.OwnerPublicKey, &value.Fingerprint, &created, &updated)
+	var coordinator, created, updated string
+	err := s.db.QueryRow(`SELECT entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,coordinator_binding,created_at,updated_at FROM entity_seeds WHERE entity_id=?`, entityID).Scan(&value.EntityID, &value.Schema, &value.WordEncoding, &value.WordCount, &value.Derivation, &value.EntityPublicKey, &value.OwnerPublicKey, &value.Fingerprint, &coordinator, &created, &updated)
 	if err != nil {
 		return value, err
+	}
+	if coordinator != "" && coordinator != "{}" {
+		var binding packagekernel.EntityPeerAuthorityBinding
+		if err := json.Unmarshal([]byte(coordinator), &binding); err != nil {
+			return value, err
+		}
+		value.Coordinator = &binding
 	}
 	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
 	return value, nil
@@ -111,7 +119,7 @@ func (s *sqliteProfileStore) PutProfileSetup(value packagekernel.ProfileRecordSe
 	}
 	if value.Seed != nil {
 		seed := value.Seed
-		if _, err := tx.Exec(`INSERT INTO entity_seeds(entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, seed.EntityID, seed.Schema, seed.WordEncoding, seed.WordCount, seed.Derivation, seed.EntityPublicKey, seed.OwnerPublicKey, seed.Fingerprint, timeText(seed.CreatedAt), timeText(seed.UpdatedAt)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO entity_seeds(entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,coordinator_binding,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, seed.EntityID, seed.Schema, seed.WordEncoding, seed.WordCount, seed.Derivation, seed.EntityPublicKey, seed.OwnerPublicKey, seed.Fingerprint, jsonText(seed.Coordinator), timeText(seed.CreatedAt), timeText(seed.UpdatedAt)); err != nil {
 			return err
 		}
 	}

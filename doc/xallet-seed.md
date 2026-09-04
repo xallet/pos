@@ -29,7 +29,8 @@ portable JSON descriptor containing:
 - phrase encoding and word count;
 - derivation scheme;
 - Entity, Profile, and initial managing Identity IDs;
-- public Entity and owner keys; and
+- public Entity and owner keys;
+- the seed-signed coordinator Main-peer certificate; and
 - an Entity fingerprint.
 
 The kit identifies what a recovery phrase is for and lets a client verify it is
@@ -69,9 +70,18 @@ branches may be added only with a documented schema version and must never
 change an existing branch meaning.
 
 Xallet derives stable Entity/Profile/Identity IDs from the relevant public
-branches. Current runtime signing and peer membership continue to use their
-existing local peer keys; future work can bind those grants to the derived
-Entity authority without changing recovery ownership.
+branches. Runtime peers continue to use independent, platform-protected local
+signing keys. During creation or recovery, the Entity branch signs an
+`xallet.entity-peer-authority.v1` certificate over the local Main peer's ID,
+role, public key, and issue time. That peer becomes the Entity coordinator.
+The certificate is public and durable; the derived private Entity key is
+cleared from memory with the recovery seed after setup.
+
+This separates two kinds of authority: the recovery phrase proves ultimate
+Entity ownership, while the certified Main-peer key performs ordinary runtime
+signing. Paired Sync and Link peers are delegated through the coordinator's
+authenticated pairing flow rather than requiring the recovery phrase to remain
+online.
 
 ## Legacy recovery
 

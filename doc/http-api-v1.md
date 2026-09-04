@@ -178,9 +178,11 @@ curl -X PUT http://127.0.0.1:8090/v1/entity \
 
 The response contains `recoverySeed` exactly once. The client must show it for
 offline backup and must not persist or log it. The response also contains a
-non-secret `recoveryDescriptor`; it can be saved later through the
-`export-recovery-kit` security action. To restore, provide `security` with an
-existing `recoveryPhrase` and optional `recoveryPassphrase`. Read
+non-secret `recoveryDescriptor`; its `coordinator` certificate proves that the
+seed-derived Entity authority authorized this Computer's Main-peer key. The
+descriptor can be saved later through the `export-recovery-kit` security
+action. To restore, provide `security` with an existing `recoveryPhrase` and
+optional `recoveryPassphrase`. Read
 [Xallet Seed v1](xallet-seed.md) for the deterministic ownership contract.
 
 Passkeys belong to the managing Identity, not to the Entity. A client starts

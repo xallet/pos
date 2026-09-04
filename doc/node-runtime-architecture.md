@@ -44,6 +44,13 @@ passphrase is also never stored. The owner Identity then enrolls a passkey whose
 private material stays in the user's authenticator. Further Identities can be
 attached as managers without transferring the Entity or changing its peers.
 
+The seed-derived Entity authority also signs a public certificate for the
+initial Main peer. Xallet verifies that certificate before registering the
+local Computer as trusted. The peer retains its own OS-protected signing key;
+the recovery seed is not retained as a runtime credential. Restoring on a new
+Computer derives the same Entity and issues a new coordinator certificate for
+that Computer's existing local peer key.
+
 ## Node and Peer Model
 
 Placement describes where the peer's capability actually lives:

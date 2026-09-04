@@ -6,46 +6,35 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/tyler-smith/go-bip39/wordlists"
 	"golang.org/x/crypto/argon2"
 )
 
 const (
-	entitySeedSchema       = "xallet.seed.v1"
-	entitySeedWordEncoding = "xallet-english-words-v1"
-	entitySeedDerivation   = "xallet-hd-ed25519-hardened"
-	entitySeedWordCount    = 24
-	entitySeedEntropyBytes = 30
-	entitySeedPhraseBytes  = 33
-	entitySeedHeader       = byte(0x10) // v1 in the high nibble
-	entitySeedPassphrase   = byte(0x01)
-	entitySeedPurpose      = uint32(0x58414C4C) // XALL
-	entitySeedEntityIndex  = uint32(0)
-	entitySeedBranchEntity = uint32(0)
-	entitySeedBranchOwner  = uint32(1)
+	entitySeedSchema        = "xallet.seed.v1"
+	entitySeedWordEncoding  = "xallet-english-words-v1"
+	entitySeedDerivation    = "xallet-hd-ed25519-hardened"
+	entitySeedWordCount     = 24
+	entitySeedEntropyBytes  = 30
+	entitySeedPhraseBytes   = 33
+	entitySeedHeader        = byte(0x10) // v1 in the high nibble
+	entitySeedPassphrase    = byte(0x01)
+	entitySeedPurpose       = uint32(0x58414C4C) // XALL
+	entitySeedEntityIndex   = uint32(0)
+	entitySeedBranchEntity  = uint32(0)
+	entitySeedBranchOwner   = uint32(1)
+	entityPeerBindingSchema = "xallet.entity-peer-authority.v1"
 )
-
-type entitySeedRecord struct {
-	EntityID        string
-	Schema          string
-	WordEncoding    string
-	WordCount       int
-	Derivation      string
-	EntityPublicKey string
-	OwnerPublicKey  string
-	Fingerprint     string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
 
 type entitySeedMaterial struct {
 	generated       bool
@@ -56,6 +45,8 @@ type entitySeedMaterial struct {
 	entityPublicKey string
 	ownerPublicKey  string
 	fingerprint     string
+	entityKey       []byte
+	coordinator     *packagekernel.EntityPeerAuthorityBinding
 }
 
 var xalletSeedWordIndexes = func() map[string]uint16 {
@@ -115,7 +106,75 @@ func prepareEntitySeed(input EntitySecurityInput) (entitySeedMaterial, error) {
 		profileID:       "profile-" + strings.ToLower(hex.EncodeToString(profileHash[:16])),
 		identityID:      "identity-" + strings.ToLower(hex.EncodeToString(identityHash[:16])),
 		entityPublicKey: entityPublicKey, ownerPublicKey: ownerPublicKey, fingerprint: fingerprint,
+		entityKey: append([]byte(nil), entityKey...),
 	}, nil
+}
+
+func (material *entitySeedMaterial) clear() {
+	if material == nil {
+		return
+	}
+	clearSecurityBytes(material.entityKey)
+	material.entityKey = nil
+}
+
+type entityPeerBindingPayload struct {
+	Schema    string                 `json:"schema"`
+	EntityID  string                 `json:"entityId"`
+	PeerID    string                 `json:"peerId"`
+	PeerRole  packagekernel.PeerRole `json:"peerRole"`
+	PublicKey string                 `json:"publicKey"`
+	IssuedAt  string                 `json:"issuedAt"`
+}
+
+func signEntityPeerAuthority(material entitySeedMaterial, peer LocalNodeIdentityView, role PeerRole, issuedAt time.Time) (packagekernel.EntityPeerAuthorityBinding, error) {
+	if len(material.entityKey) != ed25519.SeedSize || strings.TrimSpace(peer.NodeID) == "" || strings.TrimSpace(peer.PublicKey) == "" {
+		return packagekernel.EntityPeerAuthorityBinding{}, errors.New("Entity and peer signing material are required")
+	}
+	binding := packagekernel.EntityPeerAuthorityBinding{
+		Schema: entityPeerBindingSchema, EntityID: material.entityID, PeerID: peer.NodeID,
+		PeerRole: role, PublicKey: peer.PublicKey, IssuedAt: issuedAt.UTC(),
+	}
+	payload, err := entityPeerAuthorityPayload(binding)
+	if err != nil {
+		return packagekernel.EntityPeerAuthorityBinding{}, err
+	}
+	privateKey := ed25519.NewKeyFromSeed(material.entityKey)
+	binding.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, payload))
+	clearSecurityBytes(privateKey)
+	return binding, nil
+}
+
+func verifyEntityPeerAuthority(binding packagekernel.EntityPeerAuthorityBinding, entityPublicKey string) error {
+	if binding.Schema != entityPeerBindingSchema || strings.TrimSpace(binding.EntityID) == "" ||
+		strings.TrimSpace(binding.PeerID) == "" || binding.PeerRole != PeerRoleMain ||
+		strings.TrimSpace(binding.PublicKey) == "" || binding.IssuedAt.IsZero() || strings.TrimSpace(binding.Signature) == "" {
+		return errors.New("Entity peer authority binding is incomplete")
+	}
+	publicKey, err := base64.RawURLEncoding.DecodeString(entityPublicKey)
+	if err != nil || len(publicKey) != ed25519.PublicKeySize {
+		return errors.New("Entity authority public key is invalid")
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(binding.Signature)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return errors.New("Entity peer authority signature is invalid")
+	}
+	payload, err := entityPeerAuthorityPayload(binding)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(ed25519.PublicKey(publicKey), payload, signature) {
+		return errors.New("Entity peer authority signature does not verify")
+	}
+	return nil
+}
+
+func entityPeerAuthorityPayload(binding packagekernel.EntityPeerAuthorityBinding) ([]byte, error) {
+	return json.Marshal(entityPeerBindingPayload{
+		Schema: binding.Schema, EntityID: binding.EntityID, PeerID: binding.PeerID,
+		PeerRole: binding.PeerRole, PublicKey: binding.PublicKey,
+		IssuedAt: binding.IssuedAt.UTC().Format(time.RFC3339Nano),
+	})
 }
 
 func encodeEntitySeedPhrase(entropy []byte, hasPassphrase bool) (string, error) {
@@ -249,22 +308,6 @@ func ed25519PublicKey(seed []byte) string {
 	return value
 }
 
-func storeEntitySeed(tx *sql.Tx, entityID string, material entitySeedMaterial, createdAt time.Time) error {
-	_, err := tx.Exec(`INSERT INTO entity_seeds(entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, entityID, entitySeedSchema, entitySeedWordEncoding, entitySeedWordCount, entitySeedDerivation, material.entityPublicKey, material.ownerPublicKey, material.fingerprint, timeText(createdAt), timeText(createdAt))
-	return err
-}
-
-func entitySeedFrom(db profileQuerier, entityID string) (entitySeedRecord, error) {
-	var value entitySeedRecord
-	var createdAt, updatedAt string
-	err := db.QueryRow(`SELECT entity_id,schema,word_encoding,word_count,derivation,entity_public_key,owner_public_key,fingerprint,created_at,updated_at FROM entity_seeds WHERE entity_id=?`, entityID).Scan(&value.EntityID, &value.Schema, &value.WordEncoding, &value.WordCount, &value.Derivation, &value.EntityPublicKey, &value.OwnerPublicKey, &value.Fingerprint, &createdAt, &updatedAt)
-	if err != nil {
-		return entitySeedRecord{}, err
-	}
-	value.CreatedAt, value.UpdatedAt = parseTime(createdAt), parseTime(updatedAt)
-	return value, nil
-}
-
 func (c *ControlPlane) EntityRecoveryDescriptor() (EntityRecoveryDescriptor, error) {
 	entity, err := c.GetEntity()
 	if err != nil {
@@ -278,5 +321,5 @@ func (c *ControlPlane) EntityRecoveryDescriptor() (EntityRecoveryDescriptor, err
 		return EntityRecoveryDescriptor{}, errors.New("this Entity uses legacy recovery material; create a new deterministic Entity to use a recovery seed")
 	}
 	seed := records.Seed
-	return EntityRecoveryDescriptor{Schema: seed.Schema, EntityID: entity.ID, ProfileID: records.Profile.ID, IdentityID: records.Identity.ID, SeedFormat: seed.WordEncoding, Derivation: seed.Derivation, EntityPublicKey: seed.EntityPublicKey, OwnerPublicKey: seed.OwnerPublicKey, Fingerprint: seed.Fingerprint, CreatedAt: seed.CreatedAt}, nil
+	return EntityRecoveryDescriptor{Schema: seed.Schema, EntityID: entity.ID, ProfileID: records.Profile.ID, IdentityID: records.Identity.ID, SeedFormat: seed.WordEncoding, Derivation: seed.Derivation, EntityPublicKey: seed.EntityPublicKey, OwnerPublicKey: seed.OwnerPublicKey, Fingerprint: seed.Fingerprint, Coordinator: seed.Coordinator, CreatedAt: seed.CreatedAt}, nil
 }

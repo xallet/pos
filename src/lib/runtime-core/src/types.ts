@@ -283,7 +283,12 @@ export type XalletEntityRecoverySeed = {
 export type XalletEntityRecoveryDescriptor = {
   schema: 'xallet.seed.v1'; entityId: string; profileId: string; identityId: string;
   seedFormat: string; derivation: string; entityPublicKey: string; ownerPublicKey: string;
-  fingerprint: string; createdAt: string;
+  fingerprint: string; coordinator?: XalletEntityPeerAuthorityBinding; createdAt: string;
+};
+
+export type XalletEntityPeerAuthorityBinding = {
+  schema: 'xallet.entity-peer-authority.v1'; entityId: string; peerId: string;
+  peerRole: 'main'; publicKey: string; issuedAt: string; signature: string;
 };
 
 export type XalletEntityRecoveryBundle = {

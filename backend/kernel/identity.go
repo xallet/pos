@@ -152,20 +152,34 @@ type EntityRecoverySeed struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// EntityPeerAuthorityBinding is a public certificate issued by the
+// seed-derived Entity authority. It binds one independently stored peer key to
+// the Entity without storing the recovery seed or replacing the peer key.
+type EntityPeerAuthorityBinding struct {
+	Schema    string    `json:"schema"`
+	EntityID  string    `json:"entityId"`
+	PeerID    string    `json:"peerId"`
+	PeerRole  PeerRole  `json:"peerRole"`
+	PublicKey string    `json:"publicKey"`
+	IssuedAt  time.Time `json:"issuedAt"`
+	Signature string    `json:"signature"`
+}
+
 // EntityRecoveryDescriptor is a non-secret, portable companion to a recovery
 // phrase. It identifies the Xallet seed format and public Entity material; it
 // does not make recovery possible on its own.
 type EntityRecoveryDescriptor struct {
-	Schema          string    `json:"schema"`
-	EntityID        string    `json:"entityId"`
-	ProfileID       string    `json:"profileId"`
-	IdentityID      string    `json:"identityId"`
-	SeedFormat      string    `json:"seedFormat"`
-	Derivation      string    `json:"derivation"`
-	EntityPublicKey string    `json:"entityPublicKey"`
-	OwnerPublicKey  string    `json:"ownerPublicKey"`
-	Fingerprint     string    `json:"fingerprint"`
-	CreatedAt       time.Time `json:"createdAt"`
+	Schema          string                      `json:"schema"`
+	EntityID        string                      `json:"entityId"`
+	ProfileID       string                      `json:"profileId"`
+	IdentityID      string                      `json:"identityId"`
+	SeedFormat      string                      `json:"seedFormat"`
+	Derivation      string                      `json:"derivation"`
+	EntityPublicKey string                      `json:"entityPublicKey"`
+	OwnerPublicKey  string                      `json:"ownerPublicKey"`
+	Fingerprint     string                      `json:"fingerprint"`
+	Coordinator     *EntityPeerAuthorityBinding `json:"coordinator,omitempty"`
+	CreatedAt       time.Time                   `json:"createdAt"`
 }
 
 // EntityRecoveryBundle is an opaque, passphrase-encrypted portable file. A

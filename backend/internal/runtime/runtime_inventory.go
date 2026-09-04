@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,9 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		syncCursor = existing.SyncCursor
 	}
 	if owned {
+		if err := c.verifyLocalEntityPeerAuthority(entity, identity); err != nil {
+			return HostRuntimeInventory{}, err
+		}
 		if _, err := c.store.UpsertNode(NodeRecordInput{
 			NodeID:       identity.NodeID,
 			EntityID:     entity.ID,
@@ -270,6 +274,29 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		c.control("HOST_RUNTIME_INVENTORY_UPDATED", entity.ID, map[string]any{"nodeId": identity.NodeID})
 	}
 	return cloneHostRuntimeInventory(value), nil
+}
+
+func (c *ControlPlane) verifyLocalEntityPeerAuthority(entity Entity, identity LocalNodeIdentityView) error {
+	seed, err := c.profileRepository().GetEntitySeed(entity.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Legacy and explicit low-level test Entities predate seed ownership.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load Entity authority: %w", err)
+	}
+	if seed.Coordinator == nil {
+		return errors.New("seed-owned Entity is missing its coordinator authority binding")
+	}
+	binding := *seed.Coordinator
+	if binding.EntityID != entity.ID || binding.PeerID != identity.NodeID ||
+		binding.PublicKey != identity.PublicKey || entity.CoordinatorNodeID != binding.PeerID {
+		return errors.New("local Main peer does not match the Entity coordinator authority binding")
+	}
+	if err := verifyEntityPeerAuthority(binding, seed.EntityPublicKey); err != nil {
+		return fmt.Errorf("verify Entity coordinator authority: %w", err)
+	}
+	return nil
 }
 
 func (c *ControlPlane) recordComputerHealthTransition(entityID, nodeID string, previous, current ComputerHealth) {

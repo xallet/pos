@@ -12,6 +12,11 @@
   or Node membership. `PUT /v1/entity` claims that same Computer and history,
   changing the runtime to `control` mode. Pockets, actions, permissions,
   pairing, routing, sync, and remote access require ownership.
+- Seed-owned Entities certify the first Main peer with a public
+  `xallet.entity-peer-authority.v1` binding. The seed-derived Entity key signs
+  the peer ID, role, and public key during creation or recovery and is then
+  cleared; routine runtime signing continues to use the peer's independently
+  protected local key.
 - Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software performing an active task). A running Package is a Worker instance; Container describes an isolation boundary and is managed by a Manager. The retired generic runtime term is not a product concept.
 - Computer environment vocabulary: every observed non-software unit made
   available to work is a Packet. Packets are categorized as Volume, Network,

@@ -151,16 +151,27 @@ type V1EntityRecoverySeed struct {
 }
 
 type V1EntityRecoveryDescriptor struct {
-	Schema          string    `json:"schema"`
-	EntityID        string    `json:"entityId"`
-	ProfileID       string    `json:"profileId"`
-	IdentityID      string    `json:"identityId"`
-	SeedFormat      string    `json:"seedFormat"`
-	Derivation      string    `json:"derivation"`
-	EntityPublicKey string    `json:"entityPublicKey"`
-	OwnerPublicKey  string    `json:"ownerPublicKey"`
-	Fingerprint     string    `json:"fingerprint"`
-	CreatedAt       time.Time `json:"createdAt"`
+	Schema          string                        `json:"schema"`
+	EntityID        string                        `json:"entityId"`
+	ProfileID       string                        `json:"profileId"`
+	IdentityID      string                        `json:"identityId"`
+	SeedFormat      string                        `json:"seedFormat"`
+	Derivation      string                        `json:"derivation"`
+	EntityPublicKey string                        `json:"entityPublicKey"`
+	OwnerPublicKey  string                        `json:"ownerPublicKey"`
+	Fingerprint     string                        `json:"fingerprint"`
+	Coordinator     *V1EntityPeerAuthorityBinding `json:"coordinator,omitempty"`
+	CreatedAt       time.Time                     `json:"createdAt"`
+}
+
+type V1EntityPeerAuthorityBinding struct {
+	Schema    string    `json:"schema"`
+	EntityID  string    `json:"entityId"`
+	PeerID    string    `json:"peerId"`
+	PeerRole  string    `json:"peerRole"`
+	PublicKey string    `json:"publicKey"`
+	IssuedAt  time.Time `json:"issuedAt"`
+	Signature string    `json:"signature"`
 }
 
 type V1EntityRecoveryBundle struct {
