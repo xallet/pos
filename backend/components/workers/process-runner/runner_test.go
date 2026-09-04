@@ -14,16 +14,18 @@ import (
 )
 
 type fakeStarter struct {
-	mu      sync.Mutex
-	starts  int
-	command string
-	process *fakeProcess
+	mu        sync.Mutex
+	starts    int
+	command   string
+	directory string
+	process   *fakeProcess
 }
 
-func (s *fakeStarter) Start(_ context.Context, _ string, command string, _ []string) (NativeProcess, error) {
+func (s *fakeStarter) Start(_ context.Context, directory, command string, _ []string) (NativeProcess, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.starts++
+	s.directory = directory
 	s.command = command
 	if s.process == nil {
 		s.process = &fakeProcess{pid: 7021, alive: true}
@@ -107,6 +109,7 @@ func allowedHostDecision(request pluginprotocol.Request) hostprotocol.Enforcemen
 		panic(err)
 	}
 	permit.NativeTarget = "/private/example-server"
+	permit.NativeWorkDir = "/private/example-workdir"
 	return hostprotocol.EnforcementDecision{
 		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
 		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,
@@ -146,6 +149,9 @@ func TestHandlerOwnsLongRunningProcessLifecycle(t *testing.T) {
 	}
 	if starter.command != "/private/example-server" {
 		t.Fatalf("Worker did not use the broker-selected executable: %q", starter.command)
+	}
+	if starter.directory != "/private/example-workdir" {
+		t.Fatalf("Worker did not use the broker-selected working directory: %q", starter.directory)
 	}
 	if started.Result.Observation == nil || len(started.Result.Observation.Workers) != 1 || started.Result.Observation.Workers[0].BuilderPackageID != "package:builder/process" {
 		t.Fatalf("process Worker observation lost its selected Builder: %+v", started.Result.Observation)

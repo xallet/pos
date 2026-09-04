@@ -121,6 +121,7 @@ func approveRequest(request *pluginprotocol.Request) {
 		panic(err)
 	}
 	permit.NativeTarget = "/private/node"
+	permit.NativeWorkDir = "/private/project"
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
 		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,

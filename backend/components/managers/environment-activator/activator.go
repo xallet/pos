@@ -267,15 +267,14 @@ func validateAuthorization(request pluginprotocol.Request, intent hostprotocol.P
 		if decision.Capability != hostprotocol.CapabilityProcessSpawn {
 			continue
 		}
-		nativeCommand, err := hostprotocol.PermittedProcessTarget(
+		nativeIntent, err := hostprotocol.PermittedProcessIntent(
 			decision, *request.Authorization, request.PackageID, request.NodeID, request.WorkerID,
 			request.LoadID, intent, time.Now().UTC(),
 		)
 		if err != nil {
 			return hostprotocol.ProcessIntent{}, errors.New("Package activation Host process permit is invalid")
 		}
-		intent.Command = nativeCommand
-		return intent, nil
+		return nativeIntent, nil
 	}
 	return hostprotocol.ProcessIntent{}, errors.New("Package activation requires a Host process permit")
 }

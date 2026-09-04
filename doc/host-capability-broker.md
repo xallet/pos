@@ -59,7 +59,8 @@ credential, or payload. Peripheral intent carries a class, never a serial or
 provider identifier. Filesystem paths cross only the private Package boundary
 and never enter the public Computer graph.
 
-The local inspector verifies executable and working-directory availability.
+The local inspector verifies executable and working-directory availability and
+places their canonical paths in the permit consumed by the Worker.
 macOS and Linux/Unix reject non-executable, set-user-ID, and set-group-ID files.
 Windows accepts only explicitly resolved `.exe` or `.com` files. It also
 rejects filesystem-root mutation, unavailable filesystem targets, wildcard

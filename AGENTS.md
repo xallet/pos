@@ -72,9 +72,10 @@
   content, typed text, network payloads, credentials, and provider secrets
   never enter the Host request.
 - Process and filesystem permits carry the broker-resolved canonical native
-  target. A consuming Package must use that target rather than resolving the
-  requested command or path again; symlink removal and implicit all-interface
-  network listeners are denied.
+  target (and process working directory when one is requested). A consuming
+  Package must use those values rather than resolving the requested command or
+  path again; symlink removal and implicit all-interface network listeners are
+  denied.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 - SQLite schema evolution belongs to the scoped
   `backend/components/workers/database-migrator` Package. It uses PHP

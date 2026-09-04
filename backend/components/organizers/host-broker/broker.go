@@ -29,10 +29,11 @@ type Enforcer interface {
 }
 
 type ProcessInspection struct {
-	Allowed      bool
-	Code         string
-	Reason       string
-	NativeTarget string
+	Allowed       bool
+	Code          string
+	Reason        string
+	NativeTarget  string
+	NativeWorkDir string
 }
 
 type ProcessInspector interface {
@@ -61,6 +62,7 @@ func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.
 		return decision
 	}
 	permit.NativeTarget = inspection.NativeTarget
+	permit.NativeWorkDir = inspection.NativeWorkDir
 	decision.Permit = &permit
 	return decision
 }

@@ -2,6 +2,7 @@ package hostbroker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,13 +17,13 @@ func (platformProcessInspector) InspectProcess(_ context.Context, intent hostpro
 	if err := intent.Validate(); err != nil {
 		return ProcessInspection{Code: "host.process.invalid", Reason: "Host process intent is invalid"}
 	}
-	if strings.TrimSpace(intent.WorkDir) != "" {
-		info, err := os.Stat(intent.WorkDir)
-		if err != nil || !info.IsDir() {
-			return ProcessInspection{Code: "host.process.workdir_unavailable", Reason: "Host process working directory is unavailable"}
-		}
+	nativeWorkDir, err := resolveProcessWorkDir(intent.WorkDir)
+	if err != nil {
+		return ProcessInspection{Code: "host.process.workdir_unavailable", Reason: "Host process working directory is unavailable"}
 	}
-	path, err := resolveExecutable(intent)
+	resolvedIntent := intent
+	resolvedIntent.WorkDir = nativeWorkDir
+	path, err := resolveExecutable(resolvedIntent)
 	if err != nil {
 		return ProcessInspection{Code: "host.process.executable_unavailable", Reason: "Host process executable is unavailable"}
 	}
@@ -33,8 +34,24 @@ func (platformProcessInspector) InspectProcess(_ context.Context, intent hostpro
 	inspection := inspectPlatformExecutable(path, info)
 	if inspection.Allowed {
 		inspection.NativeTarget = path
+		inspection.NativeWorkDir = nativeWorkDir
 	}
 	return inspection
+}
+
+func resolveProcessWorkDir(workDir string) (string, error) {
+	if strings.TrimSpace(workDir) == "" {
+		return "", nil
+	}
+	path, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("process working directory is not a directory")
+	}
+	return path, nil
 }
 
 func resolveExecutable(intent hostprotocol.ProcessIntent) (string, error) {

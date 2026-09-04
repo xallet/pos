@@ -218,9 +218,12 @@ type CapabilityPermit struct {
 	// NativeTarget is a private, canonical OS target selected by the Host
 	// broker. Process and filesystem Packages must use it for the admitted
 	// native operation rather than resolving a user-controlled name again.
-	NativeTarget string    `json:"nativeTarget,omitempty"`
-	IssuedAt     time.Time `json:"issuedAt"`
-	ExpiresAt    time.Time `json:"expiresAt"`
+	NativeTarget string `json:"nativeTarget,omitempty"`
+	// NativeWorkDir is the broker-resolved working directory for a process
+	// permit. It is required when the process intent names a working directory.
+	NativeWorkDir string    `json:"nativeWorkDir,omitempty"`
+	IssuedAt      time.Time `json:"issuedAt"`
+	ExpiresAt     time.Time `json:"expiresAt"`
 }
 
 // EnforcementRequest binds one host capability to the exact Package, Node,
@@ -464,6 +467,9 @@ func (permit CapabilityPermit) Validate(request EnforcementRequest) error {
 		if !validNativePath(permit.NativeTarget) {
 			return fmt.Errorf("Host permit requires a canonical native target")
 		}
+		if request.Capability == CapabilityProcessSpawn && request.Process != nil && strings.TrimSpace(request.Process.WorkDir) != "" && !validNativePath(permit.NativeWorkDir) {
+			return fmt.Errorf("Host process permit requires a canonical working directory")
+		}
 	}
 	return nil
 }
@@ -498,6 +504,17 @@ func PermittedFilesystemTarget(decision EnforcementDecision, request Enforcement
 // PermittedProcessTarget validates a process decision immediately before use
 // and returns the canonical executable selected by the Host broker.
 func PermittedProcessTarget(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) (string, error) {
+	permitted, err := PermittedProcessIntent(decision, authorization, packageID, nodeID, workerID, loadID, intent, now)
+	if err != nil {
+		return "", err
+	}
+	return permitted.Command, nil
+}
+
+// PermittedProcessIntent validates a process decision immediately before use
+// and returns the canonical executable and working directory selected by the
+// Host broker.
+func PermittedProcessIntent(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) (ProcessIntent, error) {
 	request := EnforcementRequest{
 		Protocol: Version, RequestID: authorization.RequestID, Operation: OperationEnforce,
 		Capability: CapabilityProcessSpawn, PackageID: packageID, NodeID: nodeID,
@@ -505,12 +522,15 @@ func PermittedProcessTarget(decision EnforcementDecision, authorization packagep
 		ItemID: authorization.ItemID, LoadID: loadID, Authorization: authorization, Process: &intent,
 	}
 	if decision.Capability != CapabilityProcessSpawn {
-		return "", fmt.Errorf("Host capability decision does not match its process request")
+		return ProcessIntent{}, fmt.Errorf("Host capability decision does not match its process request")
 	}
 	if err := ValidateCapabilityPermit(decision, request, now); err != nil {
-		return "", err
+		return ProcessIntent{}, err
 	}
-	return decision.Permit.NativeTarget, nil
+	permitted := intent
+	permitted.Command = decision.Permit.NativeTarget
+	permitted.WorkDir = decision.Permit.NativeWorkDir
+	return permitted, nil
 }
 
 // ValidateProcessPermit is used by the Worker immediately before native

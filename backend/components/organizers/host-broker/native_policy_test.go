@@ -1,12 +1,39 @@
 package hostbroker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 )
+
+func TestProcessIntentBindsCanonicalExecutableAndWorkingDirectory(t *testing.T) {
+	workDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "work-link")
+	if err := os.Symlink(workDir, linkDir); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	executable := filepath.Join(workDir, "worker.exe")
+	if err := os.WriteFile(executable, []byte("worker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inspection := (platformProcessInspector{}).InspectProcess(context.Background(), hostprotocol.ProcessIntent{
+		Command: "./worker.exe", WorkDir: linkDir,
+	})
+	canonicalWorkDir, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalExecutable, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inspection.Allowed || inspection.NativeTarget != canonicalExecutable || inspection.NativeWorkDir != canonicalWorkDir {
+		t.Fatalf("process was not bound to canonical execution paths: %+v", inspection)
+	}
+}
 
 func TestFilesystemIntentRejectsSymlinkTargetsAndParents(t *testing.T) {
 	realDirectory := t.TempDir()
