@@ -46,6 +46,12 @@
   commands, paths, and readiness probes belong to registry config and the
   Package process, never to xalletd. Xallet does not automatically stop a
   provider it may not own.
+- Native Package actions are fail-closed through the Host Broker after kernel
+  admission. The broker issues a short-lived permit bound to the exact typed
+  process, filesystem, network, display, or peripheral intent; the consuming
+  Package validates that permit immediately before touching the OS. Captured
+  content, typed text, network payloads, credentials, and provider secrets
+  never enter the Host request.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 - SQLite schema evolution belongs to the scoped
   `backend/components/workers/database-migrator` Package. It uses PHP

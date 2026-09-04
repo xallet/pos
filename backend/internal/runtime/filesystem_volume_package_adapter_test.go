@@ -10,9 +10,10 @@ import (
 )
 
 type recordingFilesystemVolumePackage struct {
-	path   string
-	labels map[string]string
-	remove string
+	path        string
+	labels      map[string]string
+	remove      string
+	invocations []PluginInvocation
 }
 
 func (p *recordingFilesystemVolumePackage) ID() string { return filesystemVolumePackageID }
@@ -35,6 +36,7 @@ func (p *recordingFilesystemVolumePackage) Remove(context.Context, Manifest, *Dr
 }
 
 func (p *recordingFilesystemVolumePackage) Invoke(_ context.Context, invocation PluginInvocation) (pluginprotocol.Result, error) {
+	p.invocations = append(p.invocations, invocation)
 	var request filesystemprotocol.Request
 	if err := json.Unmarshal(invocation.Intent, &request); err != nil {
 		return pluginprotocol.Result{}, err
@@ -55,7 +57,9 @@ func (p *recordingFilesystemVolumePackage) Invoke(_ context.Context, invocation 
 
 func TestFilesystemVolumeAdapterUsesSelectedOrganizerPackage(t *testing.T) {
 	provider := &recordingFilesystemVolumePackage{}
-	adapter := newPackageFilesystemVolumeAdapter(provider, provider.ID(), "node-local")
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
+	supervisor.SetPlugin(&recordingHostBrokerPackage{allowed: true})
+	adapter := newPackageFilesystemVolumeAdapter(provider, provider.ID(), "node-local", supervisor)
 	if adapter == nil {
 		t.Fatal("expected filesystem volume adapter")
 	}
@@ -70,6 +74,9 @@ func TestFilesystemVolumeAdapterUsesSelectedOrganizerPackage(t *testing.T) {
 	}
 	if provider.remove != "/private/volume" {
 		t.Fatalf("unexpected remove request: %+v", provider)
+	}
+	if len(provider.invocations) != 2 || len(provider.invocations[0].HostDecisions) != 1 || len(provider.invocations[1].HostDecisions) != 1 {
+		t.Fatalf("filesystem Organizer did not receive exact Host permits: %+v", provider.invocations)
 	}
 }
 

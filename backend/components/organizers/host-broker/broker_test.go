@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +19,71 @@ func (denyingEnforcer) Enforce(_ context.Context, request hostprotocol.Enforceme
 	return hostprotocol.EnforcementDecision{
 		Protocol: hostprotocol.Version, RequestID: request.RequestID, Capability: request.Capability,
 		Allowed: false, Code: "host.capability.denied", Reason: "Host policy denied the capability", EnforcedAt: time.Now().UTC(),
+	}
+}
+
+func TestLocalEnforcerHandlesFilesystemNetworkDisplayAndPeripheralIntents(t *testing.T) {
+	tests := []struct {
+		name       string
+		capability hostprotocol.Capability
+		bind       func(*hostprotocol.EnforcementRequest)
+	}{
+		{name: "filesystem", capability: hostprotocol.CapabilityFilesystemWrite, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Filesystem = &hostprotocol.FilesystemIntent{Operation: "create", Path: filepath.Join(t.TempDir(), "volume")}
+		}},
+		{name: "network", capability: hostprotocol.CapabilityNetworkConnect, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Network = &hostprotocol.NetworkIntent{Operation: "connect", Protocol: "https", Host: "example.test", Port: 443}
+		}},
+		{name: "display", capability: hostprotocol.CapabilityDisplayCapture, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Display = &hostprotocol.DisplayIntent{Operation: "capture", SurfaceID: "surface:one"}
+		}},
+		{name: "peripheral", capability: hostprotocol.CapabilityPeripheralAccess, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Peripheral = &hostprotocol.PeripheralIntent{Operation: "access", Class: "camera"}
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := authorizedHostRequest()
+			request.Capability = testCase.capability
+			request.Process = nil
+			request.Authorization.CapabilityContext = []string{string(testCase.capability)}
+			testCase.bind(&request)
+			response := NewHandler(Config{}).Handle(pluginRequest(t, request))
+			if !response.OK || response.Result == nil || response.Result.Status != "allowed" {
+				t.Fatalf("typed Host intent was not allowed: %+v", response)
+			}
+		})
+	}
+}
+
+func TestLocalEnforcerDeniesBroadNativeScopes(t *testing.T) {
+	tests := []struct {
+		name       string
+		capability hostprotocol.Capability
+		bind       func(*hostprotocol.EnforcementRequest)
+	}{
+		{name: "filesystem root", capability: hostprotocol.CapabilityFilesystemWrite, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Filesystem = &hostprotocol.FilesystemIntent{Operation: "remove", Path: string(filepath.Separator)}
+		}},
+		{name: "network wildcard", capability: hostprotocol.CapabilityNetworkConnect, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Network = &hostprotocol.NetworkIntent{Operation: "connect", Protocol: "tcp", Host: "0.0.0.0", Port: 8080}
+		}},
+		{name: "peripheral all", capability: hostprotocol.CapabilityPeripheralAccess, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Peripheral = &hostprotocol.PeripheralIntent{Operation: "access", Class: "all"}
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := authorizedHostRequest()
+			request.Capability = testCase.capability
+			request.Process = nil
+			request.Authorization.CapabilityContext = []string{string(testCase.capability)}
+			testCase.bind(&request)
+			response := NewHandler(Config{}).Handle(pluginRequest(t, request))
+			if !response.OK || response.Result == nil || response.Result.Status != "denied" {
+				t.Fatalf("broad Host intent was not denied: %+v", response)
+			}
+		})
 	}
 }
 

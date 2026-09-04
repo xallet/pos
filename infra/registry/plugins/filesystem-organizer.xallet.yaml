@@ -19,3 +19,7 @@ executable: backend/bin/xallet-package-filesystem-organizer
 transport: ipc
 permissions:
   - filesystem:write
+requires:
+  - packageId: xallet.io/host-broker
+    capability: host.filesystem.write
+    role: organizer

@@ -107,7 +107,9 @@ func (p *recordingDisplayActionPackage) Invoke(_ context.Context, invocation Plu
 
 func TestPackageNativeDisplayAdapterUsesTypedPersistentActions(t *testing.T) {
 	packageAdapter := &recordingDisplayActionPackage{}
-	adapter := newPackageNativeDisplayAdapter(packageAdapter, packageAdapter.ID())
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
+	supervisor.SetPlugin(&recordingHostBrokerPackage{allowed: true})
+	adapter := newPackageNativeDisplayAdapter(packageAdapter, packageAdapter.ID(), "node:main", supervisor)
 	if adapter == nil {
 		t.Fatal("expected selected display Organizer action Package")
 	}
@@ -132,7 +134,9 @@ func TestPackageNativeDisplayAdapterUsesTypedPersistentActions(t *testing.T) {
 
 func TestPackageNativeDisplayAdapterUsesOrganizerForPermissionOnboarding(t *testing.T) {
 	packageAdapter := &recordingDisplayActionPackage{}
-	adapter := newPackageNativeDisplayAdapter(packageAdapter, packageAdapter.ID())
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
+	supervisor.SetPlugin(&recordingHostBrokerPackage{allowed: true})
+	adapter := newPackageNativeDisplayAdapter(packageAdapter, packageAdapter.ID(), "node:main", supervisor)
 	permissionAdapter, ok := adapter.(DisplayPermissionAdapter)
 	if !ok {
 		t.Fatal("expected Display Organizer permission boundary")

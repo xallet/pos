@@ -1,6 +1,7 @@
 package host
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +16,57 @@ func TestEnforcementRequestBindsAuthorizationToHostIdentity(t *testing.T) {
 	request.WorkerID = "worker:other"
 	if err := request.Validate(); err == nil {
 		t.Fatal("expected mismatched Worker identity to fail")
+	}
+}
+
+func TestCapabilityIntentsAreTypedAndDigestBound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "packet")
+	tests := []struct {
+		name       string
+		capability Capability
+		bind       func(*EnforcementRequest)
+	}{
+		{name: "filesystem", capability: CapabilityFilesystemWrite, bind: func(value *EnforcementRequest) {
+			value.Filesystem = &FilesystemIntent{Operation: "create", Path: path}
+		}},
+		{name: "network", capability: CapabilityNetworkConnect, bind: func(value *EnforcementRequest) {
+			value.Network = &NetworkIntent{Operation: "connect", Protocol: "https", Host: "example.test", Port: 443}
+		}},
+		{name: "display", capability: CapabilityDisplayCapture, bind: func(value *EnforcementRequest) {
+			value.Display = &DisplayIntent{Operation: "capture", SurfaceID: "surface:one"}
+		}},
+		{name: "peripheral", capability: CapabilityPeripheralAccess, bind: func(value *EnforcementRequest) {
+			value.Peripheral = &PeripheralIntent{Operation: "access", Class: "camera"}
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := validRequest()
+			request.Capability = testCase.capability
+			request.Process = nil
+			request.Authorization.CapabilityContext = []string{string(testCase.capability)}
+			testCase.bind(&request)
+			if err := request.Validate(); err != nil {
+				t.Fatalf("validate typed Host intent: %v", err)
+			}
+			permit, err := NewCapabilityPermit(request, time.Now(), time.Minute)
+			if err != nil || permit.IntentDigest == "" {
+				t.Fatalf("create typed Host permit: permit=%+v err=%v", permit, err)
+			}
+		})
+	}
+}
+
+func TestCapabilityRejectsUnrelatedOrMultipleIntents(t *testing.T) {
+	request := validRequest()
+	request.Capability = CapabilityNetworkConnect
+	request.Authorization.CapabilityContext = []string{string(CapabilityNetworkConnect)}
+	if err := request.Validate(); err == nil {
+		t.Fatal("process intent must not satisfy network capability")
+	}
+	request.Network = &NetworkIntent{Operation: "connect", Protocol: "https", Host: "example.test", Port: 443}
+	if err := request.Validate(); err == nil {
+		t.Fatal("multiple native intents must be rejected")
 	}
 }
 

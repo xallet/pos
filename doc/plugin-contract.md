@@ -599,16 +599,16 @@ selected `xallet.io/host-broker` Organizer Package evaluates the required
 binds Package, Node, Worker, optional Container, Pocket Item, Load, approval,
 and capability identity; mismatches are rejected.
 
-The initial `host.process.spawn` capability protects Process Runner and Script
-Runner apply operations. A missing or denying broker blocks the Load before
-native execution and records a safe Activity/audit decision. The bounded
-command, arguments, and working directory are inspected by the Host Broker;
-environment, credentials, output, and process handles remain outside its
-request. An allowed decision carries a short-lived permit bound to both the
-execution identity and native-intent digest. Process Runner and Script Runner
-validate that permit immediately before execution. See
-[Host Capability Broker](host-capability-broker.md) for the enforcement model
-and current platform limitations.
+The Host contract protects native process, filesystem, network, display, and
+peripheral actions with capability-specific typed intent. A missing or denying
+broker blocks the action before native execution and records a safe
+Activity/audit decision. An allowed decision carries a short-lived permit
+bound to both execution identity and the exact native-intent digest; the
+consuming Package validates it immediately before touching the OS.
+Environment values, credentials, captured content, typed text, network
+payloads, and provider-native device identifiers remain outside the request.
+See [Host Capability Broker](host-capability-broker.md) for the capability
+matrix and current platform limitations.
 
 ## Host lifecycle
 

@@ -10,10 +10,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	displayprotocol "github.com/akive/xallet/backend/protocol/display"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/displayaction"
+	"github.com/akive/xallet/backend/sdk/hostpermit"
 	"github.com/akive/xallet/backend/sdk/permissionprobe"
 )
 
@@ -104,6 +107,13 @@ func (h *Handler) descriptor() pluginprotocol.Descriptor {
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction, pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityRemove, pluginprotocol.CapabilityHealth},
 		Provides:     []string{"display.surface.native", "display.permission"}, Permissions: []string{"display:capture", "display:input", "display:recording", "display:permission"},
+		Requires: []pluginprotocol.Requirement{
+			{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityDisplayCapture), Role: "organizer"},
+			{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityDisplayInput), Role: "organizer"},
+			{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityDisplayRecord), Role: "organizer"},
+			{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityDisplayPermission), Role: "organizer"},
+			{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityFilesystemWrite), Role: "organizer"},
+		},
 	}
 }
 
@@ -113,6 +123,9 @@ func (h *Handler) apply(ctx context.Context, request pluginprotocol.Request) plu
 		return pluginprotocol.ErrorResponse(request, fmt.Errorf("decode display action: %w", err))
 	}
 	if err := action.ValidateAction(); err != nil {
+		return pluginprotocol.ErrorResponse(request, err)
+	}
+	if err := validateDisplayHostPermits(request, action); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
 	var value displayprotocol.Response
@@ -139,6 +152,50 @@ func (h *Handler) apply(ctx context.Context, request pluginprotocol.Request) plu
 		return pluginprotocol.ErrorResponse(request, err)
 	}
 	return h.response(request, value)
+}
+
+func validateDisplayHostPermits(request pluginprotocol.Request, action displayprotocol.Request) error {
+	capabilities := displayHostCapabilities(action)
+	for _, capability := range capabilities {
+		if err := hostpermit.Validate(request, capability, func(value *hostprotocol.EnforcementRequest) {
+			bindDisplayHostIntent(value, action, capability)
+		}, time.Now().UTC()); err != nil {
+			return errors.New("display Host permit is invalid")
+		}
+	}
+	return nil
+}
+
+func displayHostCapabilities(action displayprotocol.Request) []hostprotocol.Capability {
+	switch action.Operation {
+	case displayprotocol.OperationSurfaceCapture:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayCapture}
+	case displayprotocol.OperationSurfaceInput:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayInput}
+	case displayprotocol.OperationRecordStart:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayRecord, hostprotocol.CapabilityFilesystemWrite}
+	case displayprotocol.OperationRecordStop:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayRecord}
+	case displayprotocol.OperationPermissionOpen:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayPermission}
+	default:
+		return nil
+	}
+}
+
+func bindDisplayHostIntent(value *hostprotocol.EnforcementRequest, action displayprotocol.Request, capability hostprotocol.Capability) {
+	if capability == hostprotocol.CapabilityFilesystemWrite {
+		value.Filesystem = &hostprotocol.FilesystemIntent{Operation: "write", Path: action.OutputPath}
+		return
+	}
+	operation := map[hostprotocol.Capability]string{
+		hostprotocol.CapabilityDisplayCapture: "capture", hostprotocol.CapabilityDisplayInput: "input",
+		hostprotocol.CapabilityDisplayRecord: "record", hostprotocol.CapabilityDisplayPermission: "permission",
+	}[capability]
+	value.Display = &hostprotocol.DisplayIntent{
+		Operation: operation, SurfaceID: action.SurfaceID, InputKind: action.InputKind,
+		Format: action.Format, Permission: action.Permission,
+	}
 }
 
 func (h *Handler) openPermission(ctx context.Context, action displayprotocol.Request) (displayprotocol.Response, error) {

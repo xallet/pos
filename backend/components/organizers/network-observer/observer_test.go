@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	packageprotocol "github.com/akive/xallet/backend/protocol"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	networkprotocol "github.com/akive/xallet/backend/protocol/network"
 	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
+	"github.com/akive/xallet/backend/sdk/hostpermit"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -30,10 +33,7 @@ func TestHandlerReturnsTypedNetworkObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := handler.Handle(pluginprotocol.Request{
-		Protocol: pluginprotocol.Version, RequestID: "plugin-1", Operation: pluginprotocol.OperationObserve,
-		Plugin: DefaultPluginID, Kind: pluginprotocol.KindOrganizer, Intent: payload,
-	})
+	response := handler.Handle(networkPluginRequest(t, input, payload))
 	if !response.OK || response.Result == nil {
 		t.Fatalf("unexpected plugin response: %+v", response)
 	}
@@ -44,6 +44,39 @@ func TestHandlerReturnsTypedNetworkObservation(t *testing.T) {
 	if observed.Protocol != networkprotocol.Version || observed.RequestID != input.RequestID || !observed.Healthy || observed.StatusCode != http.StatusNoContent {
 		t.Fatalf("unexpected network observation: %+v", observed)
 	}
+}
+
+func networkPluginRequest(t *testing.T, input networkprotocol.Request, payload []byte) pluginprotocol.Request {
+	t.Helper()
+	now := time.Now().UTC()
+	request := pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "plugin-1", Operation: pluginprotocol.OperationObserve,
+		Plugin: DefaultPluginID, PackageID: DefaultPluginID, NodeID: "node:main", LoadID: input.RequestID,
+		Kind: pluginprotocol.KindOrganizer, Intent: payload,
+		Authorization: &packageprotocol.AuthorizationContext{
+			Protocol: packageprotocol.AuthorizationProtocolVersion, RequestID: input.RequestID, Decision: packageprotocol.AuthorizationApproved,
+			Action: pluginprotocol.OperationObserve, Capability: "organizer.observe", PackageID: DefaultPluginID, NodeID: "node:main",
+			CapabilityContext: []string{string(hostprotocol.CapabilityNetworkConnect)},
+		},
+	}
+	destination, err := hostNetworkIntent(input.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := func(value *hostprotocol.EnforcementRequest) { value.Network = &destination }
+	wanted, err := hostpermit.Request(request, hostprotocol.CapabilityNetworkConnect, bind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permit, err := hostprotocol.NewCapabilityPermit(wanted, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.HostDecisions = []hostprotocol.EnforcementDecision{{
+		Protocol: hostprotocol.Version, RequestID: wanted.RequestID, Capability: wanted.Capability,
+		Allowed: true, Code: "host.network.allowed", Reason: "allowed", EnforcedAt: now, Permit: &permit,
+	}}
+	return request
 }
 
 type testAddress string
@@ -93,5 +126,25 @@ func TestHandlerRejectsNonHTTPURL(t *testing.T) {
 	})
 	if response.OK {
 		t.Fatal("expected non-HTTP URL to be rejected")
+	}
+}
+
+func TestHandlerRejectsNetworkConnectWithoutHostPermit(t *testing.T) {
+	called := false
+	handler := NewHandler(Config{Client: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		called = true
+		return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})})
+	input := networkprotocol.NewRequest("network-unpermitted", "https://example.test/health")
+	payload, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := handler.Handle(pluginprotocol.Request{
+		Protocol: pluginprotocol.Version, RequestID: "plugin-unpermitted", Operation: pluginprotocol.OperationObserve,
+		Plugin: DefaultPluginID, PackageID: DefaultPluginID, NodeID: "node:main", Kind: pluginprotocol.KindOrganizer, Intent: payload,
+	})
+	if response.OK || called {
+		t.Fatalf("network connection crossed a missing Host permit: response=%+v called=%v", response, called)
 	}
 }

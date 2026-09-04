@@ -48,14 +48,16 @@ order:
 6. exercise the same flows through standalone HTTP and integration tests on
    macOS, Linux, and Windows.
 
-The first Host-policy loop is implemented for managed local process spawning:
-kernel admission issues a scoped authorization context, the Host Capability
-Broker independently allows or denies `host.process.spawn`, and Xallet audits
-the decision before invoking Process Runner or Script Runner. Process permits
-are short-lived and bound to the exact command intent; the platform broker
-rejects unavailable, elevated Unix, and implicit Windows shell executables.
-Kernel-level sandbox enforcement for file, network, display, peripheral, and
-finer process capabilities remains the next Host-integration depth.
+The Host-policy loop is implemented for typed process, filesystem, network,
+display, and peripheral intent. Kernel admission issues a scoped authorization
+context, the Host Capability Broker independently allows or denies the exact
+native action, and the consuming Package validates its short-lived permit
+immediately before touching the OS. Process permits reject unavailable,
+elevated Unix, and implicit Windows shell executables; filesystem-root
+mutation, wildcard outbound connections, privileged listeners, and broad
+peripheral scopes are also denied. Kernel-level macOS, Linux, and Windows
+sandbox enforcement behind these contracts remains the next Host-integration
+depth.
 
 The desktop client is not a prerequisite for any of these behaviors. It is a
 Link peer and presentation layer over the headless contracts.

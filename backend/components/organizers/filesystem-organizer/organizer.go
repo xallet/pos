@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	filesystemprotocol "github.com/akive/xallet/backend/protocol/filesystem"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/filesystemvolume"
+	"github.com/akive/xallet/backend/sdk/hostpermit"
 )
 
 const (
@@ -82,6 +85,7 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction, pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityRemove, pluginprotocol.CapabilityHealth},
 		Provides:     []string{"filesystem.volume"}, Permissions: []string{"filesystem:write"},
+		Requires: []pluginprotocol.Requirement{{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityFilesystemWrite), Role: "organizer"}},
 	}
 }
 
@@ -108,6 +112,15 @@ func (h Handler) mutate(ctx context.Context, request pluginprotocol.Request) plu
 	}
 	if err := input.Validate(); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
+	}
+	nativeOperation := "create"
+	if input.Operation == filesystemprotocol.OperationRemoveVolume {
+		nativeOperation = "remove"
+	}
+	if err := hostpermit.Validate(request, hostprotocol.CapabilityFilesystemWrite, func(value *hostprotocol.EnforcementRequest) {
+		value.Filesystem = &hostprotocol.FilesystemIntent{Operation: nativeOperation, Path: input.Path, Recursive: true}
+	}, time.Now().UTC()); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("filesystem volume Host permit is invalid"))
 	}
 	var err error
 	if input.Operation == filesystemprotocol.OperationEnsureVolume {

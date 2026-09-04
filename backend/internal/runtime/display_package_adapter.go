@@ -10,6 +10,7 @@ import (
 	displayinternal "github.com/akive/xallet/backend/internal/display"
 	packageprotocol "github.com/akive/xallet/backend/protocol"
 	displayprotocol "github.com/akive/xallet/backend/protocol/display"
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -98,15 +99,17 @@ func displayRecordingCapability(value displayprotocol.RecordingCapability) Displ
 }
 
 type packageNativeDisplayAdapter struct {
-	plugin    PluginInvoker
-	packageID string
+	plugin     PluginInvoker
+	packageID  string
+	nodeID     string
+	supervisor *Supervisor
 }
 
-func newPackageNativeDisplayAdapter(plugin PluginInvoker, packageID string) NativeDisplayAdapter {
+func newPackageNativeDisplayAdapter(plugin PluginInvoker, packageID, nodeID string, supervisor *Supervisor) NativeDisplayAdapter {
 	if plugin == nil || strings.TrimSpace(packageID) == "" {
 		return nil
 	}
-	return &packageNativeDisplayAdapter{plugin: plugin, packageID: packageID}
+	return &packageNativeDisplayAdapter{plugin: plugin, packageID: packageID, nodeID: strings.TrimSpace(nodeID), supervisor: supervisor}
 }
 
 func (a *packageNativeDisplayAdapter) Open(ctx context.Context, spec displayinternal.SurfaceSpec) (NativeDisplaySession, error) {
@@ -219,13 +222,27 @@ func (a *packageNativeDisplayAdapter) invoke(ctx context.Context, operation stri
 		return displayprotocol.Response{}, fmt.Errorf("encode display action: %w", err)
 	}
 	invocation := PluginInvocation{
-		Operation: operation, Kind: pluginprotocol.KindOrganizer, PackageID: a.packageID,
+		Operation: operation, Kind: pluginprotocol.KindOrganizer, PackageID: a.packageID, NodeID: a.nodeID,
 		Load:   Manifest{ID: action.RequestID, ItemID: action.SurfaceID},
 		Driver: &Driver{Component: "display-organizer"}, Intent: payload,
+		CapabilityContext: displayHostCapabilityStrings(action),
 	}
 	invocation, err = admitPackageInvocation(invocation, a.plugin, packageprotocol.RoleOrganizer)
 	if err != nil {
 		return displayprotocol.Response{}, err
+	}
+	if len(invocation.CapabilityContext) > 0 {
+		if a.supervisor == nil {
+			return displayprotocol.Response{}, ErrHostCapabilityBrokerUnavailable
+		}
+		for _, capability := range displayHostCapabilities(action) {
+			invocation, err = a.supervisor.enforceInvocationHostCapability(ctx, invocation, capability, func(value *hostprotocol.EnforcementRequest) {
+				bindDisplayHostIntent(value, action, capability)
+			})
+			if err != nil {
+				return displayprotocol.Response{}, err
+			}
+		}
 	}
 	result, err := a.plugin.Invoke(ctx, invocation)
 	if err != nil {
@@ -245,6 +262,47 @@ func (a *packageNativeDisplayAdapter) invoke(ctx context.Context, operation stri
 		return displayprotocol.Response{}, fmt.Errorf("display Organizer Package failed: %s", firstNonEmpty(response.Error, "action failed"))
 	}
 	return response, nil
+}
+
+func displayHostCapabilities(action displayprotocol.Request) []hostprotocol.Capability {
+	switch action.Operation {
+	case displayprotocol.OperationSurfaceCapture:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayCapture}
+	case displayprotocol.OperationSurfaceInput:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayInput}
+	case displayprotocol.OperationRecordStart:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayRecord, hostprotocol.CapabilityFilesystemWrite}
+	case displayprotocol.OperationRecordStop:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayRecord}
+	case displayprotocol.OperationPermissionOpen:
+		return []hostprotocol.Capability{hostprotocol.CapabilityDisplayPermission}
+	default:
+		return nil
+	}
+}
+
+func displayHostCapabilityStrings(action displayprotocol.Request) []string {
+	capabilities := displayHostCapabilities(action)
+	result := make([]string, len(capabilities))
+	for index, capability := range capabilities {
+		result[index] = string(capability)
+	}
+	return result
+}
+
+func bindDisplayHostIntent(value *hostprotocol.EnforcementRequest, action displayprotocol.Request, capability hostprotocol.Capability) {
+	if capability == hostprotocol.CapabilityFilesystemWrite {
+		value.Filesystem = &hostprotocol.FilesystemIntent{Operation: "write", Path: action.OutputPath}
+		return
+	}
+	operation := map[hostprotocol.Capability]string{
+		hostprotocol.CapabilityDisplayCapture: "capture", hostprotocol.CapabilityDisplayInput: "input",
+		hostprotocol.CapabilityDisplayRecord: "record", hostprotocol.CapabilityDisplayPermission: "permission",
+	}[capability]
+	value.Display = &hostprotocol.DisplayIntent{
+		Operation: operation, SurfaceID: action.SurfaceID, InputKind: action.InputKind,
+		Format: action.Format, Permission: action.Permission,
+	}
 }
 
 func displayMonitors(values []displayinternal.Monitor) []displayprotocol.Monitor {

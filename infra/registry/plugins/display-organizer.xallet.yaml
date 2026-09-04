@@ -23,3 +23,19 @@ permissions:
   - display:input
   - display:recording
   - display:permission
+requires:
+  - packageId: xallet.io/host-broker
+    capability: host.display.capture
+    role: organizer
+  - packageId: xallet.io/host-broker
+    capability: host.display.input
+    role: organizer
+  - packageId: xallet.io/host-broker
+    capability: host.display.record
+    role: organizer
+  - packageId: xallet.io/host-broker
+    capability: host.display.permission
+    role: organizer
+  - packageId: xallet.io/host-broker
+    capability: host.filesystem.write
+    role: organizer

@@ -52,8 +52,10 @@ func (p *recordingNetworkPackage) Invoke(_ context.Context, invocation PluginInv
 
 func TestDefaultHealthProberUsesNetworkOrganizerPackage(t *testing.T) {
 	plugin := &recordingNetworkPackage{}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, NewStore(HostDesktop, NewCatalog(nil)), nil)
+	supervisor.SetPlugin(&recordingHostBrokerPackage{allowed: true})
 	prober := NewDefaultHealthProber(&healthRunner{})
-	prober.SetNetworkProbeAdapter(newPackageNetworkProbe(plugin, networkObserverPackageID))
+	prober.SetNetworkProbeAdapter(newPackageNetworkProbe(plugin, networkObserverPackageID, "node:main", supervisor))
 	prober.SetNetworkFallback(false)
 	result := prober.Probe(context.Background(), t.TempDir(), Manifest{ID: "load:one", Health: &HealthCheck{URL: "http://localhost:9876/healthz"}}, nil)
 	if !result.Configured || !result.Healthy {
@@ -89,9 +91,17 @@ func TestExecutableNetworkObserverPackageUsesPersistentIPC(t *testing.T) {
 		Capabilities: []string{"observe", "health"}, Provides: []string{"network.probe"},
 		Executable: binary, Transport: "ipc",
 	}
+	hostBrokerBinary := executablePackageForTest(t, "xallet-package-host-broker")
+	hostBrokerManifest := PluginManifest{
+		ID: hostBrokerPackageID, Version: "0.1.0", Protocol: pluginprotocol.Version,
+		Roles: []PackageRole{PackageRoleOrganizer}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
+		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction},
+		Capabilities: []string{"apply", "health"}, Provides: []string{"host.capability.enforce"},
+		Executable: hostBrokerBinary, Transport: "ipc",
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := supervisor.ConfigurePlugins(ctx, root, []PluginManifest{manifest}); err != nil {
+	if err := supervisor.ConfigurePlugins(ctx, root, []PluginManifest{manifest, hostBrokerManifest}); err != nil {
 		t.Fatalf("start Network Observer Package: %v", err)
 	}
 	t.Cleanup(func() {
@@ -114,7 +124,11 @@ func TestExecutableNetworkObserverPackageUsesPersistentIPC(t *testing.T) {
 	}))
 	defer server.Close()
 	prober := NewDefaultHealthProber(&healthRunner{})
-	prober.SetNetworkProbeAdapter(newPackageNetworkProbe(invoker, networkObserverPackageID))
+	identity, err := store.LocalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober.SetNetworkProbeAdapter(newPackageNetworkProbe(invoker, networkObserverPackageID, identity.NodeID, supervisor))
 	prober.SetNetworkFallback(false)
 	result := prober.Probe(ctx, root, Manifest{ID: "network-package-load", Health: &HealthCheck{URL: server.URL}}, nil)
 	if !result.Configured || !result.Healthy {

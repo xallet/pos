@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,9 +25,22 @@ const OperationEnforce Operation = "enforce"
 
 type Capability string
 
-const CapabilityProcessSpawn Capability = "host.process.spawn"
+const (
+	CapabilityProcessSpawn      Capability = "host.process.spawn"
+	CapabilityFilesystemRead    Capability = "host.filesystem.read"
+	CapabilityFilesystemWrite   Capability = "host.filesystem.write"
+	CapabilityNetworkConnect    Capability = "host.network.connect"
+	CapabilityNetworkListen     Capability = "host.network.listen"
+	CapabilityDisplayCapture    Capability = "host.display.capture"
+	CapabilityDisplayInput      Capability = "host.display.input"
+	CapabilityDisplayRecord     Capability = "host.display.record"
+	CapabilityDisplayPermission Capability = "host.display.permission"
+	CapabilityPeripheralObserve Capability = "host.peripheral.observe"
+	CapabilityPeripheralAccess  Capability = "host.peripheral.access"
+)
 
 const maxProcessArguments = 4096
+const maxNativeValueLength = 4096
 
 // ProcessIntent is the bounded native intent inspected by the Host broker.
 // Environment and credentials are deliberately excluded.
@@ -65,6 +80,129 @@ func ProcessIntentDigest(intent ProcessIntent) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// FilesystemIntent describes one exact native filesystem operation. Paths are
+// private Package-to-Package data: they are needed by the Host broker and the
+// Package consuming the permit, but must never enter the public Computer graph.
+type FilesystemIntent struct {
+	Operation string `json:"operation"`
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+func (intent FilesystemIntent) Validate() error {
+	switch intent.Operation {
+	case "read", "write", "create", "remove":
+	default:
+		return fmt.Errorf("unsupported Host filesystem operation %q", intent.Operation)
+	}
+	if !validNativePath(intent.Path) {
+		return fmt.Errorf("Host filesystem intent requires an absolute native path")
+	}
+	return nil
+}
+
+// NetworkIntent identifies a destination or listener without carrying HTTP
+// paths, query strings, credentials, or payload data.
+type NetworkIntent struct {
+	Operation string `json:"operation"`
+	Protocol  string `json:"protocol"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+}
+
+func (intent NetworkIntent) Validate() error {
+	if intent.Operation != "connect" && intent.Operation != "listen" {
+		return fmt.Errorf("unsupported Host network operation %q", intent.Operation)
+	}
+	switch strings.ToLower(strings.TrimSpace(intent.Protocol)) {
+	case "tcp", "udp", "http", "https", "ws", "wss":
+	default:
+		return fmt.Errorf("unsupported Host network protocol %q", intent.Protocol)
+	}
+	host := strings.TrimSpace(intent.Host)
+	if host == "" || len(host) > 253 || strings.ContainsAny(host, "\x00/\\?#@ \t\r\n") {
+		return fmt.Errorf("Host network intent contains an invalid host")
+	}
+	if intent.Port < 1 || intent.Port > 65535 {
+		return fmt.Errorf("Host network intent contains an invalid port")
+	}
+	return nil
+}
+
+func (intent NetworkIntent) IsUnspecifiedHost() bool {
+	host := strings.Trim(strings.TrimSpace(intent.Host), "[]")
+	if host == "*" {
+		return true
+	}
+	address := net.ParseIP(host)
+	return address != nil && address.IsUnspecified()
+}
+
+// DisplayIntent deliberately excludes captured content and typed text. The
+// permit binds the action class to one surface, while sensitive content stays
+// inside the Display Organizer Package.
+type DisplayIntent struct {
+	Operation  string `json:"operation"`
+	SurfaceID  string `json:"surfaceId,omitempty"`
+	InputKind  string `json:"inputKind,omitempty"`
+	Format     string `json:"format,omitempty"`
+	Permission string `json:"permission,omitempty"`
+}
+
+func (intent DisplayIntent) Validate() error {
+	switch intent.Operation {
+	case "capture", "input", "record", "permission":
+	default:
+		return fmt.Errorf("unsupported Host display operation %q", intent.Operation)
+	}
+	if intent.Operation == "permission" {
+		if !validBoundedIdentifier(intent.Permission) {
+			return fmt.Errorf("Host display permission is required")
+		}
+		return nil
+	}
+	if !validBoundedIdentifier(intent.SurfaceID) {
+		return fmt.Errorf("Host display surface identity is required")
+	}
+	if intent.Operation == "input" && !validBoundedIdentifier(intent.InputKind) {
+		return fmt.Errorf("Host display input kind is required")
+	}
+	return nil
+}
+
+// PeripheralIntent scopes access to a privacy-safe device class. Provider
+// identifiers and serial numbers remain inside the selected Organizer.
+type PeripheralIntent struct {
+	Operation string `json:"operation"`
+	Class     string `json:"class"`
+}
+
+func (intent PeripheralIntent) Validate() error {
+	if intent.Operation != "observe" && intent.Operation != "access" {
+		return fmt.Errorf("unsupported Host peripheral operation %q", intent.Operation)
+	}
+	if !validBoundedIdentifier(intent.Class) {
+		return fmt.Errorf("Host peripheral class is required")
+	}
+	return nil
+}
+
+func validNativePath(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > maxNativeValueLength || strings.ContainsRune(value, '\x00') {
+		return false
+	}
+	if filepath.IsAbs(value) || strings.HasPrefix(value, `\\`) {
+		return true
+	}
+	return len(value) >= 3 && value[1] == ':' && (value[2] == '\\' || value[2] == '/')
+}
+
+func validBoundedIdentifier(value string) bool {
+	value = strings.TrimSpace(value)
+	return value != "" && len(value) <= 256 && !strings.ContainsRune(value, '\x00')
+}
+
 // CapabilityPermit binds an allowed decision to the exact native intent and
 // execution identity. It is deliberately short-lived and contains no secret.
 type CapabilityPermit struct {
@@ -99,6 +237,10 @@ type EnforcementRequest struct {
 	LoadID        string                               `json:"loadId"`
 	Authorization packageprotocol.AuthorizationContext `json:"authorization"`
 	Process       *ProcessIntent                       `json:"process,omitempty"`
+	Filesystem    *FilesystemIntent                    `json:"filesystem,omitempty"`
+	Network       *NetworkIntent                       `json:"network,omitempty"`
+	Display       *DisplayIntent                       `json:"display,omitempty"`
+	Peripheral    *PeripheralIntent                    `json:"peripheral,omitempty"`
 }
 
 type EnforcementDecision struct {
@@ -122,12 +264,11 @@ func (request EnforcementRequest) Validate() error {
 	if request.Operation != OperationEnforce {
 		return fmt.Errorf("unsupported Host capability operation %q", request.Operation)
 	}
-	if request.Capability != CapabilityProcessSpawn {
+	if !supportedCapability(request.Capability) {
 		return fmt.Errorf("unsupported Host capability %q", request.Capability)
 	}
-	if strings.TrimSpace(request.PackageID) == "" || strings.TrimSpace(request.NodeID) == "" ||
-		strings.TrimSpace(request.WorkerID) == "" || strings.TrimSpace(request.LoadID) == "" {
-		return fmt.Errorf("Host capability request requires Package, Node, Worker, and Load identity")
+	if strings.TrimSpace(request.PackageID) == "" || strings.TrimSpace(request.NodeID) == "" {
+		return fmt.Errorf("Host capability request requires Package and Node identity")
 	}
 	if err := request.Authorization.Validate(); err != nil {
 		return fmt.Errorf("Host capability authorization: %w", err)
@@ -141,23 +282,118 @@ func (request EnforcementRequest) Validate() error {
 	if request.Authorization.PackageID != request.PackageID ||
 		request.Authorization.NodeID != request.NodeID ||
 		request.Authorization.WorkerID != request.WorkerID ||
-		(request.Authorization.ContainerID != "" && request.Authorization.ContainerID != request.ContainerID) ||
-		(request.Authorization.PocketID != "" && request.Authorization.PocketID != request.PocketID) ||
-		(request.Authorization.ItemID != "" && request.Authorization.ItemID != request.ItemID) {
+		request.Authorization.ContainerID != request.ContainerID ||
+		request.Authorization.PocketID != request.PocketID ||
+		request.Authorization.ItemID != request.ItemID {
 		return fmt.Errorf("Host capability authorization does not match the selected execution identity")
 	}
 	if !request.Authorization.AllowsCapability(string(request.Capability)) {
 		return fmt.Errorf("Host capability %q is not present in the authorization scope", request.Capability)
 	}
-	if request.Capability == CapabilityProcessSpawn {
-		if request.Process == nil {
-			return fmt.Errorf("Host process intent is required")
-		}
-		if err := request.Process.Validate(); err != nil {
-			return err
+	_, err := request.IntentDigest()
+	return err
+}
+
+func supportedCapability(capability Capability) bool {
+	switch capability {
+	case CapabilityProcessSpawn, CapabilityFilesystemRead, CapabilityFilesystemWrite,
+		CapabilityNetworkConnect, CapabilityNetworkListen, CapabilityDisplayCapture,
+		CapabilityDisplayInput, CapabilityDisplayRecord, CapabilityDisplayPermission,
+		CapabilityPeripheralObserve, CapabilityPeripheralAccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// IntentDigest validates that exactly the native intent matching Capability is
+// present, then returns its stable digest. This keeps permits capability-bound
+// and prevents an unrelated intent from being smuggled beside the approved one.
+func (request EnforcementRequest) IntentDigest() (string, error) {
+	present := 0
+	for _, value := range []bool{request.Process != nil, request.Filesystem != nil, request.Network != nil, request.Display != nil, request.Peripheral != nil} {
+		if value {
+			present++
 		}
 	}
-	return nil
+	if present != 1 {
+		return "", fmt.Errorf("Host capability request requires exactly one matching native intent")
+	}
+	var intent any
+	switch request.Capability {
+	case CapabilityProcessSpawn:
+		if request.Process == nil {
+			return "", fmt.Errorf("Host process intent is required")
+		}
+		if err := request.Process.Validate(); err != nil {
+			return "", err
+		}
+		intent = request.Process
+	case CapabilityFilesystemRead, CapabilityFilesystemWrite:
+		if request.Filesystem == nil {
+			return "", fmt.Errorf("Host filesystem intent is required")
+		}
+		if err := request.Filesystem.Validate(); err != nil {
+			return "", err
+		}
+		if request.Capability == CapabilityFilesystemRead && request.Filesystem.Operation != "read" {
+			return "", fmt.Errorf("Host filesystem read capability cannot permit %q", request.Filesystem.Operation)
+		}
+		if request.Capability == CapabilityFilesystemWrite && request.Filesystem.Operation == "read" {
+			return "", fmt.Errorf("Host filesystem write capability cannot permit read intent")
+		}
+		intent = request.Filesystem
+	case CapabilityNetworkConnect, CapabilityNetworkListen:
+		if request.Network == nil {
+			return "", fmt.Errorf("Host network intent is required")
+		}
+		if err := request.Network.Validate(); err != nil {
+			return "", err
+		}
+		wanted := "connect"
+		if request.Capability == CapabilityNetworkListen {
+			wanted = "listen"
+		}
+		if request.Network.Operation != wanted {
+			return "", fmt.Errorf("Host network %s capability cannot permit %q", wanted, request.Network.Operation)
+		}
+		intent = request.Network
+	case CapabilityDisplayCapture, CapabilityDisplayInput, CapabilityDisplayRecord, CapabilityDisplayPermission:
+		if request.Display == nil {
+			return "", fmt.Errorf("Host display intent is required")
+		}
+		if err := request.Display.Validate(); err != nil {
+			return "", err
+		}
+		wanted := map[Capability]string{CapabilityDisplayCapture: "capture", CapabilityDisplayInput: "input", CapabilityDisplayRecord: "record", CapabilityDisplayPermission: "permission"}[request.Capability]
+		if request.Display.Operation != wanted {
+			return "", fmt.Errorf("Host display %s capability cannot permit %q", wanted, request.Display.Operation)
+		}
+		intent = request.Display
+	case CapabilityPeripheralObserve, CapabilityPeripheralAccess:
+		if request.Peripheral == nil {
+			return "", fmt.Errorf("Host peripheral intent is required")
+		}
+		if err := request.Peripheral.Validate(); err != nil {
+			return "", err
+		}
+		wanted := "observe"
+		if request.Capability == CapabilityPeripheralAccess {
+			wanted = "access"
+		}
+		if request.Peripheral.Operation != wanted {
+			return "", fmt.Errorf("Host peripheral %s capability cannot permit %q", wanted, request.Peripheral.Operation)
+		}
+		intent = request.Peripheral
+	default:
+		return "", fmt.Errorf("unsupported Host capability %q", request.Capability)
+	}
+	payload, err := json.Marshal(intent)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(payload)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 func (decision EnforcementDecision) Validate(request EnforcementRequest) error {
@@ -190,7 +426,7 @@ func NewCapabilityPermit(request EnforcementRequest, now time.Time, ttl time.Dur
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
-	digest, err := ProcessIntentDigest(*request.Process)
+	digest, err := request.IntentDigest()
 	if err != nil {
 		return CapabilityPermit{}, err
 	}
@@ -213,12 +449,27 @@ func (permit CapabilityPermit) Validate(request EnforcementRequest) error {
 	if permit.IssuedAt.IsZero() || permit.ExpiresAt.IsZero() || !permit.ExpiresAt.After(permit.IssuedAt) {
 		return fmt.Errorf("Host capability permit has an invalid lifetime")
 	}
-	digest, err := ProcessIntentDigest(*request.Process)
+	digest, err := request.IntentDigest()
 	if err != nil {
 		return err
 	}
 	if permit.IntentDigest != digest {
 		return fmt.Errorf("Host capability permit does not match native intent")
+	}
+	return nil
+}
+
+// ValidateCapabilityPermit is used by a Package immediately before a native
+// action. It rejects denied, changed, expired, or identity-mismatched permits.
+func ValidateCapabilityPermit(decision EnforcementDecision, request EnforcementRequest, now time.Time) error {
+	if err := decision.Validate(request); err != nil {
+		return err
+	}
+	if !decision.Allowed || decision.Permit == nil {
+		return fmt.Errorf("Host capability %q was not allowed", request.Capability)
+	}
+	if now.UTC().After(decision.Permit.ExpiresAt) {
+		return fmt.Errorf("Host capability %q permit expired", request.Capability)
 	}
 	return nil
 }
@@ -232,14 +483,5 @@ func ValidateProcessPermit(decision EnforcementDecision, authorization packagepr
 		WorkerID: workerID, ContainerID: authorization.ContainerID, PocketID: authorization.PocketID,
 		ItemID: authorization.ItemID, LoadID: loadID, Authorization: authorization, Process: &intent,
 	}
-	if err := decision.Validate(request); err != nil {
-		return err
-	}
-	if !decision.Allowed || decision.Permit == nil {
-		return fmt.Errorf("Host process capability was not allowed")
-	}
-	if now.UTC().After(decision.Permit.ExpiresAt) {
-		return fmt.Errorf("Host process capability permit expired")
-	}
-	return nil
+	return ValidateCapabilityPermit(decision, request, now)
 }

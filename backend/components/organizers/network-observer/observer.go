@@ -8,13 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	networkprotocol "github.com/akive/xallet/backend/protocol/network"
 	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	"github.com/akive/xallet/backend/sdk/computerprobe"
+	"github.com/akive/xallet/backend/sdk/hostpermit"
 	"github.com/akive/xallet/backend/sdk/networkprobe"
 )
 
@@ -88,6 +92,7 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceObservation},
 		Capabilities: []string{pluginprotocol.CapabilityObserve, pluginprotocol.CapabilityHealth},
 		Provides:     []string{"network.probe", "packet.observe.network"}, Permissions: []string{"network:observe"},
+		Requires: []pluginprotocol.Requirement{{PackageID: "xallet.io/host-broker", Capability: string(hostprotocol.CapabilityNetworkConnect), Role: "organizer"}},
 	}
 }
 
@@ -111,6 +116,15 @@ func (h Handler) probe(ctx context.Context, request pluginprotocol.Request) plug
 	if err := input.Validate(); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
+	destination, err := hostNetworkIntent(input.URL)
+	if err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("network observation destination is invalid"))
+	}
+	if err := hostpermit.Validate(request, hostprotocol.CapabilityNetworkConnect, func(value *hostprotocol.EnforcementRequest) {
+		value.Network = &destination
+	}, time.Now().UTC()); err != nil {
+		return pluginprotocol.ErrorResponse(request, errors.New("network observation Host permit is invalid"))
+	}
 	if !request.Deadline.IsZero() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, request.Deadline)
@@ -127,6 +141,25 @@ func (h Handler) probe(ctx context.Context, request pluginprotocol.Request) plug
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
 		Status: status(observed.Healthy), Message: observed.Message, Payload: payload,
 	})
+}
+
+func hostNetworkIntent(target string) (hostprotocol.NetworkIntent, error) {
+	parsed, err := url.Parse(strings.TrimSpace(target))
+	if err != nil {
+		return hostprotocol.NetworkIntent{}, err
+	}
+	port := 80
+	if parsed.Scheme == "https" {
+		port = 443
+	}
+	if parsed.Port() != "" {
+		port, err = strconv.Atoi(parsed.Port())
+		if err != nil {
+			return hostprotocol.NetworkIntent{}, err
+		}
+	}
+	intent := hostprotocol.NetworkIntent{Operation: "connect", Protocol: parsed.Scheme, Host: parsed.Hostname(), Port: port}
+	return intent, intent.Validate()
 }
 
 func (h Handler) observeComputerNetwork(request pluginprotocol.Request) pluginprotocol.Response {

@@ -21,9 +21,9 @@ const (
 	DefaultPluginVersion = "0.1.0"
 )
 
-// Enforcer is the platform seam for macOS, Linux, and Windows. This first
-// capability is process spawning; later implementations can bind file,
-// network, display, and peripheral capabilities without changing xalletd.
+// Enforcer is the platform seam for macOS, Linux, and Windows. Every native
+// capability is inspected here after kernel authorization and immediately
+// before the consuming Package receives its short-lived permit.
 type Enforcer interface {
 	Enforce(context.Context, hostprotocol.EnforcementRequest) hostprotocol.EnforcementDecision
 }
@@ -44,11 +44,7 @@ type LocalEnforcer struct {
 
 func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.EnforcementRequest) hostprotocol.EnforcementDecision {
 	now := time.Now().UTC()
-	inspector := enforcer.Inspector
-	if inspector == nil {
-		inspector = platformProcessInspector{}
-	}
-	inspection := inspector.InspectProcess(ctx, *request.Process)
+	inspection := enforcer.inspect(ctx, request)
 	decision := hostprotocol.EnforcementDecision{
 		Protocol: hostprotocol.Version, RequestID: request.RequestID, Capability: request.Capability,
 		Allowed: inspection.Allowed, Code: inspection.Code, Reason: inspection.Reason, EnforcedAt: now,
@@ -59,12 +55,34 @@ func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.
 	permit, err := hostprotocol.NewCapabilityPermit(request, now, 30*time.Second)
 	if err != nil {
 		decision.Allowed = false
-		decision.Code = "host.process.invalid"
-		decision.Reason = "Host process intent could not be permitted"
+		decision.Code = "host.capability.invalid"
+		decision.Reason = "Host capability intent could not be permitted"
 		return decision
 	}
 	decision.Permit = &permit
 	return decision
+}
+
+func (enforcer LocalEnforcer) inspect(ctx context.Context, request hostprotocol.EnforcementRequest) ProcessInspection {
+	switch request.Capability {
+	case hostprotocol.CapabilityProcessSpawn:
+		inspector := enforcer.Inspector
+		if inspector == nil {
+			inspector = platformProcessInspector{}
+		}
+		return inspector.InspectProcess(ctx, *request.Process)
+	case hostprotocol.CapabilityFilesystemRead, hostprotocol.CapabilityFilesystemWrite:
+		return inspectFilesystemIntent(*request.Filesystem)
+	case hostprotocol.CapabilityNetworkConnect, hostprotocol.CapabilityNetworkListen:
+		return inspectNetworkIntent(*request.Network)
+	case hostprotocol.CapabilityDisplayCapture, hostprotocol.CapabilityDisplayInput,
+		hostprotocol.CapabilityDisplayRecord, hostprotocol.CapabilityDisplayPermission:
+		return inspectDisplayIntent(*request.Display)
+	case hostprotocol.CapabilityPeripheralObserve, hostprotocol.CapabilityPeripheralAccess:
+		return inspectPeripheralIntent(*request.Peripheral)
+	default:
+		return ProcessInspection{Code: "host.capability.unsupported", Reason: "Host capability is not supported"}
+	}
 }
 
 type Config struct {
@@ -121,8 +139,16 @@ func (h Handler) descriptor() pluginprotocol.Descriptor {
 		Roles: []string{"organizer"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindOrganizer},
 		Surfaces:     []pluginprotocol.Surface{pluginprotocol.SurfaceAction},
 		Capabilities: []string{pluginprotocol.CapabilityApply, pluginprotocol.CapabilityHealth},
-		Provides:     []string{"host.capability.enforce", string(hostprotocol.CapabilityProcessSpawn)},
-		Permissions:  []string{"process"},
+		Provides: []string{
+			"host.capability.enforce",
+			string(hostprotocol.CapabilityProcessSpawn),
+			string(hostprotocol.CapabilityFilesystemRead), string(hostprotocol.CapabilityFilesystemWrite),
+			string(hostprotocol.CapabilityNetworkConnect), string(hostprotocol.CapabilityNetworkListen),
+			string(hostprotocol.CapabilityDisplayCapture), string(hostprotocol.CapabilityDisplayInput),
+			string(hostprotocol.CapabilityDisplayRecord), string(hostprotocol.CapabilityDisplayPermission),
+			string(hostprotocol.CapabilityPeripheralObserve), string(hostprotocol.CapabilityPeripheralAccess),
+		},
+		Permissions: []string{"process", "filesystem", "network", "display", "peripheral"},
 	}
 }
 

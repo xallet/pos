@@ -14,7 +14,21 @@ capabilities:
 provides:
   - host.capability.enforce
   - host.process.spawn
+  - host.filesystem.read
+  - host.filesystem.write
+  - host.network.connect
+  - host.network.listen
+  - host.display.capture
+  - host.display.input
+  - host.display.record
+  - host.display.permission
+  - host.peripheral.observe
+  - host.peripheral.access
 transport: ipc
 executable: backend/bin/xallet-package-host-broker
 permissions:
   - process
+  - filesystem
+  - network
+  - display
+  - peripheral

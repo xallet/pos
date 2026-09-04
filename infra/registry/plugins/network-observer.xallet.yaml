@@ -18,3 +18,7 @@ executable: backend/bin/xallet-package-network-observer
 transport: ipc
 permissions:
   - network:observe
+requires:
+  - packageId: xallet.io/host-broker
+    capability: host.network.connect
+    role: organizer

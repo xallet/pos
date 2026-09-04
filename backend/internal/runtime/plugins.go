@@ -527,7 +527,13 @@ func (s *Supervisor) configureDisplayOrganizerPackagesLocked(manifests []PluginM
 	s.displayPackage = nil
 	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "display.surface.native", packageprotocol.RoleOrganizer)
 	if found {
-		if adapter := newPackageNativeDisplayAdapter(invoker, manifest.ID); adapter != nil {
+		nodeID := ""
+		if s.store != nil {
+			if identity, err := s.store.LocalIdentity(); err == nil {
+				nodeID = identity.NodeID
+			}
+		}
+		if adapter := newPackageNativeDisplayAdapter(invoker, manifest.ID, nodeID, s); adapter != nil {
 			s.displayPackage = adapter
 		}
 	}
@@ -565,7 +571,7 @@ func (s *Supervisor) configureFilesystemVolumeOrganizerPackagesLocked(manifests 
 				nodeID = identity.NodeID
 			}
 		}
-		if adapter := newPackageFilesystemVolumeAdapter(invoker, manifest.ID, nodeID); adapter != nil {
+		if adapter := newPackageFilesystemVolumeAdapter(invoker, manifest.ID, nodeID, s); adapter != nil {
 			s.filesystemVolumePackage = adapter
 			s.filesystemVolumePackageID = manifest.ID
 		}
@@ -600,7 +606,13 @@ func (s *Supervisor) configureNetworkObserverPackagesLocked(manifests []PluginMa
 	s.networkPackage = nil
 	manifest, invoker, found := s.resolveConfiguredPackage(manifests, "network.probe", packageprotocol.RoleOrganizer)
 	if found {
-		if adapter := newPackageNetworkProbe(invoker, manifest.ID); adapter != nil {
+		nodeID := ""
+		if s.store != nil {
+			if identity, err := s.store.LocalIdentity(); err == nil {
+				nodeID = identity.NodeID
+			}
+		}
+		if adapter := newPackageNetworkProbe(invoker, manifest.ID, nodeID, s); adapter != nil {
 			s.networkPackage = adapter
 		}
 	}

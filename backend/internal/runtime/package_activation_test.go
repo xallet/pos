@@ -100,6 +100,9 @@ func TestPocketRuntimeActivationPersistsApprovalThenUsesHostBroker(t *testing.T)
 		t.Fatal(err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	// The activation decision under test must not depend on whether the
+	// developer's Docker/Podman service happens to be running.
+	supervisor.SetOCIPackageFallback(false)
 	provider := &recordingActivationPackage{id: "xallet.io/test-docker", runtime: EngineDocker, priority: 20}
 	broker := &recordingHostBrokerPackage{allowed: true}
 	supervisor.SetPlugin(provider)
