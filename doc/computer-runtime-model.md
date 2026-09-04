@@ -59,11 +59,18 @@ the Computer or that a Container is software.
 
 Packet observation crosses the versioned `xallet.packet.v1` Package contract.
 The kernel does not inspect filesystems, enumerate network interfaces, or
-query display APIs itself. The active composition selects Organizer Packages:
+query display APIs itself. The active composition selects Organizer Packages
+by the `packet.observe.volume`, `packet.observe.network`, and
+`packet.observe.peripheral` capabilities:
 
 - the Filesystem Observer reports `packet:volume:system`;
 - the Network Observer reports `packet:network:computer`; and
 - the Display Observer reports `packet:peripheral:display`.
+
+The kernel does not reserve those capabilities to built-in Package IDs. More
+than one selected Organizer may contribute a Packet kind, allowing separately
+installed peripheral, storage, or network observers to extend the Computer
+without changing `xalletd`.
 
 These IDs are Xallet-owned and stable within a Computer. Observations contain
 kind, product name, availability, capabilities, observer Package, time, and an

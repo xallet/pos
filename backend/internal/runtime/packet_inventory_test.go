@@ -42,7 +42,7 @@ func (p recordingPacketObserverPackage) Invoke(_ context.Context, invocation Plu
 		return pluginprotocol.Result{}, err
 	}
 	return pluginprotocol.Result{Observation: &pluginprotocol.Observation{Packets: []packetprotocol.Observation{{
-		ID: "packet:" + string(p.kind) + ":test", Kind: p.kind, Status: "available",
+		ID: "packet:" + string(p.kind) + ":" + p.id, Kind: p.kind, Status: "available",
 	}}}}, nil
 }
 
@@ -53,6 +53,7 @@ func TestSupervisorObservesPacketsThroughSelectedOrganizerPackages(t *testing.T)
 		{id: "xallet.io/filesystem-observer", capability: "packet.observe.volume", kind: packetprotocol.KindVolume},
 		{id: "xallet.io/network-observer", capability: "packet.observe.network", kind: packetprotocol.KindNetwork},
 		{id: displayObserverPackageID, capability: "packet.observe.peripheral", kind: packetprotocol.KindPeripheral},
+		{id: "example.io/peripheral-observer", capability: "packet.observe.peripheral", kind: packetprotocol.KindPeripheral},
 	}
 	manifests := make([]PluginManifest, 0, len(providers))
 	for _, provider := range providers {
@@ -71,7 +72,7 @@ func TestSupervisorObservesPacketsThroughSelectedOrganizerPackages(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packages) != 3 || len(packets) != 3 || len(relations) != 3 {
+	if len(packages) != 4 || len(packets) != 4 || len(relations) != 4 {
 		t.Fatalf("unexpected Packet graph: packages=%+v packets=%+v relations=%+v", packages, packets, relations)
 	}
 	for _, relation := range relations {

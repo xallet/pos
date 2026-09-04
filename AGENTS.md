@@ -25,7 +25,10 @@
   traffic. Product APIs and clients use `packet`/`packets` for this branch.
   Organizer Packages report privacy-safe Packets through `xallet.packet.v1`;
   native paths, addresses, interface names, serials, and provider IDs remain
-  inside the Package process.
+  inside the Package process. Packet observers are discovered from their
+  `packet.observe.volume`, `packet.observe.network`, or
+  `packet.observe.peripheral` capability; do not reserve a Packet kind to a
+  hard-coded Package ID, and allow multiple selected observers per kind.
 - Package graph relationships use only `provides`, `requires`, `hosts`,
   `creates`, `contains`, `observes`, and `uses`; capability or role requirements
   that do not name a graph object remain structured requirements.
