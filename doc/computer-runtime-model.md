@@ -79,6 +79,11 @@ Organizer's successful observation creates an `observes` relationship to its
 Packet. Package and Worker `uses` relationships can connect active work to the
 same Packet identity.
 
+The Process Observer similarly reports only aggregate process count and probe
+status. Its native implementation covers macOS, Linux, and Windows; no process
+name, command line, executable path, owner, or environment value crosses the
+Package boundary.
+
 The Packet set is replaced on each Computer refresh. A Packet omitted by the
 next observation is removed instead of remaining as stale environment state.
 The normalized Packet branch is persisted with the Computer inventory, so

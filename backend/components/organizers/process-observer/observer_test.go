@@ -40,8 +40,14 @@ func TestHandlerReturnsOnlyTypedProcessObservation(t *testing.T) {
 	}
 }
 
-func TestHandlerDegradesOnWindows(t *testing.T) {
-	handler := NewHandler(Config{OS: "windows"})
+type windowsRunner struct{}
+
+func (windowsRunner) Run(context.Context, string, ...string) ([]byte, error) {
+	return []byte("31\r\n"), nil
+}
+
+func TestHandlerObservesAggregateCountOnWindows(t *testing.T) {
+	handler := NewHandler(Config{OS: "windows", Runner: windowsRunner{}})
 	response := handler.Handle(pluginprotocol.Request{
 		Protocol: pluginprotocol.Version, RequestID: "process-win", Operation: pluginprotocol.OperationObserve,
 		Plugin: DefaultPluginID, Kind: pluginprotocol.KindOrganizer,
@@ -53,8 +59,8 @@ func TestHandlerDegradesOnWindows(t *testing.T) {
 	if err := json.Unmarshal(response.Result.Payload, &value); err != nil {
 		t.Fatal(err)
 	}
-	if value.Status != "unsupported" {
-		t.Fatalf("expected unsupported Windows process observation, got %+v", value)
+	if value.Status != "complete" || value.Count != 31 {
+		t.Fatalf("expected privacy-safe Windows process count, got %+v", value)
 	}
 }
 
