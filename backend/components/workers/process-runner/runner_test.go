@@ -16,13 +16,15 @@ import (
 type fakeStarter struct {
 	mu      sync.Mutex
 	starts  int
+	command string
 	process *fakeProcess
 }
 
-func (s *fakeStarter) Start(context.Context, string, string, []string) (NativeProcess, error) {
+func (s *fakeStarter) Start(_ context.Context, _ string, command string, _ []string) (NativeProcess, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.starts++
+	s.command = command
 	if s.process == nil {
 		s.process = &fakeProcess{pid: 7021, alive: true}
 	}
@@ -104,6 +106,7 @@ func allowedHostDecision(request pluginprotocol.Request) hostprotocol.Enforcemen
 	if err != nil {
 		panic(err)
 	}
+	permit.NativeTarget = "/private/example-server"
 	return hostprotocol.EnforcementDecision{
 		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
 		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,
@@ -140,6 +143,9 @@ func TestHandlerOwnsLongRunningProcessLifecycle(t *testing.T) {
 	}
 	if starter.starts != 1 {
 		t.Fatalf("expected one native start, got %d", starter.starts)
+	}
+	if starter.command != "/private/example-server" {
+		t.Fatalf("Worker did not use the broker-selected executable: %q", starter.command)
 	}
 	if started.Result.Observation == nil || len(started.Result.Observation.Workers) != 1 || started.Result.Observation.Workers[0].BuilderPackageID != "package:builder/process" {
 		t.Fatalf("process Worker observation lost its selected Builder: %+v", started.Result.Observation)

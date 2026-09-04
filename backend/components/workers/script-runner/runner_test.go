@@ -41,7 +41,7 @@ func TestHandlerRunsApprovedWorkerAndReturnsNormalizedObservation(t *testing.T) 
 	if response.Result.Output != "script result" {
 		t.Fatalf("unexpected action output: %q", response.Result.Output)
 	}
-	if runner.directory != "/private/project" || runner.command != "node" || len(runner.args) != 1 || runner.args[0] != "index.js" {
+	if runner.directory != "/private/project" || runner.command != "/private/node" || len(runner.args) != 1 || runner.args[0] != "index.js" {
 		t.Fatalf("runner did not receive command: %+v", runner)
 	}
 	if response.Result.Observation == nil || len(response.Result.Observation.Workers) != 1 || response.Result.Observation.Workers[0].ID != "worker:script/one" {
@@ -120,6 +120,7 @@ func approveRequest(request *pluginprotocol.Request) {
 	if err != nil {
 		panic(err)
 	}
+	permit.NativeTarget = "/private/node"
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: hostRequest.RequestID, Capability: hostRequest.Capability,
 		Allowed: true, Code: "host.process.allowed", Reason: "allowed for test", EnforcedAt: time.Now().UTC(), Permit: &permit,

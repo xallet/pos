@@ -220,12 +220,14 @@ func (h *Handler) HandleContext(ctx context.Context, request pluginprotocol.Requ
 		return pluginprotocol.ErrorResponse(request, errors.New("process Worker supports apply, observe, remove, and health"))
 	}
 	if request.Operation == pluginprotocol.OperationApply {
-		if err := validateAuthorization(request); err != nil {
+		nativeCommand, err := validateAuthorization(request)
+		if err != nil {
 			return pluginprotocol.ErrorResponse(request, err)
 		}
 		if strings.TrimSpace(request.Command) == "" {
 			return pluginprotocol.ErrorResponse(request, errors.New("Worker process command is required"))
 		}
+		request.Command = nativeCommand
 	}
 
 	key := processKey(request)
@@ -404,55 +406,57 @@ func processKey(request pluginprotocol.Request) string {
 	return request.RequestID
 }
 
-func validateAuthorization(request pluginprotocol.Request) error {
+func validateAuthorization(request pluginprotocol.Request) (string, error) {
 	if request.Authorization == nil {
-		return errors.New("Worker execution requires a Host authorization context")
+		return "", errors.New("Worker execution requires a Host authorization context")
 	}
 	if err := request.Authorization.Validate(); err != nil {
-		return errors.New("Worker authorization is invalid")
+		return "", errors.New("Worker authorization is invalid")
 	}
 	if !request.Authorization.AllowsAction() {
-		return errors.New("Worker execution is not authorized")
+		return "", errors.New("Worker execution is not authorized")
 	}
 	if request.Authorization.RequestID != request.RequestID || request.Authorization.PackageID != request.PackageID ||
 		request.Authorization.NodeID != request.NodeID || request.Authorization.WorkerID != request.WorkerID ||
 		(request.Authorization.PocketID != "" && request.Authorization.PocketID != request.PocketID) ||
 		(request.Authorization.ItemID != "" && request.Authorization.ItemID != request.ItemID) {
-		return errors.New("Worker authorization does not match this process")
+		return "", errors.New("Worker authorization does not match this process")
 	}
 	if !request.Authorization.AllowsCapability(string(hostprotocol.CapabilityProcessSpawn)) {
-		return errors.New("Worker authorization does not allow Host process spawning")
+		return "", errors.New("Worker authorization does not allow Host process spawning")
 	}
 	if strings.TrimSpace(request.ApprovalID) == "" {
-		return errors.New("Worker execution requires an approval")
+		return "", errors.New("Worker execution requires an approval")
 	}
 	if request.Authorization.Decision == packageprotocol.AuthorizationApproved && request.Authorization.ApprovalID != request.ApprovalID {
-		return errors.New("Worker execution approval does not match Host authorization")
+		return "", errors.New("Worker execution approval does not match Host authorization")
 	}
-	if err := validateHostProcessDecision(request); err != nil {
-		return err
+	nativeCommand, err := validateHostProcessDecision(request)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	return nativeCommand, nil
 }
 
-func validateHostProcessDecision(request pluginprotocol.Request) error {
+func validateHostProcessDecision(request pluginprotocol.Request) (string, error) {
 	if strings.TrimSpace(request.LoadID) == "" {
-		return errors.New("Worker execution requires a Load identity")
+		return "", errors.New("Worker execution requires a Load identity")
 	}
 	intent := hostprotocol.ProcessIntent{Command: request.Command, Args: append([]string(nil), request.Args...), WorkDir: request.WorkDir}
 	for _, decision := range request.HostDecisions {
 		if decision.Capability != hostprotocol.CapabilityProcessSpawn {
 			continue
 		}
-		if err := hostprotocol.ValidateProcessPermit(
+		nativeCommand, err := hostprotocol.PermittedProcessTarget(
 			decision, *request.Authorization, request.PackageID, request.NodeID,
 			request.WorkerID, request.LoadID, intent, time.Now().UTC(),
-		); err != nil {
-			return errors.New("Worker Host process permit is invalid")
+		)
+		if err != nil {
+			return "", errors.New("Worker Host process permit is invalid")
 		}
-		return nil
+		return nativeCommand, nil
 	}
-	return errors.New("Worker execution requires a Host process permit")
+	return "", errors.New("Worker execution requires a Host process permit")
 }
 
 func boolCount(value bool) int {

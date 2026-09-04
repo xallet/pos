@@ -216,8 +216,8 @@ type CapabilityPermit struct {
 	LoadID       string     `json:"loadId"`
 	IntentDigest string     `json:"intentDigest"`
 	// NativeTarget is a private, canonical OS target selected by the Host
-	// broker. It is currently required for filesystem capabilities so the
-	// consuming Package does not resolve the admitted path through a symlink.
+	// broker. Process and filesystem Packages must use it for the admitted
+	// native operation rather than resolving a user-controlled name again.
 	NativeTarget string    `json:"nativeTarget,omitempty"`
 	IssuedAt     time.Time `json:"issuedAt"`
 	ExpiresAt    time.Time `json:"expiresAt"`
@@ -460,9 +460,9 @@ func (permit CapabilityPermit) Validate(request EnforcementRequest) error {
 	if permit.IntentDigest != digest {
 		return fmt.Errorf("Host capability permit does not match native intent")
 	}
-	if request.Capability == CapabilityFilesystemRead || request.Capability == CapabilityFilesystemWrite {
+	if request.Capability == CapabilityProcessSpawn || request.Capability == CapabilityFilesystemRead || request.Capability == CapabilityFilesystemWrite {
 		if !validNativePath(permit.NativeTarget) {
-			return fmt.Errorf("Host filesystem permit requires a canonical native target")
+			return fmt.Errorf("Host permit requires a canonical native target")
 		}
 	}
 	return nil
@@ -495,14 +495,27 @@ func PermittedFilesystemTarget(decision EnforcementDecision, request Enforcement
 	return decision.Permit.NativeTarget, nil
 }
 
-// ValidateProcessPermit is used by the Worker immediately before native
-// execution. It prevents a command from changing after Host inspection.
-func ValidateProcessPermit(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) error {
+// PermittedProcessTarget validates a process decision immediately before use
+// and returns the canonical executable selected by the Host broker.
+func PermittedProcessTarget(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) (string, error) {
 	request := EnforcementRequest{
 		Protocol: Version, RequestID: authorization.RequestID, Operation: OperationEnforce,
 		Capability: CapabilityProcessSpawn, PackageID: packageID, NodeID: nodeID,
 		WorkerID: workerID, ContainerID: authorization.ContainerID, PocketID: authorization.PocketID,
 		ItemID: authorization.ItemID, LoadID: loadID, Authorization: authorization, Process: &intent,
 	}
-	return ValidateCapabilityPermit(decision, request, now)
+	if decision.Capability != CapabilityProcessSpawn {
+		return "", fmt.Errorf("Host capability decision does not match its process request")
+	}
+	if err := ValidateCapabilityPermit(decision, request, now); err != nil {
+		return "", err
+	}
+	return decision.Permit.NativeTarget, nil
+}
+
+// ValidateProcessPermit is used by the Worker immediately before native
+// execution. It prevents a command from changing after Host inspection.
+func ValidateProcessPermit(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) error {
+	_, err := PermittedProcessTarget(decision, authorization, packageID, nodeID, workerID, loadID, intent, now)
+	return err
 }

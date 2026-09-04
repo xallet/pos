@@ -55,6 +55,9 @@ func (p *recordingHostBrokerPackage) Invoke(_ context.Context, invocation Plugin
 		if permitErr != nil {
 			return pluginprotocol.Result{}, permitErr
 		}
+		if request.Capability == hostprotocol.CapabilityProcessSpawn {
+			permit.NativeTarget = filepath.Join("/private", filepath.Base(request.Process.Command))
+		}
 		if request.Capability == hostprotocol.CapabilityFilesystemRead || request.Capability == hostprotocol.CapabilityFilesystemWrite {
 			permit.NativeTarget = filepath.Clean(request.Filesystem.Path)
 		}

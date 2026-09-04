@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ type testRunner struct {
 }
 
 func (runner *testRunner) Run(_ context.Context, intent hostprotocol.ProcessIntent) error {
-	switch intent.Command {
+	switch filepath.Base(intent.Command) {
 	case "detect":
 		if runner.installed {
 			return nil
@@ -121,6 +122,7 @@ func TestActivateRequiresAndConsumesExactHostPermit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permit.NativeTarget = "/private/activate"
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: request.RequestID, Capability: hostprotocol.CapabilityProcessSpawn,
 		Allowed: true, Code: "test.allowed", Reason: "test permit", EnforcedAt: time.Now().UTC(), Permit: &permit,
@@ -165,6 +167,7 @@ func TestActivateReportsStillStartingWhenInvocationDeadlineIsShorter(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	permit.NativeTarget = "/private/activate"
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: request.RequestID, Capability: hostprotocol.CapabilityProcessSpawn,
 		Allowed: true, Code: "test.allowed", Reason: "test permit", EnforcedAt: time.Now().UTC(), Permit: &permit,

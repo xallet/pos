@@ -101,6 +101,9 @@ func TestHandlerEnforcesAuthorizedHostCapability(t *testing.T) {
 	if err := json.Unmarshal(response.Result.Payload, &decision); err != nil || !decision.Allowed {
 		t.Fatalf("decision: %+v err=%v", decision, err)
 	}
+	if decision.Permit == nil || decision.Permit.NativeTarget == "" {
+		t.Fatalf("allowed process decision did not bind a canonical executable: %+v", decision)
+	}
 }
 
 func TestHandlerRejectsMismatchedAuthorizationBeforeEnforcer(t *testing.T) {

@@ -22,12 +22,13 @@ Package selected by the runtime composition. `xalletd` decides whether an
 action is authorized; the broker enforces the approved native capability
 immediately before a Worker Package can act.
 
-Filesystem admission resolves existing symlinks inside the Host Broker and
-places the canonical native target in the short-lived permit. The consuming
-Package must use that target, preventing a later path lookup from escaping the
-approved intent. Removing a symlink itself is refused. Network-listen admission
-also refuses wildcard and hostname-based bind targets; an explicit local
-address is required unless a future ingress capability authorizes broader
+Process and filesystem admission resolve the native executable or existing
+filesystem symlinks inside the Host Broker and place the canonical native
+target in the short-lived permit. The consuming Package must use that target,
+so it cannot silently re-resolve a command through a changed `PATH` or a
+symlink after approval. Removing a symlink itself is refused. Network-listen
+admission also refuses wildcard and hostname-based bind targets; an explicit
+local address is required unless a future ingress capability authorizes broader
 exposure.
 
 ## Runtime ownership

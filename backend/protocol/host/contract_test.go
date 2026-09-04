@@ -84,6 +84,7 @@ func TestProcessPermitRejectsChangedNativeIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permit.NativeTarget = "/private/go"
 	decision := EnforcementDecision{
 		Protocol: Version, RequestID: request.RequestID, Capability: request.Capability,
 		Allowed: true, Code: "host.process.allowed", Reason: "allowed", EnforcedAt: time.Now(), Permit: &permit,

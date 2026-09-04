@@ -169,10 +169,11 @@ func (h Handler) HandleContext(ctx context.Context, request pluginprotocol.Reque
 		if !observation.Installed {
 			return pluginprotocol.ErrorResponse(request, errors.New("Package activation provider is not installed"))
 		}
-		if err := validateAuthorization(request, h.config.Manifest.Activate.intent()); err != nil {
+		nativeIntent, err := validateAuthorization(request, h.config.Manifest.Activate.intent())
+		if err != nil {
 			return pluginprotocol.ErrorResponse(request, err)
 		}
-		response.Observation = h.activate(ctx, observation)
+		response.Observation = h.activate(ctx, observation, nativeIntent)
 	}
 	payload, err := json.Marshal(response)
 	if err != nil {
@@ -214,14 +215,14 @@ func (h Handler) observe(ctx context.Context) activationprotocol.Observation {
 	return value
 }
 
-func (h Handler) activate(parent context.Context, value activationprotocol.Observation) activationprotocol.Observation {
+func (h Handler) activate(parent context.Context, value activationprotocol.Observation, intent hostprotocol.ProcessIntent) activationprotocol.Observation {
 	if value.Ready || !value.Installed {
 		return value
 	}
 	activationDeadline := h.config.Now().Add(time.Duration(h.config.Manifest.TimeoutSec) * time.Second)
 	ctx, cancel := context.WithDeadline(parent, activationDeadline)
 	defer cancel()
-	if err := h.config.Runner.Run(ctx, h.config.Manifest.Activate.intent()); err != nil {
+	if err := h.config.Runner.Run(ctx, intent); err != nil {
 		value.Status = activationprotocol.StatusFailed
 		value.Message = "provider runtime service could not be started"
 		return value
@@ -252,29 +253,31 @@ func (h Handler) activate(parent context.Context, value activationprotocol.Obser
 	}
 }
 
-func validateAuthorization(request pluginprotocol.Request, intent hostprotocol.ProcessIntent) error {
+func validateAuthorization(request pluginprotocol.Request, intent hostprotocol.ProcessIntent) (hostprotocol.ProcessIntent, error) {
 	if request.Authorization == nil || !request.Authorization.AllowsAction() {
-		return errors.New("Package activation requires kernel authorization")
+		return hostprotocol.ProcessIntent{}, errors.New("Package activation requires kernel authorization")
 	}
 	if request.Authorization.PackageID != request.PackageID || request.Authorization.NodeID != request.NodeID || request.Authorization.WorkerID != request.WorkerID {
-		return errors.New("Package activation authorization does not match the selected execution identity")
+		return hostprotocol.ProcessIntent{}, errors.New("Package activation authorization does not match the selected execution identity")
 	}
 	if !request.Authorization.AllowsCapability(string(hostprotocol.CapabilityProcessSpawn)) {
-		return errors.New("Package activation authorization does not include Host process access")
+		return hostprotocol.ProcessIntent{}, errors.New("Package activation authorization does not include Host process access")
 	}
 	for _, decision := range request.HostDecisions {
 		if decision.Capability != hostprotocol.CapabilityProcessSpawn {
 			continue
 		}
-		if err := hostprotocol.ValidateProcessPermit(
+		nativeCommand, err := hostprotocol.PermittedProcessTarget(
 			decision, *request.Authorization, request.PackageID, request.NodeID, request.WorkerID,
 			request.LoadID, intent, time.Now().UTC(),
-		); err != nil {
-			return errors.New("Package activation Host process permit is invalid")
+		)
+		if err != nil {
+			return hostprotocol.ProcessIntent{}, errors.New("Package activation Host process permit is invalid")
 		}
-		return nil
+		intent.Command = nativeCommand
+		return intent, nil
 	}
-	return errors.New("Package activation requires a Host process permit")
+	return hostprotocol.ProcessIntent{}, errors.New("Package activation requires a Host process permit")
 }
 
 func pluginOperation(operation activationprotocol.Operation) string {
