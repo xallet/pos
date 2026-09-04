@@ -4,11 +4,48 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 )
+
+func TestRepositoryPocketDefinitionsUseCanonicalItemKinds(t *testing.T) {
+	_, filename, _, ok := goruntime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test source path")
+	}
+	definitions, err := filepath.Glob(filepath.Join(filepath.Dir(filename), "..", "..", "..", "example", "*.xallet.yaml"))
+	if err != nil || len(definitions) == 0 {
+		t.Fatalf("find Pocket definitions: paths=%v err=%v", definitions, err)
+	}
+	for _, path := range definitions {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := ParsePocketYAML(body)
+			if err != nil {
+				t.Fatalf("parse repository Pocket definition: %v", err)
+			}
+			items, err := normalizePocketItems(input.Items, nil)
+			if err != nil {
+				t.Fatalf("normalize repository Pocket definition: %v", err)
+			}
+			for _, item := range items {
+				switch item.Kind {
+				case PocketItemNetwork, PocketItemStorage, PocketItemDisplay, PocketItemWorker, PocketItemContainer, PocketItemVirtualizer, PocketItemOrganizer:
+				default:
+					t.Fatalf("Item %q uses non-canonical kind %q", item.ID, item.Kind)
+				}
+			}
+		})
+	}
+}
 
 func TestParsePocketYAMLUsesVersionedResourceEnvelope(t *testing.T) {
 	input, err := ParsePocketYAML([]byte(`

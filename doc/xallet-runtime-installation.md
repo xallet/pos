@@ -70,3 +70,9 @@ per-user runtime directory. Use `XALLET_ROOT` for registry/source files and
 The runtime is local-only by default. Its HTTP control surface binds to
 `127.0.0.1:8090`; remote nodes use their explicit peer transport and
 authentication paths rather than exposing the local desktop gateway.
+
+If the OS credential store cannot provide an existing peer signing key,
+`xalletd` still starts its privacy-safe Computer observation surface. It keeps
+the same public Computer identity and history, does not generate a replacement
+for an owned Entity, and rejects peer-signing operations until the original
+protected key is restored.

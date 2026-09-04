@@ -140,7 +140,12 @@ func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string, key
 // the durable backends (fs and sqlite).
 func (s *Store) initPersistentStore() error {
 	s.mu.Lock()
-	if _, err := s.ensureLocalIdentityLocked(); err != nil {
+	// Loading the durable graph only requires the stable public identity. A
+	// platform credential store can be locked, unavailable to a headless
+	// session, or contain a damaged item; none of those conditions should stop
+	// privacy-safe Computer observation. Operations that actually sign peer
+	// traffic still call localIdentityForSigning and fail closed.
+	if _, err := s.ensureLocalIdentityMetadataLocked(); err != nil {
 		s.mu.Unlock()
 		return err
 	}

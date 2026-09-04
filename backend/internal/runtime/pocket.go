@@ -549,12 +549,32 @@ type Load struct {
 }
 
 type PocketRecord struct {
-	PocketID      string             `json:"pocketId"`
-	ApplicationID string             `json:"applicationId,omitempty"`
+	PocketID string `json:"pocketId"`
+	// ApplicationID is an in-memory binding to the older OCI composition
+	// controller. It is reconstructed from the provider plan and is never
+	// persisted or projected as a second Pocket identity.
+	ApplicationID string             `json:"-"`
 	Name          string             `json:"name,omitempty"`
 	Composition   *PocketComposition `json:"composition,omitempty"`
 	Items         []PocketItem       `json:"items,omitempty"`
 	LoadIDs       []string           `json:"loadIds"`
+}
+
+// UnmarshalJSON accepts the one historical persistence field required to
+// migrate existing snapshots. New snapshots omit it and reconstruct the
+// private controller binding from canonical Pocket IDs.
+func (record *PocketRecord) UnmarshalJSON(data []byte) error {
+	type alias PocketRecord
+	var persisted struct {
+		alias
+		LegacyApplicationID string `json:"applicationId,omitempty"`
+	}
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		return err
+	}
+	*record = PocketRecord(persisted.alias)
+	record.ApplicationID = strings.TrimSpace(persisted.LegacyApplicationID)
+	return nil
 }
 
 // PocketIntent is the portable, peer-replicable part of a Pocket. Load IDs,

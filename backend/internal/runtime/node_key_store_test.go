@@ -119,6 +119,50 @@ func TestPersistentNodeIdentityMigratesLegacyStateKeyIntoKeyStore(t *testing.T) 
 	}
 }
 
+func TestPersistentStoreObservesWhenProtectedNodeKeyIsUnavailable(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), ".xallet", "state.json")
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := map[string]any{
+		"version": 10,
+		"localIdentity": map[string]any{
+			"nodeId":       "local_observer",
+			"publicKey":    base64.RawStdEncoding.EncodeToString(publicKey),
+			"keyProvider":  "file-development",
+			"keyReference": "node-local_observer",
+			"createdAt":    time.Now().UTC().Format(time.RFC3339Nano),
+		},
+		"nodes":            []any{},
+		"controlEvents":    []any{},
+		"runtimeManifests": []any{},
+	}
+	body, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewPersistentStore(HostDesktop, NewCatalog(nil), statePath)
+	if err != nil {
+		t.Fatalf("public Computer observation should survive an unavailable signing key: %v", err)
+	}
+	defer store.ControlPlane().Close()
+	identity, err := store.LocalIdentity()
+	if err != nil || identity.NodeID != "local_observer" {
+		t.Fatalf("public local identity is unavailable: identity=%+v err=%v", identity, err)
+	}
+	if _, err := store.localIdentityForSigning(); err == nil {
+		t.Fatal("peer signing must fail closed when the protected key is unavailable")
+	}
+}
+
 func TestFileNodeKeyStoreRejectsUnsafeReference(t *testing.T) {
 	store := newFileNodeKeyStore(filepath.Join(t.TempDir(), "state.json"))
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)

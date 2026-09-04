@@ -16,7 +16,7 @@ spec:
         providers: [cloudflare]
         workspace: telegram-webhook-production
     - id: telegram-webhook
-      kind: layer
+      kind: worker
       source: telegram-webhook-bot
       organizer: terraform
       desiredStatus: running

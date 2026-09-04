@@ -112,12 +112,16 @@ snapshot. The permission-scoped `file-development` provider remains explicit
 for standalone/test stores. Windows CNG/DPAPI, Linux Secret Service/TPM, and
 mobile secure enclaves are the next platform implementations.
 
-The macOS provider passes a new key to the Keychain password prompt through
-stdin, rather than using `security -w <key>`; the latter would expose key
-material in the process argument list. Isolated development and acceptance
-runs may set `XALLET_NODE_KEY_PROVIDER=file-development`; this keeps the
-temporary node key under the configured state directory and must not replace
-the platform provider for a normal desktop identity.
+An unavailable or invalid protected key does not prevent the daemon from
+starting or refreshing the privacy-safe local Computer graph. Public peer
+identity remains readable, while every operation that requires a peer
+signature fails closed until the protected key is restored. This preserves
+monitoring without silently rotating an owned Entity's peer identity.
+
+Isolated development and acceptance runs may set
+`XALLET_NODE_KEY_PROVIDER=file-development`; this keeps the temporary node key
+under the configured state directory and must not replace the platform
+provider for a normal desktop identity.
 
 ## Current implementation
 

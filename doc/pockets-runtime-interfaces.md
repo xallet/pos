@@ -406,7 +406,6 @@ A durable Pocket record should contain at least:
 
 ```yaml
 pocketId: 018f4f85-7f55-7d8e-b6f4-1a3cd40d2b93
-applicationId: mixed-runtime-demo
 items:
   - id: api
     kind: container
@@ -884,11 +883,16 @@ The remaining sequence is:
 
 ### Compatibility boundary
 
-Pocket ID, Item ID, and Load ID are the canonical runtime identities. The
-legacy `applicationId` fields remain only as persisted migration and provider
-label metadata; they do not select placement or define a second runtime
-resource. `ApplicationID` fields in native engine specs are likewise provider
-labels used for cleanup compatibility.
+Pocket ID, Item ID, and Load ID are the canonical runtime identities. `/v1`
+does not accept or emit `applicationId`; historical Pocket snapshots are
+migrated to the canonical identities when loaded. Native engine adapters may
+retain private provider labels for cleanup, but the v1 Interface Package
+removes them from Pocket, Item, Load, spec, and observation projections.
+
+Historical executable Items recorded as `kind: layer` are inferred from their
+bound Package driver and rewritten as Worker, Container, or virtualizer Items.
+An old process or scripted Item therefore becomes a Worker rather than keeping
+a compatibility kind in the product graph.
 
 The former `/api/applications` resource is retired and returns `410 Gone` with
 `/api/pockets` as its replacement. New clients use `/api/pockets` for intent,

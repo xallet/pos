@@ -199,7 +199,7 @@ func v1PocketFromRuntime(value PocketView, health PocketHealthView) (httpinterfa
 	}
 	items := make([]json.RawMessage, 0, len(value.Items))
 	for _, item := range value.Items {
-		itemBody, err := json.Marshal(item)
+		itemBody, err := marshalV1ProductJSON(item)
 		if err != nil {
 			return httpinterface.V1Pocket{}, err
 		}
@@ -214,7 +214,7 @@ func v1PocketFromRuntime(value PocketView, health PocketHealthView) (httpinterfa
 		loads = append(loads, projection)
 	}
 	return httpinterface.V1Pocket{
-		PocketID: value.PocketID, ApplicationID: value.ApplicationID, Name: value.Name,
+		PocketID: value.PocketID, Name: value.Name,
 		Composition: composition, Items: items, Status: value.Status,
 		DesiredStatus: value.DesiredStatus, Message: value.Message,
 		Health: httpinterface.V1PocketHealth{
@@ -228,22 +228,60 @@ func v1PocketFromRuntime(value PocketView, health PocketHealthView) (httpinterfa
 }
 
 func v1LoadFromRuntime(value Load) (httpinterface.V1Load, error) {
-	spec, err := json.Marshal(value.Spec)
+	spec, err := marshalV1ProductJSON(value.Spec)
 	if err != nil {
 		return httpinterface.V1Load{}, err
 	}
-	observation, err := json.Marshal(value.Observation)
+	observation, err := marshalV1ProductJSON(value.Observation)
 	if err != nil {
 		return httpinterface.V1Load{}, err
 	}
 	return httpinterface.V1Load{
 		LoadID: value.LoadID, ID: value.ID, ContainerID: value.ContainerID, PocketID: value.PocketID,
-		ItemID: value.ItemID, Kind: string(value.Kind), ServiceID: value.ServiceID, ApplicationID: value.ApplicationID,
+		ItemID: value.ItemID, Kind: canonicalProductPocketItemKind(value.Kind), ServiceID: value.ServiceID,
 		Replica: value.Replica, EngineID: string(value.EngineID), EngineNativeID: value.EngineNativeID,
 		NativeID: value.NativeID, Endpoint: value.Endpoint, Status: string(value.Status), LastError: value.LastError,
 		Health: value.Health, Healthy: value.Healthy, ObservedAt: value.ObservedAt, CreatedAt: value.CreatedAt,
 		UpdatedAt: value.UpdatedAt, Spec: spec, Observation: observation,
 	}, nil
+}
+
+func marshalV1ProductJSON(value any) (json.RawMessage, error) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var product any
+	if err := json.Unmarshal(body, &product); err != nil {
+		return nil, err
+	}
+	normalizeV1ProductJSON(product)
+	body, err = json.Marshal(product)
+	return json.RawMessage(body), err
+}
+
+func normalizeV1ProductJSON(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		delete(typed, "applicationId")
+		if kind, ok := typed["kind"].(string); ok && kind == "layer" {
+			typed["kind"] = string(PocketItemWorker)
+		}
+		for _, child := range typed {
+			normalizeV1ProductJSON(child)
+		}
+	case []any:
+		for _, child := range typed {
+			normalizeV1ProductJSON(child)
+		}
+	}
+}
+
+func canonicalProductPocketItemKind(kind PocketItemKind) string {
+	if kind == "layer" {
+		return string(PocketItemWorker)
+	}
+	return string(kind)
 }
 
 func marshalOptionalJSON(value any) (json.RawMessage, error) {

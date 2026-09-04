@@ -266,11 +266,10 @@ type V1IdentitySession struct {
 // future Pocket Interface Package can evolve that schema without importing
 // runtime implementation types into this HTTP package.
 type V1PocketInput struct {
-	ID            string            `json:"id,omitempty"`
-	ApplicationID string            `json:"applicationId,omitempty"`
-	Name          string            `json:"name,omitempty"`
-	Composition   json.RawMessage   `json:"composition,omitempty"`
-	Items         []json.RawMessage `json:"items"`
+	ID          string            `json:"id,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Composition json.RawMessage   `json:"composition,omitempty"`
+	Items       []json.RawMessage `json:"items"`
 }
 
 // V1Pocket is the public Pocket projection. Item and composition payloads are
@@ -278,7 +277,6 @@ type V1PocketInput struct {
 // envelope and live status fields.
 type V1Pocket struct {
 	PocketID      string            `json:"pocketId"`
-	ApplicationID string            `json:"applicationId,omitempty"`
 	Name          string            `json:"name,omitempty"`
 	Composition   json.RawMessage   `json:"composition,omitempty"`
 	Items         []json.RawMessage `json:"items"`
@@ -313,7 +311,6 @@ type V1Load struct {
 	ItemID         string          `json:"itemId"`
 	Kind           string          `json:"kind"`
 	ServiceID      string          `json:"serviceId,omitempty"`
-	ApplicationID  string          `json:"applicationId,omitempty"`
 	Replica        int             `json:"replica,omitempty"`
 	EngineID       string          `json:"engineId,omitempty"`
 	EngineNativeID string          `json:"engineNativeId,omitempty"`

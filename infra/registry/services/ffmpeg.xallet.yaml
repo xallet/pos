@@ -5,6 +5,7 @@ publisher: xallet
 category: host-bootstrap
 summary: Installs and verifies FFmpeg for local display recording.
 capabilities:
+  - runtime.ffmpeg
   - host.package.ffmpeg
   - display.recording.mp4
   - display.recording.webm

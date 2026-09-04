@@ -396,8 +396,8 @@ Content-Type: application/json
 Xallet materializes the surface and target as Loads, waits for the target and
 provider to be healthy, and then sends an `interaction.engine/v1alpha1`
 connect request. The response identifies the owning Pocket as `pocketId`
-(`applicationId` remains a temporary compatibility field).
-The session response contains the Xallet-owned target plus the connected
+and never emits the retired `applicationId` product field. The session
+response contains the Xallet-owned target plus the connected
 Jangolova interaction instance and its semantic capabilities.
 
 `GET /api/display/sessions/{sessionId}` actively inspects the managed OCI

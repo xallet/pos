@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 11
+const persistedStateVersion = 13
 
 type persistedRuntimeState struct {
 	Version            int                   `json:"version"`
@@ -240,8 +240,10 @@ func (s *Store) loadPersistedState() error {
 			if pocket.PocketID == "" {
 				continue
 			}
-			pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
-			pocket.Items = clonePocketItems(pocket.Items)
+			pocket = normalizePersistedPocketRecord(pocket, s.manifests)
+			if pocket.ApplicationID == "" {
+				pocket.ApplicationID = persistedPocketProviderBinding(pocket.PocketID, s.pocketRuntimes)
+			}
 			s.pockets[pocket.PocketID] = pocket
 		}
 		for _, application := range s.pocketRuntimes {
@@ -255,6 +257,57 @@ func (s *Store) loadPersistedState() error {
 		s.pockets = map[string]PocketRecord{}
 	}
 	return nil
+}
+
+func persistedPocketProviderBinding(pocketID string, providers map[string]PocketRuntimeRecord) string {
+	if _, found := providers[pocketID]; found {
+		return pocketID
+	}
+	providerIDs := make([]string, 0, len(providers))
+	for providerID := range providers {
+		providerIDs = append(providerIDs, providerID)
+	}
+	sort.Strings(providerIDs)
+	for _, providerID := range providerIDs {
+		for _, planned := range providers[providerID].Plan.Items {
+			if planned.PocketID == pocketID {
+				return providerID
+			}
+		}
+	}
+	return ""
+}
+
+// normalizePersistedPocketRecord upgrades retired software Item kinds using
+// the bound Package driver's execution semantics. Historical `layer` Items
+// were executable software, so process/scripted drivers become Workers while
+// OCI and virtual-machine drivers retain their distinct Container and
+// virtualizer meanings. Unknown historical drivers fail toward Worker rather
+// than preserving a retired product concept.
+func normalizePersistedPocketRecord(pocket PocketRecord, manifests map[string]Manifest) PocketRecord {
+	pocket.LoadIDs = append([]string(nil), pocket.LoadIDs...)
+	pocket.Items = clonePocketItems(pocket.Items)
+	for index := range pocket.Items {
+		item := &pocket.Items[index]
+		if item.Kind == "layer" {
+			item.Kind = PocketItemWorker
+			for _, loadID := range item.LoadIDs {
+				manifest, found := manifests[loadID]
+				if !found {
+					continue
+				}
+				item.Kind = itemForManifest(manifest, loadID).Kind
+				break
+			}
+		}
+		if isPocketCoreItemKind(item.Kind) {
+			item.Group = PocketItemGroupCore
+		} else {
+			item.Group = PocketItemGroupEdge
+		}
+		item.Materialization = pocketItemMaterialization(item.Kind)
+	}
+	return pocket
 }
 
 func (s *Store) persistLocked() error {

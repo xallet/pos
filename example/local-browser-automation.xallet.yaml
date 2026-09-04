@@ -3,28 +3,29 @@ kind: Pocket
 metadata:
   name: local-browser-automation
 spec:
-  setup:
-    managers:
-      # Shell bootstraps a package manager when the host does not have one.
-      - id: shell
-        packages:
-          - name: Homebrew
-            binary: brew
-            approval: required
-            install:
-              command: /bin/bash
-              args:
-                - -lc
-                - 'curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh | /bin/bash'
-
-      # Once available, Homebrew owns normal package installation.
-      - id: homebrew
-        packages:
-          - name: ffmpeg
-            approval: required
-
   items:
+    - id: prepare-ffmpeg
+      kind: organizer
+      desiredStatus: running
+      provision:
+        driver: shell
+        package: ffmpeg
+        run:
+          darwin:
+            shell: bash
+            script: brew install ffmpeg
+          linux:
+            shell: bash
+            script: sudo apt-get update && sudo apt-get install -y ffmpeg
+          windows:
+            shell: powershell
+            script: winget install --id Gyan.FFmpeg.Shared --exact --accept-source-agreements --accept-package-agreements
+        verify:
+          builders:
+            - runtime.ffmpeg
+
     - id: browser
       kind: container
       source: browserless
+      organizer: prepare-ffmpeg
       desiredStatus: running

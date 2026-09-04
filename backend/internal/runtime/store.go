@@ -848,7 +848,7 @@ func (s *Store) LocalIdentity() (LocalNodeIdentityView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	identity, err := s.ensureLocalIdentityLocked()
+	identity, err := s.ensureLocalIdentityMetadataLocked()
 	if err != nil {
 		return LocalNodeIdentityView{}, err
 	}
@@ -856,6 +856,18 @@ func (s *Store) LocalIdentity() (LocalNodeIdentityView, error) {
 		return LocalNodeIdentityView{}, err
 	}
 	return localIdentityView(identity), nil
+}
+
+// ensureLocalIdentityMetadataLocked returns the stable, public portion of the
+// local peer identity without requiring access to its private signing key.
+// This keeps observe-mode inventory available when a platform credential
+// store cannot be unlocked. New and legacy identities still need their key
+// material once so they can be created or migrated into a protected store.
+func (s *Store) ensureLocalIdentityMetadataLocked() (LocalNodeIdentity, error) {
+	if s.localIdentity == nil || s.localIdentity.KeyReference == "" || s.localIdentity.KeyProvider == "" {
+		return s.ensureLocalIdentityLocked()
+	}
+	return cloneLocalIdentity(*s.localIdentity), nil
 }
 
 func (s *Store) List() []State {
