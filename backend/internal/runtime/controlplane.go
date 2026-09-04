@@ -471,6 +471,10 @@ func OpenControlPlane(statePath string, store *Store, migrators ...DatabaseMigra
 			return nil, err
 		}
 	}
+	if err := cp.recoverInterruptedOperations(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recover interrupted control-plane operations: %w", err)
+	}
 	return cp, nil
 }
 

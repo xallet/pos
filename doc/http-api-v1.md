@@ -109,7 +109,7 @@ Computer ID and preserves its pre-ownership observation Activity.
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Packages, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
-| Operations | `GET /v1/operations/{id}` | Durable state for a requested action. |
+| Operations | `GET /v1/operations/{id}` | Durable state for a requested action. If `xalletd` restarts before an accepted/running action reports its outcome, the Operation becomes `blocked` with `reason: runtime_restarted` and `retryable: true`; approval-waiting and terminal Operations remain unchanged. |
 
 ### Computer hierarchy
 

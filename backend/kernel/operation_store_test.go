@@ -12,6 +12,7 @@ func (operationStoreProbe) GetOperation(string) (Operation, error) { return Oper
 func (operationStoreProbe) ListOperations(string, int) ([]Operation, error) {
 	return nil, nil
 }
+func (operationStoreProbe) ListInFlightOperations() ([]Operation, error) { return nil, nil }
 
 func TestOperationStoreIsAStableKernelBoundary(t *testing.T) {
 	var _ OperationStore = operationStoreProbe{}

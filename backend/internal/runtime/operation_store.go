@@ -59,3 +59,20 @@ func (s *sqliteOperationStore) ListOperations(entityID string, limit int) ([]pac
 	}
 	return values, rows.Err()
 }
+
+func (s *sqliteOperationStore) ListInFlightOperations() ([]packagekernel.Operation, error) {
+	rows, err := s.db.Query(`SELECT id,entity_id,kind,subject,status,message,result,created_at,updated_at,completed_at FROM operations WHERE status IN (?,?) ORDER BY created_at,id`, packagekernel.OperationAccepted, packagekernel.OperationRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []packagekernel.Operation{}
+	for rows.Next() {
+		value, err := scanOperation(rows)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}

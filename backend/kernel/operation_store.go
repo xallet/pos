@@ -8,4 +8,5 @@ type OperationStore interface {
 	UpdateOperation(Operation) (bool, error)
 	GetOperation(id string) (Operation, error)
 	ListOperations(entityID string, limit int) ([]Operation, error)
+	ListInFlightOperations() ([]Operation, error)
 }

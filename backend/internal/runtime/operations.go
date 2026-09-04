@@ -76,6 +76,31 @@ func (c *ControlPlane) ListOperations(limit int) ([]Operation, error) {
 	return c.operationRepository().ListOperations(entity.ID, limit)
 }
 
+// recoverInterruptedOperations gives every durable operation a truthful state
+// after process restart. Generic actions cannot be replayed safely because the
+// public Operation intentionally stores no provider secrets or native command
+// payloads. Reconciliation may continue independently; clients can retry the
+// idempotent product action when appropriate.
+func (c *ControlPlane) recoverInterruptedOperations() error {
+	values, err := c.operationRepository().ListInFlightOperations()
+	if err != nil {
+		return err
+	}
+	for _, value := range values {
+		updated, updateErr := c.UpdateOperation(value.ID, OperationBlocked, "xalletd restarted before the action reported an outcome; retry the action", map[string]any{
+			"reason":    "runtime_restarted",
+			"retryable": true,
+		})
+		if updateErr != nil {
+			return updateErr
+		}
+		if updated.EntityID != "" {
+			c.audit(updated.EntityID, "OPERATION_INTERRUPTED", updated.ID, map[string]any{"kind": updated.Kind})
+		}
+	}
+	return nil
+}
+
 type operationScanner interface{ Scan(...any) error }
 
 func scanOperation(row operationScanner) (Operation, error) {

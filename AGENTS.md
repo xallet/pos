@@ -50,6 +50,9 @@
 - Standing Permission lifecycle is explicit: `disable` is reversible, while
   `revoke` is terminal. Approval decisions and Permission lifecycle changes
   cross the public API as durable Operations.
+- Accepted or running Operations interrupted by a daemon restart become
+  `blocked` with a privacy-safe `runtime_restarted` reason and may be retried;
+  `requires_approval` and terminal Operations retain their durable state.
 - Package lifecycle is host-owned: expose configured/starting/ready/stopped/
   failed state, health, restart/failure counts, and safe timestamps; provider
   code must not own kernel lifecycle state.
