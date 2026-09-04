@@ -55,8 +55,9 @@ type V1Permission struct {
 }
 
 // V1PermissionInput is the public request shape for permission policy CRUD.
-// Approval and status values remain wire-level strings at the Interface
-// boundary.
+// Enabled may establish initial state during creation; subsequent lifecycle
+// changes use durable permission actions. Approval values remain wire-level
+// strings at the Interface boundary.
 type V1PermissionInput struct {
 	Kind          string   `json:"kind"`
 	Name          string   `json:"name"`

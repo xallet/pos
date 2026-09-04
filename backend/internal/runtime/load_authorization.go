@@ -84,6 +84,12 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 	now := c.now()
 	created := now
 	if existing, err := c.loadAuthorizationRepository().GetLoadGrant(input.ID); err == nil {
+		if existing.EntityID != entity.ID {
+			return LoadGrant{}, errors.New("permission belongs to another Entity")
+		}
+		if existing.RevokedAt != nil {
+			return LoadGrant{}, errors.New("revoked permission cannot be changed")
+		}
 		created = existing.CreatedAt
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return LoadGrant{}, err
@@ -116,7 +122,64 @@ func (c *ControlPlane) UpsertLoadGrant(input LoadGrantInput) (LoadGrant, error) 
 	return value, nil
 }
 
+func (c *ControlPlane) SetLoadGrantEnabled(id string, enabled bool) (LoadGrant, error) {
+	return c.updateLoadGrantPermission(id, enabled, false)
+}
+
+func (c *ControlPlane) RevokeLoadGrant(id string) (LoadGrant, error) {
+	return c.updateLoadGrantPermission(id, false, true)
+}
+
+func (c *ControlPlane) updateLoadGrantPermission(id string, enabled, revoke bool) (LoadGrant, error) {
+	entity, err := c.GetEntity()
+	if err != nil {
+		return LoadGrant{}, err
+	}
+	value, err := c.loadAuthorizationRepository().GetLoadGrant(strings.TrimSpace(id))
+	if err != nil {
+		return LoadGrant{}, err
+	}
+	if value.EntityID != entity.ID {
+		return LoadGrant{}, errors.New("permission belongs to another Entity")
+	}
+	if value.RevokedAt != nil {
+		if revoke {
+			return value, nil
+		}
+		return LoadGrant{}, errors.New("revoked permission cannot be changed")
+	}
+	now := c.now()
+	value.Enabled = enabled
+	value.UpdatedAt = now
+	if revoke {
+		value.RevokedAt = &now
+	}
+	if err := c.applyLoadGrant(value); err != nil {
+		return LoadGrant{}, err
+	}
+	status := "disabled"
+	if enabled {
+		status = "active"
+	}
+	if revoke {
+		status = "revoked"
+	}
+	c.audit(entity.ID, "LOAD_GRANT_STATUS_UPDATED", value.ID, map[string]any{"status": status})
+	c.recordReplicationValue("LOAD_GRANT_UPDATED", value.ID, entity.ID, value)
+	return value, nil
+}
+
 func (c *ControlPlane) applyLoadGrant(value LoadGrant) error {
+	if value.RevokedAt != nil {
+		value.Enabled = false
+	}
+	existing, err := c.loadAuthorizationRepository().GetLoadGrant(value.ID)
+	if err == nil && existing.RevokedAt != nil && value.RevokedAt == nil {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	return c.loadAuthorizationRepository().PutLoadGrant(value)
 }
 

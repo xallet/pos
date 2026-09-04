@@ -103,8 +103,8 @@ Computer ID and preserves its pre-ownership observation Activity.
 | Pocket actions | `POST /v1/pockets/{id}/actions` | Start or stop all work in a Pocket. |
 | Loads | `GET /v1/loads`; `GET /v1/loads/{id}` | Observe live work and its state. |
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. A cross-Computer scale-down stops excess Loads before removing durable membership; remote stops may leave the Operation in `requires_approval`. |
-| Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. |
-| Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request. |
+| Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. PATCH changes policy content; lifecycle state changes use actions. |
+| Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request; `enable`, `disable`, or `revoke` a standing permission. Disable is reversible. Revoke is terminal. Every action returns a durable Operation. |
 | Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. The detail endpoint returns the complete hierarchy: Packages with their Workers, Manager-created Containers, and installation evidence; Packets grouped as Volumes, Networks, and Peripherals; and typed cross-branch relationships. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Packages, and plugins. |

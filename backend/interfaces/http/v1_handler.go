@@ -132,7 +132,7 @@ type V1EntitySecuritySource interface {
 	V1EntityAuthenticationAction(V1EntitySecurityActionInput) (V1EntityActionResult, error)
 }
 
-// V1PermissionSource is the public permission policy CRUD surface. Approval
+// V1PermissionSource is the public permission policy CRUD surface. Permission
 // actions use a distinct asynchronous contract and are not included here.
 type V1PermissionSource interface {
 	V1Permissions() ([]V1Permission, error)
@@ -141,8 +141,9 @@ type V1PermissionSource interface {
 	V1UpdatePermission(string, V1PermissionInput) (V1Permission, bool, error)
 }
 
-// V1PermissionActionSource is the asynchronous permission-decision command
-// surface. It returns the durable operation accepted by the host.
+// V1PermissionActionSource handles asynchronous approval decisions and
+// standing-policy lifecycle changes. It returns the durable operation accepted
+// by the host.
 type V1PermissionActionSource interface {
 	V1PermissionAction(string, V1ActionInput) (V1Operation, error)
 }

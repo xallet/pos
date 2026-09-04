@@ -236,6 +236,7 @@ type Grant struct {
     AllowedFields []string       // field-level access control
     Approval      ApprovalPolicy // automatic | every-time
     Enabled       bool
+    RevokedAt     *time.Time     // terminal when set
     CreatedAt     time.Time
     UpdatedAt     time.Time
 }
@@ -243,6 +244,10 @@ type Grant struct {
 
 Grants are **user-approved permissions**. They answer: *"This account link may receive
 messages of type X, but only fields Y and Z."*
+
+A user may temporarily disable and later re-enable a Grant. Revocation is a
+terminal security decision: a revoked Grant cannot be updated, re-enabled, or
+resurrected by peer replication. A new permission must be created instead.
 
 ### Route
 

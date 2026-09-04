@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"time"
 
 	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 )
@@ -94,10 +95,10 @@ func (s *Server) v1Permissions(control *ControlPlane) ([]V1Permission, error) {
 	}
 	values := make([]V1Permission, 0, len(grants)+len(pocketGrants)+len(approvals))
 	for _, grant := range grants {
-		values = append(values, V1Permission{ID: "grant:" + grant.ID, Kind: "policy", Name: grant.Name, Status: permissionStatus(grant.Enabled), Subject: "connection:account:" + grant.AccountLinkID, Actions: append([]string(nil), grant.EventTypes...), Approval: string(grant.Approval), UpdatedAt: grant.UpdatedAt})
+		values = append(values, v1PermissionFromGrant(grant))
 	}
 	for _, grant := range pocketGrants {
-		values = append(values, V1Permission{ID: "pocket-grant:" + grant.ID, Kind: "policy", Name: grant.Name, Status: permissionStatus(grant.Enabled), Subject: permissionSubject(grant), Actions: append([]string(nil), grant.Actions...), Approval: string(grant.Approval), UpdatedAt: grant.UpdatedAt})
+		values = append(values, v1PermissionFromLoadGrant(grant))
 	}
 	for _, approval := range approvals {
 		values = append(values, v1PermissionFromApproval(approval))
@@ -126,19 +127,22 @@ func (s *Server) v1CreatePermission(control *ControlPlane, input v1PermissionInp
 		if err != nil {
 			return V1Permission{}, err
 		}
-		return V1Permission{ID: "grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: "connection:account:" + value.AccountLinkID, Actions: value.EventTypes, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+		return v1PermissionFromGrant(value), nil
 	case "pocket":
 		value, err := control.UpsertPocketGrant(PocketGrantInput{Name: input.Name, ServiceID: input.ServiceID, LoadID: input.LoadID, PocketID: input.PocketID, Actions: input.Actions, Approval: input.Approval, Enabled: input.Enabled})
 		if err != nil {
 			return V1Permission{}, err
 		}
-		return V1Permission{ID: "pocket-grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: permissionSubject(value), Actions: value.Actions, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+		return v1PermissionFromLoadGrant(value), nil
 	default:
 		return V1Permission{}, errors.New("permission kind must be account or pocket")
 	}
 }
 
 func (s *Server) v1UpdatePermission(control *ControlPlane, id string, input v1PermissionInput) (V1Permission, error) {
+	if input.Enabled != nil {
+		return V1Permission{}, errors.New("use a permission action to enable or disable a standing permission")
+	}
 	if strings.HasPrefix(id, "grant:") {
 		grantID := strings.TrimPrefix(id, "grant:")
 		values, err := control.ListGrants()
@@ -164,16 +168,12 @@ func (s *Server) v1UpdatePermission(control *ControlPlane, id string, input v1Pe
 			if input.Approval != "" {
 				value.Approval = input.Approval
 			}
-			enabled := input.Enabled
-			if enabled == nil {
-				current := value.Enabled
-				enabled = &current
-			}
-			value, err = control.UpsertGrant(GrantInput{ID: value.ID, Name: value.Name, AccountLinkID: value.AccountLinkID, EventTypes: value.EventTypes, AllowedFields: value.AllowedFields, Approval: value.Approval, Enabled: enabled})
+			enabled := value.Enabled
+			value, err = control.UpsertGrant(GrantInput{ID: value.ID, Name: value.Name, AccountLinkID: value.AccountLinkID, EventTypes: value.EventTypes, AllowedFields: value.AllowedFields, Approval: value.Approval, Enabled: &enabled})
 			if err != nil {
 				return V1Permission{}, err
 			}
-			return V1Permission{ID: "grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: "connection:account:" + value.AccountLinkID, Actions: value.EventTypes, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+			return v1PermissionFromGrant(value), nil
 		}
 	}
 	if strings.HasPrefix(id, "pocket-grant:") {
@@ -195,16 +195,12 @@ func (s *Server) v1UpdatePermission(control *ControlPlane, id string, input v1Pe
 			if input.Approval != "" {
 				value.Approval = input.Approval
 			}
-			enabled := input.Enabled
-			if enabled == nil {
-				current := value.Enabled
-				enabled = &current
-			}
-			value, err = control.UpsertPocketGrant(PocketGrantInput{ID: value.ID, Name: value.Name, ServiceID: value.ServiceID, LoadID: value.LoadID, PocketID: value.PocketID, TargetNodeID: value.TargetNodeID, Actions: value.Actions, Approval: value.Approval, Enabled: enabled})
+			enabled := value.Enabled
+			value, err = control.UpsertPocketGrant(PocketGrantInput{ID: value.ID, Name: value.Name, ServiceID: value.ServiceID, LoadID: value.LoadID, PocketID: value.PocketID, TargetNodeID: value.TargetNodeID, Actions: value.Actions, Approval: value.Approval, Enabled: &enabled})
 			if err != nil {
 				return V1Permission{}, err
 			}
-			return V1Permission{ID: "pocket-grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled), Subject: permissionSubject(value), Actions: value.Actions, Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}, nil
+			return v1PermissionFromLoadGrant(value), nil
 		}
 	}
 	return V1Permission{}, ErrRoutingResourceNotFound
@@ -214,7 +210,18 @@ func v1PermissionFromApproval(value PocketApproval) V1Permission {
 	return V1Permission{ID: "approval:" + value.ID, Kind: "request", Name: value.Action, Status: string(value.Status), Subject: permissionSubject(LoadGrant{LoadID: value.LoadID, PocketID: value.PocketID, ServiceID: value.ServiceID}), Actions: []string{value.Action}, UpdatedAt: value.UpdatedAt}
 }
 
-func permissionStatus(enabled bool) string {
+func v1PermissionFromGrant(value Grant) V1Permission {
+	return V1Permission{ID: "grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled, value.RevokedAt), Subject: "connection:account:" + value.AccountLinkID, Actions: append([]string(nil), value.EventTypes...), Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}
+}
+
+func v1PermissionFromLoadGrant(value LoadGrant) V1Permission {
+	return V1Permission{ID: "pocket-grant:" + value.ID, Kind: "policy", Name: value.Name, Status: permissionStatus(value.Enabled, value.RevokedAt), Subject: permissionSubject(value), Actions: append([]string(nil), value.Actions...), Approval: string(value.Approval), UpdatedAt: value.UpdatedAt}
+}
+
+func permissionStatus(enabled bool, revokedAt *time.Time) string {
+	if revokedAt != nil {
+		return "revoked"
+	}
 	if enabled {
 		return "active"
 	}

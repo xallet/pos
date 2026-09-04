@@ -24,7 +24,7 @@ func (c *ControlPlane) authorizationRepository() packagekernel.AuthorizationStor
 }
 
 func (s *sqliteAuthorizationStore) ListGrants() ([]packagekernel.Grant, error) {
-	rows, err := s.db.Query(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants ORDER BY created_at`)
+	rows, err := s.db.Query(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,revoked_at,created_at,updated_at FROM grants ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +41,11 @@ func (s *sqliteAuthorizationStore) ListGrants() ([]packagekernel.Grant, error) {
 }
 
 func (s *sqliteAuthorizationStore) GetGrant(id string) (packagekernel.Grant, error) {
-	return scanGrant(s.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at FROM grants WHERE id=?`, id))
+	return scanGrant(s.db.QueryRow(`SELECT id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,revoked_at,created_at,updated_at FROM grants WHERE id=?`, id))
 }
 
 func (s *sqliteAuthorizationStore) PutGrant(value packagekernel.Grant) (packagekernel.Grant, error) {
-	_, err := s.db.Exec(`INSERT INTO grants(id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,account_link_id=excluded.account_link_id,event_types=excluded.event_types,allowed_fields=excluded.allowed_fields,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.AccountLinkID, jsonText(value.EventTypes), jsonText(value.AllowedFields), value.Approval, boolInt(value.Enabled), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+	_, err := s.db.Exec(`INSERT INTO grants(id,entity_id,name,account_link_id,event_types,allowed_fields,approval,enabled,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,account_link_id=excluded.account_link_id,event_types=excluded.event_types,allowed_fields=excluded.allowed_fields,approval=excluded.approval,enabled=excluded.enabled,revoked_at=excluded.revoked_at,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.AccountLinkID, jsonText(value.EventTypes), jsonText(value.AllowedFields), value.Approval, boolInt(value.Enabled), nullableTimeText(value.RevokedAt), timeText(value.CreatedAt), timeText(value.UpdatedAt))
 	if err != nil {
 		return packagekernel.Grant{}, err
 	}
@@ -82,7 +82,7 @@ func (s *sqliteAuthorizationStore) PutRoute(value packagekernel.Route) (packagek
 }
 
 func (s *sqliteAuthorizationStore) ListEventRouteCandidates(entityID, accountLinkID string) ([]packagekernel.EventRouteCandidate, error) {
-	rows, err := s.db.Query(`SELECT r.id,r.entity_id,r.name,r.account_link_id,r.event_type,r.grant_id,r.target_capability,r.target_placement,r.preferred_node_id,r.enabled,r.created_at,r.updated_at,g.id,g.entity_id,g.name,g.account_link_id,g.event_types,g.allowed_fields,g.approval,g.enabled,g.created_at,g.updated_at FROM routes r JOIN grants g ON g.id=r.grant_id WHERE r.entity_id=? AND r.account_link_id=? AND r.enabled=1`, entityID, accountLinkID)
+	rows, err := s.db.Query(`SELECT r.id,r.entity_id,r.name,r.account_link_id,r.event_type,r.grant_id,r.target_capability,r.target_placement,r.preferred_node_id,r.enabled,r.created_at,r.updated_at,g.id,g.entity_id,g.name,g.account_link_id,g.event_types,g.allowed_fields,g.approval,g.enabled,g.revoked_at,g.created_at,g.updated_at FROM routes r JOIN grants g ON g.id=r.grant_id WHERE r.entity_id=? AND r.account_link_id=? AND r.enabled=1`, entityID, accountLinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +93,15 @@ func (s *sqliteAuthorizationStore) ListEventRouteCandidates(entityID, accountLin
 		var grant packagekernel.Grant
 		var routeEnabled, grantEnabled int
 		var routeCreated, routeUpdated, grantCreated, grantUpdated string
+		var grantRevoked sql.NullString
 		var eventTypesRaw, fieldsRaw string
-		if err := rows.Scan(&route.ID, &route.EntityID, &route.Name, &route.AccountLinkID, &route.EventType, &route.GrantID, &route.TargetCapability, &route.TargetPlacement, &route.PreferredNodeID, &routeEnabled, &routeCreated, &routeUpdated, &grant.ID, &grant.EntityID, &grant.Name, &grant.AccountLinkID, &eventTypesRaw, &fieldsRaw, &grant.Approval, &grantEnabled, &grantCreated, &grantUpdated); err != nil {
+		if err := rows.Scan(&route.ID, &route.EntityID, &route.Name, &route.AccountLinkID, &route.EventType, &route.GrantID, &route.TargetCapability, &route.TargetPlacement, &route.PreferredNodeID, &routeEnabled, &routeCreated, &routeUpdated, &grant.ID, &grant.EntityID, &grant.Name, &grant.AccountLinkID, &eventTypesRaw, &fieldsRaw, &grant.Approval, &grantEnabled, &grantRevoked, &grantCreated, &grantUpdated); err != nil {
 			return nil, err
 		}
 		route.Enabled = routeEnabled != 0
 		route.CreatedAt, route.UpdatedAt = parseTime(routeCreated), parseTime(routeUpdated)
 		grant.Enabled = grantEnabled != 0
+		grant.RevokedAt = parseNullableTime(grantRevoked)
 		grant.CreatedAt, grant.UpdatedAt = parseTime(grantCreated), parseTime(grantUpdated)
 		_ = json.Unmarshal([]byte(eventTypesRaw), &grant.EventTypes)
 		_ = json.Unmarshal([]byte(fieldsRaw), &grant.AllowedFields)

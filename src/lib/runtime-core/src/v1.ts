@@ -159,7 +159,7 @@ export type XalletV1Permission = {
   id: string;
   kind: 'policy' | 'request';
   name: string;
-  status: string;
+  status: 'active' | 'disabled' | 'revoked' | 'pending' | 'approved' | 'rejected';
   subject?: string;
   actions?: string[];
   approval?: string;

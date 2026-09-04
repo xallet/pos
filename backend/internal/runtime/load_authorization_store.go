@@ -24,7 +24,7 @@ func (c *ControlPlane) loadAuthorizationRepository() packagekernel.LoadAuthoriza
 }
 
 func (s *sqliteLoadAuthorizationStore) ListLoadGrants() ([]packagekernel.LoadGrant, error) {
-	rows, err := s.db.Query(`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at FROM load_grants ORDER BY created_at,id`)
+	rows, err := s.db.Query(`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,revoked_at,created_at,updated_at FROM load_grants ORDER BY created_at,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +41,11 @@ func (s *sqliteLoadAuthorizationStore) ListLoadGrants() ([]packagekernel.LoadGra
 }
 
 func (s *sqliteLoadAuthorizationStore) GetLoadGrant(id string) (packagekernel.LoadGrant, error) {
-	return scanLoadGrant(s.db.QueryRow(`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at FROM load_grants WHERE id=?`, id))
+	return scanLoadGrant(s.db.QueryRow(`SELECT id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,revoked_at,created_at,updated_at FROM load_grants WHERE id=?`, id))
 }
 
 func (s *sqliteLoadAuthorizationStore) PutLoadGrant(value packagekernel.LoadGrant) error {
-	_, err := s.db.Exec(`INSERT INTO load_grants(id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,service_id=excluded.service_id,load_id=excluded.load_id,pocket_id=excluded.pocket_id,target_node_id=excluded.target_node_id,actions=excluded.actions,approval=excluded.approval,enabled=excluded.enabled,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.ServiceID, value.LoadID, value.PocketID, value.TargetNodeID, jsonText(value.Actions), value.Approval, boolInt(value.Enabled), timeText(value.CreatedAt), timeText(value.UpdatedAt))
+	_, err := s.db.Exec(`INSERT INTO load_grants(id,entity_id,name,service_id,load_id,pocket_id,target_node_id,actions,approval,enabled,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,service_id=excluded.service_id,load_id=excluded.load_id,pocket_id=excluded.pocket_id,target_node_id=excluded.target_node_id,actions=excluded.actions,approval=excluded.approval,enabled=excluded.enabled,revoked_at=excluded.revoked_at,updated_at=excluded.updated_at`, value.ID, value.EntityID, value.Name, value.ServiceID, value.LoadID, value.PocketID, value.TargetNodeID, jsonText(value.Actions), value.Approval, boolInt(value.Enabled), nullableTimeText(value.RevokedAt), timeText(value.CreatedAt), timeText(value.UpdatedAt))
 	return err
 }
 
@@ -86,13 +86,15 @@ func (s *sqliteLoadAuthorizationStore) PutLoadApproval(value packagekernel.LoadA
 func scanLoadGrant(row interface{ Scan(...any) error }) (packagekernel.LoadGrant, error) {
 	var value packagekernel.LoadGrant
 	var actions, created, updated string
+	var revoked sql.NullString
 	var enabled int
-	err := row.Scan(&value.ID, &value.EntityID, &value.Name, &value.ServiceID, &value.LoadID, &value.PocketID, &value.TargetNodeID, &actions, &value.Approval, &enabled, &created, &updated)
+	err := row.Scan(&value.ID, &value.EntityID, &value.Name, &value.ServiceID, &value.LoadID, &value.PocketID, &value.TargetNodeID, &actions, &value.Approval, &enabled, &revoked, &created, &updated)
 	if err != nil {
 		return value, err
 	}
 	_ = json.Unmarshal([]byte(actions), &value.Actions)
 	value.Enabled = enabled != 0
+	value.RevokedAt = parseNullableTime(revoked)
 	value.CreatedAt, value.UpdatedAt = parseTime(created), parseTime(updated)
 	return value, nil
 }

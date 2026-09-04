@@ -21,7 +21,7 @@
     "/v1/worker-handoffs/{id}/actions": {"post": {"summary": "Cancel a requested/prepared Worker handoff or resume activation after source stop"}},
     "/v1/permissions": {"get": {"summary": "List permissions"}, "post": {"summary": "Create a permission"}},
     "/v1/permissions/{id}": {"get": {"summary": "Read a permission"}},
-    "/v1/permissions/{id}/actions": {"post": {"summary": "Decide a permission request"}},
+    "/v1/permissions/{id}/actions": {"post": {"summary": "Approve or reject a request, or enable, disable, or revoke a standing permission"}},
     "/v1/computers": {"get": {"summary": "List Computers"}},
     "/v1/computers/{id}": {"get": {"summary": "Read the complete privacy-safe Computer hierarchy of Packages, Packets, and relationships"}},
     "/v1/computers/{id}/packages": {"get": {"summary": "List Package branches on a Computer; optionally filter by role"}},

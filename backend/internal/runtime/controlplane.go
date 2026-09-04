@@ -498,7 +498,7 @@ func (c *ControlPlane) migrate() error {
 		`CREATE TABLE IF NOT EXISTS account_links(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, adapter_id TEXT NOT NULL, provider TEXT NOT NULL, provider_account_id TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(entity_id,adapter_id,provider,provider_account_id))`,
 		`CREATE TABLE IF NOT EXISTS account_bindings(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, node_id TEXT NOT NULL, adapter_id TEXT NOT NULL DEFAULT '', provider_account_id TEXT NOT NULL DEFAULT '', session_ref TEXT NOT NULL DEFAULT '', capabilities TEXT NOT NULL, status TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}', last_seen TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(account_link_id,node_id,session_ref))`,
 		`CREATE TABLE IF NOT EXISTS node_endpoints(id TEXT PRIMARY KEY, node_id TEXT NOT NULL, capability TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL, last_status_code INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', last_attempt_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(node_id,capability,url))`,
-		`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, account_link_id TEXT NOT NULL, event_types TEXT NOT NULL, allowed_fields TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, account_link_id TEXT NOT NULL, event_types TEXT NOT NULL, allowed_fields TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS routes(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, account_link_id TEXT NOT NULL, event_type TEXT NOT NULL DEFAULT '', grant_id TEXT NOT NULL, target_capability TEXT NOT NULL, target_placement TEXT NOT NULL DEFAULT '', preferred_node_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS channel_events(id TEXT PRIMARY KEY, account_link_id TEXT NOT NULL DEFAULT '', provider_event_id TEXT NOT NULL DEFAULT '', logical_key TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, received_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS canonical_events(content_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, account_link_id TEXT NOT NULL, identity_body TEXT NOT NULL, event_body TEXT NOT NULL, identity_strength TEXT NOT NULL, first_observed_at TEXT NOT NULL)`,
@@ -518,7 +518,7 @@ func (c *ControlPlane) migrate() error {
 		// its validity window. It intentionally records no request path, query,
 		// headers, or body.
 		`CREATE TABLE IF NOT EXISTS peer_gateway_receipts(signature_hash TEXT PRIMARY KEY, source_node_id TEXT NOT NULL, route_lease_id TEXT NOT NULL, expires_at TEXT NOT NULL, accepted_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS load_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS load_grants(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL, approval TEXT NOT NULL, enabled INTEGER NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS load_approvals(id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, grant_id TEXT NOT NULL, load_id TEXT NOT NULL, service_id TEXT NOT NULL, target_node_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, requested_by_node_id TEXT NOT NULL, approved_by_node_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS load_states(load_id TEXT PRIMARY KEY, service_id TEXT NOT NULL, builder_package_id TEXT NOT NULL DEFAULT '', desired_status TEXT NOT NULL, status TEXT NOT NULL, health_status TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS load_observations(load_id TEXT NOT NULL, node_id TEXT NOT NULL, pocket_id TEXT NOT NULL DEFAULT '', item_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL, entity_id TEXT NOT NULL, placement_revision INTEGER NOT NULL, builder_package_id TEXT NOT NULL DEFAULT '', desired_status TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', health TEXT NOT NULL, instance_count INTEGER NOT NULL DEFAULT 0, process TEXT NOT NULL DEFAULT '{}', virtual_machine TEXT NOT NULL DEFAULT '{}', observed_at TEXT NOT NULL, PRIMARY KEY(load_id,node_id))`,
@@ -638,6 +638,11 @@ func (c *ControlPlane) migrate() error {
 			if err := c.ensureColumn(table, column.name, column.definition); err != nil {
 				return err
 			}
+		}
+	}
+	for _, table := range []string{"grants", "load_grants"} {
+		if err := c.ensureColumn(table, "revoked_at", "TEXT"); err != nil {
+			return err
 		}
 	}
 	for _, column := range []struct{ name, definition string }{
@@ -1127,11 +1132,13 @@ func (c *ControlPlane) ListGrants() ([]Grant, error) {
 func scanGrant(row rowScanner) (Grant, error) {
 	var v Grant
 	var events, fields, created, updated string
+	var revoked sql.NullString
 	var enabled int
-	err := row.Scan(&v.ID, &v.EntityID, &v.Name, &v.AccountLinkID, &events, &fields, &v.Approval, &enabled, &created, &updated)
+	err := row.Scan(&v.ID, &v.EntityID, &v.Name, &v.AccountLinkID, &events, &fields, &v.Approval, &enabled, &revoked, &created, &updated)
 	_ = json.Unmarshal([]byte(events), &v.EventTypes)
 	_ = json.Unmarshal([]byte(fields), &v.AllowedFields)
 	v.Enabled = enabled != 0
+	v.RevokedAt = parseNullableTime(revoked)
 	v.CreatedAt, v.UpdatedAt = parseTime(created), parseTime(updated)
 	return v, err
 }
@@ -1157,13 +1164,90 @@ func (c *ControlPlane) UpsertGrant(input GrantInput) (Grant, error) {
 		input.ID = routingID("grant")
 	}
 	now := c.now()
-	value, err := c.authorizationRepository().PutGrant(Grant{ID: input.ID, EntityID: entityID, Name: input.Name, AccountLinkID: input.AccountLinkID, EventTypes: input.EventTypes, AllowedFields: input.AllowedFields, Approval: input.Approval, Enabled: defaultEnabled(input.Enabled), CreatedAt: now, UpdatedAt: now})
+	created := now
+	if existing, existingErr := c.authorizationRepository().GetGrant(input.ID); existingErr == nil {
+		if existing.EntityID != entityID {
+			return Grant{}, errors.New("permission belongs to another Entity")
+		}
+		if existing.RevokedAt != nil {
+			return Grant{}, errors.New("revoked permission cannot be changed")
+		}
+		created = existing.CreatedAt
+	} else if !errors.Is(existingErr, sql.ErrNoRows) {
+		return Grant{}, existingErr
+	}
+	value, err := c.applyGrant(Grant{ID: input.ID, EntityID: entityID, Name: input.Name, AccountLinkID: input.AccountLinkID, EventTypes: input.EventTypes, AllowedFields: input.AllowedFields, Approval: input.Approval, Enabled: defaultEnabled(input.Enabled), CreatedAt: created, UpdatedAt: now})
 	if err != nil {
 		return Grant{}, err
 	}
 	c.audit(entityID, "GRANT_UPDATED", input.ID, nil)
 	c.control("GRANT_UPDATED", entityID, map[string]any{"grantId": input.ID})
 	return value, nil
+}
+
+func (c *ControlPlane) SetGrantEnabled(id string, enabled bool) (Grant, error) {
+	return c.updateGrantPermission(id, enabled, false)
+}
+
+func (c *ControlPlane) RevokeGrant(id string) (Grant, error) {
+	return c.updateGrantPermission(id, false, true)
+}
+
+func (c *ControlPlane) updateGrantPermission(id string, enabled, revoke bool) (Grant, error) {
+	entityID, err := c.entityID()
+	if err != nil {
+		return Grant{}, err
+	}
+	value, err := c.authorizationRepository().GetGrant(strings.TrimSpace(id))
+	if err != nil {
+		return Grant{}, err
+	}
+	if value.EntityID != entityID {
+		return Grant{}, errors.New("permission belongs to another Entity")
+	}
+	if value.RevokedAt != nil {
+		if revoke {
+			return value, nil
+		}
+		return Grant{}, errors.New("revoked permission cannot be changed")
+	}
+	now := c.now()
+	value.Enabled = enabled
+	value.UpdatedAt = now
+	if revoke {
+		value.RevokedAt = &now
+	}
+	value, err = c.applyGrant(value)
+	if err != nil {
+		return Grant{}, err
+	}
+	status := "disabled"
+	if enabled {
+		status = "active"
+	}
+	if revoke {
+		status = "revoked"
+	}
+	c.audit(entityID, "GRANT_STATUS_UPDATED", value.ID, map[string]any{"status": status})
+	c.control("GRANT_UPDATED", entityID, map[string]any{"grantId": value.ID, "status": status})
+	return value, nil
+}
+
+// applyGrant preserves revocation as a monotonic security decision, including
+// when a newer replicated record was produced before another peer observed the
+// revocation.
+func (c *ControlPlane) applyGrant(value Grant) (Grant, error) {
+	if value.RevokedAt != nil {
+		value.Enabled = false
+	}
+	existing, err := c.authorizationRepository().GetGrant(value.ID)
+	if err == nil && existing.RevokedAt != nil && value.RevokedAt == nil {
+		return existing, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Grant{}, err
+	}
+	return c.authorizationRepository().PutGrant(value)
 }
 
 func (c *ControlPlane) ListRoutes() ([]Route, error) {

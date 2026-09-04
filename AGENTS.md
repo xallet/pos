@@ -47,6 +47,9 @@
 - Secret access uses declared capability-scoped references only; secret values
   stay in the host's secret manager or Package process environment and never
   enter normal plugin request/response payloads.
+- Standing Permission lifecycle is explicit: `disable` is reversible, while
+  `revoke` is terminal. Approval decisions and Permission lifecycle changes
+  cross the public API as durable Operations.
 - Package lifecycle is host-owned: expose configured/starting/ready/stopped/
   failed state, health, restart/failure counts, and safe timestamps; provider
   code must not own kernel lifecycle state.

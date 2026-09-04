@@ -496,7 +496,7 @@ func (c *ControlPlane) applyReplicationEvent(event ReplicationEvent) error {
 		if err := json.Unmarshal(event.Body, &value); err != nil {
 			return err
 		}
-		_, err := c.authorizationRepository().PutGrant(value)
+		_, err := c.applyGrant(value)
 		return err
 	case "ROUTE_UPDATED":
 		var value Route

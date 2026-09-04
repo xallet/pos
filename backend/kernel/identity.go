@@ -308,6 +308,7 @@ type Grant struct {
 	AllowedFields []string       `json:"allowedFields"`
 	Approval      ApprovalPolicy `json:"approval"`
 	Enabled       bool           `json:"enabled"`
+	RevokedAt     *time.Time     `json:"revokedAt,omitempty"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`
 }
