@@ -1767,6 +1767,12 @@ func (s *Store) ensureLocalIdentityLocked() (LocalNodeIdentity, error) {
 				return LocalNodeIdentity{}, fmt.Errorf("load local node signing key: %w", err)
 			}
 			s.localIdentity.PrivateKey = base64.RawStdEncoding.EncodeToString(privateKey)
+			if s.localIdentity.KeyProvider != s.nodeKeyStore.Provider() {
+				if err := s.nodeKeyStore.Save(s.localIdentity.KeyReference, privateKey); err != nil {
+					return LocalNodeIdentity{}, fmt.Errorf("migrate local node signing key provider: %w", err)
+				}
+				s.localIdentity.KeyProvider = s.nodeKeyStore.Provider()
+			}
 		}
 		if s.localIdentity.KeyReference == "" || s.localIdentity.KeyProvider == "" {
 			if err := s.migrateLegacyLocalIdentityLocked(); err != nil {

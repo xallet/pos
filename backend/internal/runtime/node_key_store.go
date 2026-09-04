@@ -103,14 +103,19 @@ func (s *fileNodeKeyStore) Save(reference string, key ed25519.PrivateKey) error 
 }
 
 // PlatformNodeKeyStore returns the provider used by the xalletd entrypoint.
-// macOS uses the login Keychain. Other platforms keep the explicit
-// file-development provider until their native CNG/DPAPI or Secret Service
-// providers are added; this selection is visible in the durable reference.
+// macOS uses the login Keychain and Windows uses CurrentUser DPAPI. Linux
+// keeps the explicit file-development provider because there is no universal
+// non-interactive per-user secret service; this selection remains visible in
+// the durable identity metadata.
 func PlatformNodeKeyStore(statePath string) NodeKeyStore {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return macOSKeychainNodeKeyStore{}
+	case "windows":
+		return newWindowsDPAPINodeKeyStore(statePath, nil)
+	default:
+		return newFileNodeKeyStore(statePath)
 	}
-	return newFileNodeKeyStore(statePath)
 }
 
 // DevelopmentNodeKeyStore returns the explicit filesystem provider for local
@@ -166,6 +171,99 @@ func macOSKeychainSaveCommand(reference string, key ed25519.PrivateKey) *exec.Cm
 	encoded := base64.RawStdEncoding.EncodeToString(key)
 	command.Stdin = strings.NewReader(encoded + "\n" + encoded + "\n")
 	return command
+}
+
+type nodeKeyCommandRunner interface {
+	RunInput(input []byte, command string, args ...string) ([]byte, error)
+}
+
+type execNodeKeyCommandRunner struct{}
+
+func (execNodeKeyCommandRunner) RunInput(input []byte, command string, args ...string) ([]byte, error) {
+	process := exec.Command(command, args...)
+	process.Stdin = strings.NewReader(string(input))
+	return process.CombinedOutput()
+}
+
+// windowsDPAPINodeKeyStore protects peer keys with Windows DPAPI's CurrentUser
+// scope. The encrypted blob is durable beside Xallet state, but only the same
+// Windows user profile can decrypt it. Private key bytes travel through stdin
+// and process memory only; they never appear in PowerShell arguments.
+type windowsDPAPINodeKeyStore struct {
+	directory string
+	runner    nodeKeyCommandRunner
+	fallback  *fileNodeKeyStore
+}
+
+func newWindowsDPAPINodeKeyStore(statePath string, runner nodeKeyCommandRunner) *windowsDPAPINodeKeyStore {
+	if runner == nil {
+		runner = execNodeKeyCommandRunner{}
+	}
+	return &windowsDPAPINodeKeyStore{
+		directory: filepath.Join(filepath.Dir(statePath), "keys", "node"),
+		runner:    runner, fallback: newFileNodeKeyStore(statePath),
+	}
+}
+
+func (s *windowsDPAPINodeKeyStore) Provider() string { return "windows-dpapi-current-user" }
+
+func (s *windowsDPAPINodeKeyStore) keyPath(reference string) (string, error) {
+	if err := validateNodeKeyReference(reference); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.directory, reference+".dpapi"), nil
+}
+
+const windowsDPAPILoadScript = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $cipher=[IO.File]::ReadAllBytes($args[0]); $plain=[Security.Cryptography.ProtectedData]::Unprotect($cipher,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($plain))`
+
+const windowsDPAPISaveScript = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $encoded=[Console]::In.ReadToEnd().Trim(); $plain=[Convert]::FromBase64String($encoded); $cipher=[Security.Cryptography.ProtectedData]::Protect($plain,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [IO.File]::WriteAllBytes($args[0],$cipher)`
+
+func (s *windowsDPAPINodeKeyStore) Load(reference string) (ed25519.PrivateKey, error) {
+	path, err := s.keyPath(reference)
+	if err != nil {
+		return nil, err
+	}
+	output, err := s.runner.RunInput(nil, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsDPAPILoadScript, path)
+	if err != nil {
+		if s.fallback != nil {
+			legacy, legacyErr := s.fallback.Load(reference)
+			if legacyErr == nil {
+				if saveErr := s.Save(reference, legacy); saveErr != nil {
+					return nil, fmt.Errorf("migrate development node key to Windows DPAPI: %w", saveErr)
+				}
+				if legacyPath, pathErr := s.fallback.keyPath(reference); pathErr == nil {
+					_ = os.Remove(legacyPath)
+				}
+				return legacy, nil
+			}
+		}
+		return nil, fmt.Errorf("load node key with Windows DPAPI: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(output)))
+	if err != nil || len(decoded) != ed25519.PrivateKeySize {
+		return nil, errors.New("Windows DPAPI node key material is invalid")
+	}
+	return ed25519.PrivateKey(decoded), nil
+}
+
+func (s *windowsDPAPINodeKeyStore) Save(reference string, key ed25519.PrivateKey) error {
+	path, err := s.keyPath(reference)
+	if err != nil {
+		return err
+	}
+	if len(key) != ed25519.PrivateKeySize {
+		return errors.New("node private key is invalid")
+	}
+	if err := os.MkdirAll(s.directory, 0o700); err != nil {
+		return err
+	}
+	input := []byte(base64.StdEncoding.EncodeToString(key))
+	output, err := s.runner.RunInput(input, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsDPAPISaveScript, path)
+	clearSecurityBytes(input)
+	if err != nil {
+		return fmt.Errorf("store node key with Windows DPAPI: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func validateNodeKeyReference(reference string) error {

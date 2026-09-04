@@ -105,12 +105,15 @@ requires the normal signed claim and user approval. QR/manual bootstrap
 remains supported and is required across network boundaries.
 
 Private signing keys are behind a key-provider interface. xalletd on macOS
-uses a generic-password record in the login Keychain; persisted state contains
-only `keyProvider`, `keyReference`, and the public key. The key is loaded into
-daemon memory only for signing and is never serialized into the runtime
-snapshot. The permission-scoped `file-development` provider remains explicit
-for standalone/test stores. Windows CNG/DPAPI, Linux Secret Service/TPM, and
-mobile secure enclaves are the next platform implementations.
+uses a generic-password record in the login Keychain. Windows uses DPAPI in
+`CurrentUser` scope and persists only its encrypted blob. In both cases,
+runtime state contains only `keyProvider`, `keyReference`, and the public key;
+plaintext key bytes are loaded into daemon memory only for signing and never
+appear in subprocess arguments or the runtime snapshot. The permission-scoped
+`file-development` provider remains explicit for standalone/test stores and
+as the visible Linux default until a universal non-interactive Secret
+Service/TPM contract is available. Mobile secure enclaves remain a client-side
+platform implementation.
 
 An unavailable or invalid protected key does not prevent the daemon from
 starting or refreshing the privacy-safe local Computer graph. Public peer

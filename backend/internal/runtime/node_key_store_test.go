@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -171,6 +172,81 @@ func TestFileNodeKeyStoreRejectsUnsafeReference(t *testing.T) {
 	}
 	if err := store.Save("../escape", privateKey); err == nil {
 		t.Fatal("path traversal key reference must be rejected")
+	}
+}
+
+type recordingDPAPIRunner struct {
+	stored   []byte
+	commands []string
+	args     [][]string
+}
+
+func (r *recordingDPAPIRunner) RunInput(input []byte, command string, args ...string) ([]byte, error) {
+	r.commands = append(r.commands, command)
+	r.args = append(r.args, append([]string(nil), args...))
+	if strings.Contains(strings.Join(args, " "), "::Protect") {
+		decoded, err := base64.StdEncoding.DecodeString(string(input))
+		if err != nil {
+			return nil, err
+		}
+		r.stored = append([]byte(nil), decoded...)
+		return nil, nil
+	}
+	if len(r.stored) == 0 {
+		return nil, os.ErrNotExist
+	}
+	return []byte(base64.StdEncoding.EncodeToString(r.stored)), nil
+}
+
+func TestWindowsDPAPINodeKeyStoreKeepsPrivateKeyOutOfArguments(t *testing.T) {
+	runner := &recordingDPAPIRunner{}
+	store := newWindowsDPAPINodeKeyStore(filepath.Join(t.TempDir(), "state.json"), runner)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save("node-windows", privateKey); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Load("node-windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(loaded, privateKey) || store.Provider() != "windows-dpapi-current-user" {
+		t.Fatal("Windows DPAPI provider did not round-trip the peer key")
+	}
+	encoded := base64.StdEncoding.EncodeToString(privateKey)
+	for _, args := range runner.args {
+		if strings.Contains(strings.Join(args, " "), encoded) {
+			t.Fatal("Windows DPAPI command arguments contain private peer key material")
+		}
+	}
+	for _, command := range runner.commands {
+		if command != "powershell.exe" {
+			t.Fatalf("unexpected Windows DPAPI command %q", command)
+		}
+	}
+}
+
+func TestWindowsDPAPINodeKeyStoreMigratesDevelopmentKey(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := newFileNodeKeyStore(statePath)
+	if err := legacy.Save("node-windows", privateKey); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath, _ := legacy.keyPath("node-windows")
+	runner := &recordingDPAPIRunner{}
+	store := newWindowsDPAPINodeKeyStore(statePath, runner)
+	loaded, err := store.Load("node-windows")
+	if err != nil || !bytes.Equal(loaded, privateKey) || !bytes.Equal(runner.stored, privateKey) {
+		t.Fatalf("development key was not migrated into DPAPI: err=%v", err)
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Fatal("plaintext development key remains after successful DPAPI migration")
 	}
 }
 

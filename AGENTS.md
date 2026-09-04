@@ -17,6 +17,11 @@
   the peer ID, role, and public key during creation or recovery and is then
   cleared; routine runtime signing continues to use the peer's independently
   protected local key.
+- Main-peer key custody is platform-specific: macOS uses login Keychain,
+  Windows uses CurrentUser DPAPI, and Linux currently exposes the explicit
+  permission-scoped file provider because no universal headless Secret Service
+  exists. Private key bytes must never enter runtime state or subprocess
+  arguments.
 - Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software performing an active task). A running Package is a Worker instance; Container describes an isolation boundary and is managed by a Manager. The retired generic runtime term is not a product concept.
 - Computer environment vocabulary: every observed non-software unit made
   available to work is a Packet. Packets are categorized as Volume, Network,

@@ -1765,5 +1765,12 @@ func (c *ControlPlane) finishAttempt(d Delivery, ep NodeEndpoint, node NodeRecor
 func (s *Store) localIdentityForSigning() (LocalNodeIdentity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ensureLocalIdentityLocked()
+	identity, err := s.ensureLocalIdentityLocked()
+	if err != nil {
+		return LocalNodeIdentity{}, err
+	}
+	if err := s.persistLocked(); err != nil {
+		return LocalNodeIdentity{}, err
+	}
+	return identity, nil
 }
