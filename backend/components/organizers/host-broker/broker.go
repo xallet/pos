@@ -29,9 +29,10 @@ type Enforcer interface {
 }
 
 type ProcessInspection struct {
-	Allowed bool
-	Code    string
-	Reason  string
+	Allowed      bool
+	Code         string
+	Reason       string
+	NativeTarget string
 }
 
 type ProcessInspector interface {
@@ -59,6 +60,7 @@ func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.
 		decision.Reason = "Host capability intent could not be permitted"
 		return decision
 	}
+	permit.NativeTarget = inspection.NativeTarget
 	decision.Permit = &permit
 	return decision
 }

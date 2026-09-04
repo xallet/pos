@@ -33,6 +33,7 @@ func TestValidateRejectsChangedFilesystemIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permit.NativeTarget = "/private/volume"
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: wanted.RequestID, Capability: wanted.Capability,
 		Allowed: true, Code: "host.filesystem.allowed", Reason: "allowed", EnforcedAt: now, Permit: &permit,
@@ -42,5 +43,12 @@ func TestValidateRejectsChangedFilesystemIntent(t *testing.T) {
 	}
 	if err := Validate(request, hostprotocol.CapabilityFilesystemWrite, bind("/private/volume"), now); err != nil {
 		t.Fatalf("validate exact filesystem permit: %v", err)
+	}
+	target, err := FilesystemTarget(request, hostprotocol.CapabilityFilesystemWrite, bind("/private/volume"), now)
+	if err != nil {
+		t.Fatalf("resolve exact filesystem permit: %v", err)
+	}
+	if target != "/private/volume" {
+		t.Fatalf("unexpected permitted target %q", target)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,14 +15,18 @@ import (
 	"github.com/akive/xallet/backend/sdk/hostpermit"
 )
 
-type recordingRunner struct{ calls []string }
+type recordingRunner struct {
+	calls  []string
+	starts []string
+}
 
 func (r *recordingRunner) Run(_ context.Context, command string, args ...string) ([]byte, error) {
 	r.calls = append(r.calls, command)
 	return []byte("png"), nil
 }
 
-func (r *recordingRunner) Start(string, ...string) (RunningCommand, error) {
+func (r *recordingRunner) Start(command string, args ...string) (RunningCommand, error) {
+	r.starts = append(r.starts, command+" "+strings.Join(args, " "))
 	return fakeProcess{}, nil
 }
 
@@ -113,6 +118,35 @@ func TestHandlerRejectsDisplayCaptureWithoutHostPermit(t *testing.T) {
 	}
 }
 
+func TestHandlerRecordsToCanonicalFilesystemTarget(t *testing.T) {
+	runner := &recordingRunner{}
+	handler := NewHandler(Config{OS: "windows", Runner: runner})
+	openAction := displayprotocol.Request{
+		Protocol: displayprotocol.Version, RequestID: "open-recording", Operation: displayprotocol.OperationSurfaceOpen,
+		SurfaceID: "surface-recording", Placement: "host-native",
+	}
+	if result := handler.Handle(displayPluginRequest(t, "plugin-open-recording", openAction, actionPayload(t, openAction))); !result.OK {
+		t.Fatalf("open display surface: %+v", result)
+	}
+	recordAction := displayprotocol.Request{
+		Protocol: displayprotocol.Version, RequestID: "record-canonical", Operation: displayprotocol.OperationRecordStart,
+		SurfaceID: "surface-recording", OutputPath: "/requested/through-link.mp4", Format: "mp4",
+	}
+	request := displayPluginRequest(t, "plugin-record-canonical", recordAction, actionPayload(t, recordAction))
+	for index := range request.HostDecisions {
+		if request.HostDecisions[index].Capability == hostprotocol.CapabilityFilesystemWrite {
+			request.HostDecisions[index].Permit.NativeTarget = "/canonical/recording.mp4"
+		}
+	}
+	result := handler.Handle(request)
+	if !result.OK {
+		t.Fatalf("start display recording: %+v", result)
+	}
+	if len(runner.starts) != 1 || !strings.HasSuffix(runner.starts[0], " /canonical/recording.mp4") || strings.Contains(runner.starts[0], recordAction.OutputPath) {
+		t.Fatalf("recording did not use canonical permit target: %v", runner.starts)
+	}
+}
+
 func displayPluginRequest(t *testing.T, requestID string, action displayprotocol.Request, intent []byte) pluginprotocol.Request {
 	t.Helper()
 	request := pluginprotocol.Request{
@@ -144,6 +178,9 @@ func displayPluginRequest(t *testing.T, requestID string, action displayprotocol
 		permit, err := hostprotocol.NewCapabilityPermit(wanted, now, time.Minute)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if capability == hostprotocol.CapabilityFilesystemWrite {
+			permit.NativeTarget = action.OutputPath
 		}
 		request.HostDecisions = append(request.HostDecisions, hostprotocol.EnforcementDecision{
 			Protocol: hostprotocol.Version, RequestID: wanted.RequestID, Capability: capability,

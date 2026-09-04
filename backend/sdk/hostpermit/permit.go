@@ -41,11 +41,34 @@ func Validate(request pluginprotocol.Request, capability hostprotocol.Capability
 	if err != nil {
 		return err
 	}
-	for _, decision := range request.HostDecisions {
-		if decision.Capability != capability {
-			continue
-		}
-		return hostprotocol.ValidateCapabilityPermit(decision, wanted, now)
+	decision, err := findDecision(request, capability)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("Host capability permit %q is required", capability)
+	return hostprotocol.ValidateCapabilityPermit(decision, wanted, now)
+}
+
+// FilesystemTarget verifies the identity-bound filesystem decision and returns
+// the canonical native path selected by the Host broker. A Package must use
+// this returned path for the native operation rather than resolving the
+// requested path itself.
+func FilesystemTarget(request pluginprotocol.Request, capability hostprotocol.Capability, bindIntent func(*hostprotocol.EnforcementRequest), now time.Time) (string, error) {
+	wanted, err := Request(request, capability, bindIntent)
+	if err != nil {
+		return "", err
+	}
+	decision, err := findDecision(request, capability)
+	if err != nil {
+		return "", err
+	}
+	return hostprotocol.PermittedFilesystemTarget(decision, wanted, now)
+}
+
+func findDecision(request pluginprotocol.Request, capability hostprotocol.Capability) (hostprotocol.EnforcementDecision, error) {
+	for _, decision := range request.HostDecisions {
+		if decision.Capability == capability {
+			return decision, nil
+		}
+	}
+	return hostprotocol.EnforcementDecision{}, fmt.Errorf("Host capability permit %q is required", capability)
 }

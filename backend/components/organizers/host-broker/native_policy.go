@@ -1,6 +1,7 @@
 package hostbroker
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,13 +19,17 @@ func inspectFilesystemIntent(intent hostprotocol.FilesystemIntent) ProcessInspec
 	if intent.Operation != "read" && isFilesystemRoot(cleaned) {
 		return ProcessInspection{Code: "host.filesystem.root_denied", Reason: "Host policy does not allow mutation of a filesystem root"}
 	}
-	info, err := os.Stat(cleaned)
+	nativeTarget, targetIsSymlink, err := resolveFilesystemTarget(cleaned)
+	if err != nil {
+		return ProcessInspection{Code: "host.filesystem.unavailable", Reason: "Host filesystem path cannot be inspected safely"}
+	}
+	if intent.Operation == "remove" && targetIsSymlink {
+		return ProcessInspection{Code: "host.filesystem.symlink_denied", Reason: "Host policy does not remove a symbolic link through this capability"}
+	}
+	_, err = os.Lstat(cleaned)
 	if intent.Operation == "read" || intent.Operation == "remove" {
 		if err != nil {
 			return ProcessInspection{Code: "host.filesystem.unavailable", Reason: "Host filesystem target is unavailable"}
-		}
-		if intent.Operation == "remove" && info.Mode()&os.ModeSymlink != 0 {
-			return ProcessInspection{Code: "host.filesystem.symlink_denied", Reason: "Host policy does not remove a filesystem symlink through this capability"}
 		}
 	} else if err != nil && !os.IsNotExist(err) {
 		return ProcessInspection{Code: "host.filesystem.unavailable", Reason: "Host filesystem target cannot be inspected"}
@@ -34,7 +39,49 @@ func inspectFilesystemIntent(intent hostprotocol.FilesystemIntent) ProcessInspec
 			return ProcessInspection{Code: "host.filesystem.parent_unavailable", Reason: "Host filesystem parent is unavailable"}
 		}
 	}
-	return ProcessInspection{Allowed: true, Code: "host.filesystem.allowed", Reason: "Host policy inspected and allowed this filesystem intent"}
+	return ProcessInspection{Allowed: true, Code: "host.filesystem.allowed", Reason: "Host policy inspected and allowed this filesystem intent", NativeTarget: nativeTarget}
+}
+
+// resolveFilesystemTarget canonicalizes all existing path components and then
+// appends any missing leaf components. A consuming Package uses the canonical
+// path carried by the permit, so a mutable symlink is not traversed again after
+// admission.
+func resolveFilesystemTarget(path string) (string, bool, error) {
+	cleaned := filepath.Clean(path)
+	info, err := os.Lstat(cleaned)
+	if err == nil {
+		resolved, resolveErr := filepath.EvalSymlinks(cleaned)
+		return resolved, info.Mode()&os.ModeSymlink != 0, resolveErr
+	}
+	if !os.IsNotExist(err) {
+		return "", false, err
+	}
+	ancestor := cleaned
+	missing := []string{}
+	for {
+		info, err = os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return "", false, err
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", false, err
+		}
+		missing = append([]string{filepath.Base(ancestor)}, missing...)
+		ancestor = parent
+	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return "", false, err
+	}
+	resolvedInfo, err := os.Stat(resolved)
+	if err != nil || !resolvedInfo.IsDir() {
+		return "", false, errors.New("filesystem ancestor is not a directory")
+	}
+	return filepath.Join(append([]string{resolved}, missing...)...), false, nil
 }
 
 func nearestExistingParent(path string) (os.FileInfo, error) {
@@ -63,13 +110,20 @@ func inspectNetworkIntent(intent hostprotocol.NetworkIntent) ProcessInspection {
 	if err := intent.Validate(); err != nil {
 		return ProcessInspection{Code: "host.network.invalid", Reason: "Host network intent is invalid"}
 	}
-	if intent.Operation == "connect" && intent.IsUnspecifiedHost() {
+	if intent.IsUnspecifiedHost() {
+		if intent.Operation == "listen" {
+			return ProcessInspection{Code: "host.network.listener_scope_denied", Reason: "Host policy does not allow an implicit all-interface listener"}
+		}
 		return ProcessInspection{Code: "host.network.destination_denied", Reason: "Host policy requires a specific network destination"}
 	}
 	if intent.Operation == "listen" && intent.Port < 1024 {
 		return ProcessInspection{Code: "host.network.privileged_port_denied", Reason: "Host policy does not allow an unprivileged Package to bind a privileged port"}
 	}
-	if address := net.ParseIP(strings.Trim(strings.TrimSpace(intent.Host), "[]")); intent.Operation == "connect" && address != nil && address.IsMulticast() {
+	address := net.ParseIP(strings.Trim(strings.TrimSpace(intent.Host), "[]"))
+	if intent.Operation == "listen" && address == nil && !strings.EqualFold(strings.TrimSpace(intent.Host), "localhost") {
+		return ProcessInspection{Code: "host.network.listener_scope_denied", Reason: "Host policy requires a concrete local listener address"}
+	}
+	if address != nil && address.IsMulticast() {
 		return ProcessInspection{Code: "host.network.multicast_denied", Reason: "Host policy requires a separately scoped multicast capability"}
 	}
 	return ProcessInspection{Allowed: true, Code: "host.network.allowed", Reason: "Host policy inspected and allowed this network intent"}

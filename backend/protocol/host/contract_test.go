@@ -95,6 +95,31 @@ func TestProcessPermitRejectsChangedNativeIntent(t *testing.T) {
 	}
 }
 
+func TestFilesystemPermitReturnsCanonicalNativeTarget(t *testing.T) {
+	request := validRequest()
+	request.Capability = CapabilityFilesystemWrite
+	request.Process = nil
+	request.Authorization.CapabilityContext = []string{string(CapabilityFilesystemWrite)}
+	request.Filesystem = &FilesystemIntent{Operation: "create", Path: filepath.Join(t.TempDir(), "requested")}
+	permit, err := NewCapabilityPermit(request, time.Now(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permit.NativeTarget = filepath.Clean(request.Filesystem.Path)
+	decision := EnforcementDecision{
+		Protocol: Version, RequestID: request.RequestID, Capability: request.Capability,
+		Allowed: true, Code: "host.filesystem.allowed", Reason: "allowed", EnforcedAt: time.Now(), Permit: &permit,
+	}
+	target, err := PermittedFilesystemTarget(decision, request, time.Now())
+	if err != nil || target != permit.NativeTarget {
+		t.Fatalf("canonical filesystem target: target=%q err=%v", target, err)
+	}
+	decision.Permit.NativeTarget = ""
+	if _, err := PermittedFilesystemTarget(decision, request, time.Now()); err == nil {
+		t.Fatal("filesystem permit without a canonical native target must fail")
+	}
+}
+
 func validRequest() EnforcementRequest {
 	return EnforcementRequest{
 		Protocol: Version, RequestID: "load:one:host.process.spawn", Operation: OperationEnforce,

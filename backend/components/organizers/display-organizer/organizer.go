@@ -125,11 +125,11 @@ func (h *Handler) apply(ctx context.Context, request pluginprotocol.Request) plu
 	if err := action.ValidateAction(); err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
-	if err := validateDisplayHostPermits(request, action); err != nil {
+	nativeOutputPath, err := validateDisplayHostPermits(request, action)
+	if err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
 	var value displayprotocol.Response
-	var err error
 	switch action.Operation {
 	case displayprotocol.OperationSurfaceOpen:
 		value, err = h.open(action)
@@ -138,7 +138,7 @@ func (h *Handler) apply(ctx context.Context, request pluginprotocol.Request) plu
 	case displayprotocol.OperationSurfaceInput:
 		value, err = h.input(ctx, action)
 	case displayprotocol.OperationRecordStart:
-		value, err = h.recordStart(action)
+		value, err = h.recordStart(action, nativeOutputPath)
 	case displayprotocol.OperationRecordStop:
 		value, err = h.recordStop(action)
 	case displayprotocol.OperationSurfaceClose:
@@ -154,16 +154,26 @@ func (h *Handler) apply(ctx context.Context, request pluginprotocol.Request) plu
 	return h.response(request, value)
 }
 
-func validateDisplayHostPermits(request pluginprotocol.Request, action displayprotocol.Request) error {
+func validateDisplayHostPermits(request pluginprotocol.Request, action displayprotocol.Request) (string, error) {
 	capabilities := displayHostCapabilities(action)
+	nativeOutputPath := ""
 	for _, capability := range capabilities {
-		if err := hostpermit.Validate(request, capability, func(value *hostprotocol.EnforcementRequest) {
+		bind := func(value *hostprotocol.EnforcementRequest) {
 			bindDisplayHostIntent(value, action, capability)
-		}, time.Now().UTC()); err != nil {
-			return errors.New("display Host permit is invalid")
+		}
+		if capability == hostprotocol.CapabilityFilesystemWrite {
+			path, err := hostpermit.FilesystemTarget(request, capability, bind, time.Now().UTC())
+			if err != nil {
+				return "", errors.New("display Host permit is invalid")
+			}
+			nativeOutputPath = path
+			continue
+		}
+		if err := hostpermit.Validate(request, capability, bind, time.Now().UTC()); err != nil {
+			return "", errors.New("display Host permit is invalid")
 		}
 	}
-	return nil
+	return nativeOutputPath, nil
 }
 
 func displayHostCapabilities(action displayprotocol.Request) []hostprotocol.Capability {
@@ -278,14 +288,17 @@ func (h *Handler) input(ctx context.Context, action displayprotocol.Request) (di
 	return displayprotocol.Response{Protocol: displayprotocol.Version, RequestID: action.RequestID, OK: true, Completed: true}, nil
 }
 
-func (h *Handler) recordStart(action displayprotocol.Request) (displayprotocol.Response, error) {
+func (h *Handler) recordStart(action displayprotocol.Request, nativeOutputPath string) (displayprotocol.Response, error) {
 	if _, err := h.session(action.SurfaceID); err != nil {
 		return displayprotocol.Response{}, err
 	}
 	if strings.TrimSpace(action.OutputPath) == "" || (action.Format != "mp4" && action.Format != "webm") {
 		return displayprotocol.Response{}, errors.New("native display recording requires an output path and supported format")
 	}
-	process, err := h.actions().StartRecording(action.OutputPath, action.Format)
+	if strings.TrimSpace(nativeOutputPath) == "" {
+		return displayprotocol.Response{}, errors.New("native display recording requires a permitted output path")
+	}
+	process, err := h.actions().StartRecording(nativeOutputPath, action.Format)
 	if err != nil {
 		return displayprotocol.Response{}, fmt.Errorf("start native display recording")
 	}

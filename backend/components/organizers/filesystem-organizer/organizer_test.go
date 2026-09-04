@@ -78,11 +78,47 @@ func filesystemPluginRequest(t *testing.T, requestID, operation string, intent [
 	if err != nil {
 		t.Fatal(err)
 	}
+	permit.NativeTarget = path
 	request.HostDecisions = []hostprotocol.EnforcementDecision{{
 		Protocol: hostprotocol.Version, RequestID: wanted.RequestID, Capability: wanted.Capability,
 		Allowed: true, Code: "host.filesystem.allowed", Reason: "allowed", EnforcedAt: now, Permit: &permit,
 	}}
 	return request
+}
+
+func TestHandlerUsesCanonicalFilesystemTargetFromPermit(t *testing.T) {
+	provider := &recordingProvider{}
+	request := filesystemprotocol.NewEnsureVolumeRequest("volume-canonical", "/requested/through-link", nil)
+	intent, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginRequest := filesystemPluginRequest(t, "volume-canonical:apply", pluginprotocol.OperationApply, intent, "create", request.Path)
+	pluginRequest.HostDecisions[0].Permit.NativeTarget = "/canonical/volume"
+
+	response := NewHandler(Config{Provider: provider}).Handle(pluginRequest)
+	if !response.OK {
+		t.Fatalf("canonical filesystem operation failed: %+v", response)
+	}
+	if provider.ensuredPath != "/canonical/volume" {
+		t.Fatalf("filesystem provider received %q instead of canonical permit target", provider.ensuredPath)
+	}
+}
+
+func TestHandlerRejectsFilesystemPermitWithoutCanonicalTarget(t *testing.T) {
+	provider := &recordingProvider{}
+	request := filesystemprotocol.NewEnsureVolumeRequest("volume-uncanonical", "/requested/volume", nil)
+	intent, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginRequest := filesystemPluginRequest(t, "volume-uncanonical:apply", pluginprotocol.OperationApply, intent, "create", request.Path)
+	pluginRequest.HostDecisions[0].Permit.NativeTarget = ""
+
+	response := NewHandler(Config{Provider: provider}).Handle(pluginRequest)
+	if response.OK || provider.ensuredPath != "" {
+		t.Fatalf("filesystem operation crossed a permit without a canonical target: response=%+v provider=%+v", response, provider)
+	}
 }
 
 func TestHandlerDescribesFilesystemVolumeOrganizer(t *testing.T) {

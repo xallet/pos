@@ -68,6 +68,9 @@ func TestLocalEnforcerDeniesBroadNativeScopes(t *testing.T) {
 		{name: "network wildcard", capability: hostprotocol.CapabilityNetworkConnect, bind: func(value *hostprotocol.EnforcementRequest) {
 			value.Network = &hostprotocol.NetworkIntent{Operation: "connect", Protocol: "tcp", Host: "0.0.0.0", Port: 8080}
 		}},
+		{name: "network wildcard listener", capability: hostprotocol.CapabilityNetworkListen, bind: func(value *hostprotocol.EnforcementRequest) {
+			value.Network = &hostprotocol.NetworkIntent{Operation: "listen", Protocol: "tcp", Host: "0.0.0.0", Port: 8080}
+		}},
 		{name: "peripheral all", capability: hostprotocol.CapabilityPeripheralAccess, bind: func(value *hostprotocol.EnforcementRequest) {
 			value.Peripheral = &hostprotocol.PeripheralIntent{Operation: "access", Class: "all"}
 		}},

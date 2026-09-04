@@ -215,8 +215,12 @@ type CapabilityPermit struct {
 	ItemID       string     `json:"itemId,omitempty"`
 	LoadID       string     `json:"loadId"`
 	IntentDigest string     `json:"intentDigest"`
-	IssuedAt     time.Time  `json:"issuedAt"`
-	ExpiresAt    time.Time  `json:"expiresAt"`
+	// NativeTarget is a private, canonical OS target selected by the Host
+	// broker. It is currently required for filesystem capabilities so the
+	// consuming Package does not resolve the admitted path through a symlink.
+	NativeTarget string    `json:"nativeTarget,omitempty"`
+	IssuedAt     time.Time `json:"issuedAt"`
+	ExpiresAt    time.Time `json:"expiresAt"`
 }
 
 // EnforcementRequest binds one host capability to the exact Package, Node,
@@ -456,6 +460,11 @@ func (permit CapabilityPermit) Validate(request EnforcementRequest) error {
 	if permit.IntentDigest != digest {
 		return fmt.Errorf("Host capability permit does not match native intent")
 	}
+	if request.Capability == CapabilityFilesystemRead || request.Capability == CapabilityFilesystemWrite {
+		if !validNativePath(permit.NativeTarget) {
+			return fmt.Errorf("Host filesystem permit requires a canonical native target")
+		}
+	}
 	return nil
 }
 
@@ -472,6 +481,18 @@ func ValidateCapabilityPermit(decision EnforcementDecision, request EnforcementR
 		return fmt.Errorf("Host capability %q permit expired", request.Capability)
 	}
 	return nil
+}
+
+// PermittedFilesystemTarget validates a filesystem decision immediately before
+// use and returns the canonical native path selected by the Host broker.
+func PermittedFilesystemTarget(decision EnforcementDecision, request EnforcementRequest, now time.Time) (string, error) {
+	if request.Capability != CapabilityFilesystemRead && request.Capability != CapabilityFilesystemWrite {
+		return "", fmt.Errorf("Host capability %q is not a filesystem capability", request.Capability)
+	}
+	if err := ValidateCapabilityPermit(decision, request, now); err != nil {
+		return "", err
+	}
+	return decision.Permit.NativeTarget, nil
 }
 
 // ValidateProcessPermit is used by the Worker immediately before native

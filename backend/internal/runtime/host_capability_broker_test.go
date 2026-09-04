@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -53,6 +54,9 @@ func (p *recordingHostBrokerPackage) Invoke(_ context.Context, invocation Plugin
 		permit, permitErr := hostprotocol.NewCapabilityPermit(request, time.Now().UTC(), time.Minute)
 		if permitErr != nil {
 			return pluginprotocol.Result{}, permitErr
+		}
+		if request.Capability == hostprotocol.CapabilityFilesystemRead || request.Capability == hostprotocol.CapabilityFilesystemWrite {
+			permit.NativeTarget = filepath.Clean(request.Filesystem.Path)
 		}
 		decision.Permit = &permit
 	}

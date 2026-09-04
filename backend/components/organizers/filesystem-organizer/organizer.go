@@ -117,16 +117,16 @@ func (h Handler) mutate(ctx context.Context, request pluginprotocol.Request) plu
 	if input.Operation == filesystemprotocol.OperationRemoveVolume {
 		nativeOperation = "remove"
 	}
-	if err := hostpermit.Validate(request, hostprotocol.CapabilityFilesystemWrite, func(value *hostprotocol.EnforcementRequest) {
+	nativePath, err := hostpermit.FilesystemTarget(request, hostprotocol.CapabilityFilesystemWrite, func(value *hostprotocol.EnforcementRequest) {
 		value.Filesystem = &hostprotocol.FilesystemIntent{Operation: nativeOperation, Path: input.Path, Recursive: true}
-	}, time.Now().UTC()); err != nil {
+	}, time.Now().UTC())
+	if err != nil {
 		return pluginprotocol.ErrorResponse(request, errors.New("filesystem volume Host permit is invalid"))
 	}
-	var err error
 	if input.Operation == filesystemprotocol.OperationEnsureVolume {
-		err = h.config.Provider.EnsureVolume(ctx, input.Path, input.Labels)
+		err = h.config.Provider.EnsureVolume(ctx, nativePath, input.Labels)
 	} else {
-		err = h.config.Provider.RemoveVolume(ctx, input.Path)
+		err = h.config.Provider.RemoveVolume(ctx, nativePath)
 	}
 	if err != nil {
 		return pluginprotocol.ErrorResponse(request, errors.New("filesystem volume operation failed"))
