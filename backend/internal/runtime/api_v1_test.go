@@ -13,6 +13,7 @@ import (
 	"time"
 
 	httpinterface "github.com/akive/xallet/backend/interfaces/http"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 )
 
 func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
@@ -217,8 +218,11 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 			OCIResourceObservation: ComputerOCIResourceObservation{NetworkComplete: true, VolumeComplete: true, ObservedAt: observedAt},
 			Health:                 ComputerHealth{ManagedNetworkCount: 1, ManagedVolumeCount: 1},
 		},
-		Packages:      []HostRuntimePackage{{ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerPackageID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
-		Packets:       []HostRuntimePacket{{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available", Capabilities: []string{"network.online", "network.private"}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt}, {ID: "packet:volume:system", Kind: "volume", Name: "System volume", Status: "available", Capabilities: []string{"storage.local"}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt}},
+		Packages: []HostRuntimePackage{{ID: packageManagerPackageID("homebrew"), Name: "Homebrew", Roles: []PackageRole{PackageRoleManager}, Capabilities: []string{"package.list", "package.install"}, ObservedAt: observedAt}, {ID: "package:toolchain/python", Name: "Python", Roles: []PackageRole{PackageRoleBuilder}, Version: "Python 3.12.10", InstalledBy: packageManagerPackageID("homebrew"), Capabilities: []string{"runtime.python"}, ObservedAt: observedAt}},
+		Packets: []HostRuntimePacket{
+			{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available", Capabilities: []string{"network.online", "network.private"}, Network: &packetprotocol.NetworkSummary{Online: true, PrivateNetwork: true, InterfaceCount: 2}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt},
+			{ID: "packet:volume:system", Kind: "volume", Name: "System volume", Status: "available", Capabilities: []string{"storage.local"}, Volume: &packetprotocol.VolumeSummary{Scope: "system", CapacityBytes: 1000, AvailableBytes: 400}, ObservedByPackageID: localRuntimePackageID, ObservedAt: observedAt},
+		},
 		Installations: []HostRuntimeInstallation{{ID: "package:homebrew/python@3.12", PackageID: packageManagerPackageID("homebrew"), Name: "python@3.12", Version: "3.12.10", Status: "installed", ObservedAt: observedAt}},
 		Relations:     []HostRuntimeRelation{{From: "package:homebrew/python@3.12", To: "package:toolchain/python", Kind: "provides", ObservedAt: observedAt}},
 	}); err != nil {
@@ -257,6 +261,9 @@ func TestV1InterfacePluginProvidesProductCollections(t *testing.T) {
 	}
 	if len(computer.Packets.Networks.Items) != 1 || computer.Packets.Networks.Items[0].Kind != "network" || computer.Packets.Volumes.Status != "complete" {
 		t.Fatalf("Computer did not expose Packet hierarchy: %#v", computer.Packets)
+	}
+	if computer.Packets.Networks.Items[0].Network == nil || computer.Packets.Networks.Items[0].Network.InterfaceCount != 2 || computer.Packets.Volumes.Items[0].Volume == nil || computer.Packets.Volumes.Items[0].Volume.AvailableBytes != 400 {
+		t.Fatalf("Computer did not expose privacy-safe Packet summaries: %#v", computer.Packets)
 	}
 	server.SetRuntimeComposition(RuntimeComposition{
 		APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "desktop", Configured: true,

@@ -5,12 +5,20 @@ package filesystemprobe
 import "golang.org/x/sys/windows"
 
 func DirectoryUsageBytes(dir string) (int64, bool) {
+	capacity, ok := VolumeCapacityBytes(dir)
+	if !ok {
+		return 0, false
+	}
+	return capacity.UsedBytes(), true
+}
+
+func VolumeCapacityBytes(dir string) (VolumeCapacity, bool) {
 	var available, total, free uint64
 	if err := windows.GetDiskFreeSpaceEx(windows.StringToUTF16Ptr(dir), &available, &total, &free); err != nil {
-		return 0, false
+		return VolumeCapacity{}, false
 	}
-	if free > total {
-		return 0, false
+	if available > total {
+		return VolumeCapacity{}, false
 	}
-	return int64(total - free), true
+	return VolumeCapacity{CapacityBytes: total, AvailableBytes: available}, true
 }

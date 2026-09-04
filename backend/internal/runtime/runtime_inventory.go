@@ -13,6 +13,7 @@ import (
 
 	packagekernel "github.com/akive/xallet/backend/kernel"
 	builderprotocol "github.com/akive/xallet/backend/protocol/builder"
+	packetprotocol "github.com/akive/xallet/backend/protocol/packet"
 )
 
 const defaultComputerInventoryObservationTimeout = 8 * time.Second
@@ -1142,8 +1143,35 @@ func cloneHostRuntimePackets(values []HostRuntimePacket) []HostRuntimePacket {
 	cloned := append([]HostRuntimePacket(nil), values...)
 	for index := range cloned {
 		cloned[index].Capabilities = append([]string(nil), values[index].Capabilities...)
+		cloned[index].Volume = clonePacketVolumeSummary(values[index].Volume)
+		cloned[index].Network = clonePacketNetworkSummary(values[index].Network)
+		cloned[index].Peripheral = clonePacketPeripheralSummary(values[index].Peripheral)
 	}
 	return cloned
+}
+
+func clonePacketVolumeSummary(value *packetprotocol.VolumeSummary) *packetprotocol.VolumeSummary {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func clonePacketNetworkSummary(value *packetprotocol.NetworkSummary) *packetprotocol.NetworkSummary {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func clonePacketPeripheralSummary(value *packetprotocol.PeripheralSummary) *packetprotocol.PeripheralSummary {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
 }
 
 func uniquePackageRoles(values []PackageRole) []PackageRole {

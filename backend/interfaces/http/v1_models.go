@@ -593,13 +593,34 @@ type V1PacketCollection struct {
 }
 
 type V1Packet struct {
-	ID                  string    `json:"id"`
-	Kind                string    `json:"kind"`
-	Name                string    `json:"name"`
-	Status              string    `json:"status"`
-	Capabilities        []string  `json:"capabilities,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
+	ID                  string                     `json:"id"`
+	Kind                string                     `json:"kind"`
+	Name                string                     `json:"name"`
+	Status              string                     `json:"status"`
+	Capabilities        []string                   `json:"capabilities,omitempty"`
+	Volume              *V1VolumePacketSummary     `json:"volume,omitempty"`
+	Network             *V1NetworkPacketSummary    `json:"network,omitempty"`
+	Peripheral          *V1PeripheralPacketSummary `json:"peripheral,omitempty"`
+	ObservedByPackageID string                     `json:"observedByPackageId"`
+	ObservedAt          time.Time                  `json:"observedAt"`
+}
+
+type V1VolumePacketSummary struct {
+	Scope          string `json:"scope,omitempty"`
+	CapacityBytes  uint64 `json:"capacityBytes,omitempty"`
+	AvailableBytes uint64 `json:"availableBytes,omitempty"`
+	Writable       bool   `json:"writable,omitempty"`
+}
+
+type V1NetworkPacketSummary struct {
+	Online         bool `json:"online"`
+	PrivateNetwork bool `json:"privateNetwork,omitempty"`
+	InterfaceCount int  `json:"interfaceCount,omitempty"`
+}
+
+type V1PeripheralPacketSummary struct {
+	Class string `json:"class"`
+	Count int    `json:"count,omitempty"`
 }
 
 type V1SoftwareRelation struct {

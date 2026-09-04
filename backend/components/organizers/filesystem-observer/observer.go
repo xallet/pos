@@ -39,6 +39,7 @@ type Config struct {
 	Version               string
 	Observer              UsageObserver
 	SystemVolumeAvailable func(context.Context) bool
+	SystemVolumeCapacity  func(context.Context) (filesystemprobe.VolumeCapacity, bool)
 	ObservedAt            func() time.Time
 }
 
@@ -56,10 +57,19 @@ func NewHandler(config Config) Handler {
 	if config.Observer == nil {
 		config.Observer = NativeUsageObserver{}
 	}
+	if config.SystemVolumeAvailable == nil && config.SystemVolumeCapacity == nil {
+		config.SystemVolumeCapacity = func(context.Context) (filesystemprobe.VolumeCapacity, bool) {
+			return filesystemprobe.VolumeCapacityBytes(systemVolumeRoot())
+		}
+	}
 	if config.SystemVolumeAvailable == nil {
-		config.SystemVolumeAvailable = func(context.Context) bool {
-			_, err := os.Stat(systemVolumeRoot())
-			return err == nil
+		config.SystemVolumeAvailable = func(probeContext context.Context) bool {
+			if config.SystemVolumeCapacity != nil {
+				_, available := config.SystemVolumeCapacity(probeContext)
+				return available
+			}
+			_, statErr := os.Stat(systemVolumeRoot())
+			return statErr == nil
 		}
 	}
 	if config.ObservedAt == nil {
@@ -153,6 +163,15 @@ func (h Handler) observeSystemVolume(ctx context.Context, request pluginprotocol
 		return pluginprotocol.NewResponse(request, pluginprotocol.Result{Status: "complete", Observation: &pluginprotocol.Observation{}})
 	}
 	available := h.config.SystemVolumeAvailable(ctx)
+	var volume *packetprotocol.VolumeSummary
+	if h.config.SystemVolumeCapacity != nil {
+		if capacity, capacityAvailable := h.config.SystemVolumeCapacity(ctx); capacityAvailable {
+			available = true
+			volume = &packetprotocol.VolumeSummary{
+				Scope: "system", CapacityBytes: capacity.CapacityBytes, AvailableBytes: capacity.AvailableBytes,
+			}
+		}
+	}
 	packetStatus := "unavailable"
 	capabilities := []string{}
 	if available {
@@ -161,7 +180,7 @@ func (h Handler) observeSystemVolume(ctx context.Context, request pluginprotocol
 	}
 	observation := packetprotocol.Observation{
 		ID: "packet:volume:system", Kind: packetprotocol.KindVolume, Name: "System volume",
-		Status: packetStatus, Capabilities: capabilities, ObservedAt: h.config.ObservedAt().UTC(),
+		Status: packetStatus, Capabilities: capabilities, Volume: volume, ObservedAt: h.config.ObservedAt().UTC(),
 	}
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
 		Status: "complete", Message: "system Volume observed",

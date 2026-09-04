@@ -213,6 +213,15 @@ func v1ComputerPackets(inventory HostRuntimeInventory) V1ComputerPackets {
 			Capabilities: append([]string(nil), packet.Capabilities...), ObservedByPackageID: packet.ObservedByPackageID,
 			ObservedAt: packet.ObservedAt,
 		}
+		if packet.Volume != nil {
+			item.Volume = &V1VolumePacketSummary{Scope: packet.Volume.Scope, CapacityBytes: packet.Volume.CapacityBytes, AvailableBytes: packet.Volume.AvailableBytes, Writable: packet.Volume.Writable}
+		}
+		if packet.Network != nil {
+			item.Network = &V1NetworkPacketSummary{Online: packet.Network.Online, PrivateNetwork: packet.Network.PrivateNetwork, InterfaceCount: packet.Network.InterfaceCount}
+		}
+		if packet.Peripheral != nil {
+			item.Peripheral = &V1PeripheralPacketSummary{Class: packet.Peripheral.Class, Count: packet.Peripheral.Count}
+		}
 		var collection *V1PacketCollection
 		switch item.Kind {
 		case "volume":

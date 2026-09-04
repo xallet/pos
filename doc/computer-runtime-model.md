@@ -66,9 +66,15 @@ query display APIs itself. The active composition selects Organizer Packages:
 - the Display Observer reports `packet:peripheral:display`.
 
 These IDs are Xallet-owned and stable within a Computer. Observations contain
-only kind, product name, availability, capabilities, observer Package, and
-time. Paths, interface names, IP/MAC addresses, hardware serials, display
-handles, and provider-native IDs do not cross the Package boundary. An
+kind, product name, availability, capabilities, observer Package, time, and an
+optional kind-specific summary:
+
+- a Volume may report system/local scope plus total and available bytes;
+- a Network may report online/private state and aggregate interface count; and
+- a Peripheral may report a class and count.
+
+Paths, interface names, IP/MAC addresses, hardware serials, device names,
+display handles, and provider-native IDs do not cross the Package boundary. An
 Organizer's successful observation creates an `observes` relationship to its
 Packet. Package and Worker `uses` relationships can connect active work to the
 same Packet identity.

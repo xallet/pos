@@ -189,7 +189,11 @@ func (h Handler) observeComputerNetwork(request pluginprotocol.Request) pluginpr
 	}
 	observation := packetprotocol.Observation{
 		ID: "packet:network:computer", Kind: packetprotocol.KindNetwork, Name: "Computer network",
-		Status: packetStatus, Capabilities: capabilities, ObservedAt: observedAt,
+		Status: packetStatus, Capabilities: capabilities,
+		Network: &packetprotocol.NetworkSummary{
+			Online: value.Online, PrivateNetwork: value.PrivateNetwork, InterfaceCount: value.InterfaceCount,
+		},
+		ObservedAt: observedAt,
 	}
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{
 		Status: "complete", Message: "Computer Network observed",

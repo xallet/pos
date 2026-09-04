@@ -100,8 +100,10 @@ func (h Handler) observe(request pluginprotocol.Request) pluginprotocol.Response
 		}
 		if packetRequest.Wants(packetprotocol.KindPeripheral) {
 			status := "unavailable"
+			count := 0
 			if value.Native || value.X11.Available || value.Wayland.Available {
 				status = "available"
+				count = 1
 			}
 			observedAt := time.Now().UTC()
 			if h.config.ObservedAt != nil {
@@ -109,7 +111,8 @@ func (h Handler) observe(request pluginprotocol.Request) pluginprotocol.Response
 			}
 			result.Observation = &pluginprotocol.Observation{Packets: []packetprotocol.Observation{{
 				ID: "packet:peripheral:display", Kind: packetprotocol.KindPeripheral, Name: "Display",
-				Status: status, Capabilities: append([]string(nil), value.Capabilities...), ObservedAt: observedAt,
+				Status: status, Capabilities: append([]string(nil), value.Capabilities...),
+				Peripheral: &packetprotocol.PeripheralSummary{Class: "display", Count: count}, ObservedAt: observedAt,
 			}}}
 		}
 	}

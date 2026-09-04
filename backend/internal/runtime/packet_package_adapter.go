@@ -90,6 +90,12 @@ func (s *Supervisor) ObserveComputerPackets(ctx context.Context, observedAt time
 			Ownership: "managed", Status: "active", ObservedByPackageID: packageID, ObservedAt: observedAt,
 		})
 		for _, observed := range result.Observation.Packets {
+			if validationErr := observed.Validate(); validationErr != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("Packet observer %s returned an invalid observation: %w", packageID, validationErr)
+				}
+				continue
+			}
 			if observed.Kind != provider.kind {
 				continue
 			}
@@ -100,6 +106,8 @@ func (s *Supervisor) ObserveComputerPackets(ctx context.Context, observedAt time
 			packets = append(packets, HostRuntimePacket{
 				Schema: "xallet.runtime.packet.v1", ID: observed.ID, Kind: observed.Kind,
 				Name: observed.Name, Status: observed.Status, Capabilities: uniqueSortedStrings(observed.Capabilities),
+				Volume: clonePacketVolumeSummary(observed.Volume), Network: clonePacketNetworkSummary(observed.Network),
+				Peripheral:          clonePacketPeripheralSummary(observed.Peripheral),
 				ObservedByPackageID: packageID, ObservedAt: packetObservedAt,
 			})
 			relations = append(relations, HostRuntimeRelation{

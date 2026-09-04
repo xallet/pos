@@ -107,6 +107,9 @@ func TestHandlerReturnsPrivacySafeComputerNetworkPacket(t *testing.T) {
 	if packet.ID != "packet:network:computer" || packet.Status != "available" {
 		t.Fatalf("unexpected Network Packet: %+v", packet)
 	}
+	if packet.Network == nil || !packet.Network.Online || !packet.Network.PrivateNetwork || packet.Network.InterfaceCount != 1 {
+		t.Fatalf("Network Packet lost privacy-safe connectivity summary: %+v", packet.Network)
+	}
 	encoded, _ := json.Marshal(response)
 	if strings.Contains(string(encoded), "secret-wifi-name") || strings.Contains(string(encoded), "192.168.55.9") {
 		t.Fatalf("Network Packet leaked native network detail: %s", encoded)

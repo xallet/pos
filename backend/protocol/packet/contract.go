@@ -44,12 +44,39 @@ func (request Request) Validate() error {
 }
 
 type Observation struct {
-	ID           string    `json:"id"`
-	Kind         Kind      `json:"kind"`
-	Name         string    `json:"name,omitempty"`
-	Status       string    `json:"status"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	ObservedAt   time.Time `json:"observedAt,omitempty"`
+	ID           string             `json:"id"`
+	Kind         Kind               `json:"kind"`
+	Name         string             `json:"name,omitempty"`
+	Status       string             `json:"status"`
+	Capabilities []string           `json:"capabilities,omitempty"`
+	Volume       *VolumeSummary     `json:"volume,omitempty"`
+	Network      *NetworkSummary    `json:"network,omitempty"`
+	Peripheral   *PeripheralSummary `json:"peripheral,omitempty"`
+	ObservedAt   time.Time          `json:"observedAt,omitempty"`
+}
+
+// VolumeSummary contains capacity facts only. Native mount points, filesystem
+// labels, provider handles, and file names never cross the Packet contract.
+type VolumeSummary struct {
+	Scope          string `json:"scope,omitempty"`
+	CapacityBytes  uint64 `json:"capacityBytes,omitempty"`
+	AvailableBytes uint64 `json:"availableBytes,omitempty"`
+	Writable       bool   `json:"writable,omitempty"`
+}
+
+// NetworkSummary describes aggregate connectivity without interface names,
+// addresses, MACs, gateways, DNS, SSIDs, or traffic contents.
+type NetworkSummary struct {
+	Online         bool `json:"online"`
+	PrivateNetwork bool `json:"privateNetwork,omitempty"`
+	InterfaceCount int  `json:"interfaceCount,omitempty"`
+}
+
+// PeripheralSummary identifies a privacy-safe device class and count. It does
+// not carry serial numbers, vendor/product IDs, or device names.
+type PeripheralSummary struct {
+	Class string `json:"class"`
+	Count int    `json:"count,omitempty"`
 }
 
 func (observation Observation) Validate() error {
@@ -65,6 +92,34 @@ func (observation Observation) Validate() error {
 	for _, capability := range observation.Capabilities {
 		if strings.TrimSpace(capability) == "" {
 			return fmt.Errorf("Packet observation contains an empty capability")
+		}
+	}
+	details := 0
+	for _, present := range []bool{observation.Volume != nil, observation.Network != nil, observation.Peripheral != nil} {
+		if present {
+			details++
+		}
+	}
+	if details > 1 {
+		return fmt.Errorf("Packet observation contains details for multiple kinds")
+	}
+	if observation.Volume != nil && observation.Kind != KindVolume {
+		return fmt.Errorf("Volume details require a Volume Packet")
+	}
+	if observation.Network != nil {
+		if observation.Kind != KindNetwork {
+			return fmt.Errorf("Network details require a Network Packet")
+		}
+		if observation.Network.InterfaceCount < 0 {
+			return fmt.Errorf("Network interface count cannot be negative")
+		}
+	}
+	if observation.Peripheral != nil {
+		if observation.Kind != KindPeripheral {
+			return fmt.Errorf("Peripheral details require a Peripheral Packet")
+		}
+		if strings.TrimSpace(observation.Peripheral.Class) == "" || observation.Peripheral.Count < 0 {
+			return fmt.Errorf("Peripheral details require a class and non-negative count")
 		}
 	}
 	return nil

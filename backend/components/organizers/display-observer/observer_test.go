@@ -56,6 +56,9 @@ func TestHandlerReturnsDisplayPeripheralPacket(t *testing.T) {
 	if packet.ID != "packet:peripheral:display" || packet.Kind != packetprotocol.KindPeripheral || packet.Status != "available" {
 		t.Fatalf("unexpected Peripheral Packet: %+v", packet)
 	}
+	if packet.Peripheral == nil || packet.Peripheral.Class != "display" || packet.Peripheral.Count != 1 {
+		t.Fatalf("Peripheral Packet lost privacy-safe class summary: %+v", packet.Peripheral)
+	}
 }
 
 func TestHandlerReportsUnsupportedPlatformWithoutRawDetails(t *testing.T) {

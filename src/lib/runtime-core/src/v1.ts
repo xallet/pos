@@ -87,6 +87,21 @@ export type XalletV1Packet = {
   name: string;
   status: string;
   capabilities?: string[];
+  volume?: {
+    scope?: string;
+    capacityBytes?: number;
+    availableBytes?: number;
+    writable?: boolean;
+  };
+  network?: {
+    online: boolean;
+    privateNetwork?: boolean;
+    interfaceCount?: number;
+  };
+  peripheral?: {
+    class: string;
+    count?: number;
+  };
   observedByPackageId: string;
   observedAt: string;
 };

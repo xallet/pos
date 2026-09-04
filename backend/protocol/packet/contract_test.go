@@ -17,3 +17,17 @@ func TestObservationRequiresStablePacketShape(t *testing.T) {
 		}
 	}
 }
+
+func TestObservationAcceptsOnlyMatchingKindSummary(t *testing.T) {
+	value := Observation{
+		ID: "packet:network:computer", Kind: KindNetwork, Status: "available",
+		Network: &NetworkSummary{Online: true, PrivateNetwork: true, InterfaceCount: 2},
+	}
+	if err := value.Validate(); err != nil {
+		t.Fatalf("validate Network summary: %v", err)
+	}
+	value.Volume = &VolumeSummary{Scope: "system"}
+	if err := value.Validate(); err == nil {
+		t.Fatal("Packet with multiple kind summaries must fail")
+	}
+}

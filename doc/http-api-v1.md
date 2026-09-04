@@ -149,6 +149,13 @@ reported it without exposing that Organizer's native probe data. Packet IDs
 are stable Xallet identities; a refresh removes observations no longer
 reported by the active Organizer Packages.
 
+An individual Packet may include one kind-specific summary. Volume summaries
+contain only scope, capacity, availability, and writable state. Network
+summaries contain online/private state and aggregate interface count.
+Peripheral summaries contain only class and count. These fields make headless
+monitoring useful without exposing a mount path, address, SSID, device name,
+serial number, or provider-native identifier.
+
 ## Examples
 
 Start by reading local status and the automatically observed Computer:

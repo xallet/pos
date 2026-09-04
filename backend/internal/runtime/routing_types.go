@@ -334,14 +334,17 @@ type HostRuntimeContainer struct {
 // Organizer Packages observe Packets without copying paths, addresses,
 // hardware serials, or other native identifiers into the Entity graph.
 type HostRuntimePacket struct {
-	Schema              string              `json:"schema"`
-	ID                  string              `json:"id"`
-	Kind                packetprotocol.Kind `json:"kind"`
-	Name                string              `json:"name,omitempty"`
-	Status              string              `json:"status"`
-	Capabilities        []string            `json:"capabilities,omitempty"`
-	ObservedByPackageID string              `json:"observedByPackageId"`
-	ObservedAt          time.Time           `json:"observedAt"`
+	Schema              string                            `json:"schema"`
+	ID                  string                            `json:"id"`
+	Kind                packetprotocol.Kind               `json:"kind"`
+	Name                string                            `json:"name,omitempty"`
+	Status              string                            `json:"status"`
+	Capabilities        []string                          `json:"capabilities,omitempty"`
+	Volume              *packetprotocol.VolumeSummary     `json:"volume,omitempty"`
+	Network             *packetprotocol.NetworkSummary    `json:"network,omitempty"`
+	Peripheral          *packetprotocol.PeripheralSummary `json:"peripheral,omitempty"`
+	ObservedByPackageID string                            `json:"observedByPackageId"`
+	ObservedAt          time.Time                         `json:"observedAt"`
 }
 
 type HostRuntimeRelation struct {
