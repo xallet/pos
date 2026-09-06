@@ -49,6 +49,14 @@ func (source routeLeaseSource) RouteLease(id string) (httpinterface.RouteLeaseVi
 	return routeLeaseView(value), true, nil
 }
 
+func (source routeLeaseSource) PocketExists(id string) bool {
+	if source.server == nil || source.server.store == nil {
+		return false
+	}
+	_, ok := source.server.store.GetPocketView(id)
+	return ok
+}
+
 func routeLeaseView(value RouteLease) httpinterface.RouteLeaseView {
 	return httpinterface.RouteLeaseView{
 		ID: value.ID, EntityID: value.EntityID, PocketID: value.PocketID,

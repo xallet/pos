@@ -74,12 +74,21 @@ The composable HTTP boundary is also being enforced incrementally. Entity,
 account-link, grant, route, delivery, quarantine, audit, event, node,
 pairing, replication, sync, ingress configuration, and Link command surfaces
 now run through independently selectable Interface Packages. The remaining
-legacy routes are the larger runtime/data-plane surfaces: Pocket and Load
-lifecycle and remote execution.
-Host-load observation, container-engine inventory and operation, Worker handoff, and managed
+legacy routes are the larger runtime/data-plane surfaces: mutating Pocket Item
+actions, remaining Load logs/desired/placement operations, and Guest Node
+management. Single-node detail, Pocket-scoped route leases, and the stable
+Load detail/action paths now run through typed Interface Package dispatchers;
+the remaining fallback handlers are retained only for provider-specific
+operations that have not yet received equivalent contracts.
+Host-load observation, Pocket and Load collection/command/exec/detail/status,
+Load logs/desired-state, container-engine inventory and operation, Worker handoff, and managed
 Volume/snapshot, virtual-disk/provider-drive, and display routes now have typed
 Interface Package facades; their provider and kernel mechanics remain unchanged
 until the remaining surfaces have equivalent contract coverage.
+Load placement, candidate, observation, failover-assessment, replica-read, and
+Pocket route-lease projections are also typed; placement mutations, scaling,
+remote log ingestion, and Guest Node management remain in the legacy fallback
+surface pending their operation-specific contracts.
 
 The repository also ships `backend/cmd/xallet`, a thin headless `/v1` client.
 It establishes or inspects Entity ownership, observes Computers and Package

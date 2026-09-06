@@ -165,36 +165,6 @@ func (s *Server) dispatchRemoteLoadCommand(
 	return record, nil
 }
 
-func (s *Server) handleRemoteLoadCommand(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/loads" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input RemoteLoadCommandInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	record, duplicate, err := s.acceptRemoteLoadCommand(r.Context(), control, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	status := http.StatusAccepted
-	if duplicate {
-		status = http.StatusOK
-	}
-	writeJSON(w, record, status)
-}
-
 func (s *Server) handleLoadPlacementLogs(w http.ResponseWriter, r *http.Request, load Manifest) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

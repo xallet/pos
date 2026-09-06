@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/google/uuid"
 )
 
@@ -152,86 +151,6 @@ func (s *Server) dispatchRemoteLoadExec(
 		return RemoteLoadExecResult{}, err
 	}
 	return result, nil
-}
-
-func (s *Server) handleRemoteLoadExec(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input RemoteLoadExecInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	if input.SourceNodeID == "" || input.LoadID == "" || input.PlacementRevision <= 0 ||
-		input.ApprovalID == "" || input.Nonce == "" || input.Signature == "" {
-		http.Error(w, "sourceNodeId, loadId, placementRevision, approvalId, nonce, and signature are required", http.StatusBadRequest)
-		return
-	}
-	if err := validateRemoteExecCommand(input.Command); err != nil {
-		routingError(w, err)
-		return
-	}
-	source, entity, identity, err := s.validateRemoteLoadSource(control, input.SourceNodeID)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if err := verifyRemoteLoadExecSignature(source, input); err != nil {
-		routingError(w, err)
-		return
-	}
-	placement, err := control.GetLoadPlacement(input.LoadID)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if placement.EntityID != entity.ID || placement.TargetNodeID != identity.NodeID ||
-		placement.Revision != input.PlacementRevision || placement.PocketID != input.PocketID {
-		http.Error(w, "remote load exec request does not match the current local placement", http.StatusBadRequest)
-		return
-	}
-	load, ok := s.store.GetRuntimeManifest(input.LoadID)
-	if !ok {
-		http.Error(w, "load not found", http.StatusNotFound)
-		return
-	}
-	approval, err := resolveRemoteLoadExecApproval(control, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if err := validateLoadApproval(approval, load, placement, "exec"); err != nil || approval.Status != LoadApprovalApproved {
-		http.Error(w, "load exec access is not approved", http.StatusForbidden)
-		return
-	}
-	_ = control.remoteLoadNonceRepository().PruneRemoteLoadLogNonces(control.now().Add(-24 * time.Hour))
-	inserted, err := control.remoteLoadNonceRepository().RecordRemoteLoadLogNonce(packagekernel.RemoteLoadNonce{
-		Nonce: "exec:" + input.Nonce, SourceNodeID: source.NodeID, LoadID: load.ID, CreatedAt: control.now(),
-	})
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if !inserted {
-		http.Error(w, "remote load exec request was already used", http.StatusConflict)
-		return
-	}
-	result, err := s.executeContainerLoad(r.Context(), load, input.Replica, input.Command)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	control.audit(entity.ID, "REMOTE_LOAD_EXECUTED", load.ID, map[string]any{
-		"sourceNodeId": source.NodeID, "approvalId": approval.ID, "replica": result.Replica,
-		"commandDigest": remoteExecCommandDigest(input.Command), "argumentCount": len(input.Command),
-	})
-	writeJSON(w, result, http.StatusOK)
 }
 
 func (s *Server) executeContainerLoad(ctx context.Context, load Manifest, replica int, command []string) (RemoteLoadExecResult, error) {

@@ -257,6 +257,18 @@ Directory rules:
 - [x] Replicated Pocket route leases use the neutral kernel `RouteLease` record
   and `RouteLeaseStore` boundary; runtime retains route derivation, expiry
   interpretation, peer trust, and gateway admission.
+- [x] Global and Pocket-scoped route-lease reads use typed Interface Package
+  handlers. Pocket routes validate the requested Pocket before exposing the
+  provider-neutral lease projection; route derivation and gateway admission
+  remain kernel/runtime concerns.
+- [x] Load detail, status, logs, desired-state, and lifecycle action reads and
+  writes use typed Interface Package handlers. Provider-specific placement,
+  remote log ingestion, VM, replica, and authorization operations remain behind
+  the Load subtree fallback until their contracts are extracted.
+- [x] Provider-neutral Load placement, candidate, observation, failover
+  assessment, and replica-read projections use typed Interface Package
+  handlers. Placement mutations and replica scaling remain behind the
+  operation fallback because they still coordinate approvals and providers.
 - [x] Host and replicated Worker observations use the kernel
   `LoadObservationStore` boundary, including a reduced Computer-monitor
   projection and the selected `builderPackageId`; runtime retains Node
@@ -1027,7 +1039,7 @@ Managers and Builders without changing its portable declaration.
   engine-observation routes, local peer identity/Computer monitoring, and the
   legacy host/catalog inspection routes, the registry Package lifecycle and
   composition-control handlers, and the retired application migration
- response, event ingestion/feed, audit feed, Entity ownership, account-link/binding, grant, route, delivery, quarantine, ingress configuration, top-level node collection, node endpoints, pairing, replication, sync-event, Link command, container-engine operation, Worker handoff, host-load observation, managed Volume/snapshot, virtual-disk/provider-drive, and display-control handlers are the first migrated examples: HTTP
+ response, event ingestion/feed, audit feed, Entity ownership, account-link/binding, grant, route, delivery, quarantine, ingress configuration, top-level node collection, node endpoints, pairing, replication, sync-event, Link command, container-engine operation, Worker handoff, host-load observation, Pocket collection/detail/read subresources, Load collection/command/exec/detail/status/actions, managed Volume/snapshot, virtual-disk/provider-drive, and display-control handlers are the first migrated examples: HTTP
   methods, filtering, and wire representation live in
   `backend/interfaces/http`, while runtime exposes only narrow normalized
   sources. Apply this same facade and wire-model boundary to the remaining

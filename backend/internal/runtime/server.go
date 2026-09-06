@@ -336,7 +336,7 @@ func (s *Server) Routes() http.Handler {
 func (s *Server) withControlAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Remote load commands are authenticated by their signed payload and
-		// placement revision in handleRemoteLoadCommand. They must remain
+		// placement revision in the Load Interface Package. They must remain
 		// reachable by a paired host even when the local gateway requires an
 		// admin token for ordinary control-plane mutations.
 		if r.Method == http.MethodPost && (r.URL.Path == "/api/loads" || r.URL.Path == "/api/loads/exec") {
@@ -442,12 +442,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/discovery" && r.URL.Path != "/.well-known/xallet-node" {
+	if r.URL.Path != "/.well-known/xallet-node" {
 		http.NotFound(w, r)
-		return
-	}
-	if r.Method == http.MethodPost {
-		s.handleRemoteLoadCommand(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -466,63 +462,13 @@ func lifecycleStateForPlugin(states []PluginLifecycleState, pluginID string) Plu
 	return PluginLifecycleState{PluginID: pluginID, Status: PluginStatusFailed, Health: "unavailable"}
 }
 
-// handleLoads is the canonical load collection and remote-command endpoint.
-func (s *Server) handleLoads(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/loads" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method == http.MethodPost {
-		s.handleRemoteLoadCommand(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	loads := make([]Load, 0)
-	for _, pocket := range s.store.ListPocketViews("") {
-		loads = append(loads, pocket.Loads...)
-	}
-	writeJSON(w, loads, http.StatusOK)
-}
-
 func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/loads/"), "/"), "/")
 	if len(parts) == 0 || parts[0] == "" {
 		http.NotFound(w, r)
 		return
 	}
-	if parts[0] == "by-service-id" && len(parts) == 2 && r.Method == http.MethodGet {
-		load, ok := s.store.GetRuntimeManifestByServiceID(parts[1])
-		if !ok {
-			http.Error(w, "load not found", http.StatusNotFound)
-			return
-		}
-		state, _ := s.store.Get(load.ID)
-		w.Header().Set("Content-Location", "/api/loads/"+load.ID)
-		pocketID, item, _ := s.store.loadPocketContext(load.ID)
-		writeJSON(w, newLoadView(pocketID, item, load, state), http.StatusOK)
-		return
-	}
 	if len(parts) < 2 {
-		if _, err := uuid.Parse(parts[0]); err != nil {
-			http.Error(w, "load id must be a UUID", http.StatusBadRequest)
-			return
-		}
-		if r.Method == http.MethodGet {
-			load, ok := s.store.GetRuntimeManifest(parts[0])
-			if !ok {
-				http.Error(w, "load not found", http.StatusNotFound)
-				return
-			}
-			state, _ := s.store.Get(load.ID)
-			w.Header().Set("Content-Location", "/api/loads/"+load.ID)
-			pocketID, item, _ := s.store.loadPocketContext(load.ID)
-			writeJSON(w, newLoadView(pocketID, item, load, state), http.StatusOK)
-			return
-		}
 		http.NotFound(w, r)
 		return
 	}
@@ -572,8 +518,6 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parts[1] {
-	case "status":
-		s.handleStatus(w, r, load)
 	case "logs":
 		if r.Method == http.MethodPost && r.URL.Query().Get("source") == "remote" {
 			s.handleRemoteLoadLogs(w, r)
@@ -588,8 +532,6 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.handleLoadPlacementDispatch(w, r, load)
 		}
-	case "start", "stop", "restart":
-		s.handleAction(w, r, load, parts[1])
 	case "placement":
 		s.handleLoadPlacement(w, r, load)
 	case "observations":
@@ -788,71 +730,6 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-
-	switch r.Method {
-	case http.MethodGet:
-		node, ok := s.store.GetNodeTopology(parts[0])
-		if !ok {
-			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		detail := NodeTopologyDetail{NodeTopology: node}
-		if control, available := s.routing(); available {
-			entity, err := control.GetEntity()
-			if err != nil && !errors.Is(err, ErrControlPlaneNotConfigured) {
-				routingError(w, err)
-				return
-			}
-			if err == nil && node.EntityID != entity.ID {
-				http.Error(w, "node not found", http.StatusNotFound)
-				return
-			}
-			if node.NodeKind != NodeKindHost && node.NodeKind != NodeKindGuest {
-				writeJSON(w, detail, http.StatusOK)
-				return
-			}
-			inventory, err := control.GetHostRuntimeInventory(node.NodeID)
-			if err == nil {
-				computer := inventory.Computer
-				detail.Computer = &computer
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				routingError(w, err)
-				return
-			}
-		}
-		writeJSON(w, detail, http.StatusOK)
-	case http.MethodPost:
-		s.upsertNode(w, r, parts[0])
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
-}
-
-func (s *Server) upsertNode(w http.ResponseWriter, r *http.Request, nodeID string) {
-	var input NodeRecordInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid node payload", http.StatusBadRequest)
-		return
-	}
-	if nodeID != "" {
-		input.NodeID = nodeID
-	}
-	if err := validateNodeInput(input); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if control := s.store.ControlPlane(); control != nil {
-		if entity, err := control.GetEntity(); err == nil && entity.ID != input.EntityID {
-			http.Error(w, "node entity does not match authoritative entity", http.StatusConflict)
-			return
-		}
-	}
-	node, err := s.store.UpsertNode(input)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, node, http.StatusCreated)
 }
 
 func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
@@ -1014,40 +891,6 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		s.handleScopedAuthorization(w, r, "pocket", parts[0], parts[1:])
 		return
 	}
-	if len(parts) == 2 && parts[1] == "route-leases" && r.Method == http.MethodGet {
-		if _, ok := s.store.GetPocketView(parts[0]); !ok {
-			http.Error(w, "pocket not found", http.StatusNotFound)
-			return
-		}
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		s.writeRouteLeaseCollection(w, r, control, parts[0], "")
-		return
-	}
-	if len(parts) == 1 && r.Method == http.MethodPut {
-		var input PocketInput
-		if !decodePocketInput(w, r, &input) {
-			return
-		}
-		if input.ID != "" && input.ID != parts[0] {
-			http.Error(w, "Pocket metadata.id must match the pocket URL", http.StatusBadRequest)
-			return
-		}
-		input.ID = parts[0]
-		pocket, err := s.store.UpsertPocket(input)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		s.recordPocketIntent(pocket)
-		s.supervisor.WakeReconciler()
-		view, _ := s.store.GetPocketView(pocket.PocketID)
-		writeJSON(w, view, http.StatusOK)
-		return
-	}
 	if len(parts) >= 4 && parts[1] == "items" && parts[3] == "organizer" {
 		s.handlePocketItemOrganizer(w, r, parts[0], parts[2], parts[4:])
 		return
@@ -1056,43 +899,7 @@ func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
 		s.handlePocketItemActions(w, r, parts[0], parts[2], parts[4:])
 		return
 	}
-	if len(parts) == 3 && parts[1] == "items" && r.Method == http.MethodGet {
-		s.handlePocketItem(w, r, parts[0], parts[2])
-		return
-	}
 	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		view, ok := s.pocketViewWithRuntime(parts[0])
-		if !ok {
-			http.Error(w, "pocket not found", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Location", "/api/pockets/"+parts[0])
-		writeJSON(w, view, http.StatusOK)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "loads" && r.Method == http.MethodGet {
-		view, ok := s.store.GetPocketView(parts[0])
-		if !ok {
-			http.Error(w, "pocket not found", http.StatusNotFound)
-			return
-		}
-		writeJSON(w, view.Loads, http.StatusOK)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "items" && r.Method == http.MethodGet {
-		views, err := s.pocketController.ItemHealthForPocket(r.Context(), parts[0])
-		if errors.Is(err, ErrPocketNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, map[string]any{"pocketId": parts[0], "items": views}, http.StatusOK)
-		return
-	}
 	if !hasLoad {
 		view, ok := s.store.GetPocketView(parts[0])
 		if !ok {
@@ -1131,21 +938,6 @@ type pocketItemActionInput struct {
 	Target     LinkBindingSelectionInput `json:"target,omitempty"`
 	Capability string                    `json:"capability,omitempty"`
 	Payload    any                       `json:"payload,omitempty"`
-}
-
-func (s *Server) handlePocketItem(w http.ResponseWriter, _ *http.Request, pocketID, itemID string) {
-	view, ok := s.pocketViewWithRuntime(pocketID)
-	if !ok {
-		http.Error(w, "pocket not found", http.StatusNotFound)
-		return
-	}
-	for _, item := range view.Items {
-		if item.ID == itemID {
-			writeJSON(w, map[string]any{"pocketId": pocketID, "item": item}, http.StatusOK)
-			return
-		}
-	}
-	http.Error(w, "pocket Item not found", http.StatusNotFound)
 }
 
 // handlePocketItemActions is the public interaction surface for every typed
