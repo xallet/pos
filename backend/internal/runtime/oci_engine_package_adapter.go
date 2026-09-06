@@ -20,9 +20,15 @@ func observeOCIEnginePackage(ctx context.Context, invoker PluginInvoker, package
 	ids := []EngineID{EngineDocker, EnginePodman, EngineAppleContainer}
 	inventories := make([]EngineInventory, 0, len(ids))
 	for _, id := range ids {
+		probeContext := ctx
+		if probeContext == nil {
+			probeContext = context.Background()
+		}
+		probeContext, cancel := context.WithTimeout(probeContext, 5*time.Second)
 		request := ociProtocol.NewRequest("engine-probe:"+string(id), string(id), ociProtocol.OperationProbe)
 		payload, err := json.Marshal(request)
 		if err != nil {
+			cancel()
 			inventories = append(inventories, unavailableEngine(id, time.Now().UTC(), "encode OCI Manager probe: "+err.Error()))
 			continue
 		}
@@ -36,10 +42,12 @@ func observeOCIEnginePackage(ctx context.Context, invoker PluginInvoker, package
 		}
 		invocation, err = admitPackageInvocation(invocation, invoker, packageprotocol.RoleManager)
 		if err != nil {
+			cancel()
 			inventories = append(inventories, unavailableEngine(id, time.Now().UTC(), "OCI Manager admission failed: "+err.Error()))
 			continue
 		}
-		result, err := invoker.Invoke(ctx, invocation)
+		result, err := invoker.Invoke(probeContext, invocation)
+		cancel()
 		if err != nil {
 			inventories = append(inventories, unavailableEngine(id, time.Now().UTC(), "OCI Manager probe failed: "+err.Error()))
 			continue

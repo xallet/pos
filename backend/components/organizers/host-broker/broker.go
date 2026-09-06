@@ -34,6 +34,7 @@ type ProcessInspection struct {
 	Reason        string
 	NativeTarget  string
 	NativeWorkDir string
+	Enforcement   hostprotocol.ProcessEnforcement
 }
 
 type ProcessInspector interface {
@@ -41,7 +42,8 @@ type ProcessInspector interface {
 }
 
 type LocalEnforcer struct {
-	Inspector ProcessInspector
+	Inspector               ProcessInspector
+	RequireProcessIsolation bool
 }
 
 func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.EnforcementRequest) hostprotocol.EnforcementDecision {
@@ -54,6 +56,14 @@ func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.
 	if !inspection.Allowed {
 		return decision
 	}
+	if request.Capability == hostprotocol.CapabilityProcessSpawn &&
+		enforcer.RequireProcessIsolation &&
+		inspection.Enforcement.Mode != hostprotocol.ProcessEnforcementOSSandbox {
+		decision.Allowed = false
+		decision.Code = "host.process.isolation_unavailable"
+		decision.Reason = "Host policy requires an available OS process containment boundary"
+		return decision
+	}
 	permit, err := hostprotocol.NewCapabilityPermit(request, now, 30*time.Second)
 	if err != nil {
 		decision.Allowed = false
@@ -63,6 +73,15 @@ func (enforcer LocalEnforcer) Enforce(ctx context.Context, request hostprotocol.
 	}
 	permit.NativeTarget = inspection.NativeTarget
 	permit.NativeWorkDir = inspection.NativeWorkDir
+	if request.Capability == hostprotocol.CapabilityProcessSpawn {
+		enforcement := inspection.Enforcement
+		if enforcement.Mode == "" {
+			enforcement = hostprotocol.ProcessEnforcement{
+				Mode: hostprotocol.ProcessEnforcementAdmissionOnly, Platform: "unknown", Mechanism: "legacy-inspector",
+			}
+		}
+		permit.ProcessEnforcement = &enforcement
+	}
 	decision.Permit = &permit
 	return decision
 }
@@ -90,9 +109,10 @@ func (enforcer LocalEnforcer) inspect(ctx context.Context, request hostprotocol.
 }
 
 type Config struct {
-	PluginID string
-	Version  string
-	Enforcer Enforcer
+	PluginID                string
+	Version                 string
+	Enforcer                Enforcer
+	RequireProcessIsolation bool
 }
 
 type Handler struct{ config Config }
@@ -105,7 +125,7 @@ func NewHandler(config Config) Handler {
 		config.Version = DefaultPluginVersion
 	}
 	if config.Enforcer == nil {
-		config.Enforcer = LocalEnforcer{}
+		config.Enforcer = LocalEnforcer{RequireProcessIsolation: config.RequireProcessIsolation}
 	}
 	return Handler{config: config}
 }

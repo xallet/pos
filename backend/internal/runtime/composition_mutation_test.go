@@ -152,7 +152,7 @@ func TestRegistryCompositionUpdateCreatesOperationAndAudit(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodPut, "/api/registry/composition", bytes.NewReader(body))
 	response := httptest.NewRecorder()
-	server.handleRegistryComposition(response, request)
+	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("composition update failed with %d: %s", response.Code, response.Body.String())
 	}

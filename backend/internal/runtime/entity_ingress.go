@@ -125,36 +125,6 @@ func entityIngressFromRecord(record packagekernel.EntityIngressRecord) EntityIng
 	}
 }
 
-func (s *Server) handleEntityIngresses(w http.ResponseWriter, r *http.Request) {
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		values, err := control.ListEntityIngresses()
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, map[string]any{"ingresses": values}, http.StatusOK)
-	case http.MethodPost:
-		var input EntityIngressInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		value, err := control.UpsertEntityIngress(input)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, value, http.StatusCreated)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
-}
-
 type ingressTarget struct {
 	endpoint NodeEndpoint
 	node     NodeRecord

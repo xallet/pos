@@ -103,7 +103,14 @@ func admitPackageInvocation(invocation PluginInvocation, pkg Plugin, role packag
 		return PluginInvocation{}, err
 	}
 	if admission.Resolution.Status != packagekernel.ResolutionResolved {
-		return PluginInvocation{}, fmt.Errorf("Package %q cannot satisfy %s", packageID, capability)
+		reason := "no eligible Package satisfied the requested capability"
+		if len(admission.Resolution.Steps) > 0 {
+			last := admission.Resolution.Steps[len(admission.Resolution.Steps)-1]
+			if strings.TrimSpace(last.Message) != "" {
+				reason = last.Message
+			}
+		}
+		return PluginInvocation{}, fmt.Errorf("Package %q cannot satisfy %s: %s", packageID, capability, reason)
 	}
 	if !admission.Allowed {
 		return PluginInvocation{}, fmt.Errorf("Package %q is not authorized for %s", packageID, operation)

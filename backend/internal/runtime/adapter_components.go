@@ -313,12 +313,20 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	}
 	response, err := c.invoke(ctx, request, environment)
 	if err != nil {
-		c.recordPluginFailure(err)
+		// Observation is best-effort by design: an unavailable provider or
+		// engine must not make the Package itself unavailable for the next
+		// action. Health and lifecycle operations remain authoritative for
+		// Package health.
+		if operation != pluginprotocol.OperationObserve {
+			c.recordPluginFailure(err)
+		}
 		return dereferenceResult(response.Result), err
 	}
 	if !response.OK {
 		err := fmt.Errorf("%s plugin: %s", c.id, response.Error)
-		c.recordPluginFailure(err)
+		if operation != pluginprotocol.OperationObserve {
+			c.recordPluginFailure(err)
+		}
 		return dereferenceResult(response.Result), err
 	}
 	c.markPluginReady(resultHealthStatus(operation, response.Result))

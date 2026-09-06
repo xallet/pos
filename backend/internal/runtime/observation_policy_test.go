@@ -70,7 +70,7 @@ func TestObservationGrantEndpointRecordsApprovedOperation(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodPut, "/api/registry/observation-grants", bytes.NewReader(body))
 	response := httptest.NewRecorder()
-	server.handleRegistryObservationGrants(response, request)
+	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("observation grant update failed with %d: %s", response.Code, response.Body.String())
 	}

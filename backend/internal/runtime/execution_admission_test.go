@@ -62,3 +62,27 @@ func TestAdmitPackageInvocationRejectsPendingAuthorization(t *testing.T) {
 		t.Fatal("pending Package execution must be rejected before invocation")
 	}
 }
+
+func TestAdmitPackageInvocationSupportsObservedPersistentManager(t *testing.T) {
+	manager := NewProcessPluginWithDescriptor(
+		"xallet.io/oci-manager", "", nil, nil, t.TempDir(),
+		pluginprotocol.Descriptor{
+			ID: "xallet.io/oci-manager", Version: "0.1.0", Protocol: pluginprotocol.Version,
+			Roles: []string{"manager"}, Kinds: []pluginprotocol.Kind{pluginprotocol.KindManager},
+			Capabilities: []string{"apply", "remove", "observe", "health"},
+			Provides:     []string{"container.lifecycle"},
+		},
+	)
+	invocation, err := admitPackageInvocation(PluginInvocation{
+		Operation: pluginprotocol.OperationObserve,
+		Kind:      pluginprotocol.KindManager,
+		PackageID: manager.ID(), NodeID: "node-local",
+		Load: Manifest{ID: "oci-manager:list"},
+	}, manager, packageprotocol.RoleManager)
+	if err != nil {
+		t.Fatalf("observed Manager Package was not admitted: %v", err)
+	}
+	if invocation.Authorization == nil || invocation.Authorization.Capability != "manager.observe" {
+		t.Fatalf("observation admission was not bound to the Manager operation: %+v", invocation.Authorization)
+	}
+}

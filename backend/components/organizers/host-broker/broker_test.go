@@ -15,6 +15,14 @@ import (
 
 type denyingEnforcer struct{}
 
+type fixedProcessInspector struct {
+	inspection ProcessInspection
+}
+
+func (inspector fixedProcessInspector) InspectProcess(context.Context, hostprotocol.ProcessIntent) ProcessInspection {
+	return inspector.inspection
+}
+
 func (denyingEnforcer) Enforce(_ context.Context, request hostprotocol.EnforcementRequest) hostprotocol.EnforcementDecision {
 	return hostprotocol.EnforcementDecision{
 		Protocol: hostprotocol.Version, RequestID: request.RequestID, Capability: request.Capability,
@@ -103,6 +111,46 @@ func TestHandlerEnforcesAuthorizedHostCapability(t *testing.T) {
 	}
 	if decision.Permit == nil || decision.Permit.NativeTarget == "" {
 		t.Fatalf("allowed process decision did not bind a canonical executable: %+v", decision)
+	}
+}
+
+func TestProcessPermitIncludesPlatformEnforcementDecision(t *testing.T) {
+	response := NewHandler(Config{}).Handle(pluginRequest(t, authorizedHostRequest()))
+	if !response.OK || response.Result == nil {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	var decision hostprotocol.EnforcementDecision
+	if err := json.Unmarshal(response.Result.Payload, &decision); err != nil {
+		t.Fatal(err)
+	}
+	if decision.Permit == nil || decision.Permit.ProcessEnforcement == nil {
+		t.Fatalf("process permit did not describe its enforcement boundary: %+v", decision)
+	}
+	if err := decision.Permit.ProcessEnforcement.Validate(); err != nil {
+		t.Fatalf("invalid process enforcement descriptor: %v", err)
+	}
+}
+
+func TestLocalEnforcerCanFailClosedWithoutOSIsolation(t *testing.T) {
+	request := authorizedHostRequest()
+	response := NewHandler(Config{Enforcer: LocalEnforcer{
+		Inspector: fixedProcessInspector{inspection: ProcessInspection{
+			Allowed: true, Code: "host.process.allowed", Reason: "allowed",
+			NativeTarget: "/private/worker", NativeWorkDir: "/private",
+			Enforcement: hostprotocol.ProcessEnforcement{
+				Mode: hostprotocol.ProcessEnforcementAdmissionOnly, Platform: "test", Mechanism: "unavailable",
+			},
+		}}, RequireProcessIsolation: true,
+	}}).Handle(pluginRequest(t, request))
+	if !response.OK || response.Result == nil || response.Result.Status != "denied" {
+		t.Fatalf("strict Host policy did not deny an uncontained process: %+v", response)
+	}
+	var decision hostprotocol.EnforcementDecision
+	if err := json.Unmarshal(response.Result.Payload, &decision); err != nil {
+		t.Fatal(err)
+	}
+	if decision.Code != "host.process.isolation_unavailable" || decision.Permit != nil {
+		t.Fatalf("unexpected strict isolation decision: %+v", decision)
 	}
 }
 

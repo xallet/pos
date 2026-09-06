@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/akive/xallet/backend/internal/display"
@@ -75,14 +74,6 @@ func (s *Server) displayRecordingCapability(ctx context.Context) DisplayRecordin
 		}
 	}
 	return probeDisplayRecordingCapability(ctx, time.Now().UTC())
-}
-
-func (s *Server) handleDisplayCapabilities(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/display/capabilities" || r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, s.displayRecordingCapability(r.Context()), http.StatusOK)
 }
 
 type displayRecordingCapabilityError struct{ Capability DisplayRecordingCapability }

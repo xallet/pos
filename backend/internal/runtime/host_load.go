@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -318,41 +317,4 @@ func containsHostLoadString(values []string, target string) bool {
 		}
 	}
 	return false
-}
-
-func (s *Server) handleHostLoads(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	suffix := strings.TrimPrefix(r.URL.Path, "/api/host-loads")
-	if suffix != "" && suffix != "/" && !strings.HasPrefix(suffix, "/") {
-		http.NotFound(w, r)
-		return
-	}
-	parts := strings.Split(strings.Trim(suffix, "/"), "/")
-	if len(parts) > 1 {
-		http.NotFound(w, r)
-		return
-	}
-	now := time.Now().UTC()
-	if parts[0] != "" {
-		load, err := s.supervisor.ObserveHostLoad(r.Context(), parts[0], now)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		writeJSON(w, load, 200)
-		return
-	}
-	loads := make([]HostLoad, 0, len(hostLoadDefinitions))
-	for id := range hostLoadDefinitions {
-		load, err := s.supervisor.ObserveHostLoad(r.Context(), id, now)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		loads = append(loads, load)
-	}
-	writeJSON(w, loads, http.StatusOK)
 }

@@ -287,7 +287,7 @@ func ociPocketSpec(load Manifest, driver *Driver) PocketSpec {
 		Build:       cloneImageBuildSpec(driver.Build),
 		PullPolicy:  driver.PullPolicy,
 		Platform:    driver.Platform,
-		Command:     append([]string(nil), driver.Args...),
+		Command:     ociContainerCommand(driver.Command, driver.Args),
 		Environment: cloneStringMap(driver.Environment),
 		Secrets:     cloneSecretReferences(driver.Secrets),
 		Volumes:     append([]VolumeSpec(nil), driver.Volumes...),
@@ -316,6 +316,20 @@ func ociPocketSpec(load Manifest, driver *Driver) PocketSpec {
 			ociLoadServiceID: service,
 		},
 	}
+}
+
+// ociContainerCommand preserves the two declarative command forms accepted by
+// registry manifests. A driver may provide a conventional executable plus
+// arguments, or an argument-only command when its reusable driver already
+// assembled the complete container command.
+func ociContainerCommand(command string, args []string) []string {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return append([]string(nil), args...)
+	}
+	result := make([]string, 0, len(args)+1)
+	result = append(result, command)
+	return append(result, args...)
 }
 
 func pocketEngineSummary(record PocketRuntimeRecord) string {

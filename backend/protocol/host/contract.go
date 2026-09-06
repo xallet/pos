@@ -50,6 +50,56 @@ type ProcessIntent struct {
 	WorkDir string   `json:"workDir,omitempty"`
 }
 
+// ProcessEnforcement describes the platform boundary selected by the Host
+// broker for a process permit. It is private Package-to-Package data: clients
+// and the public Computer graph must never depend on the launcher details.
+//
+// admission-only means the broker inspected and bound the exact executable,
+// but no OS containment primitive was available. os-sandbox means the
+// consuming Package must use the supplied platform mechanism before spawning.
+type ProcessEnforcement struct {
+	Mode         string   `json:"mode"`
+	Platform     string   `json:"platform"`
+	Mechanism    string   `json:"mechanism"`
+	Launcher     string   `json:"launcher,omitempty"`
+	LauncherArgs []string `json:"launcherArgs,omitempty"`
+}
+
+const (
+	ProcessEnforcementAdmissionOnly = "admission-only"
+	ProcessEnforcementOSSandbox     = "os-sandbox"
+)
+
+func (enforcement ProcessEnforcement) Validate() error {
+	switch enforcement.Mode {
+	case ProcessEnforcementAdmissionOnly:
+		if strings.TrimSpace(enforcement.Platform) == "" || strings.TrimSpace(enforcement.Mechanism) == "" {
+			return fmt.Errorf("admission-only process enforcement requires platform and mechanism")
+		}
+		if enforcement.Launcher != "" || len(enforcement.LauncherArgs) != 0 {
+			return fmt.Errorf("admission-only process enforcement cannot contain a launcher")
+		}
+	case ProcessEnforcementOSSandbox:
+		if strings.TrimSpace(enforcement.Platform) == "" || strings.TrimSpace(enforcement.Mechanism) == "" {
+			return fmt.Errorf("OS process enforcement requires platform and mechanism")
+		}
+		if strings.TrimSpace(enforcement.Mechanism) != "job-object" && !validNativePath(enforcement.Launcher) {
+			return fmt.Errorf("OS process enforcement requires an absolute launcher")
+		}
+	default:
+		return fmt.Errorf("unsupported process enforcement mode %q", enforcement.Mode)
+	}
+	if len(enforcement.LauncherArgs) > maxProcessArguments {
+		return fmt.Errorf("process enforcement has too many launcher arguments")
+	}
+	for _, argument := range enforcement.LauncherArgs {
+		if strings.ContainsRune(argument, '\x00') {
+			return fmt.Errorf("process enforcement launcher argument contains an invalid value")
+		}
+	}
+	return nil
+}
+
 func (intent ProcessIntent) Validate() error {
 	if strings.TrimSpace(intent.Command) == "" {
 		return fmt.Errorf("Host process command is required")
@@ -221,9 +271,13 @@ type CapabilityPermit struct {
 	NativeTarget string `json:"nativeTarget,omitempty"`
 	// NativeWorkDir is the broker-resolved working directory for a process
 	// permit. It is required when the process intent names a working directory.
-	NativeWorkDir string    `json:"nativeWorkDir,omitempty"`
-	IssuedAt      time.Time `json:"issuedAt"`
-	ExpiresAt     time.Time `json:"expiresAt"`
+	NativeWorkDir string `json:"nativeWorkDir,omitempty"`
+	// ProcessEnforcement is set for process permits issued by the current Host
+	// broker. Older manually-created permits may omit it and therefore retain
+	// admission-only semantics inside development/test callers.
+	ProcessEnforcement *ProcessEnforcement `json:"processEnforcement,omitempty"`
+	IssuedAt           time.Time           `json:"issuedAt"`
+	ExpiresAt          time.Time           `json:"expiresAt"`
 }
 
 // EnforcementRequest binds one host capability to the exact Package, Node,
@@ -470,6 +524,11 @@ func (permit CapabilityPermit) Validate(request EnforcementRequest) error {
 		if request.Capability == CapabilityProcessSpawn && request.Process != nil && strings.TrimSpace(request.Process.WorkDir) != "" && !validNativePath(permit.NativeWorkDir) {
 			return fmt.Errorf("Host process permit requires a canonical working directory")
 		}
+		if request.Capability == CapabilityProcessSpawn && permit.ProcessEnforcement != nil {
+			if err := permit.ProcessEnforcement.Validate(); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -515,6 +574,14 @@ func PermittedProcessTarget(decision EnforcementDecision, authorization packagep
 // and returns the canonical executable and working directory selected by the
 // Host broker.
 func PermittedProcessIntent(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) (ProcessIntent, error) {
+	permitted, _, err := PermittedProcessLaunch(decision, authorization, packageID, nodeID, workerID, loadID, intent, now)
+	return permitted, err
+}
+
+// PermittedProcessLaunch validates a process decision immediately before use
+// and returns both the broker-selected canonical intent and its platform
+// enforcement instruction.
+func PermittedProcessLaunch(decision EnforcementDecision, authorization packageprotocol.AuthorizationContext, packageID, nodeID, workerID, loadID string, intent ProcessIntent, now time.Time) (ProcessIntent, ProcessEnforcement, error) {
 	request := EnforcementRequest{
 		Protocol: Version, RequestID: authorization.RequestID, Operation: OperationEnforce,
 		Capability: CapabilityProcessSpawn, PackageID: packageID, NodeID: nodeID,
@@ -522,15 +589,19 @@ func PermittedProcessIntent(decision EnforcementDecision, authorization packagep
 		ItemID: authorization.ItemID, LoadID: loadID, Authorization: authorization, Process: &intent,
 	}
 	if decision.Capability != CapabilityProcessSpawn {
-		return ProcessIntent{}, fmt.Errorf("Host capability decision does not match its process request")
+		return ProcessIntent{}, ProcessEnforcement{}, fmt.Errorf("Host capability decision does not match its process request")
 	}
 	if err := ValidateCapabilityPermit(decision, request, now); err != nil {
-		return ProcessIntent{}, err
+		return ProcessIntent{}, ProcessEnforcement{}, err
 	}
 	permitted := intent
 	permitted.Command = decision.Permit.NativeTarget
 	permitted.WorkDir = decision.Permit.NativeWorkDir
-	return permitted, nil
+	enforcement := ProcessEnforcement{Mode: ProcessEnforcementAdmissionOnly, Platform: "unknown", Mechanism: "legacy-permit"}
+	if decision.Permit.ProcessEnforcement != nil {
+		enforcement = *decision.Permit.ProcessEnforcement
+	}
+	return permitted, enforcement, nil
 }
 
 // ValidateProcessPermit is used by the Worker immediately before native

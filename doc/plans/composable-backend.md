@@ -1012,7 +1012,12 @@ Managers and Builders without changing its portable declaration.
   response projections plus OpenAPI document now live under
   `backend/interfaces/http`; runtime only adapts kernel and host records to
   those wire models. V1 Entity/Profile setup, recovery, security, and passkey
-  routes now use the same public facade boundary.
+  routes now use the same public facade boundary. Legacy event ingestion and
+  feed routes now use the same narrow EventSource facade.
+- [x] Make display-control HTTP routes independently selectable as an Interface
+  Package. Surfaces, captures, recordings, artifacts, viewers, signaling, and
+  OCI display sessions now cross one typed display facade; the kernel retains
+  native display mechanics and authorization.
 - [ ] Extract the remaining non-V1 interface route handlers and projections
   from `backend/internal/runtime` into their Interface Package projects. The
   legacy, control-plane, runtime/workload, storage, registry, display, and
@@ -1020,7 +1025,9 @@ Managers and Builders without changing its portable declaration.
   handler closures and provider-facing projections still have runtime
   ownership. The runtime provider, Computer inventory, route-lease, and
   engine-observation routes, local peer identity/Computer monitoring, and the
-  legacy host/catalog inspection routes are the first migrated examples: HTTP
+  legacy host/catalog inspection routes, the registry Package lifecycle and
+  composition-control handlers, and the retired application migration
+ response, event ingestion/feed, audit feed, Entity ownership, account-link/binding, grant, route, delivery, quarantine, ingress configuration, top-level node collection, node endpoints, pairing, replication, sync-event, Link command, container-engine operation, Worker handoff, host-load observation, managed Volume/snapshot, virtual-disk/provider-drive, and display-control handlers are the first migrated examples: HTTP
   methods, filtering, and wire representation live in
   `backend/interfaces/http`, while runtime exposes only narrow normalized
   sources. Apply this same facade and wire-model boundary to the remaining
@@ -1059,16 +1066,16 @@ it.
   Organizer binary's handshake and health response, confirms kernel-owned
   endpoint creation, and verifies endpoint cleanup without requiring rclone or
   a mounted filesystem.
-- [ ] Run a Worker inside a Manager-created Container. The selected OCI Manager
+- [x] Run a Worker inside a Manager-created Container. The selected OCI Manager
   contract test (`TestManagedWorkerRunsInsideContainerThroughSelectedManagerPackage`)
   covers kernel → Manager Package create/start/inspect/stop and Container
   identity without native fallback. The opt-in executable test
   (`TestExecutableOCIManagerRunsRealContainer`) now covers the physical
   Package → engine → Container path when `XALLET_TEST_OCI_IMAGE` points to an
   already-present image and a local Docker or Podman daemon is running. The
-  existing Podman VM was started for this check, but immediately reports
-  `stopped`/`LastUp=never` and refuses its socket; no image is configured or
-  pulled, so the physical run remains pending.
+  existing physical acceptance test passes with the already-present
+  `alpine:3.20` image through Docker provided by OrbStack; it creates,
+  inspects, and stops the Manager-created Container without native fallback.
 - [x] Remove a Manager Package and verify the kernel remains healthy.
   `TestRemovingManagerPackageKeepsKernelHealthy` removes the selected Manager
   and confirms the `/healthz` kernel endpoint remains healthy.
@@ -1106,6 +1113,11 @@ it.
   private state directly. The boundary checker covers Packages and public
   SDKs; the scoped database-migrator Worker remains the documented schema
   evolution exception.
+- [x] Run an isolated headless `xalletd` without the desktop application. The
+  daemon starts in `observe` mode, returns the provisional local Computer from
+  `/v1/status` and `/v1/computers`, and its Computer detail reports real,
+  privacy-safe Volume, Network, and Display Peripheral Packets from the
+  selected Organizer Packages.
 
 ## Non-goals
 

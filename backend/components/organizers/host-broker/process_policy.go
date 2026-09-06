@@ -35,6 +35,7 @@ func (platformProcessInspector) InspectProcess(_ context.Context, intent hostpro
 	if inspection.Allowed {
 		inspection.NativeTarget = path
 		inspection.NativeWorkDir = nativeWorkDir
+		inspection.Enforcement = platformProcessEnforcement(path, nativeWorkDir)
 	}
 	return inspection
 }

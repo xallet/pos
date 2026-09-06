@@ -585,32 +585,6 @@ func workerHandoffCancelSigningPayload(input WorkerHandoffCancelInput) []byte {
 	return []byte("xallet-worker-handoff-cancel-v1\n" + input.SourceNodeID + "\n" + input.HandoffID)
 }
 
-func (s *Server) handleRemoteWorkerHandoffCommand(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || r.URL.Path != "/api/worker-handoffs" {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input WorkerHandoffCommandInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	record, duplicate, err := s.acceptWorkerHandoffCommand(r.Context(), control, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if duplicate {
-		writeJSON(w, record, http.StatusOK)
-		return
-	}
-	writeJSON(w, record, http.StatusAccepted)
-}
-
 func (s *Server) acceptWorkerHandoffCommand(
 	ctx context.Context,
 	control *ControlPlane,
@@ -788,72 +762,6 @@ func sameWorkerHandoffRequest(record packageprotocol.WorkerHandoffRecord, reques
 func workerSupportsCheckpoint(descriptor pluginprotocol.Descriptor) bool {
 	return containsPluginCapability(descriptor.Capabilities, pluginprotocol.OperationCheckpointExport) &&
 		containsPluginCapability(descriptor.Capabilities, pluginprotocol.OperationCheckpointImport)
-}
-
-func (s *Server) handleWorkerHandoffActivation(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/worker-handoffs/"), "/"), "/")
-	if len(parts) == 2 && parts[1] == "cancel" {
-		s.handleWorkerHandoffCancel(w, r)
-		return
-	}
-	if len(parts) != 2 || parts[0] == "" || parts[1] != "activate" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input WorkerHandoffActivationInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	if input.HandoffID != parts[0] {
-		http.Error(w, "handoffId does not match the activation path", http.StatusBadRequest)
-		return
-	}
-	record, err := s.activateWorkerHandoff(r.Context(), control, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, record, http.StatusOK)
-}
-
-func (s *Server) handleWorkerHandoffCancel(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/worker-handoffs/"), "/"), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] != "cancel" {
-		http.NotFound(w, r)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input WorkerHandoffCancelInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	if input.HandoffID != parts[0] {
-		http.Error(w, "handoffId does not match the cancellation path", http.StatusBadRequest)
-		return
-	}
-	record, err := s.cancelRemoteWorkerHandoff(r.Context(), control, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, record, http.StatusOK)
 }
 
 func (s *Server) cancelRemoteWorkerHandoff(ctx context.Context, control *ControlPlane, input WorkerHandoffCancelInput) (packageprotocol.WorkerHandoffRecord, error) {

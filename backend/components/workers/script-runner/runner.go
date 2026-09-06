@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	hostprotocol "github.com/akive/xallet/backend/protocol/host"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	workerprotocol "github.com/akive/xallet/backend/protocol/worker"
+	hostexec "github.com/akive/xallet/backend/sdk/hostexec"
 )
 
 const (
@@ -29,14 +29,18 @@ type Runner interface {
 	Run(context.Context, string, string, []string) ([]byte, error)
 }
 
+type EnforcedRunner interface {
+	RunWithEnforcement(context.Context, string, string, []string, hostprotocol.ProcessEnforcement) ([]byte, error)
+}
+
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, directory, command string, args []string) ([]byte, error) {
-	process := exec.CommandContext(ctx, command, args...)
-	if strings.TrimSpace(directory) != "" {
-		process.Dir = directory
-	}
-	return process.CombinedOutput()
+	return hostexec.Run(ctx, directory, command, args, hostprotocol.ProcessEnforcement{Mode: hostprotocol.ProcessEnforcementAdmissionOnly, Platform: "unknown", Mechanism: "legacy-runner"})
+}
+
+func (ExecRunner) RunWithEnforcement(ctx context.Context, directory, command string, args []string, enforcement hostprotocol.ProcessEnforcement) ([]byte, error) {
+	return hostexec.Run(ctx, directory, command, args, enforcement)
 }
 
 type Config struct {
@@ -143,7 +147,7 @@ func (h Handler) start(parent context.Context, request pluginprotocol.Request) p
 	if request.Authorization.Decision == packageprotocol.AuthorizationApproved && request.Authorization.ApprovalID != request.ApprovalID {
 		return pluginprotocol.ErrorResponse(request, errors.New("Worker execution approval does not match Host authorization"))
 	}
-	nativeIntent, err := validateHostProcessDecision(request)
+	nativeIntent, enforcement, err := validateHostProcessDecision(request)
 	if err != nil {
 		return pluginprotocol.ErrorResponse(request, err)
 	}
@@ -160,8 +164,14 @@ func (h Handler) start(parent context.Context, request pluginprotocol.Request) p
 		ctx, cancel = context.WithDeadline(ctx, request.Deadline)
 		defer cancel()
 	}
-	output, err := h.config.Runner.Run(ctx, nativeIntent.WorkDir, nativeIntent.Command, nativeIntent.Args)
-	if err != nil {
+	var output []byte
+	var runErr error
+	if runner, ok := h.config.Runner.(EnforcedRunner); ok {
+		output, runErr = runner.RunWithEnforcement(ctx, nativeIntent.WorkDir, nativeIntent.Command, nativeIntent.Args, enforcement)
+	} else {
+		output, runErr = h.config.Runner.Run(ctx, nativeIntent.WorkDir, nativeIntent.Command, nativeIntent.Args)
+	}
+	if runErr != nil {
 		// The command's stderr and host path stay private to the Worker Package.
 		return pluginprotocol.ErrorResponse(request, errors.New("Worker command failed"))
 	}
@@ -175,25 +185,25 @@ func (h Handler) start(parent context.Context, request pluginprotocol.Request) p
 	})
 }
 
-func validateHostProcessDecision(request pluginprotocol.Request) (hostprotocol.ProcessIntent, error) {
+func validateHostProcessDecision(request pluginprotocol.Request) (hostprotocol.ProcessIntent, hostprotocol.ProcessEnforcement, error) {
 	if strings.TrimSpace(request.LoadID) == "" {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires a Load identity")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires a Load identity")
 	}
 	intent := hostprotocol.ProcessIntent{Command: request.Command, Args: append([]string(nil), request.Args...), WorkDir: request.WorkDir}
 	for _, decision := range request.HostDecisions {
 		if decision.Capability != hostprotocol.CapabilityProcessSpawn {
 			continue
 		}
-		nativeIntent, err := hostprotocol.PermittedProcessIntent(
+		nativeIntent, enforcement, err := hostprotocol.PermittedProcessLaunch(
 			decision, *request.Authorization, request.PackageID, request.NodeID,
 			request.WorkerID, request.LoadID, intent, time.Now().UTC(),
 		)
 		if err != nil {
-			return hostprotocol.ProcessIntent{}, errors.New("Worker Host process permit is invalid")
+			return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker Host process permit is invalid")
 		}
-		return nativeIntent, nil
+		return nativeIntent, enforcement, nil
 	}
-	return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires a Host process permit")
+	return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires a Host process permit")
 }
 
 func (h Handler) observe(request pluginprotocol.Request, status, health string) pluginprotocol.Result {

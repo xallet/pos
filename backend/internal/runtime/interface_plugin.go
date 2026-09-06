@@ -58,20 +58,20 @@ func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 		{Pattern: "/api/runtime/providers", Handler: httpinterface.NewRuntimeProviderHandler(runtimeProviderSource{server: s})},
 		{Pattern: "/api/route-leases", Handler: httpinterface.NewRouteLeaseHandler(routeLeaseSource{server: s})},
 		{Pattern: "/api/route-leases/", Handler: httpinterface.NewRouteLeaseHandler(routeLeaseSource{server: s})},
-		{Pattern: "/api/adapters/", Handler: http.HandlerFunc(s.handleAdapter)},
+		{Pattern: "/api/adapters/", Handler: httpinterface.NewEventHandler(eventInterfaceSource{server: s})},
 		{Pattern: "/api/loads", Handler: http.HandlerFunc(s.handleLoads)},
 		{Pattern: "/api/loads/exec", Handler: http.HandlerFunc(s.handleRemoteLoadExec)},
 		{Pattern: "/api/loads/", Handler: http.HandlerFunc(s.handleLoad)},
-		{Pattern: "/api/worker-handoffs", Handler: http.HandlerFunc(s.handleRemoteWorkerHandoffCommand)},
-		{Pattern: "/api/worker-handoffs/", Handler: http.HandlerFunc(s.handleWorkerHandoffActivation)},
-		{Pattern: "/api/applications", Handler: http.HandlerFunc(s.handleRetiredApplicationAPI)},
-		{Pattern: "/api/applications/", Handler: http.HandlerFunc(s.handleRetiredApplicationAPI)},
-		{Pattern: "/api/host-loads", Handler: http.HandlerFunc(s.handleHostLoads)},
-		{Pattern: "/api/host-loads/", Handler: http.HandlerFunc(s.handleHostLoads)},
-		{Pattern: "/api/pockets", Handler: http.HandlerFunc(s.handlePockets)},
+		{Pattern: "/api/worker-handoffs", Handler: httpinterface.NewWorkerHandoffHandler(workerHandoffInterfaceSource{server: s})},
+		{Pattern: "/api/worker-handoffs/", Handler: httpinterface.NewWorkerHandoffHandler(workerHandoffInterfaceSource{server: s})},
+		{Pattern: "/api/applications", Handler: httpinterface.NewRetiredApplicationHandler()},
+		{Pattern: "/api/applications/", Handler: httpinterface.NewRetiredApplicationHandler()},
+		{Pattern: "/api/host-loads", Handler: httpinterface.NewHostLoadHandler(hostLoadInterfaceSource{server: s})},
+		{Pattern: "/api/host-loads/", Handler: httpinterface.NewHostLoadHandler(hostLoadInterfaceSource{server: s})},
+		{Pattern: "/api/pockets", Handler: httpinterface.NewPocketCollectionHandler(pocketInterfaceSource{server: s})},
 		{Pattern: "/api/pockets/", Handler: http.HandlerFunc(s.handlePocket)},
 		{Pattern: "/api/engines", Handler: httpinterface.NewEngineInventoriesHandler(engineInventorySource{server: s})},
-		{Pattern: "/api/engines/", Handler: http.HandlerFunc(s.handleEngineOperation)},
+		{Pattern: "/api/engines/", Handler: httpinterface.NewEngineOperationHandler(engineOperationInterfaceSource{server: s})},
 		{Pattern: "/api/engines/probe", Handler: httpinterface.NewEngineProbeHandler(engineInventorySource{server: s})},
 	}
 }
@@ -79,12 +79,12 @@ func (f serverInterfaceFacade) RuntimeRoutes() []InterfaceRoute {
 func (f serverInterfaceFacade) StorageRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/volumes", Handler: http.HandlerFunc(s.handleVolumes)},
-		{Pattern: "/api/volumes/", Handler: http.HandlerFunc(s.handleVolume)},
-		{Pattern: "/api/disks", Handler: http.HandlerFunc(s.handleDisks)},
-		{Pattern: "/api/disks/", Handler: http.HandlerFunc(s.handleDisk)},
-		{Pattern: "/api/drives", Handler: http.HandlerFunc(s.handleDrives)},
-		{Pattern: "/api/drives/", Handler: http.HandlerFunc(s.handleDrive)},
+		{Pattern: "/api/volumes", Handler: httpinterface.NewVolumeHandler(volumeInterfaceSource{server: s})},
+		{Pattern: "/api/volumes/", Handler: httpinterface.NewVolumeHandler(volumeInterfaceSource{server: s})},
+		{Pattern: "/api/disks", Handler: httpinterface.NewStorageDeviceHandler(storageDeviceInterfaceSource{server: s})},
+		{Pattern: "/api/disks/", Handler: httpinterface.NewStorageDeviceHandler(storageDeviceInterfaceSource{server: s})},
+		{Pattern: "/api/drives", Handler: httpinterface.NewStorageDeviceHandler(storageDeviceInterfaceSource{server: s})},
+		{Pattern: "/api/drives/", Handler: httpinterface.NewStorageDeviceHandler(storageDeviceInterfaceSource{server: s})},
 	}
 }
 
@@ -92,31 +92,33 @@ func (f serverInterfaceFacade) ControlPlaneRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
 		{Pattern: "/api/identity", Handler: httpinterface.NewLocalPeerIdentityHandler(computerMonitorSource{server: s})},
-		{Pattern: "/api/events", Handler: http.HandlerFunc(s.handleEvents)},
-		{Pattern: "/api/nodes", Handler: http.HandlerFunc(s.handleNodes)},
+		{Pattern: "/api/events", Handler: httpinterface.NewEventHandler(eventInterfaceSource{server: s})},
+		{Pattern: "/api/nodes", Handler: httpinterface.NewNodeCollectionHandler(nodeCollectionInterfaceSource{server: s})},
 		{Pattern: "/api/nodes/", Handler: http.HandlerFunc(s.handleNode)},
+		{Pattern: "/api/nodes/{nodeID}/endpoints", Handler: httpinterface.NewNodeEndpointsHandler(nodeEndpointInterfaceSource{server: s})},
+		{Pattern: "/api/nodes/{nodeID}/endpoints/", Handler: httpinterface.NewNodeEndpointsHandler(nodeEndpointInterfaceSource{server: s})},
 		{Pattern: "/api/computers", Handler: httpinterface.NewComputerMonitorHandler(computerMonitorSource{server: s})},
-		{Pattern: "/api/entity", Handler: http.HandlerFunc(s.handleEntity)},
-		{Pattern: "/api/account-links", Handler: http.HandlerFunc(s.handleAccountLinks)},
-		{Pattern: "/api/account-links/", Handler: http.HandlerFunc(s.handleAccountLinks)},
-		{Pattern: "/api/quarantine", Handler: http.HandlerFunc(s.handleQuarantine)},
-		{Pattern: "/api/quarantine/", Handler: http.HandlerFunc(s.handleQuarantine)},
-		{Pattern: "/api/grants", Handler: http.HandlerFunc(s.handleGrants)},
-		{Pattern: "/api/grants/", Handler: http.HandlerFunc(s.handleGrants)},
-		{Pattern: "/api/routes", Handler: http.HandlerFunc(s.handleRoutes)},
-		{Pattern: "/api/routes/", Handler: http.HandlerFunc(s.handleRoutes)},
-		{Pattern: "/api/deliveries", Handler: http.HandlerFunc(s.handleDeliveries)},
-		{Pattern: "/api/deliveries/", Handler: http.HandlerFunc(s.handleDeliveries)},
-		{Pattern: "/api/canonical-events", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
-		{Pattern: "/api/canonical-events/", Handler: http.HandlerFunc(s.handleCanonicalEvents)},
-		{Pattern: "/api/audit", Handler: http.HandlerFunc(s.handleAudit)},
-		{Pattern: "/api/replication/events", Handler: http.HandlerFunc(s.handleReplication)},
-		{Pattern: "/api/replication/peers", Handler: http.HandlerFunc(s.handleReplicationPeers)},
-		{Pattern: "/api/ingress", Handler: http.HandlerFunc(s.handleEntityIngresses)},
+		{Pattern: "/api/entity", Handler: httpinterface.NewEntityHandler(entityInterfaceSource{server: s})},
+		{Pattern: "/api/account-links", Handler: httpinterface.NewAccountLinksHandler(accountInterfaceSource{server: s})},
+		{Pattern: "/api/account-links/", Handler: httpinterface.NewAccountLinksHandler(accountInterfaceSource{server: s})},
+		{Pattern: "/api/quarantine", Handler: httpinterface.NewQuarantineHandler(quarantineInterfaceSource{server: s})},
+		{Pattern: "/api/quarantine/", Handler: httpinterface.NewQuarantineHandler(quarantineInterfaceSource{server: s})},
+		{Pattern: "/api/grants", Handler: httpinterface.NewGrantsHandler(grantInterfaceSource{server: s})},
+		{Pattern: "/api/grants/", Handler: httpinterface.NewGrantsHandler(grantInterfaceSource{server: s})},
+		{Pattern: "/api/routes", Handler: httpinterface.NewRoutesHandler(routeInterfaceSource{server: s})},
+		{Pattern: "/api/routes/", Handler: httpinterface.NewRoutesHandler(routeInterfaceSource{server: s})},
+		{Pattern: "/api/deliveries", Handler: httpinterface.NewDeliveriesHandler(deliveryInterfaceSource{server: s})},
+		{Pattern: "/api/deliveries/", Handler: httpinterface.NewDeliveriesHandler(deliveryInterfaceSource{server: s})},
+		{Pattern: "/api/canonical-events", Handler: httpinterface.NewEventHandler(eventInterfaceSource{server: s})},
+		{Pattern: "/api/canonical-events/", Handler: httpinterface.NewEventHandler(eventInterfaceSource{server: s})},
+		{Pattern: "/api/audit", Handler: httpinterface.NewAuditHandler(auditInterfaceSource{server: s})},
+		{Pattern: "/api/replication/events", Handler: httpinterface.NewReplicationHandler(replicationInterfaceSource{server: s})},
+		{Pattern: "/api/replication/peers", Handler: httpinterface.NewReplicationHandler(replicationInterfaceSource{server: s})},
+		{Pattern: "/api/ingress", Handler: httpinterface.NewIngressHandler(ingressInterfaceSource{server: s})},
 		{Pattern: "/ingress/", Handler: http.HandlerFunc(s.handleEntityIngressProxy)},
-		{Pattern: "/api/pairing/tokens", Handler: http.HandlerFunc(s.handlePairingTokens)},
-		{Pattern: "/api/pairing/claim", Handler: http.HandlerFunc(s.handlePairingClaim)},
-		{Pattern: "/api/sync/events", Handler: http.HandlerFunc(s.handleSyncEvents)},
+		{Pattern: "/api/pairing/tokens", Handler: httpinterface.NewPairingHandler(pairingInterfaceSource{server: s})},
+		{Pattern: "/api/pairing/claim", Handler: httpinterface.NewPairingHandler(pairingInterfaceSource{server: s})},
+		{Pattern: "/api/sync/events", Handler: httpinterface.NewReplicationHandler(replicationInterfaceSource{server: s})},
 	}
 }
 
@@ -124,31 +126,24 @@ func (f serverInterfaceFacade) RegistryRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
 		{Pattern: "/api/registry/services", Handler: httpinterface.NewRegistryServicesHandler(registryServicesSource{server: s})},
-		{Pattern: "/api/registry/plugins", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
-		{Pattern: "/api/registry/plugins/", Handler: http.HandlerFunc(s.handleRegistryPlugins)},
-		{Pattern: "/api/registry/composition", Handler: http.HandlerFunc(s.handleRegistryComposition)},
-		{Pattern: "/api/registry/observation-grants", Handler: http.HandlerFunc(s.handleRegistryObservationGrants)},
+		{Pattern: "/api/registry/plugins", Handler: httpinterface.NewRegistryPluginHandler(registryPluginSource{server: s})},
+		{Pattern: "/api/registry/plugins/", Handler: httpinterface.NewRegistryPluginHandler(registryPluginSource{server: s})},
+		{Pattern: "/api/registry/composition", Handler: httpinterface.NewRegistryControlHandler(registryControlSource{server: s})},
+		{Pattern: "/api/registry/observation-grants", Handler: httpinterface.NewRegistryControlHandler(registryControlSource{server: s})},
 	}
 }
 
 func (f serverInterfaceFacade) DisplayRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/display/surfaces", Handler: http.HandlerFunc(s.handleDisplaySurfaces)},
-		{Pattern: "/api/display/capabilities", Handler: http.HandlerFunc(s.handleDisplayCapabilities)},
-		{Pattern: "/api/display/surfaces/", Handler: http.HandlerFunc(s.handleDisplaySurface)},
-		{Pattern: "/api/display/artifacts/", Handler: http.HandlerFunc(s.handleDisplayArtifact)},
-		{Pattern: "/api/display/viewers", Handler: http.HandlerFunc(s.handleDisplayViewers)},
-		{Pattern: "/api/display/viewers/", Handler: http.HandlerFunc(s.handleDisplayViewer)},
-		{Pattern: "/api/display/sessions", Handler: http.HandlerFunc(s.handleOCIDisplaySessions)},
-		{Pattern: "/api/display/sessions/", Handler: http.HandlerFunc(s.handleOCIDisplaySession)},
+		{Pattern: "/api/display/", Handler: httpinterface.NewDisplayHandler(displayInterfaceSource{server: s})},
 	}
 }
 
 func (f serverInterfaceFacade) LinkRoutes() []InterfaceRoute {
 	s := f.server
 	return []InterfaceRoute{
-		{Pattern: "/api/link/commands/poll", Handler: http.HandlerFunc(s.handleLinkCommandPoll)},
-		{Pattern: "/api/link/commands/results", Handler: http.HandlerFunc(s.handleLinkCommandResult)},
+		{Pattern: "/api/link/commands/poll", Handler: httpinterface.NewLinkCommandHandler(linkCommandInterfaceSource{server: s})},
+		{Pattern: "/api/link/commands/results", Handler: httpinterface.NewLinkCommandHandler(linkCommandInterfaceSource{server: s})},
 	}
 }

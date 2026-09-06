@@ -1,7 +1,8 @@
 # Host Capability Broker
 
 Status: typed native-action boundary implemented for process, filesystem,
-network, display, and peripheral capability families.
+network, display, and peripheral capability families; platform process
+containment selection and Package consumption are implemented.
 
 Xallet separates control-plane policy from operating-system mechanics. `xalletd`
 owns Entity trust, Pocket intent, grants, approvals, placement, and audit. The
@@ -52,6 +53,28 @@ identities and SHA-256 digest of exactly one typed native intent. The consuming
 Package recomputes that digest immediately before execution and rejects a
 changed, unrelated, missing, denied, or expired permit.
 
+Process permits also carry a private processEnforcement descriptor selected
+by the broker. The shared backend/sdk/hostexec SDK applies it before the
+native command runs:
+
+- macOS has an opt-in broker-generated, path-bound sandbox-exec profile. Because
+  sandbox-exec is deprecated and can behave differently across launch
+  contexts, it is disabled by default; an operator must set
+  `XALLET_ENABLE_DARWIN_SANDBOX_EXEC=true` after validating the installed
+  runtime. Without that explicit opt-in, the permit remains admission-only;
+- Linux probes the exact bubblewrap invocation before selecting it, then uses
+  a read-only root, a writable isolated `/tmp`, a bound working directory, and
+  an isolated network namespace when it is installed and usable; and
+- Windows uses a Job Object with kill-on-close semantics.
+
+The broker probes platform support rather than checking only whether a binary
+exists. If the host cannot create the selected boundary, it returns an
+explicit admission-only descriptor. Packages must not describe that mode as
+contained. The host-broker Package accepts XALLET_HOST_ENFORCEMENT=strict for
+a fail-closed production deployment. In that mode it blocks a native Worker
+when the platform primitive is unavailable; the default development mode
+continues to report the fallback explicitly.
+
 Sensitive action content stays narrower than the permit. Display input binds
 the surface and input class but does not carry typed text or key data. Network
 intent carries destination host and port but no URL path, query, header,
@@ -67,12 +90,24 @@ rejects filesystem-root mutation, unavailable filesystem targets, wildcard
 outbound destinations, unscoped multicast, privileged listener ports, and
 broad `all`/`raw` peripheral access.
 
+Network health probes remain bound to the originally admitted destination after
+the permit check: the native HTTP client rejects redirects that change scheme,
+hostname, or port. This prevents an approved probe URL from being used as a
+redirector to reach another authority.
+
+The host-local filesystem volume Package repeats the canonical-path check at
+the mutation boundary. It rejects symbolic-link components and refuses to
+remove anything that is not a real directory, so a stale or redirected volume
+request cannot broaden into an arbitrary file operation.
+
 ## Current boundary and next depth
 
-The current implementation provides platform-aware admission and exact-intent
-enforcement in bundled Packages. It is not yet an OS sandbox or privileged
-system service, so an untrusted third-party executable must not be treated as
-contained merely because it has a Host permit. Native macOS sandbox/Endpoint
-Security integration, Linux namespaces/Landlock/seccomp, and Windows
-restricted tokens/Job Objects remain future enforcers behind this contract. A
-generic unrestricted native-action capability is deliberately not provided.
+The current implementation provides platform-aware admission, exact-intent
+enforcement, and a real process containment path where the platform primitive
+is available. It is not yet a complete OS policy service: filesystem, network,
+display, and peripheral permits still rely on the consuming Organizer obeying
+the typed permit, and the process fallback is intentionally admission-only.
+Native macOS Endpoint Security, Linux Landlock/seccomp/cgroup policy, and
+Windows restricted-token plus filesystem/network policy remain the next
+enforcement depth. A generic unrestricted native-action capability is
+deliberately not provided.

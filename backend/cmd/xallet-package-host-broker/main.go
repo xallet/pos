@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	hostbroker "github.com/akive/xallet/backend/components/organizers/host-broker"
@@ -15,6 +16,7 @@ import (
 func main() {
 	handler := hostbroker.NewHandler(hostbroker.Config{
 		PluginID: os.Getenv("XALLET_PACKAGE_ID"), Version: os.Getenv("XALLET_PACKAGE_VERSION"),
+		RequireProcessIsolation: strings.EqualFold(strings.TrimSpace(os.Getenv("XALLET_HOST_ENFORCEMENT")), "strict"),
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

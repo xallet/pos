@@ -55,12 +55,31 @@ native action, and the consuming Package validates its short-lived permit
 immediately before touching the OS. Process permits reject unavailable,
 elevated Unix, and implicit Windows shell executables; filesystem-root
 mutation, wildcard outbound connections, privileged listeners, and broad
-peripheral scopes are also denied. Kernel-level macOS, Linux, and Windows
-sandbox enforcement behind these contracts remains the next Host-integration
-depth.
+peripheral scopes are also denied. The broker now selects and the native
+process Packages consume platform containment where it is available
+(sandbox-exec, bubblewrap, or Windows Job Objects); the Linux bubblewrap
+mount/namespace invocation is probed before it is advertised; unavailable
+containment is reported as admission-only rather than hidden. Network health probes remain
+bound to the authorized scheme, host, and port across redirects, and the
+filesystem volume Package rechecks canonical path components before mutation.
+
+The remaining Host-integration depth is complete OS policy enforcement beyond
+process containment: macOS Endpoint Security, Linux Landlock/seccomp/cgroup
+policy, and Windows restricted-token plus filesystem/network enforcement.
 
 The desktop client is not a prerequisite for any of these behaviors. It is a
 Link peer and presentation layer over the headless contracts.
+
+The composable HTTP boundary is also being enforced incrementally. Entity,
+account-link, grant, route, delivery, quarantine, audit, event, node,
+pairing, replication, sync, ingress configuration, and Link command surfaces
+now run through independently selectable Interface Packages. The remaining
+legacy routes are the larger runtime/data-plane surfaces: Pocket and Load
+lifecycle and remote execution.
+Host-load observation, container-engine inventory and operation, Worker handoff, and managed
+Volume/snapshot, virtual-disk/provider-drive, and display routes now have typed
+Interface Package facades; their provider and kernel mechanics remain unchanged
+until the remaining surfaces have equivalent contract coverage.
 
 The repository also ships `backend/cmd/xallet`, a thin headless `/v1` client.
 It establishes or inspects Entity ownership, observes Computers and Package

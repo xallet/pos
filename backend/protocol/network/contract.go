@@ -48,6 +48,9 @@ func (r Request) Validate() error {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return fmt.Errorf("network URL must be an absolute HTTP or HTTPS URL")
 	}
+	if parsed.User != nil {
+		return fmt.Errorf("network URL must not contain credentials")
+	}
 	return nil
 }
 

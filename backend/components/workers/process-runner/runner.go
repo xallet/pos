@@ -21,6 +21,7 @@ import (
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	processprotocol "github.com/akive/xallet/backend/protocol/process"
 	workerprotocol "github.com/akive/xallet/backend/protocol/worker"
+	hostexec "github.com/akive/xallet/backend/sdk/hostexec"
 )
 
 const (
@@ -41,21 +42,48 @@ type ProcessStarter interface {
 	Start(context.Context, string, string, []string) (NativeProcess, error)
 }
 
+type EnforcedProcessStarter interface {
+	StartWithEnforcement(context.Context, string, string, []string, hostprotocol.ProcessEnforcement) (NativeProcess, error)
+}
+
 type ExecStarter struct{}
 
-func (ExecStarter) Start(_ context.Context, directory, command string, args []string) (NativeProcess, error) {
+func (starter ExecStarter) Start(ctx context.Context, directory, command string, args []string) (NativeProcess, error) {
+	return starter.start(ctx, directory, command, args)
+}
+
+func (starter ExecStarter) StartWithEnforcement(ctx context.Context, directory, command string, args []string, enforcement hostprotocol.ProcessEnforcement) (NativeProcess, error) {
+	if err := enforcement.Validate(); err != nil {
+		return nil, err
+	}
+	return starter.start(ctx, directory, command, args, enforcement)
+}
+
+func (ExecStarter) start(ctx context.Context, directory, command string, args []string, enforcement ...hostprotocol.ProcessEnforcement) (NativeProcess, error) {
 	if strings.TrimSpace(command) == "" {
 		return nil, errors.New("process command is required")
 	}
-	process := exec.Command(command, args...)
-	if strings.TrimSpace(directory) != "" {
-		process.Dir = directory
+	selected := hostprotocol.ProcessEnforcement{Mode: hostprotocol.ProcessEnforcementAdmissionOnly, Platform: "unknown", Mechanism: "legacy-starter"}
+	if len(enforcement) > 0 {
+		selected = enforcement[0]
 	}
-	process.Env = os.Environ()
+	process, err := hostexec.Command(ctx, directory, command, args, selected)
+	if err != nil {
+		return nil, err
+	}
 	if err := process.Start(); err != nil {
 		return nil, err
 	}
 	native := &execProcess{process: process.Process, command: process, done: make(chan struct{})}
+	if selected.Mode == hostprotocol.ProcessEnforcementOSSandbox && selected.Mechanism == "job-object" {
+		release, err := hostexec.AttachProcess(native.process)
+		if err != nil {
+			_ = native.process.Kill()
+			_, _ = native.process.Wait()
+			return nil, err
+		}
+		native.release = release
+	}
 	go native.wait()
 	return native, nil
 }
@@ -69,6 +97,7 @@ type execProcess struct {
 	exited   bool
 	exitErr  error
 	exitCode *int
+	release  func()
 }
 
 func (p *execProcess) wait() {
@@ -84,6 +113,9 @@ func (p *execProcess) wait() {
 		p.exitCode = &code
 	}
 	p.mu.Unlock()
+	if p.release != nil {
+		p.release()
+	}
 	close(p.done)
 }
 
@@ -219,11 +251,13 @@ func (h *Handler) HandleContext(ctx context.Context, request pluginprotocol.Requ
 	if request.Operation != pluginprotocol.OperationApply && request.Operation != pluginprotocol.OperationObserve && request.Operation != pluginprotocol.OperationRemove {
 		return pluginprotocol.ErrorResponse(request, errors.New("process Worker supports apply, observe, remove, and health"))
 	}
+	enforcement := hostprotocol.ProcessEnforcement{Mode: hostprotocol.ProcessEnforcementAdmissionOnly, Platform: "unknown", Mechanism: "legacy-permit"}
 	if request.Operation == pluginprotocol.OperationApply {
-		nativeIntent, err := validateAuthorization(request)
+		nativeIntent, selectedEnforcement, err := validateAuthorization(request)
 		if err != nil {
 			return pluginprotocol.ErrorResponse(request, err)
 		}
+		enforcement = selectedEnforcement
 		if strings.TrimSpace(request.Command) == "" {
 			return pluginprotocol.ErrorResponse(request, errors.New("Worker process command is required"))
 		}
@@ -236,7 +270,7 @@ func (h *Handler) HandleContext(ctx context.Context, request pluginprotocol.Requ
 	var err error
 	switch request.Operation {
 	case pluginprotocol.OperationApply:
-		result, err = h.start(ctx, request, key)
+		result, err = h.start(ctx, request, key, enforcement)
 	case pluginprotocol.OperationObserve:
 		result, err = h.status(request, key)
 	case pluginprotocol.OperationRemove:
@@ -312,14 +346,20 @@ func lifecycleEvent(request pluginprotocol.Request, result processprotocol.Lifec
 	return &event
 }
 
-func (h *Handler) start(ctx context.Context, request pluginprotocol.Request, key string) (processprotocol.LifecycleResponse, error) {
+func (h *Handler) start(ctx context.Context, request pluginprotocol.Request, key string, enforcement hostprotocol.ProcessEnforcement) (processprotocol.LifecycleResponse, error) {
 	h.mu.Lock()
 	if existing := h.items[key]; existing != nil && existing.Alive() {
 		result := h.response(request, existing, "running")
 		h.mu.Unlock()
 		return result, nil
 	}
-	process, err := h.config.Starter.Start(ctx, request.WorkDir, request.Command, append([]string(nil), request.Args...))
+	var process NativeProcess
+	var err error
+	if starter, ok := h.config.Starter.(EnforcedProcessStarter); ok {
+		process, err = starter.StartWithEnforcement(ctx, request.WorkDir, request.Command, append([]string(nil), request.Args...), enforcement)
+	} else {
+		process, err = h.config.Starter.Start(ctx, request.WorkDir, request.Command, append([]string(nil), request.Args...))
+	}
 	if err != nil {
 		h.mu.Unlock()
 		return processprotocol.LifecycleResponse{}, err
@@ -407,57 +447,57 @@ func processKey(request pluginprotocol.Request) string {
 	return request.RequestID
 }
 
-func validateAuthorization(request pluginprotocol.Request) (hostprotocol.ProcessIntent, error) {
+func validateAuthorization(request pluginprotocol.Request) (hostprotocol.ProcessIntent, hostprotocol.ProcessEnforcement, error) {
 	if request.Authorization == nil {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires a Host authorization context")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires a Host authorization context")
 	}
 	if err := request.Authorization.Validate(); err != nil {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker authorization is invalid")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker authorization is invalid")
 	}
 	if !request.Authorization.AllowsAction() {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution is not authorized")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution is not authorized")
 	}
 	if request.Authorization.RequestID != request.RequestID || request.Authorization.PackageID != request.PackageID ||
 		request.Authorization.NodeID != request.NodeID || request.Authorization.WorkerID != request.WorkerID ||
 		(request.Authorization.PocketID != "" && request.Authorization.PocketID != request.PocketID) ||
 		(request.Authorization.ItemID != "" && request.Authorization.ItemID != request.ItemID) {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker authorization does not match this process")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker authorization does not match this process")
 	}
 	if !request.Authorization.AllowsCapability(string(hostprotocol.CapabilityProcessSpawn)) {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker authorization does not allow Host process spawning")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker authorization does not allow Host process spawning")
 	}
 	if strings.TrimSpace(request.ApprovalID) == "" {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires an approval")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires an approval")
 	}
 	if request.Authorization.Decision == packageprotocol.AuthorizationApproved && request.Authorization.ApprovalID != request.ApprovalID {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution approval does not match Host authorization")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution approval does not match Host authorization")
 	}
-	nativeIntent, err := validateHostProcessDecision(request)
+	nativeIntent, enforcement, err := validateHostProcessDecision(request)
 	if err != nil {
-		return hostprotocol.ProcessIntent{}, err
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, err
 	}
-	return nativeIntent, nil
+	return nativeIntent, enforcement, nil
 }
 
-func validateHostProcessDecision(request pluginprotocol.Request) (hostprotocol.ProcessIntent, error) {
+func validateHostProcessDecision(request pluginprotocol.Request) (hostprotocol.ProcessIntent, hostprotocol.ProcessEnforcement, error) {
 	if strings.TrimSpace(request.LoadID) == "" {
-		return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires a Load identity")
+		return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires a Load identity")
 	}
 	intent := hostprotocol.ProcessIntent{Command: request.Command, Args: append([]string(nil), request.Args...), WorkDir: request.WorkDir}
 	for _, decision := range request.HostDecisions {
 		if decision.Capability != hostprotocol.CapabilityProcessSpawn {
 			continue
 		}
-		nativeIntent, err := hostprotocol.PermittedProcessIntent(
+		nativeIntent, enforcement, err := hostprotocol.PermittedProcessLaunch(
 			decision, *request.Authorization, request.PackageID, request.NodeID,
 			request.WorkerID, request.LoadID, intent, time.Now().UTC(),
 		)
 		if err != nil {
-			return hostprotocol.ProcessIntent{}, errors.New("Worker Host process permit is invalid")
+			return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker Host process permit is invalid")
 		}
-		return nativeIntent, nil
+		return nativeIntent, enforcement, nil
 	}
-	return hostprotocol.ProcessIntent{}, errors.New("Worker execution requires a Host process permit")
+	return hostprotocol.ProcessIntent{}, hostprotocol.ProcessEnforcement{}, errors.New("Worker execution requires a Host process permit")
 }
 
 func boolCount(value bool) int {
