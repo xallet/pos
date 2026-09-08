@@ -63,6 +63,24 @@ func TestServiceRenderRejectsIncompleteInput(t *testing.T) {
 	}
 }
 
+func TestServiceUsageIncludesBackendLifecycle(t *testing.T) {
+	var out strings.Builder
+	if err := commandService(context.Background(), []string{"help"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"service install", "service upgrade", "service status", "service uninstall", "cleanup-legacy", "--replace-legacy"} {
+		if !strings.Contains(out.String(), fragment) {
+			t.Fatalf("service usage missing %q", fragment)
+		}
+	}
+}
+
+func TestServiceLifecycleRejectsLegacyReplacementFlag(t *testing.T) {
+	if err := commandService(context.Background(), []string{"status", "--replace-legacy"}, io.Discard); err == nil {
+		t.Fatal("lifecycle command accepted legacy replacement flag")
+	}
+}
+
 func TestMacOSServiceDefinitionBelongsToBackendInstallation(t *testing.T) {
 	t.Setenv("XALLET_URL", "not a URL")
 	dir := t.TempDir()

@@ -717,7 +717,10 @@ Commands:
   operations show|wait                     Inspect or await a durable action
   permissions list|show|approve|reject     Inspect and decide permission requests
   activity list                            Read the safe Activity timeline
-  service render|prepare|register          Configure a per-user runtime service
+  service install|upgrade|status|start|stop|uninstall
+                                          Manage the backend-owned runtime service
+  service render|prepare|register          Render or register a service definition
+  service cleanup-legacy                   Remove the old development registration
 
 Run `+"`xallet COMMAND --help`"+` for the command's arguments.
 

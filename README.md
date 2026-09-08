@@ -125,11 +125,13 @@ CLI at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 Build the independent backend with `npm run build:backend`, or just the daemon
 with `npm run build:daemon`. The daemon and CLI are placed in
 `dist/<os>-<arch>/`; reusable Package drivers are placed in `dist/packages/`.
-The backend's `xallet service render|prepare|register` commands own macOS
-`com.xallet.plist`, Linux `xalletd.service`, and the Windows `Xallet Runtime`
-task definition. Building does not register or start a service. See
-[runtime installation](doc/xallet-runtime-installation.md) for explicit paths
-and registration constraints.
+The backend's `xallet service install|upgrade|status|start|stop|uninstall`
+commands own the installed daemon, registry, Package drivers, and OS service:
+macOS `com.xallet.plist`, Linux `xalletd.service`, and the Windows `Xallet
+Runtime` task definition. `service cleanup-legacy` is the explicit cleanup
+path for the old development registration. Building does not register or start
+a service. See [runtime installation](doc/xallet-runtime-installation.md) for
+the stable layout, explicit paths, and registration constraints.
 
 The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON

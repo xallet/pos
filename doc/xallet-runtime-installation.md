@@ -85,17 +85,50 @@ the existing cross-platform/signing options in `bin/build-daemon.mjs`.
 Virtualization signing belongs to that backend build, not desktop feature
 flags or app entitlements. Backend builds do not register or start a service.
 
-These commands produce build artifacts, not a complete package-manager
-installer: the deployment must also supply the registry and the selected
-Packages' dependencies under the configured installation layout. Service
-registration does not copy binaries or registry files into that layout.
+These commands produce build artifacts, while the backend installer owns the
+copy into a stable installation layout. Install a built backend with:
 
-The current CLI implements `service render`, `prepare`, and `register`, plus
-the API-level `xallet status` check. Automated binary upgrades and explicit
-service start/stop/uninstall commands remain backend installation work; they
-are not implemented by this ownership change. Until those commands exist,
-operators manage the registered service explicitly through its OS supervisor.
-No client performs that lifecycle work on startup or exit.
+```sh
+xallet service install \
+  --artifact-dir /absolute/path/to/dist/darwin-arm64 \
+  --registry-dir /absolute/path/to/infra/registry \
+  --packages-dir /absolute/path/to/dist/packages
+```
+
+The default per-user layout is:
+
+```text
+Backend/                         installed daemon, registry, and Package drivers
+├─ bin/xalletd                   backend daemon
+├─ infra/registry                copied registry manifests
+├─ dist/packages                 copied reusable Package drivers
+└─ .xallet-install.json          backend-owned installation marker
+State/                           durable runtime state (preserved on uninstall)
+IPC/                             private Package and Interface IPC roots
+```
+
+The install command creates the runtime and service directories when needed,
+publishes the backend-owned service definition, and registers it with the
+current user's OS supervisor. `service upgrade` requires the installation
+marker, stops an active service, replaces only the installed daemon, registry,
+and Package driver artifacts, and starts the service again. It preserves the
+State and IPC roots. `service status` reports definition, supervisor, and
+`xalletd` health independently. `service start` and `service stop` ask the OS
+supervisor to act; they never spawn a private daemon. `service uninstall`
+unregisters the service and removes the marked Backend directory while
+preserving State.
+
+All lifecycle commands accept explicit `--install-root`, `--data-root`,
+`--ipc-root`, `--directory`, `--port`, and platform custody options. Upgrade
+rejects path drift from the installed backend. Install and upgrade reject
+relative source paths and symlinked source artifacts.
+
+The old development macOS registration is handled explicitly. Use
+`xallet service cleanup-legacy` to remove only
+`~/Library/LaunchAgents/com.xallet.runtime.plist`, or pass
+`--replace-legacy` to `service install`, `service upgrade`, or `service
+register`. No command silently adopts, unloads, or deletes that legacy
+registration.
 
 Desktop builds contain the client and optional browser-extension artifacts
 only. Start the backend separately before running the desktop in development.
@@ -141,7 +174,9 @@ afterward. Registration is tested with a fake runner, not by changing the
 development machine's services. Existing client-installed services are not
 automatically renamed, adopted, unloaded, or deleted. An operator must
 explicitly remove an obsolete registration before installing its replacement;
-client startup never performs that operation.
+client startup never performs that operation. `--replace-legacy` is the
+explicit exception for the retired development registration named
+`com.xallet.runtime`; it never replaces the current `com.xallet` service.
 On Linux, registration first requires `xalletd.service` to be reported as
 `not-found` with no fragment path. It then publishes the definition and invokes
 `systemctl --user enable --now` without forcing replacement. An existing unit

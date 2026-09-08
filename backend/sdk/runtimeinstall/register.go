@@ -3,8 +3,10 @@ package runtimeinstall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,10 +18,29 @@ type Registration struct {
 	Registered bool `json:"registered"`
 }
 
+// RegisterOptions controls explicit replacement of the old development
+// macOS LaunchAgent. Replacement is never inferred from an install request.
+type RegisterOptions struct {
+	ReplaceLegacy bool
+}
+
 // Register publishes and registers a per-user service. Registration does not
 // imply daemon readiness. Unsupported native platforms fail before writes.
 func Register(ctx context.Context, c Config, directory string) (Registration, error) {
-	return register(ctx, c, directory, runtime.GOOS, os.Getuid(), func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	return RegisterWithOptions(ctx, c, directory, RegisterOptions{})
+}
+
+// RegisterWithOptions registers a per-user service and optionally removes the
+// old development LaunchAgent when the caller explicitly requests it.
+func RegisterWithOptions(ctx context.Context, c Config, directory string, options RegisterOptions) (Registration, error) {
+	platform := normalizePlatform(c.Platform)
+	if platform == "" {
+		platform = runtime.GOOS
+	}
+	if platform != runtime.GOOS {
+		return Registration{}, errors.New("native registration requires the current platform")
+	}
+	result, err := register(ctx, c, directory, platform, os.Getuid(), func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 		if binary == "powershell.exe" {
 			var err error
 			binary, err = nativePowerShellPath()
@@ -33,6 +54,19 @@ func Register(ctx context.Context, c Config, directory string) (Registration, er
 		err := command.Run()
 		return output.data, err
 	})
+	if err != nil {
+		return result, err
+	}
+	if platform == "darwin" && options.ReplaceLegacy {
+		home, err := currentHome("darwin")
+		if err != nil {
+			return result, fmt.Errorf("service registered but legacy cleanup could not resolve the home directory: %w", err)
+		}
+		if err := cleanupLegacy(ctx, filepath.Join(home, "Library", "LaunchAgents"), defaultCommandRunner); err != nil {
+			return result, fmt.Errorf("service registered but legacy cleanup failed: %w", err)
+		}
+	}
+	return result, nil
 }
 
 type serviceCommandOutput struct{ data []byte }

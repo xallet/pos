@@ -163,6 +163,12 @@
   definitions may share one driver executable.
   Built drivers belong in root `dist/packages/`, not `backend/bin/`.
 - Run backend tests: `cd backend && go test ./internal/runtime ./cmd/xalletd`.
+- Backend installation is owned by the headless CLI: `xallet service install`
+  copies `xalletd`, registry files, and reusable Package drivers into the
+  stable Backend layout; `service upgrade`, `status`, `start`, `stop`, and
+  `uninstall` manage that installation and preserve the separate State root.
+  `service cleanup-legacy` or explicit `--replace-legacy` handles only the
+  old development `com.xallet.runtime` registration on macOS.
 - Managed OCI workloads are activated by submitting desired state through a
   Xallet client or the `xalletd` control-plane API. Do not add Make targets or
   shell scripts that directly own workload lifecycle.

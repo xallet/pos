@@ -125,19 +125,20 @@ The desktop must not duplicate reconciliation, package installation, process
 supervision, secrets, or placement logic. Those remain owned by `xalletd` and
 the selected standalone Packages.
 
-Headless installation now has the shared `runtimeinstall` SDK and offline
-`xallet service render`, `prepare`, and `register` commands. Registration uses
-macOS user LaunchAgents, Linux user systemd units, or Windows least-privilege
-logon tasks. Installation, durable state, and IPC roots are explicit. Existing
-registrations are not automatically replaced or adopted; registration success
-does not prove daemon readiness. Windows registration creates the task but
-does not run it immediately. Native Linux/Windows execution, Windows ACL
-validation, and explicit service adoption/replacement remain work. The desktop's
-separate service generators, bundled daemon, and automatic bootstrap paths
-have been removed; it is connection-only. The backend owns macOS
-`com.xallet.plist`, Linux `xalletd.service`, and the Windows task definition.
-Existing registrations are not automatically migrated or removed. See
-[Runtime Installation](../xallet-runtime-installation.md).
+Headless installation now has the shared `runtimeinstall` SDK and backend-owned
+`xallet service install`, `upgrade`, `status`, `start`, `stop`, and `uninstall`
+commands, alongside offline `render`, `prepare`, and `register`. Installation
+copies `xalletd`, registry files, and reusable Package drivers into a stable
+per-user Backend directory; State and IPC roots remain separate and uninstall
+preserves State. Registration uses macOS user LaunchAgents, Linux user systemd
+units, or Windows least-privilege logon tasks. Existing registrations are not
+silently replaced or adopted. `cleanup-legacy` and `--replace-legacy` are the
+explicit paths for the old `com.xallet.runtime` development registration.
+Registration success does not prove daemon readiness; `service status` reports
+supervisor state and `/healthz` independently. Native Linux/Windows execution
+and Windows ACL validation remain verification work. The desktop's separate
+service generators, bundled daemon, and automatic bootstrap paths have been
+removed; it is connection-only. See [Runtime Installation](../xallet-runtime-installation.md).
 
 ## Cluster Control Model
 
