@@ -55,6 +55,15 @@
   that do not name a graph object remain structured requirements.
 - When a product or nomenclature decision becomes clear, update the relevant product and architecture documentation in the same change. Treat that documentation as a durable part of the implementation.
 - Backend composition: keep `xalletd` as the identity, trust, graph, capability, event, audit, reconciliation, and plugin-supervision kernel. Provider-specific behavior is installed as Package plugins and selected through a `RuntimeComposition`; do not bundle provider implementations directly into the kernel.
+- Platform extensions contribute behavior to Xallet itself and are separate
+  from observed or managed Computer Packages. Their contribution points are
+  API interfaces, policy evaluators, event processors, storage backends,
+  transports, and advisory scheduling. Use `backend/protocol/extension` for
+  strict descriptors, selections, and host-bound invocation envelopes; use
+  `backend/extensions/host` for admission/lifecycle/generation fencing. A
+  descriptor or artifact never creates grants, peer membership, or authority.
+  Existing HTTP Package manifests are a transitional selection seam, not an
+  extension grant or a Package-role taxonomy for extensions.
 - Backend project boundaries: code related to one Package, Interface, Transport, or kernel concern must live in its own scoped project directory. Package projects communicate with the kernel and with trusted remote Nodes only through versioned IPC/RPC contracts; they must not import another Package's private implementation or access kernel databases directly.
 - Plugin surfaces are explicit: observation, action, reconciliation, interface,
   event-source, event-consumer, storage, and transport. A plugin request must

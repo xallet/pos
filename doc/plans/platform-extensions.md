@@ -1,7 +1,10 @@
 # Platform Extension Contracts and Execution Plan
 
-Status: proposal; planning only. No new loader, extension protocol, or runtime
-authority is implemented by this document.
+Status: implementation in progress. The initial contribution descriptor,
+host lifecycle registry, and HTTP conformance bindings are implemented. Native
+library, Go standard-loader, authenticated-RPC, WASM, composition persistence,
+and production admission bindings remain unimplemented unless explicitly noted
+below.
 
 ## Scope and vocabulary
 
@@ -112,6 +115,19 @@ implements the separate public Package request contract and is not a selectable
 `rpc` transport in that activation path. Native-library and Go-standard
 dynamic loaders are not implemented. Compiled-in interfaces already exist;
 WASM remains an exploratory additional mode, not a requirement of this matrix.
+
+The initial implementation now lives at
+[`backend/protocol/extension`](../../backend/protocol/extension),
+[`backend/extensions/host`](../../backend/extensions/host), and
+[`backend/extensions/httpbinding`](../../backend/extensions/httpbinding). It
+defines the descriptor, explicit selection mode, host-bound invocation
+generation, admission-before-activation, health checking, bounded draining,
+partial-activation rollback, and late-result fencing. The HTTP binding adapts
+the existing compiled-in and process-IPC interfaces to that same contribution
+contract. It is a conformance foundation, not yet a persisted extension
+selection section in `RuntimeComposition`; existing Package-manifest selection
+continues to own public interface replacement while that composition work is
+specified.
 
 | Mechanism | Benefit | Boundary and limitation | Proposed position |
 | --- | --- | --- | --- |
@@ -279,12 +295,16 @@ These in-process contribution bindings would be a new, explicit platform
 boundary. They do not relax the existing requirement that managed Package
 projects use IPC/RPC and avoid kernel/private implementation imports.
 
-- [ ] Agree the platform-extension vocabulary and protected kernel invariants;
-  reconcile the Package-centric passages in existing architecture docs before
-  implementation. Keep this proposal visibly separate from accepted behavior.
-- [ ] Specify one contribution descriptor and host-call envelope, plus a shared
-  conformance suite. Start with existing HTTP compiled-in/process bindings to
-  prove equal authorization and request semantics without a new loader.
+- [x] Agree the platform-extension vocabulary and protected kernel invariants.
+  `AGENTS.md` now separates extension contributions from Computer Package roles.
+- [x] Specify one contribution descriptor and host-call envelope, plus an
+  initial conformance suite. Existing HTTP compiled-in and process-IPC bindings
+  now register through the same descriptor, admission, lifecycle, and
+  generation-fencing contracts.
+- [ ] Add a persisted, distinct extension-selection section to
+  `RuntimeComposition`, with durable recovery semantics and a production
+  authority admission implementation. Do not overload Package roles or
+  reinterpret existing Package manifests as extension grants.
 - [ ] Define a pure policy or event-transform contract and representative
   fixtures. Pin ordering, replay, limits, data custody, and failure behavior.
 - [ ] Measure compiled-in and persistent-process paths, including batching,
