@@ -14,10 +14,10 @@ func TestDescriptorAndSelectionAreStrict(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := (Selection{ImplementationID: d.ID, ContributionID: "http", Mode: ModeProcessIPC, Config: json.RawMessage(`{}`)}).ValidateAgainst(d); err != nil {
+	if err := (Selection{ImplementationID: d.ID, ContributionID: "http", ContractVersion: Version, Mode: ModeProcessIPC, Config: json.RawMessage(`{}`)}).ValidateAgainst(d); err != nil {
 		t.Fatal(err)
 	}
-	for _, selection := range []Selection{{ImplementationID: d.ID, ContributionID: "http", Mode: ModeNativeLibrary}, {ImplementationID: d.ID, ContributionID: "missing", Mode: ModeProcessIPC}, {ImplementationID: d.ID, ContributionID: "http", Mode: ModeProcessIPC, Config: json.RawMessage(`{`)}} {
+	for _, selection := range []Selection{{ImplementationID: d.ID, ContributionID: "http", ContractVersion: Version, Mode: ModeNativeLibrary}, {ImplementationID: d.ID, ContributionID: "missing", ContractVersion: Version, Mode: ModeProcessIPC}, {ImplementationID: d.ID, ContributionID: "http", ContractVersion: Version, Mode: ModeProcessIPC, Config: json.RawMessage(`{`)}, {ImplementationID: d.ID, ContributionID: "http", Mode: ModeProcessIPC}} {
 		if err := selection.ValidateAgainst(d); err == nil {
 			t.Fatal("invalid selection accepted")
 		}

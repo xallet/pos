@@ -66,6 +66,7 @@ type Contribution struct {
 type Selection struct {
 	ImplementationID string          `json:"implementationId"`
 	ContributionID   string          `json:"contributionId"`
+	ContractVersion  string          `json:"contractVersion"`
 	Mode             Mode            `json:"mode"`
 	Required         bool            `json:"required"`
 	Config           json.RawMessage `json:"config,omitempty"`
@@ -120,7 +121,7 @@ func (s Selection) ValidateAgainst(d Descriptor) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	if s.ImplementationID != d.ID || !identifier(s.ContributionID) || !validMode(s.Mode) || !containsMode(d.Modes, s.Mode) || !d.hasContribution(s.ContributionID) {
+	if s.ImplementationID != d.ID || !identifier(s.ContributionID) || s.ContractVersion != Version || !validMode(s.Mode) || !containsMode(d.Modes, s.Mode) || !d.hasContribution(s.ContributionID) {
 		return fmt.Errorf("extension selection does not match admitted descriptor")
 	}
 	if len(s.Config) > 0 && !json.Valid(s.Config) {
@@ -159,7 +160,10 @@ func containsMode(values []Mode, wanted Mode) bool {
 }
 func identifier(value string) bool {
 	value = strings.TrimSpace(value)
-	return value != "" && len(value) <= 256 && !strings.ContainsAny(value, " \t\r\n/\\")
+	// Registry identities use stable reverse-domain paths such as
+	// xallet.io/api-v1. They are protocol identifiers, never filesystem paths;
+	// backslashes, whitespace, traversal, and empty segments stay forbidden.
+	return value != "" && len(value) <= 256 && !strings.ContainsAny(value, " \t\r\n\\") && !strings.Contains(value, "//") && !strings.HasPrefix(value, "/") && !strings.HasSuffix(value, "/") && !strings.Contains(value, "../")
 }
 func validPoint(value Point) bool {
 	switch value {

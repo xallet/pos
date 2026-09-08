@@ -1,10 +1,16 @@
 # Platform Extension Contracts and Execution Plan
 
-Status: implementation in progress. The initial contribution descriptor,
-host lifecycle registry, and HTTP conformance bindings are implemented. Native
-library, Go standard-loader, authenticated-RPC, WASM, composition persistence,
-and production admission bindings remain unimplemented unless explicitly noted
-below.
+Status: initial compiled-in HTTP slice complete. `xalletd` now loads separate
+extension registry declarations, persists exact extension selections in
+`RuntimeComposition`, admits and stages a complete healthy candidate
+generation, and publishes the built-in `/v1` interface only after persistence.
+The registry control projection distinguishes available, selected, and active
+extensions without exposing configuration, paths, or secrets. Native library,
+Go standard-loader, process bindings, authenticated RPC, WASM, and the other
+contribution points remain explicitly unavailable unless noted below.
+
+The accepted product boundary and implementation rules are in
+[ADR 0001: Platform extensions are a separate declarative composition plane](../adr/0001-platform-extension-composition.md).
 
 ## Scope and vocabulary
 

@@ -58,12 +58,22 @@ type Registry struct {
 	mu        sync.Mutex
 	admission Admission
 	active    map[string]active
+	prepared  *Prepared
 	next      uint64
 }
 
 type active struct {
 	instance Instance
 	runtime  Runtime
+}
+
+// Prepared is a healthy but unpublished generation. The caller must either
+// Commit it after durable desired-state persistence or Abort it. It keeps the
+// prior generation serving throughout persistence.
+type Prepared struct {
+	registry *Registry
+	values   map[string]active
+	closed   bool
 }
 
 func New(admission Admission) *Registry {
@@ -76,8 +86,18 @@ func New(admission Admission) *Registry {
 // It never attempts unsafe in-process unloading: callers must not select a
 // binding that cannot be replaced live.
 func (r *Registry) Apply(ctx context.Context, registrations []Registration) error {
+	prepared, err := r.Prepare(ctx, registrations)
+	if err != nil {
+		return err
+	}
+	return prepared.Commit(ctx)
+}
+
+// Prepare admits, activates, and health-checks every candidate contribution
+// without making it visible. Only one candidate may be staged at a time.
+func (r *Registry) Prepare(ctx context.Context, registrations []Registration) (*Prepared, error) {
 	if r == nil || r.admission == nil {
-		return errors.New("extension host admission is required")
+		return nil, errors.New("extension host admission is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -85,26 +105,81 @@ func (r *Registry) Apply(ctx context.Context, registrations []Registration) erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
+	}
+	if r.prepared != nil {
+		return nil, errors.New("an extension generation is already prepared")
 	}
 	next, err := r.activateLocked(ctx, registrations)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	prepared := &Prepared{registry: r, values: next}
+	r.prepared = prepared
+	return prepared, nil
+}
+
+// Commit atomically publishes a prepared generation after the caller has
+// made its desired selection durable. Replacement cleanup is best-effort and
+// reported to the caller without rolling back the already-published fence.
+func (p *Prepared) Commit(ctx context.Context) error {
+	if p == nil || p.registry == nil {
+		return errors.New("prepared extension generation is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r := p.registry
+	r.mu.Lock()
+	if p.closed || r.prepared != p {
+		r.mu.Unlock()
+		return errors.New("prepared extension generation is no longer active")
 	}
 	old := r.active
-	r.active = next
+	r.active = p.values
+	r.prepared = nil
+	p.closed = true
+	r.mu.Unlock()
+	return r.cleanup(ctx, old, p.values)
+}
+
+// Abort discards an unpublished generation and leaves the prior active
+// generation untouched.
+func (p *Prepared) Abort(ctx context.Context) error {
+	if p == nil || p.registry == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r := p.registry
+	r.mu.Lock()
+	if p.closed || r.prepared != p {
+		r.mu.Unlock()
+		return nil
+	}
+	r.prepared = nil
+	p.closed = true
+	r.mu.Unlock()
+	return r.cleanup(ctx, p.values, nil)
+}
+
+func (r *Registry) cleanup(ctx context.Context, old, next map[string]active) error {
+	var cleanupErrors []error
 	for id, prior := range old {
 		if current, retained := next[id]; retained && current.instance.Generation == prior.instance.Generation {
 			continue
 		}
-		// Old calls are fenced by generation before lifecycle cleanup. A failed
-		// cleanup is observable to the caller but cannot reactivate the old one.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		_ = prior.runtime.Drain(cleanup)
-		_ = prior.runtime.Stop(cleanup)
+		if err := prior.runtime.Drain(cleanup); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("drain extension %s: %w", id, err))
+		}
+		if err := prior.runtime.Stop(cleanup); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("stop extension %s: %w", id, err))
+		}
 		cancel()
 	}
-	return nil
+	return errors.Join(cleanupErrors...)
 }
 
 func (r *Registry) activateLocked(ctx context.Context, registrations []Registration) (map[string]active, error) {
@@ -179,6 +254,21 @@ func (r *Registry) Active() []Active {
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
 	return values
+}
+
+// RuntimeFor returns a host-owned runtime only to the extension host that
+// published it. It is not a general extension-to-extension discovery API.
+func (r *Registry) RuntimeFor(implementationID, contributionID string) (Runtime, bool) {
+	if r == nil {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	active, found := r.active[implementationID+":"+contributionID]
+	if !found {
+		return nil, false
+	}
+	return active.runtime, true
 }
 
 // Accepts reports whether an invocation belongs to the active generation.

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	extension "github.com/akive/xallet/backend/protocol/extension"
 	"gopkg.in/yaml.v3"
 )
 
@@ -41,6 +42,7 @@ type RuntimeComposition struct {
 	ID                   string                        `json:"id,omitempty" yaml:"id,omitempty"`
 	Revision             uint64                        `json:"revision,omitempty" yaml:"revision,omitempty"`
 	Packages             []CompositionPackageReference `json:"packages,omitempty" yaml:"packages,omitempty"`
+	Extensions           []extension.Selection         `json:"extensions,omitempty" yaml:"extensions,omitempty"`
 	RequiredCapabilities []string                      `json:"requiredCapabilities,omitempty" yaml:"requiredCapabilities,omitempty"`
 	Configured           bool                          `json:"-" yaml:"-"`
 }
@@ -54,11 +56,15 @@ type RuntimeCompositionMutation struct {
 }
 
 func (c RuntimeComposition) Enabled() bool {
-	return c.Configured || len(c.Packages) > 0 || len(c.RequiredCapabilities) > 0
+	return c.Configured || len(c.Packages) > 0 || len(c.Extensions) > 0 || len(c.RequiredCapabilities) > 0
 }
 
 func cloneRuntimeComposition(value RuntimeComposition) RuntimeComposition {
 	value.Packages = append([]CompositionPackageReference(nil), value.Packages...)
+	value.Extensions = append([]extension.Selection(nil), value.Extensions...)
+	for index := range value.Extensions {
+		value.Extensions[index].Config = append([]byte(nil), value.Extensions[index].Config...)
+	}
 	value.RequiredCapabilities = append([]string(nil), value.RequiredCapabilities...)
 	return value
 }
@@ -124,6 +130,20 @@ func validateRuntimeComposition(composition RuntimeComposition) error {
 			return fmt.Errorf("composition Package %q is selected more than once", id)
 		}
 		seen[id] = struct{}{}
+	}
+	selectedExtensions := make(map[string]struct{}, len(composition.Extensions))
+	for _, selection := range composition.Extensions {
+		if strings.TrimSpace(selection.ImplementationID) == "" || strings.TrimSpace(selection.ContributionID) == "" || strings.TrimSpace(selection.ContractVersion) == "" {
+			return fmt.Errorf("composition extension implementationId, contributionId, and contractVersion are required")
+		}
+		key := selection.ImplementationID + "\x00" + selection.ContributionID
+		if _, exists := selectedExtensions[key]; exists {
+			return fmt.Errorf("composition extension %q contribution %q is selected more than once", selection.ImplementationID, selection.ContributionID)
+		}
+		selectedExtensions[key] = struct{}{}
+		if len(selection.Config) > 0 && !json.Valid(selection.Config) {
+			return fmt.Errorf("composition extension %q config must be JSON", selection.ImplementationID)
+		}
 	}
 	return nil
 }

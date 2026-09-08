@@ -15,61 +15,67 @@ import (
 	"sync"
 	"time"
 
+	extensionhost "github.com/akive/xallet/backend/extensions/host"
 	"github.com/akive/xallet/backend/internal/display"
 	packagekernel "github.com/akive/xallet/backend/kernel"
+	extension "github.com/akive/xallet/backend/protocol/extension"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	transportipc "github.com/akive/xallet/backend/transport/ipc"
 	"github.com/go-webauthn/webauthn/protocol"
 )
 
 type Server struct {
-	host                      HostKind
-	catalog                   Catalog
-	store                     *Store
-	controlEvents             packagekernel.ControlEventStore
-	supervisor                *Supervisor
-	engines                   *EngineRegistry
-	planner                   PocketPlanner
-	containerEngines          *ContainerEngineRegistry
-	pocketController          *PocketController
-	controlAdvertiseURL       string
-	ingressCounter            uint64
-	ingressTransport          http.RoundTripper
-	adminToken                string
-	requireAdmin              bool
-	passkeyRPID               string
-	passkeyOrigins            []string
-	surfaceRuntime            *DisplaySurfaceRuntime
-	surfaceMu                 sync.Mutex
-	surfaces                  map[string]*DisplaySurfaceHandle
-	surfaceAccess             map[string]display.AccessGrantReferences
-	displayArtifactDir        string
-	artifactMu                sync.Mutex
-	displayArtifacts          map[string]displayArtifactRecord
-	viewerMu                  sync.Mutex
-	displayViewers            map[string]display.ViewerSession
-	displayViewerCredentials  map[string]displayViewerCredential
-	displayWebRTCProvider     WebRTCSignalingProvider
-	signalingMu               sync.Mutex
-	signalingQueues           map[string][]display.WebRTCSignalingMessage
-	displayRateMu             sync.Mutex
-	displayRate               map[string]displayRateWindow
-	recordingMu               sync.Mutex
-	displayRecordings         map[string]displayRecordingRecord
-	displayProviderHTTPClient *http.Client
-	displayProviderWait       func(context.Context, string) error
-	interfacePlugins          []InterfacePlugin
-	interfaceMu               sync.Mutex
-	baseInterfacePlugins      []InterfacePlugin
-	baseInterfacesCaptured    bool
-	interfaceRouter           http.Handler
-	externalInterfaceIDs      map[string]struct{}
-	interfaceFacadeMu         sync.Mutex
-	interfaceFacadeServer     *transportipc.PluginServer
-	interfaceFacadeDone       chan error
-	composition               RuntimeComposition
-	activePluginEntries       []PluginManifest
-	compositionMu             sync.RWMutex
+	host                       HostKind
+	catalog                    Catalog
+	store                      *Store
+	controlEvents              packagekernel.ControlEventStore
+	supervisor                 *Supervisor
+	engines                    *EngineRegistry
+	planner                    PocketPlanner
+	containerEngines           *ContainerEngineRegistry
+	pocketController           *PocketController
+	controlAdvertiseURL        string
+	ingressCounter             uint64
+	ingressTransport           http.RoundTripper
+	adminToken                 string
+	requireAdmin               bool
+	passkeyRPID                string
+	passkeyOrigins             []string
+	surfaceRuntime             *DisplaySurfaceRuntime
+	surfaceMu                  sync.Mutex
+	surfaces                   map[string]*DisplaySurfaceHandle
+	surfaceAccess              map[string]display.AccessGrantReferences
+	displayArtifactDir         string
+	artifactMu                 sync.Mutex
+	displayArtifacts           map[string]displayArtifactRecord
+	viewerMu                   sync.Mutex
+	displayViewers             map[string]display.ViewerSession
+	displayViewerCredentials   map[string]displayViewerCredential
+	displayWebRTCProvider      WebRTCSignalingProvider
+	signalingMu                sync.Mutex
+	signalingQueues            map[string][]display.WebRTCSignalingMessage
+	displayRateMu              sync.Mutex
+	displayRate                map[string]displayRateWindow
+	recordingMu                sync.Mutex
+	displayRecordings          map[string]displayRecordingRecord
+	displayProviderHTTPClient  *http.Client
+	displayProviderWait        func(context.Context, string) error
+	interfacePlugins           []InterfacePlugin
+	interfaceMu                sync.Mutex
+	baseInterfacePlugins       []InterfacePlugin
+	baseInterfacesCaptured     bool
+	interfaceRouter            http.Handler
+	externalInterfaceIDs       map[string]struct{}
+	interfaceFacadeMu          sync.Mutex
+	interfaceFacadeServer      *transportipc.PluginServer
+	interfaceFacadeDone        chan error
+	composition                RuntimeComposition
+	activePluginEntries        []PluginManifest
+	extensionHost              *extensionhost.Registry
+	activeExtensionSelections  []extension.Selection
+	extensionStatusMu          sync.Mutex
+	extensionLifecycleWarnings []string
+	compositionMu              sync.RWMutex
 }
 
 // StartInterfaceFacade starts the private host callback socket used by
@@ -186,6 +192,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		passkeyRPID:              "localhost",
 		passkeyOrigins:           []string{"http://localhost:8090"},
 	}
+	server.extensionHost = extensionhost.New(serverExtensionAdmission{server: server})
 	return server
 }
 
@@ -276,10 +283,40 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 	if err != nil {
 		return RuntimeComposition{}, nil, err
 	}
+	if _, err := s.extensionRegistrations(composition); err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	preparedExtensions, err := s.prepareRuntimeExtensions(ctx, composition)
+	if err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	extensionsCommitted := false
+	defer func() {
+		if !extensionsCommitted {
+			recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			if abortErr := preparedExtensions.Abort(recoveryCtx); abortErr != nil {
+				s.recordExtensionLifecycleWarning(abortErr)
+			}
+			cancel()
+		}
+	}()
 	var accepted RuntimeComposition
 	if err := s.supervisor.applyPluginComposition(ctx, active, func() error {
 		var persistErr error
 		accepted, persistErr = s.store.SetDesiredRuntimeComposition(composition, mutation.ExpectedRevision)
+		if persistErr != nil {
+			return persistErr
+		}
+		if commitErr := preparedExtensions.Commit(ctx); commitErr != nil {
+			s.recordExtensionLifecycleWarning(commitErr)
+		}
+		extensionsCommitted = true
+		s.activeExtensionSelections = cloneExtensionSelections(composition.Extensions)
+		if len(composition.Extensions) > 0 {
+			if err := s.publishExtensionHTTP(); err != nil {
+				return err
+			}
+		}
 		return persistErr
 	}); err != nil {
 		return RuntimeComposition{}, nil, err
@@ -319,7 +356,11 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 		}
 		s.surfaceRuntime.SetNativeDisplayFallback(!accepted.Configured)
 	}
-	s.syncExternalInterfacePackages(active)
+	if len(accepted.Extensions) == 0 {
+		s.syncExternalInterfacePackages(active)
+	} else if err := s.publishExtensionHTTP(); err != nil {
+		return RuntimeComposition{}, nil, err
+	}
 	return cloneRuntimeComposition(accepted), append([]PluginManifest(nil), active...), nil
 }
 

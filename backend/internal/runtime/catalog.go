@@ -15,11 +15,12 @@ import (
 )
 
 type Catalog struct {
-	loads           []Manifest
-	registryEntries []RegistryManifest
-	pluginEntries   []PluginManifest
-	registrySource  string
-	pluginTrust     RegistryTrustPolicy
+	loads            []Manifest
+	registryEntries  []RegistryManifest
+	pluginEntries    []PluginManifest
+	extensionEntries []ExtensionManifest
+	registrySource   string
+	pluginTrust      RegistryTrustPolicy
 }
 
 func NewCatalog(loads []Manifest) Catalog {
@@ -66,6 +67,21 @@ func (c Catalog) RegistryEntries() []RegistryManifest {
 
 func (c Catalog) RegistrySource() string {
 	return c.registrySource
+}
+
+func (c Catalog) ExtensionEntries() []ExtensionManifest {
+	values := make([]ExtensionManifest, len(c.extensionEntries))
+	copy(values, c.extensionEntries)
+	return values
+}
+
+func (c Catalog) Extension(id string) (ExtensionManifest, bool) {
+	for _, entry := range c.extensionEntries {
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+	return ExtensionManifest{}, false
 }
 
 func (c Catalog) List() []Manifest {

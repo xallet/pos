@@ -102,6 +102,9 @@ func main() {
 		log.Fatalf("start Interface host facade: %v", err)
 	}
 	server.SetRuntimeComposition(composition, activePlugins)
+	if err := server.ApplyRuntimeExtensions(ctx, composition); err != nil {
+		log.Fatalf("activate platform extensions: %v", err)
+	}
 	if rpID := strings.TrimSpace(os.Getenv("XALLET_PASSKEY_RP_ID")); rpID != "" {
 		origins := strings.Split(os.Getenv("XALLET_PASSKEY_ORIGINS"), ",")
 		server.SetPasskeyRelyingParty(rpID, origins...)

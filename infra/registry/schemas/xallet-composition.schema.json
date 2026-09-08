@@ -21,6 +21,22 @@
         }
       }
     },
+    "extensions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["implementationId", "contributionId", "contractVersion", "mode", "required"],
+        "properties": {
+          "implementationId": {"type": "string", "minLength": 1},
+          "contributionId": {"type": "string", "minLength": 1},
+          "contractVersion": {"const": "xallet.extension.v1"},
+          "mode": {"enum": ["compiled-in", "process-stdio", "process-ipc", "authenticated-rpc", "native-library", "go-plugin"]},
+          "required": {"type": "boolean"},
+          "config": {"type": "object"}
+        }
+      }
+    },
     "requiredCapabilities": {
       "type": "array",
       "items": {"type": "string"},

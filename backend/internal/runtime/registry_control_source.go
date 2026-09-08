@@ -24,9 +24,10 @@ func (source registryControlSource) RegistryComposition(ctx context.Context, met
 		copy(active, source.server.activePluginEntries)
 		source.server.compositionMu.RUnlock()
 		payload, err := json.Marshal(map[string]any{
-			"schema":         "xallet.runtime.composition.v1",
-			"composition":    composition,
-			"activePackages": active,
+			"schema":             "xallet.runtime.composition.v1",
+			"composition":        composition,
+			"activePackages":     active,
+			"platformExtensions": source.server.ExtensionStatuses(),
 		})
 		return httpinterface.RegistryControlResponse{Payload: payload, Status: http.StatusOK}, err
 	}

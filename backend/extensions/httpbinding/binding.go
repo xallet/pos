@@ -18,27 +18,28 @@ const ContributionID = "http-routes"
 // caller declares whether this implementation was compiled in or reached via
 // a process binding; that mode is verified rather than inferred or downgraded.
 type Factory struct {
-	implementationID string
-	mode             extension.Mode
-	plugin           httpinterface.Plugin
+	descriptor extension.Descriptor
+	plugin     httpinterface.Plugin
 }
 
-func New(implementationID string, mode extension.Mode, plugin httpinterface.Plugin) (*Factory, error) {
+func New(descriptor extension.Descriptor, plugin httpinterface.Plugin) (*Factory, error) {
 	if plugin == nil {
 		return nil, fmt.Errorf("HTTP extension plugin is required")
 	}
-	descriptor := extensionDescriptor(implementationID, mode, plugin)
 	if err := descriptor.Validate(); err != nil {
 		return nil, err
 	}
-	return &Factory{implementationID: implementationID, mode: mode, plugin: plugin}, nil
+	if plugin.Descriptor().Version != descriptor.Version {
+		return nil, fmt.Errorf("HTTP extension version must match its declared implementation")
+	}
+	return &Factory{descriptor: descriptor, plugin: plugin}, nil
 }
 
 func (f *Factory) Descriptor() extension.Descriptor {
 	if f == nil {
 		return extension.Descriptor{}
 	}
-	return extensionDescriptor(f.implementationID, f.mode, f.plugin)
+	return f.descriptor
 }
 
 func (f *Factory) Activate(_ context.Context, instance host.Instance) (host.Runtime, error) {
@@ -49,20 +50,6 @@ func (f *Factory) Activate(_ context.Context, instance host.Instance) (host.Runt
 		return nil, err
 	}
 	return &runtime{plugin: f.plugin}, nil
-}
-
-func extensionDescriptor(id string, mode extension.Mode, plugin httpinterface.Plugin) extension.Descriptor {
-	version := "1"
-	if plugin != nil && plugin.Descriptor().Version != "" {
-		version = plugin.Descriptor().Version
-	}
-	return extension.Descriptor{
-		Protocol: extension.Version, ID: id, Version: version, Modes: []extension.Mode{mode},
-		Contributions: []extension.Contribution{{
-			ID: ContributionID, Point: extension.PointAPIInterface, ContractVersion: extension.Version,
-			HostOperations: []string{"interface.http"},
-		}},
-	}
 }
 
 type runtime struct{ plugin httpinterface.Plugin }

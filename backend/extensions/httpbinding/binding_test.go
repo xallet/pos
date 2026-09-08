@@ -19,18 +19,22 @@ func (allow) AdmitExtension(context.Context, extension.Descriptor, extension.Sel
 }
 
 func selection(id string, mode extension.Mode) extension.Selection {
-	return extension.Selection{ImplementationID: id, ContributionID: ContributionID, Mode: mode}
+	return extension.Selection{ImplementationID: id, ContributionID: ContributionID, ContractVersion: extension.Version, Mode: mode}
+}
+
+func descriptor(id string, mode extension.Mode) extension.Descriptor {
+	return extension.Descriptor{Protocol: extension.Version, ID: id, Version: "1.0.0", Modes: []extension.Mode{mode}, Contributions: []extension.Contribution{{ID: ContributionID, Point: extension.PointAPIInterface, ContractVersion: extension.Version, HostOperations: []string{"interface.http"}}}}
 }
 
 func TestCompiledAndProcessHTTPBindingsConformToOneContribution(t *testing.T) {
-	compiled, err := New("builtin-v1", extension.ModeCompiledIn, httpinterface.NewV1Plugin())
+	compiled, err := New(descriptor("builtin-v1", extension.ModeCompiledIn), httpinterface.NewV1Plugin())
 	if err != nil {
 		t.Fatal(err)
 	}
 	processPlugin := httpinterface.NewProcessPlugin(httpinterface.Descriptor{ID: "external-v1", Version: "1.0.0", Prefix: "/external"}, func(_ context.Context, request interfaceprotocol.Request) (interfaceprotocol.Response, error) {
 		return interfaceprotocol.NewResponse(request, http.StatusOK, nil, []byte("ok")), nil
 	})
-	process, err := New("external-v1", extension.ModeProcessIPC, processPlugin)
+	process, err := New(descriptor("external-v1", extension.ModeProcessIPC), processPlugin)
 	if err != nil {
 		t.Fatal(err)
 	}

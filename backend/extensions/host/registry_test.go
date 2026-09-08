@@ -21,11 +21,13 @@ func (a *testAdmission) AdmitExtension(context.Context, extension.Descriptor, ex
 type testRuntime struct {
 	drain, stop int
 	healthErr   error
+	drainErr    error
+	stopErr     error
 }
 
 func (r *testRuntime) Health(context.Context) error { return r.healthErr }
-func (r *testRuntime) Drain(context.Context) error  { r.drain++; return nil }
-func (r *testRuntime) Stop(context.Context) error   { r.stop++; return nil }
+func (r *testRuntime) Drain(context.Context) error  { r.drain++; return r.drainErr }
+func (r *testRuntime) Stop(context.Context) error   { r.stop++; return r.stopErr }
 
 type testFactory struct {
 	descriptor extension.Descriptor
@@ -46,7 +48,7 @@ func testDescriptor() extension.Descriptor {
 	return extension.Descriptor{Protocol: extension.Version, ID: "http", Version: "1", Modes: []extension.Mode{extension.ModeCompiledIn}, Contributions: []extension.Contribution{{ID: "routes", Point: extension.PointAPIInterface, ContractVersion: extension.Version}}}
 }
 func testRegistration(factory *testFactory) Registration {
-	return Registration{Factory: factory, Selection: extension.Selection{ImplementationID: "http", ContributionID: "routes", Mode: extension.ModeCompiledIn}}
+	return Registration{Factory: factory, Selection: extension.Selection{ImplementationID: "http", ContributionID: "routes", ContractVersion: extension.Version, Mode: extension.ModeCompiledIn}}
 }
 
 func TestAdmissionPrecedesActivationAndFencesReplacement(t *testing.T) {
@@ -96,5 +98,46 @@ func TestFailedActivationCleansUpEarlierInstances(t *testing.T) {
 	}
 	if firstRuntime.drain != 1 || firstRuntime.stop != 1 || len(registry.Active()) != 0 {
 		t.Fatal("partially activated extension leaked")
+	}
+}
+
+func TestPreparedGenerationDoesNotReplaceActiveUntilCommit(t *testing.T) {
+	registry := New(&testAdmission{})
+	firstRuntime := &testRuntime{}
+	if err := registry.Apply(context.Background(), []Registration{testRegistration(&testFactory{descriptor: testDescriptor(), runtime: firstRuntime})}); err != nil {
+		t.Fatal(err)
+	}
+	first := registry.Active()[0]
+	secondRuntime := &testRuntime{}
+	prepared, err := registry.Prepare(context.Background(), []Registration{testRegistration(&testFactory{descriptor: testDescriptor(), runtime: secondRuntime})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active := registry.Active(); len(active) != 1 || active[0].Generation != first.Generation {
+		t.Fatalf("prepared generation was published early: %+v", active)
+	}
+	if err := prepared.Abort(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if firstRuntime.stop != 0 || secondRuntime.stop != 1 {
+		t.Fatal("abort did not retain prior runtime and clean staged runtime")
+	}
+}
+
+func TestCommitReturnsCleanupErrorsAfterPublishingFence(t *testing.T) {
+	registry := New(&testAdmission{})
+	oldRuntime := &testRuntime{stopErr: errors.New("cannot stop")}
+	if err := registry.Apply(context.Background(), []Registration{testRegistration(&testFactory{descriptor: testDescriptor(), runtime: oldRuntime})}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := registry.Prepare(context.Background(), []Registration{testRegistration(&testFactory{descriptor: testDescriptor(), runtime: &testRuntime{}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.Commit(context.Background()); err == nil {
+		t.Fatal("cleanup error was hidden")
+	}
+	if active := registry.Active(); len(active) != 1 || active[0].Generation == 1 {
+		t.Fatalf("cleanup failure rolled back published fence: %+v", active)
 	}
 }

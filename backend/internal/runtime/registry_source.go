@@ -33,11 +33,12 @@ type RegistrySource interface {
 }
 
 type RegistryBundle struct {
-	Schema    string             `json:"schema"`
-	Source    string             `json:"source,omitempty"`
-	FetchedAt string             `json:"fetchedAt,omitempty"`
-	Services  []RegistryManifest `json:"services"`
-	Plugins   []PluginManifest   `json:"plugins,omitempty"`
+	Schema     string              `json:"schema"`
+	Source     string              `json:"source,omitempty"`
+	FetchedAt  string              `json:"fetchedAt,omitempty"`
+	Services   []RegistryManifest  `json:"services"`
+	Plugins    []PluginManifest    `json:"plugins,omitempty"`
+	Extensions []ExtensionManifest `json:"extensions,omitempty"`
 }
 
 type FilesystemRegistrySource struct {
@@ -53,9 +54,10 @@ func (s FilesystemRegistrySource) Description() string {
 }
 
 type BundleRegistrySource struct {
-	Path    string
-	Entries []RegistryManifest
-	Plugins []PluginManifest
+	Path       string
+	Entries    []RegistryManifest
+	Plugins    []PluginManifest
+	Extensions []ExtensionManifest
 }
 
 func (s BundleRegistrySource) Load(_ context.Context) ([]RegistryManifest, error) {
@@ -186,6 +188,23 @@ func NewCatalogFromSource(ctx context.Context, source RegistrySource) (Catalog, 
 		}
 		catalog.pluginEntries = plugins
 		catalog.pluginTrust = trustPolicy
+	}
+	if extensionSource, ok := source.(ExtensionRegistrySource); ok {
+		extensions, extensionErr := extensionSource.LoadExtensions(ctx)
+		if extensionErr != nil {
+			return Catalog{}, fmt.Errorf("load extensions from %s: %w", source.Description(), extensionErr)
+		}
+		seen := make(map[string]struct{}, len(extensions))
+		for _, extension := range extensions {
+			if err := validateExtensionManifest(extension); err != nil {
+				return Catalog{}, fmt.Errorf("extension %s: %w", extension.ID, err)
+			}
+			if _, exists := seen[extension.ID]; exists {
+				return Catalog{}, fmt.Errorf("duplicate extension id %q", extension.ID)
+			}
+			seen[extension.ID] = struct{}{}
+		}
+		catalog.extensionEntries = extensions
 	}
 	return catalog, nil
 }
