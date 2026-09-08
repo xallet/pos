@@ -3,6 +3,15 @@
 ## Product Frame
 - Xallet is a wallet for digital life: a control and command center for digital accounts, provider identities, account data, services, and user-authorized actions.
 - Treat social accounts, financial accounts, browser profiles, storage accounts, WhatsApp, Telegram, browser extensions, local scripts, webhooks, and model runtimes as provider adapters into Xallet.
+- Distribution centers on reusable backend SDKs, frontend/native SDKs,
+  extension libraries, and binaries that other applications can incorporate.
+  Existing Xallet applications are reference consumers; reusable behavior
+  belongs outside their screens and app-specific modules. See
+  `doc/sdk-and-extension-model.md` for the accepted direction and extraction plan.
+- An integrating application may enroll as a Link peer with its own protected
+  identity and user-granted capabilities. Importing an SDK does not enroll or
+  authorize a peer. Browser Passport imports browser data; credential and
+  session connections require separate supported adapters and scoped grants.
 - `xalletd` is the Xallet shell/node runtime. It is the Main peer on a Host Node or the Sync peer on a Guest Node, including inside/beside macOS, Windows, Linux, and cloud/server placements.
 - Desktop, browser extensions, and the iOS app are Link peers. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
 - Xallet owns the Entity graph, Profiles, managing Identities, provider account links, peer membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. A Profile is the user-facing subject within an Entity; a managing Identity is distinct from a peer's cryptographic identity.
@@ -142,6 +151,7 @@
 - Build all registry Package drivers referenced by the manifests:
   `npm run build:packages`. Package definitions are declarative; multiple
   definitions may share one driver executable.
+  Built drivers belong in root `dist/packages/`, not `backend/bin/`.
 - Run backend tests: `cd backend && go test ./internal/runtime ./cmd/xalletd`.
 - Managed OCI workloads are activated by submitting desired state through a
   Xallet client or the `xalletd` control-plane API. Do not add Make targets or

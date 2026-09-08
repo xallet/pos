@@ -15,7 +15,7 @@ capabilities:
   - health
 provides:
   - filesystem.volume
-executable: backend/bin/xallet-package-filesystem-organizer
+executable: dist/packages/xallet-package-filesystem-organizer
 transport: ipc
 permissions:
   - filesystem:write

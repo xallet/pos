@@ -27,6 +27,6 @@ config:
       manager: chocolatey
       package: python
       binary: python
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

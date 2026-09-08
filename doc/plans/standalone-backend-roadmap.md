@@ -70,31 +70,39 @@ policy, and Windows restricted-token plus filesystem/network enforcement.
 The desktop client is not a prerequisite for any of these behaviors. It is a
 Link peer and presentation layer over the headless contracts.
 
-The composable HTTP boundary is also being enforced incrementally. Entity,
-account-link, grant, route, delivery, quarantine, audit, event, node,
-pairing, replication, sync, ingress configuration, and Link command surfaces
-now run through independently selectable Interface Packages. The remaining
-legacy routes are the larger runtime/data-plane surfaces: mutating Pocket Item
-actions, remaining Load logs/desired/placement operations, and Guest Node
-management. Single-node detail, Pocket-scoped route leases, and the stable
-Load detail/action paths now run through typed Interface Package dispatchers;
-the remaining fallback handlers are retained only for provider-specific
-operations that have not yet received equivalent contracts.
+The composable HTTP boundary is now enforced across the runtime/data-plane
+surfaces. Entity, account-link, grant, route, delivery, quarantine, audit,
+event, node, pairing, replication, sync, ingress configuration, Link commands,
+Pocket actions, Load placement/actions, and Guest Computer management run
+through independently selectable Interface Packages. Core transport entrypoints
+remain deliberately outside that surface: health/discovery, peer gateway,
+entity ingress proxy, and signed peer protocol callbacks.
 Host-load observation, Pocket and Load collection/command/exec/detail/status,
 Load logs/desired-state, container-engine inventory and operation, Worker handoff, and managed
 Volume/snapshot, virtual-disk/provider-drive, and display routes now have typed
 Interface Package facades; their provider and kernel mechanics remain unchanged
 until the remaining surfaces have equivalent contract coverage.
-Load placement, candidate, observation, failover-assessment, replica-read, and
-Pocket route-lease projections are also typed; placement mutations, scaling,
-remote log ingestion, and Guest Node management remain in the legacy fallback
-surface pending their operation-specific contracts.
+Load placement, candidate, observation, failover-assessment, replica-read,
+Pocket route-lease projections, placement mutations, scaling, placement logs,
+Worker execution/handoff, VM snapshot actions, scoped authorization, and
+signed remote log ingestion are typed. The process-backed `xallet-api-v1`
+Interface Package now calls named host facade methods over private IPC; the
+remaining work is release hardening and deeper runtime capability coverage,
+not HTTP ownership in the kernel.
+
+The process-backed HTTP Interface is now complete for V1: requests cross a
+typed `xallet.interface.v1` payload through the existing supervised Package
+IPC transport, with credentials stripped and response sizes bounded. The
+selected `xallet.io/api-v1` Package calls back through named facade methods on
+a private host IPC endpoint; xalletd still owns the public listener,
+authentication, CORS, audit, and lifecycle. The built-in V1 interface remains
+the fallback when its external artifact is not installed.
 
 The repository also ships `backend/cmd/xallet`, a thin headless `/v1` client.
 It establishes or inspects Entity ownership, observes Computers and Package
-graphs, submits Pocket JSON, requests Load/Pocket actions, and follows durable
-Operations without accessing the control-plane database or Package IPC. Build
-it at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
+graphs, submits Pocket JSON or YAML, requests Load/Pocket actions, and follows
+durable Operations without accessing the control-plane database or Package IPC.
+Build it at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
 ## Deferred Desktop Client Scope
 
@@ -109,11 +117,24 @@ Its work is intentionally client-facing:
   Manager IDs, adapter names, route leases, or provider-native details;
 - live Operation progress and blocked/requires-approval explanations;
 - menu-bar/background-peer lifecycle and reconnect behavior; and
+- preserving selected runtime settings, including `XALLET_IPC_ROOT`, when
+  generating or updating platform service configuration; and
 - generated v1 client types and contract tests against the standalone API.
 
 The desktop must not duplicate reconciliation, package installation, process
 supervision, secrets, or placement logic. Those remain owned by `xalletd` and
 the selected standalone Packages.
+
+Headless installation now has the shared `runtimeinstall` SDK and offline
+`xallet service render`, `prepare`, and `register` commands. Registration uses
+macOS user LaunchAgents, Linux user systemd units, or Windows least-privilege
+logon tasks. Installation, durable state, and IPC roots are explicit. Existing
+registrations are not automatically replaced or adopted; registration success
+does not prove daemon readiness. Windows registration creates the task but
+does not run it immediately. Native Linux/Windows execution, Windows ACL
+validation, service adoption/replacement, and migration of the desktop's
+separate generators remain work. These must preserve singleton attach behavior
+rather than create a second daemon.
 
 ## Cluster Control Model
 
@@ -335,19 +356,19 @@ live-volume migration and automatic failover remain intentionally unsupported.
 
 ## Operator Surface
 
-HTTP remains the authoritative interface. A future `xallet` CLI should be a
-thin client over these APIs and should cover:
+HTTP remains the authoritative interface. The shipped `xallet` CLI is a thin
+client over these APIs. Its current product commands include:
 
 ```text
 xallet status
-xallet workload list
-xallet workload start <id>
-xallet workload stop <id>
-xallet workload logs <id>
-xallet application plan <file>
-xallet application up <id>
-xallet application down <id>
-xallet delivery approve <id>
+xallet computers list
+xallet packages list
+xallet pockets apply <file>
+xallet pockets start <id>
+xallet pockets stop <id>
+xallet loads list
+xallet operations show <id>
+xallet operations wait <id> --timeout 5m
 ```
 
 The CLI must not introduce behavior that is unavailable to other API clients.
@@ -372,4 +393,56 @@ workloads, startup readiness enforcement, bounded health inspection, repair,
 and aggregate Pocket health. Registry workloads share the application
 controller used by multi-service Pockets, including engine placement,
 inspection, repair, logs, published ports, and volumes. The next backend slice
-is the remaining local application runtime and cross-host control-plane depth.
+is release hardening for the headless path, followed by the remaining local
+application runtime and cross-host control-plane depth.
+
+Headless release hardening now includes live Interface router replacement and
+restoration, authentication for custom external prefixes, pre-activation prefix
+validation, and bounded Package invocation draining on stop. New invocations
+are rejected during draining; a drain timeout preserves the process and reopens
+admission. Replacement is not yet a zero-interruption rollout, and a multi-Package
+composition change now attempts bounded restoration if a later Package startup
+fails or the accepted revision cannot be persisted. Crash-safe recovery across
+the activation/persistence boundary is still unfinished.
+
+Verification on 2026-09-07:
+
+- The full Go backend suite passed, as did the Package-boundary checker and
+  shared runtime TypeScript compilation.
+- All 29 registry-referenced Go Package drivers built on macOS arm64.
+- The canonical daemon command built for macOS arm64, Linux amd64, and Windows
+  amd64. Linux and Windows results are cross-compilation, not native runtime tests.
+- An isolated filesystem-backed macOS daemon started with the external V1
+  Interface Package. The CLI reported unowned observe mode; OpenAPI 3.1,
+  Computer listing, and recorded Interface readiness returned successfully.
+  Restart preserved the same Computer identity without establishing an Entity.
+- The smoke daemon was stopped afterward. This check did not exercise owned
+  Pocket execution, native Windows/Linux services, or signed release installation.
+
+The build helper now targets `backend/cmd/xalletd`. The stale duplicate
+`backend/xalletd` entrypoint was removed after it was found to omit composition,
+database-migration Worker, and Interface-facade startup wiring.
+
+Follow-up headless verification on 2026-09-07:
+
+- Package drivers and their registry paths now use root `dist/packages`; all
+  29 drivers rebuilt successfully there. The Package build helper is no longer
+  accidentally excluded by the repository's `/bin/*` ignore rule.
+- Two filesystem-backed macOS daemons ran simultaneously from one temporary
+  installation with distinct data roots. Both reported unowned observe mode,
+  distinct Computer identities, ready external V1 Packages, and OpenAPI 3.1.
+  Both were stopped cleanly afterward; no Entity or Pocket was created.
+- Package and Interface-facade sockets now belong to each instance's data root.
+  Focused tests cover stale facade socket recovery and preservation of live
+  listeners and unrelated files. Long durable-state paths are supported with
+  an explicit short `XALLET_IPC_ROOT`; automatic short-directory selection is
+  not implemented. A socket/state separation integration test passes.
+- The runtime/daemon regression suite passed after the build-path migration.
+  Subsequent Windows executable-suffix tests and the Windows daemon cross-build
+  passed; this still does not establish native Windows runtime correctness.
+- Headless permission commands now expose inspection, approval decisions, and
+  standing-permission lifecycle through the existing V1 API. HTTP integration
+  tests cover unauthorized mutation rejection, observable Operations, terminal
+  revocation, and approval/rejection of a pending remote action. An approved
+  request remains bound to its original action; these tests exercise control
+  admission, not execution on a real remote host.

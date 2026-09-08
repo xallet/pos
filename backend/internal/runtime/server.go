@@ -17,8 +17,9 @@ import (
 
 	"github.com/akive/xallet/backend/internal/display"
 	packagekernel "github.com/akive/xallet/backend/kernel"
+	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
+	transportipc "github.com/akive/xallet/backend/transport/ipc"
 	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/google/uuid"
 )
 
 type Server struct {
@@ -58,9 +59,81 @@ type Server struct {
 	displayProviderHTTPClient *http.Client
 	displayProviderWait       func(context.Context, string) error
 	interfacePlugins          []InterfacePlugin
+	interfaceMu               sync.Mutex
+	baseInterfacePlugins      []InterfacePlugin
+	baseInterfacesCaptured    bool
+	interfaceRouter           http.Handler
+	externalInterfaceIDs      map[string]struct{}
+	interfaceFacadeMu         sync.Mutex
+	interfaceFacadeServer     *transportipc.PluginServer
+	interfaceFacadeDone       chan error
 	composition               RuntimeComposition
 	activePluginEntries       []PluginManifest
 	compositionMu             sync.RWMutex
+}
+
+// StartInterfaceFacade starts the private host callback socket used by
+// process-backed Interface Packages. The socket is local to this daemon and
+// is never mounted on the public HTTP listener.
+func (s *Server) StartInterfaceFacade(ctx context.Context) error {
+	if s == nil || s.supervisor == nil {
+		return errors.New("Interface facade requires a configured supervisor")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.interfaceFacadeMu.Lock()
+	defer s.interfaceFacadeMu.Unlock()
+	if s.interfaceFacadeServer != nil {
+		return nil
+	}
+	endpoint, err := packageIPCEndpoint(s.supervisor.ipcRoot, "interface-facade")
+	if err != nil {
+		return err
+	}
+	if err := preparePackageEndpoint(ctx, endpoint); err != nil {
+		return fmt.Errorf("prepare Interface host facade: %w", err)
+	}
+	server, err := transportipc.NewPluginServer(endpoint, s.handleInterfaceFacadeRequest)
+	if err != nil {
+		return fmt.Errorf("start Interface host facade: %w", err)
+	}
+	done := make(chan error, 1)
+	s.interfaceFacadeServer = server
+	s.interfaceFacadeDone = done
+	go func() { done <- server.Serve(ctx) }()
+	return nil
+}
+
+// StopInterfaceFacade closes the private host callback socket and waits for
+// its serve loop, so no external Interface Package can outlive xalletd.
+func (s *Server) StopInterfaceFacade(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.interfaceFacadeMu.Lock()
+	server, done := s.interfaceFacadeServer, s.interfaceFacadeDone
+	s.interfaceFacadeServer, s.interfaceFacadeDone = nil, nil
+	s.interfaceFacadeMu.Unlock()
+	if server == nil {
+		return nil
+	}
+	closeErr := server.Close()
+	if done == nil {
+		return closeErr
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case serveErr := <-done:
+		if closeErr != nil {
+			return closeErr
+		}
+		return serveErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Server) RequireAdminToken(token string) error {
@@ -108,6 +181,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 		displayRate:              map[string]displayRateWindow{},
 		displayRecordings:        map[string]displayRecordingRecord{},
 		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()},
+		externalInterfaceIDs:     map[string]struct{}{},
 		activePluginEntries:      catalog.PluginEntries(),
 		passkeyRPID:              "localhost",
 		passkeyOrigins:           []string{"http://localhost:8090"},
@@ -156,6 +230,7 @@ func (s *Server) SetRuntimeComposition(composition RuntimeComposition, active []
 		}
 		s.surfaceRuntime.SetNativeDisplayFallback(!composition.Configured)
 	}
+	s.syncExternalInterfacePackages(active)
 }
 
 func (s *Server) RuntimeComposition() RuntimeComposition {
@@ -201,11 +276,12 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 	if err != nil {
 		return RuntimeComposition{}, nil, err
 	}
-	if err := s.supervisor.ApplyPluginComposition(ctx, active); err != nil {
-		return RuntimeComposition{}, nil, err
-	}
-	accepted, err := s.store.SetDesiredRuntimeComposition(composition, mutation.ExpectedRevision)
-	if err != nil {
+	var accepted RuntimeComposition
+	if err := s.supervisor.applyPluginComposition(ctx, active, func() error {
+		var persistErr error
+		accepted, persistErr = s.store.SetDesiredRuntimeComposition(composition, mutation.ExpectedRevision)
+		return persistErr
+	}); err != nil {
 		return RuntimeComposition{}, nil, err
 	}
 	s.composition = accepted
@@ -243,6 +319,7 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 		}
 		s.surfaceRuntime.SetNativeDisplayFallback(!accepted.Configured)
 	}
+	s.syncExternalInterfacePackages(active)
 	return cloneRuntimeComposition(accepted), append([]PluginManifest(nil), active...), nil
 }
 
@@ -293,14 +370,80 @@ func (s *Server) SetControlAdvertiseURL(value string) {
 }
 
 // SetInterfacePlugins selects the public interfaces this daemon exposes. It
-// must be called before Routes. An empty selection is valid for an embedded
+// also updates an existing router. An empty selection is valid for an embedded
 // host that supplies its own interface.
 func (s *Server) SetInterfacePlugins(plugins ...InterfacePlugin) {
+	s.interfaceMu.Lock()
+	defer s.interfaceMu.Unlock()
+	s.baseInterfacePlugins = append([]InterfacePlugin(nil), plugins...)
+	s.baseInterfacesCaptured = true
 	s.interfacePlugins = append([]InterfacePlugin(nil), plugins...)
+	s.externalInterfaceIDs = map[string]struct{}{}
+	s.interfaceRouter = nil
+}
+
+// syncExternalInterfacePackages attaches registry-selected HTTP Interface
+// Packages to the host router. The selected Package must already be running
+// in the Supervisor; provider registration and lifecycle remain kernel-owned.
+// A manifest without config.prefix is not an HTTP Interface Package (for
+// example ACP), so it is left available through the normal Package boundary.
+func (s *Server) syncExternalInterfacePackages(manifests []PluginManifest) {
+	if s == nil || s.supervisor == nil || s.supervisor.plugins == nil {
+		return
+	}
+	external := make([]InterfacePlugin, 0)
+	externalPrefixes := make(map[string]struct{})
+	ids := make(map[string]struct{})
+	for _, manifest := range manifests {
+		if !containsPluginKind(manifest.Kinds, pluginprotocol.KindInterface) {
+			continue
+		}
+		process, ok := s.supervisor.plugins.Get(manifest.ID)
+		if !ok {
+			continue
+		}
+		processPlugin, ok := process.(*ProcessPlugin)
+		if !ok {
+			continue
+		}
+		interfacePlugin, err := newProcessInterfacePlugin(manifest, processPlugin)
+		if err != nil {
+			continue
+		}
+		external = append(external, interfacePlugin)
+		ids[interfacePlugin.Descriptor().ID] = struct{}{}
+		externalPrefixes[interfacePlugin.Descriptor().Prefix] = struct{}{}
+	}
+	s.replaceExternalInterfaces(external, externalPrefixes, ids)
+}
+
+func (s *Server) replaceExternalInterfaces(external []InterfacePlugin, externalPrefixes map[string]struct{}, ids map[string]struct{}) {
+	s.interfaceMu.Lock()
+	defer s.interfaceMu.Unlock()
+	if !s.baseInterfacesCaptured {
+		s.baseInterfacePlugins = append([]InterfacePlugin(nil), s.interfacePlugins...)
+		s.baseInterfacesCaptured = true
+	}
+	keep := make([]InterfacePlugin, 0, len(s.baseInterfacePlugins)+len(external))
+	for _, selected := range s.baseInterfacePlugins {
+		if selected == nil {
+			continue
+		}
+		if _, replaced := externalPrefixes[selected.Descriptor().Prefix]; replaced {
+			continue
+		}
+		keep = append(keep, selected)
+	}
+	keep = append(keep, external...)
+	s.interfacePlugins = keep
+	s.externalInterfaceIDs = ids
+	s.interfaceRouter = nil
 }
 
 // InterfacePlugins returns the descriptors of the selected public interfaces.
 func (s *Server) InterfacePlugins() []InterfacePluginDescriptor {
+	s.interfaceMu.Lock()
+	defer s.interfaceMu.Unlock()
 	descriptors := make([]InterfacePluginDescriptor, 0, len(s.interfacePlugins))
 	for _, plugin := range s.interfacePlugins {
 		if plugin != nil {
@@ -311,6 +454,23 @@ func (s *Server) InterfacePlugins() []InterfacePluginDescriptor {
 }
 
 func (s *Server) Routes() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.currentInterfaceRouter().ServeHTTP(w, r)
+	})
+}
+
+// Take an immutable router snapshot, releasing the lock before handlers run.
+// A composition action may itself change the selection while serving a request.
+func (s *Server) currentInterfaceRouter() http.Handler {
+	s.interfaceMu.Lock()
+	defer s.interfaceMu.Unlock()
+	if s.interfaceRouter == nil {
+		s.interfaceRouter = s.buildInterfaceRouter()
+	}
+	return s.interfaceRouter
+}
+
+func (s *Server) buildInterfaceRouter() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/.well-known/xallet-node", s.handleDiscovery)
@@ -327,10 +487,27 @@ func (s *Server) Routes() http.Handler {
 			if route.Pattern == "" || route.Handler == nil {
 				continue
 			}
-			mux.Handle(route.Pattern, route.Handler)
+			handler := route.Handler
+			if _, external := s.externalInterfaceIDs[plugin.Descriptor().ID]; external {
+				handler = s.withExternalInterfaceAuth(plugin.Descriptor().Prefix, handler)
+			}
+			mux.Handle(route.Pattern, handler)
 		}
 	}
 	return withCORS(s.withControlAuth(mux))
+}
+
+// External presentation routes have no implicit exemption for peer transport
+// paths. Those protocols authenticate at their separate kernel boundaries.
+func (s *Server) withExternalInterfaceAuth(prefix string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bootstrap := prefix == "/v1" && isPasskeyAuthenticationPath(r.URL.Path)
+		if s.requireAdmin && !bootstrap && !s.hasControlAuthorization(r) {
+			http.Error(w, "admin authorization required", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) withControlAuth(next http.Handler) http.Handler {
@@ -375,11 +552,17 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 }
 
 func isSnapshotHandoffReceiptPath(path string) bool {
+	if !strings.HasPrefix(path, "/api/volumes/") {
+		return false
+	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
 	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "receipt"
 }
 
 func isSnapshotHandoffAttestationPath(path string) bool {
+	if !strings.HasPrefix(path, "/api/volumes/") {
+		return false
+	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
 	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "attestations"
 }
@@ -462,89 +645,6 @@ func lifecycleStateForPlugin(states []PluginLifecycleState, pluginID string) Plu
 	return PluginLifecycleState{PluginID: pluginID, Status: PluginStatusFailed, Health: "unavailable"}
 }
 
-func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/loads/"), "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
-	if len(parts) < 2 {
-		http.NotFound(w, r)
-		return
-	}
-	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
-		s.handleScopedAuthorization(w, r, "load", parts[0], parts[1:])
-		return
-	}
-	if _, err := uuid.Parse(parts[0]); err != nil {
-		http.Error(w, "load id must be a UUID", http.StatusBadRequest)
-		return
-	}
-	load, ok := s.store.GetRuntimeManifest(parts[0])
-	if !ok {
-		http.Error(w, "load not found", http.StatusNotFound)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "dispatch" {
-		s.handleLoadPlacementDispatch(w, r, load)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "move" {
-		s.handleLoadPlacementMove(w, r, load)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "candidates" {
-		s.handleLoadPlacementCandidates(w, r, load)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "logs" {
-		s.handleLoadPlacementLogs(w, r, load)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "placement" && parts[2] == "failover" {
-		s.handleLoadFailover(w, r, load)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "exec" {
-		s.handleLoadExec(w, r, load)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "handoff" {
-		s.handleWorkerLoadHandoff(w, r, load)
-		return
-	}
-	if len(parts) == 3 && parts[1] == "vm-snapshots" {
-		s.handleVMSnapshotRestore(w, r, load, parts[2])
-		return
-	}
-	switch parts[1] {
-	case "logs":
-		if r.Method == http.MethodPost && r.URL.Query().Get("source") == "remote" {
-			s.handleRemoteLoadLogs(w, r)
-		} else if r.Method == http.MethodPost {
-			s.handleLoadPlacementLogs(w, r, load)
-		} else {
-			s.handleLogs(w, r, load)
-		}
-	case "desired":
-		if r.Method == http.MethodPut {
-			s.handleDesired(w, r, load)
-		} else {
-			s.handleLoadPlacementDispatch(w, r, load)
-		}
-	case "placement":
-		s.handleLoadPlacement(w, r, load)
-	case "observations":
-		s.handleLoadObservations(w, r, load)
-	case "replicas":
-		s.handleLoadReplicas(w, r, load)
-	case "vm-snapshots":
-		s.handleVMSnapshots(w, r, load)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
 func (s *Server) recordPocketIntent(pocket PocketRecord) {
 	control, ok := s.routing()
 	if !ok {
@@ -559,177 +659,6 @@ func (s *Server) recordPocketIntent(pocket PocketRecord) {
 		"itemCount": len(intent.Items), "applicationId": intent.ApplicationID,
 	})
 	control.recordReplicationValue("POCKET_INTENT_UPDATED", pocket.PocketID, entity.ID, intent)
-}
-
-func (s *Server) handleNode(w http.ResponseWriter, r *http.Request) {
-	parts := nodePathParts(r.URL)
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "loads" && r.Method == http.MethodGet {
-		node, found := s.store.GetNode(parts[0])
-		if !found {
-			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		if !isRuntimePeer(node) {
-			http.Error(w, "node is not a Computer host", http.StatusUnprocessableEntity)
-			return
-		}
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		entity, err := control.GetEntity()
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		if node.EntityID != entity.ID {
-			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		values, err := control.ListComputerLoadViews(node.NodeID)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, map[string]any{"nodeId": node.NodeID, "loads": values}, http.StatusOK)
-		return
-	}
-	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "enrollment" && r.Method == http.MethodPost {
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		identity, err := s.store.LocalIdentity()
-		if err != nil || identity.NodeID != parts[0] {
-			http.Error(w, "guest enrollment must be managed by the local Computer", http.StatusBadRequest)
-			return
-		}
-		if s.controlAdvertiseURL == "" {
-			http.Error(w, "guest enrollment requires a configured control advertise URL", http.StatusConflict)
-			return
-		}
-		var input GuestEnrollmentInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		token, err := control.CreateLocalGuestEnrollment(parts[3], input.TTLSeconds)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, GuestEnrollmentBootstrap{
-			Token:           token.Token,
-			EntityID:        token.EntityID,
-			ParentNodeID:    token.ParentNodeID,
-			GuestComputerID: token.GuestComputerID,
-			ClaimURL:        s.controlAdvertiseURL + "/api/pairing/claim",
-			InventoryURL:    s.controlAdvertiseURL + "/api/nodes/" + url.PathEscape(token.ParentNodeID) + "/computer/guests/" + url.PathEscape(token.GuestComputerID) + "/inventory",
-			ExpiresAt:       token.ExpiresAt,
-		}, http.StatusCreated)
-		return
-	}
-	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "inventory" && r.Method == http.MethodPost {
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		identity, err := s.store.LocalIdentity()
-		if err != nil || identity.NodeID != parts[0] {
-			http.Error(w, "guest inventory must be submitted to its local parent Computer", http.StatusBadRequest)
-			return
-		}
-		var input GuestInventoryAdmissionInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		node, found := s.store.GetNode(input.SourceNodeID)
-		if !found {
-			http.Error(w, "guest inventory source node not found", http.StatusNotFound)
-			return
-		}
-		if err := verifyGuestInventoryAdmission(node, parts[3], input); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if err := control.AcceptLocalGuestEnrollmentInventory(parts[3], input.SourceNodeID, input.Inventory); err != nil {
-			routingError(w, err)
-			return
-		}
-		s.supervisor.WakeReconciler()
-		writeJSON(w, map[string]any{"accepted": true, "guestComputerId": parts[3], "nodeId": input.SourceNodeID}, http.StatusAccepted)
-		return
-	}
-	if len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "bind" && r.Method == http.MethodPost {
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		identity, err := s.store.LocalIdentity()
-		if err != nil || identity.NodeID != parts[0] {
-			http.Error(w, "guest binding must be managed by the local Computer", http.StatusBadRequest)
-			return
-		}
-		var input GuestComputerBindingInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		guest, err := control.BindLocalGuestComputer(parts[3], input.HostNodeID)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		s.supervisor.WakeReconciler()
-		writeJSON(w, guest, http.StatusOK)
-		return
-	}
-	if len(parts) == 6 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "oci" && parts[5] != "" && r.Method == http.MethodGet {
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		identity, err := s.store.LocalIdentity()
-		if err != nil || identity.NodeID != parts[0] {
-			http.Error(w, "guest resolution must be requested from the local Computer", http.StatusBadRequest)
-			return
-		}
-		resolved, err := control.ResolveGuestOCIContainerRuntime(parts[3], EngineID(parts[5]))
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, resolved, http.StatusOK)
-		return
-	}
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "route-leases" && r.Method == http.MethodGet {
-		node, found := s.store.GetNode(parts[0])
-		if !found {
-			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		control, ok := s.routing()
-		if !ok {
-			http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if entity, err := control.GetEntity(); err != nil {
-			routingError(w, err)
-			return
-		} else if node.EntityID != entity.ID {
-			http.Error(w, "node not found", http.StatusNotFound)
-			return
-		}
-		s.writeRouteLeaseCollection(w, r, control, "", parts[0])
-		return
-	}
-	if len(parts) != 1 || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
 }
 
 func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
@@ -838,160 +767,6 @@ func (s *Server) materializeLinkContextEvents(ctx context.Context, events []Cont
 	return nil
 }
 
-func (s *Server) handleVMSnapshots(w http.ResponseWriter, r *http.Request, load Manifest) {
-	switch r.Method {
-	case http.MethodGet:
-		names, err := s.supervisor.VMSnapshotList(r.Context(), load)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, map[string]any{"loadId": load.ID, "snapshots": names}, http.StatusOK)
-	case http.MethodPost:
-		var input struct {
-			Name string `json:"name"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			http.Error(w, "invalid snapshot payload", http.StatusBadRequest)
-			return
-		}
-		if err := s.supervisor.VMCreateSnapshot(r.Context(), load, input.Name); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, map[string]any{"snapshot": input.Name}, http.StatusCreated)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
-}
-
-func (s *Server) handleVMSnapshotRestore(w http.ResponseWriter, r *http.Request, load Manifest, name string) {
-	if r.Method != http.MethodPost && r.Method != http.MethodPut {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := s.supervisor.VMRestoreSnapshot(r.Context(), load, name); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, map[string]any{"restored": name}, http.StatusOK)
-}
-
-func (s *Server) handlePocket(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/pockets/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		http.NotFound(w, r)
-		return
-	}
-	if _, err := uuid.Parse(parts[0]); err != nil {
-		http.Error(w, "pocket id must be a UUID", http.StatusBadRequest)
-		return
-	}
-	if len(parts) >= 2 && (parts[1] == "grants" || parts[1] == "approvals") {
-		s.handleScopedAuthorization(w, r, "pocket", parts[0], parts[1:])
-		return
-	}
-	if len(parts) >= 4 && parts[1] == "items" && parts[3] == "organizer" {
-		s.handlePocketItemOrganizer(w, r, parts[0], parts[2], parts[4:])
-		return
-	}
-	if len(parts) >= 4 && parts[1] == "items" && parts[3] == "actions" {
-		s.handlePocketItemActions(w, r, parts[0], parts[2], parts[4:])
-		return
-	}
-	load, hasLoad := s.store.GetRuntimeManifest(parts[0])
-	if !hasLoad {
-		view, ok := s.store.GetPocketView(parts[0])
-		if !ok {
-			http.Error(w, "pocket not found", http.StatusNotFound)
-			return
-		}
-		if view.ApplicationID == "" {
-			http.Error(w, "pocket load actions require a legacy singleton load", http.StatusConflict)
-			return
-		}
-		s.handleApplicationPocket(w, r, view, parts[1:])
-		return
-	}
-	if len(parts) == 2 && parts[1] == "status" {
-		s.handleStatus(w, r, load)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "logs" {
-		s.handleLogs(w, r, load)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "desired" {
-		s.handleDesired(w, r, load)
-		return
-	}
-	if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
-		s.handleAction(w, r, load, parts[1])
-		return
-	}
-	http.NotFound(w, r)
-}
-
-type pocketItemActionInput struct {
-	Action     string                    `json:"action"`
-	Use        string                    `json:"use,omitempty"`
-	Target     LinkBindingSelectionInput `json:"target,omitempty"`
-	Capability string                    `json:"capability,omitempty"`
-	Payload    any                       `json:"payload,omitempty"`
-}
-
-// handlePocketItemActions is the public interaction surface for every typed
-// Item use. Link is a provider-neutral context surface; the selected Package
-// owns its command vocabulary.
-func (s *Server) handlePocketItemActions(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
-	if len(parts) != 0 || r.Method != http.MethodPost {
-		http.NotFound(w, r)
-		return
-	}
-	control := s.store.ControlPlane()
-	if control == nil {
-		http.Error(w, "item use resolution unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var input pocketItemActionInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	if input.Use != "link" {
-		http.Error(w, "unsupported Item use", http.StatusBadRequest)
-		return
-	}
-	var err error
-	switch input.Action {
-	case "select-use":
-		_, err = control.SelectLinkBinding(pocketID, itemID, input.Target)
-	case "approve-use":
-		_, err = control.DecideLinkBinding(pocketID, itemID, true)
-	case "reject-use":
-		_, err = control.DecideLinkBinding(pocketID, itemID, false)
-	case "release-use":
-		err = control.ReleaseLinkBinding(pocketID, itemID)
-	case "invoke":
-		_, err = control.QueueLinkCommand(pocketID, itemID, input.Capability, input.Payload)
-	default:
-		http.Error(w, "unsupported Item action", http.StatusBadRequest)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	s.supervisor.WakeReconciler()
-	view, _ := s.pocketViewWithRuntime(pocketID)
-	for _, item := range view.Items {
-		if item.ID == itemID {
-			writeJSON(w, map[string]any{"pocketId": pocketID, "item": item}, http.StatusOK)
-			return
-		}
-	}
-	http.Error(w, "pocket Item not found", http.StatusNotFound)
-}
-
 func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 	view, ok := s.store.GetPocketView(pocketID)
 	if !ok {
@@ -1011,200 +786,6 @@ func (s *Server) pocketViewWithRuntime(pocketID string) (PocketView, bool) {
 		}
 	}
 	return view, true
-}
-
-func (s *Server) handlePocketItemOrganizer(w http.ResponseWriter, r *http.Request, pocketID, itemID string, parts []string) {
-	view, ok := s.store.GetPocketView(pocketID)
-	if !ok {
-		http.Error(w, "pocket not found", http.StatusNotFound)
-		return
-	}
-	var organizer PocketItem
-	for _, item := range view.Items {
-		if item.ID == itemID && item.Kind == PocketItemOrganizer {
-			organizer = item
-			break
-		}
-	}
-	if organizer.ID == "" {
-		http.Error(w, "organizer Item not found", http.StatusNotFound)
-		return
-	}
-	if len(parts) == 0 {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		writeJSON(w, map[string]any{"pocketId": pocketID, "itemId": itemID, "item": organizer, "state": organizer.OrganizerState}, http.StatusOK)
-		return
-	}
-	if len(parts) != 1 || r.Method != http.MethodPost || (parts[0] != "approve" && parts[0] != "reject") {
-		http.NotFound(w, r)
-		return
-	}
-	approvalID := ""
-	if organizer.OrganizerState != nil {
-		approvalID = organizer.OrganizerState.ApprovalID
-	}
-	value, err := s.store.DecidePocketItemOrganizerApproval(pocketID, itemID, approvalID, parts[0] == "approve")
-	if errors.Is(err, ErrPocketNotFound) {
-		http.Error(w, "pocket not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	s.supervisor.WakeReconciler()
-	updated, _ := s.store.GetPocketView(value.PocketID)
-	writeJSON(w, updated, http.StatusAccepted)
-}
-
-func (s *Server) handleApplicationPocket(w http.ResponseWriter, r *http.Request, view PocketView, action []string) {
-	if len(action) != 1 {
-		http.NotFound(w, r)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-	defer cancel()
-
-	switch action[0] {
-	case "status":
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		writeJSON(w, view, http.StatusOK)
-	case "desired":
-		if r.Method != http.MethodPut {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var input struct {
-			Status PocketStatus `json:"status"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
-			return
-		}
-		_, err := s.store.SetPocketDesired(view.ApplicationID, input.Status)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		s.supervisor.WakeReconciler()
-		updated, _ := s.store.GetPocketView(view.PocketID)
-		writeJSON(w, updated, http.StatusAccepted)
-	case "start", "stop", "restart":
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var err error
-		switch action[0] {
-		case "start":
-			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketRunning)
-			if err == nil {
-				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
-			}
-		case "stop":
-			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketStopped)
-			if err == nil {
-				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
-			}
-		case "restart":
-			_, err = s.store.SetPocketDesired(view.ApplicationID, PocketStopped)
-			if err == nil {
-				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
-			}
-			if err == nil {
-				_, err = s.store.SetPocketDesired(view.ApplicationID, PocketRunning)
-			}
-			if err == nil {
-				err = s.supervisor.ReconcilePocket(ctx, view.PocketID)
-			}
-		}
-		if err != nil {
-			writeJSON(w, map[string]any{"pocket": view, "error": err.Error()}, http.StatusBadGateway)
-			return
-		}
-		updated, _ := s.store.GetPocketView(view.PocketID)
-		writeJSON(w, updated, http.StatusOK)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func (s *Server) handleDesired(w http.ResponseWriter, r *http.Request, load Manifest) {
-	if r.Method != http.MethodPut {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var input struct {
-		Status LoadStatus `json:"status"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid desired-state payload", http.StatusBadRequest)
-		return
-	}
-	state, err := s.supervisor.SetDesired(load, input.Status)
-	if err != nil {
-		writeJSON(w, map[string]any{"state": state, "error": err.Error()}, http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, state, http.StatusAccepted)
-}
-
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, load Manifest) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	state, _ := s.store.Get(load.ID)
-	writeJSON(w, state, http.StatusOK)
-}
-
-func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, load Manifest) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	state, _ := s.store.Get(load.ID)
-	logs := append([]string(nil), state.Logs...)
-	if driver, err := s.supervisor.driverFor(load); err == nil && driver.Kind == DriverOCI {
-		if output, err := s.supervisor.ociLogs(r.Context(), load.ID, 200); err == nil && strings.TrimSpace(output) != "" {
-			logs = append(logs, output)
-		}
-	}
-	writeJSON(w, map[string]any{"loadId": load.ID, "logs": logs}, http.StatusOK)
-}
-
-func (s *Server) handleAction(w http.ResponseWriter, r *http.Request, load Manifest, action string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-	defer cancel()
-
-	var (
-		state State
-		err   error
-	)
-	switch action {
-	case "start":
-		state, err = s.supervisor.Start(ctx, load)
-	case "stop":
-		state, err = s.supervisor.Stop(ctx, load)
-	case "restart":
-		state, err = s.supervisor.Restart(ctx, load)
-	}
-	if err != nil {
-		writeJSON(w, map[string]any{"state": state, "error": err.Error()}, http.StatusBadGateway)
-		return
-	}
-	writeJSON(w, state, http.StatusOK)
 }
 
 func writeJSON(w http.ResponseWriter, payload any, status int) {

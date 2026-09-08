@@ -29,6 +29,6 @@ config:
         - build.go
   provides:
     - builder.observe.go
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

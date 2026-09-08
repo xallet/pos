@@ -30,45 +30,6 @@ type workerHandoffStartInput struct {
 	ApprovalID   string                            `json:"approvalId,omitempty"`
 }
 
-// handleWorkerLoadHandoff starts the source-side two-phase handoff. The
-// target is prepared first, the source is stopped second, and the target is
-// activated only after the source confirms that stop completed.
-func (s *Server) handleWorkerLoadHandoff(w http.ResponseWriter, r *http.Request, load Manifest) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var input workerHandoffStartInput
-	if !decodeBody(w, r, &input) {
-		return
-	}
-	if input.Mode == "" {
-		input.Mode = packageprotocol.WorkerHandoffRestart
-	}
-	if strings.TrimSpace(input.TargetNodeID) == "" {
-		http.Error(w, "targetNodeId is required", http.StatusBadRequest)
-		return
-	}
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	record, approval, authorized, err := s.dispatchWorkerHandoff(r.Context(), control, load, input)
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	if !authorized {
-		writeJSON(w, map[string]any{
-			"status":   "requires_approval",
-			"approval": approval,
-		}, http.StatusAccepted)
-		return
-	}
-	writeJSON(w, record, http.StatusAccepted)
-}
-
 func (s *Server) dispatchWorkerHandoff(
 	ctx context.Context,
 	control *ControlPlane,

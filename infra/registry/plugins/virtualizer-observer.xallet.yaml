@@ -16,6 +16,6 @@ provides:
   - computer.guest.lifecycle
   - computer.guest.execute
 transport: ipc
-executable: backend/bin/xallet-package-virtualizer-observer
+executable: dist/packages/xallet-package-virtualizer-observer
 permissions:
   - process

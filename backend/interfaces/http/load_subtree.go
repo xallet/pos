@@ -32,6 +32,11 @@ func NewLoadSubtreeHandler(source LoadDetailSource, legacy http.Handler) http.Ha
 			stop.ServeHTTP(w, r)
 		case len(parts) == 2 && parts[1] == "restart":
 			restart.ServeHTTP(w, r)
+		case len(parts) == 2 && parts[1] == "exec":
+			// The dedicated exec route is registered before this subtree in the
+			// runtime facade. Keep this case as a method-safe fallback for hosts
+			// that mount the subtree directly.
+			http.NotFound(w, r)
 		case legacy != nil:
 			legacy.ServeHTTP(w, r)
 		default:

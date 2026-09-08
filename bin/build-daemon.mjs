@@ -154,7 +154,7 @@ function main() {
 
   const build = spawnSync(
     process.env.GO_BINARY || 'go',
-    ['build', '-o', output, './xalletd'],
+    ['build', '-o', output, './cmd/xalletd'],
     {
       cwd: backendRoot,
       env: { ...process.env, GOOS: goos, GOARCH: goarch, CGO_ENABLED: cgo, GOCACHE: goCache },

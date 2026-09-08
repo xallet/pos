@@ -44,6 +44,15 @@ outside the kernel contract.
   routing remain behind the runtime facade. Concrete Packages (for example a
   browser, editor, or mobile integration) own their provider vocabulary at the
   edge.
+  Process-backed HTTP Interfaces use the versioned
+  `xallet.interface.v1` request/response contract. The host strips transport
+  credentials and forwards only bounded HTTP metadata over Package IPC; an
+  external Interface Package does not receive a database, provider object, or
+  live host request. Registry-selected process Interfaces can replace a
+  built-in route prefix while retaining the kernel's auth, CORS, approval,
+  audit, and lifecycle boundary. Product routes that need state call named
+  facade methods over a separate private host IPC endpoint; the shipped
+  `xallet-api-v1` Package is the reference implementation.
 - `acp/` contains the ACP bridge, router, and event sink Interface Package.
 - `vncgateway/` contains the authenticated WebSocket byte gateway for private
   VNC, RDP, and SPICE display streams. It owns transport framing only; viewer

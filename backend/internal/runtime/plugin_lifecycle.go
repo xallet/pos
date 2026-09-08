@@ -50,6 +50,9 @@ func (c *ProcessPlugin) Start(ctx context.Context) error {
 	c.lifecycle.LastHealthAt = now
 	c.lifecycle.LastError = ""
 	c.lifecycleMu.Unlock()
+	c.invocationMu.Lock()
+	c.draining = false
+	c.invocationMu.Unlock()
 	return nil
 }
 
@@ -60,7 +63,29 @@ func (c *ProcessPlugin) Stop(ctx context.Context) error {
 	if err := lifecycleContextError(ctx); err != nil {
 		return err
 	}
-	if err := c.stopPersistentProcess(ctx); err != nil && (ctx == nil || ctx.Err() == nil) {
+	c.startMu.Lock()
+	defer c.startMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c.invocationMu.Lock()
+	c.draining = true
+	done := c.invocationsDone
+	active := c.activeInvocations
+	c.invocationMu.Unlock()
+	if active > 0 {
+		select {
+		case <-done:
+		case <-drainCtx.Done():
+			c.invocationMu.Lock()
+			c.draining = false
+			c.invocationMu.Unlock()
+			return fmt.Errorf("drain Package %s: %w", c.ID(), drainCtx.Err())
+		}
+	}
+	if err := c.stopPersistentProcess(drainCtx); err != nil {
 		c.recordPluginFailure(err)
 		return err
 	}
@@ -73,6 +98,28 @@ func (c *ProcessPlugin) Stop(ctx context.Context) error {
 	c.lifecycle.LastError = ""
 	c.lifecycleMu.Unlock()
 	return nil
+}
+
+func (c *ProcessPlugin) beginInvocation() error {
+	c.invocationMu.Lock()
+	defer c.invocationMu.Unlock()
+	if c.draining {
+		return fmt.Errorf("%s plugin is draining", c.ID())
+	}
+	if c.activeInvocations == 0 {
+		c.invocationsDone = make(chan struct{})
+	}
+	c.activeInvocations++
+	return nil
+}
+
+func (c *ProcessPlugin) endInvocation() {
+	c.invocationMu.Lock()
+	defer c.invocationMu.Unlock()
+	c.activeInvocations--
+	if c.activeInvocations == 0 {
+		close(c.invocationsDone)
+	}
 }
 
 func (c *ProcessPlugin) Restart(ctx context.Context) error {
@@ -99,6 +146,10 @@ func (c *ProcessPlugin) CheckHealth(ctx context.Context) (PluginLifecycleState, 
 	if state.Status == PluginStatusStopped {
 		return state, errors.New("plugin is stopped")
 	}
+	if err := c.beginInvocation(); err != nil {
+		return state, err
+	}
+	defer c.endInvocation()
 	kind := c.defaultPluginKind()
 	descriptor, err := c.handshakeDescriptor(ctx, c.ID()+":health", kind, c.ID(), "", "", mergedEnvironment(c.environment))
 	if err != nil {
@@ -224,6 +275,9 @@ func (c *ProcessPlugin) handshakeDescriptor(ctx context.Context, requestID strin
 	}
 	if !strings.EqualFold(descriptor.ID, c.ID()) {
 		return pluginprotocol.Descriptor{}, fmt.Errorf("plugin handshake identified %q, expected %q", descriptor.ID, c.ID())
+	}
+	if strings.TrimSpace(descriptor.Version) != strings.TrimSpace(c.descriptor.Version) {
+		return pluginprotocol.Descriptor{}, fmt.Errorf("%s plugin handshake version does not match the selected Package version", c.id)
 	}
 	if !containsPluginKind(descriptor.Kinds, kind) {
 		return pluginprotocol.Descriptor{}, fmt.Errorf("%s plugin does not advertise %s kind", c.id, kind)

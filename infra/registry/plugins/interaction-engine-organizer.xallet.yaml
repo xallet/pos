@@ -17,7 +17,7 @@ capabilities:
 provides:
   - interaction.engine.provider
 transport: ipc
-executable: backend/bin/xallet-package-interaction-engine-organizer
+executable: dist/packages/xallet-package-interaction-engine-organizer
 permissions:
   - network
   - secret:XALLET_DISPLAY_PROVIDER_TOKEN

@@ -13,6 +13,11 @@ with xalletd's public `/v1` HTTP interface; it has no database, Package IPC,
 or provider implementation dependency. Build it into `dist/` with
 `npm run build:cli` or run it in development with `go run ./cmd/xallet --help`.
 
+`backend/cmd/xallet-package-api-v1` is the separately supervised V1 Interface
+Package. It receives bounded HTTP messages over Package IPC and calls the
+host's named product facade over a private host IPC endpoint. It never owns
+the public listener, authentication, CORS, audit, or kernel state.
+
 `backend/cmd/xallet-package-shell-probe` starts the reusable Shell Probe
 driver selected by the Shell Organizer Package; it owns declared command
 health probes and returns only typed health state.
@@ -83,7 +88,7 @@ selected by the registry, while their provider command mappings do not live in
 ## Building Package drivers
 
 From the repository root, `npm run build:packages` builds each unique driver
-referenced by the registry manifests into `backend/bin/`, which is the path
+referenced by the registry manifests into `dist/packages/`, which is the path
 used by the registry manifests. A declarative Package does not require a
 dedicated executable. Use `--only` for one driver or
 `--platform`/`--arch` for a cross-platform build, for example:
@@ -92,6 +97,12 @@ dedicated executable. Use `--only` for one driver or
 node bin/build-packages.mjs --only xallet-package-webview-organizer
 node bin/build-packages.mjs --platform windows --arch x64
 ```
+
+Windows builds append `.exe`; the registry resolves extensionless executable
+names to that exact file on Windows before verification and startup. Explicit
+extensions are preserved. Use `--output-dir dist/packages-TARGET` when retaining
+cross-builds alongside host builds; the default directory holds one target's
+drivers, not a multi-platform release bundle.
 
 The build helper only creates Package binaries; it does not start or manage
 their runtime lifecycle.

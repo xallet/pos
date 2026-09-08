@@ -37,6 +37,6 @@ config:
         - build.java
   provides:
     - builder.observe.java
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

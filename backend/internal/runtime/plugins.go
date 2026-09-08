@@ -1,12 +1,15 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"sort"
 	"strings"
@@ -285,8 +288,12 @@ func (s *Supervisor) ConfigurePlugins(ctx context.Context, root string, manifest
 }
 
 func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, manifests []PluginManifest) error {
+	return s.configurePluginsWithStartupPolicyLocked(ctx, root, manifests, false)
+}
+
+func (s *Supervisor) configurePluginsWithStartupPolicyLocked(ctx context.Context, root string, manifests []PluginManifest, requireReady bool) error {
 	for _, manifest := range manifests {
-		if err := validatePluginActivationManifest(root, manifest); err != nil {
+		if err := validatePluginActivationManifest(s.ipcRoot, manifest); err != nil {
 			return err
 		}
 		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 {
@@ -305,6 +312,13 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 		environment := map[string]string{
 			"XALLET_PACKAGE_ID":      manifest.ID,
 			"XALLET_PACKAGE_VERSION": manifest.Version,
+		}
+		if containsPluginKind(manifest.Kinds, pluginprotocol.KindInterface) {
+			facadeEndpoint, endpointErr := packageIPCEndpoint(s.ipcRoot, "interface-facade")
+			if endpointErr != nil {
+				return endpointErr
+			}
+			environment["XALLET_INTERFACE_FACADE_ENDPOINT"] = facadeEndpoint
 		}
 		if driver := strings.TrimSpace(manifest.Driver); driver != "" {
 			environment["XALLET_PACKAGE_DRIVER"] = driver
@@ -333,7 +347,7 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 		case "", "stdio":
 			plugin = NewProcessPluginWithDescriptor(manifest.ID, executable, nil, environment, root, descriptor)
 		case "ipc":
-			endpoint, endpointErr := packageIPCEndpoint(root, manifest.ID)
+			endpoint, endpointErr := packageIPCEndpoint(s.ipcRoot, manifest.ID)
 			if endpointErr != nil {
 				return endpointErr
 			}
@@ -345,7 +359,9 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 		if lifecycle, ok := interface{}(plugin).(PluginLifecycle); ok {
 			// A failed Package is retained and reported in lifecycle state; one
 			// unavailable provider must not prevent the kernel from starting.
-			_ = lifecycle.Start(ctx)
+			if err := lifecycle.Start(ctx); err != nil && requireReady {
+				return fmt.Errorf("Package %s failed to start", manifest.ID)
+			}
 		}
 		if strings.TrimSpace(manifest.Provider) != "" {
 			s.plugins.RegisterAlias(manifest.Provider, plugin)
@@ -375,32 +391,55 @@ func (s *Supervisor) configurePluginsLocked(ctx context.Context, root string, ma
 }
 
 func packageIPCEndpoint(root, packageID string) (string, error) {
+	endpoint, err := packageIPCEndpointName(root, packageID, goruntime.GOOS)
+	if err != nil {
+		return "", err
+	}
+	if goruntime.GOOS != "windows" {
+		if err := os.MkdirAll(filepath.Dir(endpoint), 0o700); err != nil {
+			return "", fmt.Errorf("create Package IPC directory: %w", err)
+		}
+		info, err := os.Lstat(filepath.Dir(endpoint))
+		if err != nil {
+			return "", errors.New("cannot inspect Package IPC directory")
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return "", errors.New("Package IPC directory must be a private directory without group or other access, not a symlink")
+		}
+	}
+	return endpoint, nil
+}
+
+func packageIPCEndpointName(root, packageID, platform string) (string, error) {
 	packageID = strings.ToLower(strings.TrimSpace(packageID))
 	if packageID == "" {
 		return "", errors.New("Package IPC endpoint requires a Package id")
 	}
-	safeID := strings.Map(func(value rune) rune {
-		switch {
-		case value >= 'a' && value <= 'z', value >= '0' && value <= '9':
-			return value
-		default:
-			return '-'
-		}
-	}, packageID)
-	if goruntime.GOOS == "windows" {
-		return `\\.\pipe\xallet-` + safeID, nil
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve Package IPC root: %w", err)
 	}
-	directory := filepath.Join(root, ".xallet", "ipc")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return "", fmt.Errorf("create Package IPC directory: %w", err)
+	// A bounded digest avoids punctuation collisions and excessively long
+	// socket names. Windows pipes also need the root because they are global.
+	identity := packageID
+	if platform == "windows" {
+		identity = strings.ToLower(absRoot) + "\x00" + packageID
 	}
-	return filepath.Join(directory, safeID+".sock"), nil
+	digest := sha256.Sum256([]byte(identity))
+	name := fmt.Sprintf("%x", digest[:16])
+	if platform == "windows" {
+		return `\\.\pipe\xallet-` + name, nil
+	}
+	return filepath.Join(absRoot, ".xallet", "ipc", name+".sock"), nil
 }
 
 func validatePluginActivationManifest(root string, manifest PluginManifest) error {
 	packageID := strings.TrimSpace(manifest.ID)
 	if packageID == "" {
 		return errors.New("active Package id is required")
+	}
+	if strings.TrimSpace(manifest.Version) == "" {
+		return errors.New("active Package version is required")
 	}
 	if manifest.Protocol != pluginprotocol.Version {
 		return fmt.Errorf("plugin %s uses unsupported protocol %q", packageID, manifest.Protocol)
@@ -827,15 +866,27 @@ func (s *Supervisor) ActivePluginManifests() []PluginManifest {
 // stopped first; removed Packages quarantine their desired Workers, while a
 // replacement can resume the same Worker identity on the next reconciliation.
 func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []PluginManifest) error {
+	return s.applyPluginComposition(ctx, manifests, nil)
+}
+
+// accept persists the chosen revision after readiness but before committing
+// Worker policy changes. Its failure uses the same process recovery boundary.
+func (s *Supervisor) applyPluginComposition(ctx context.Context, manifests []PluginManifest, accept func() error) (resultErr error) {
 	if s == nil || s.plugins == nil {
 		return fmt.Errorf("plugin registry is unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateInterfaceSelection(manifests); err != nil {
+		return err
+	}
 	next := make(map[string]PluginManifest, len(manifests))
 	for _, manifest := range manifests {
-		if err := validatePluginActivationManifest(s.root, manifest); err != nil {
+		if err := validatePluginActivationManifest(s.ipcRoot, manifest); err != nil {
 			return err
 		}
 		key := strings.ToLower(strings.TrimSpace(manifest.ID))
@@ -844,31 +895,62 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 		}
 		next[key] = clonePluginManifest(manifest)
 	}
-	// Resolve/download every new artifact before stopping the currently active
-	// set. A registry failure therefore leaves the old composition serving.
-	for _, manifest := range manifests {
-		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 {
-			continue
-		}
-		if _, err := installPlugin(ctx, s.root, manifest); err != nil {
-			return err
-		}
-	}
-
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.packageSelectionMu.RLock()
 	previous := make(map[string]PluginManifest, len(s.activePluginManifests))
 	for id, manifest := range s.activePluginManifests {
 		previous[id] = clonePluginManifest(manifest)
 	}
 	s.packageSelectionMu.RUnlock()
-	for id, previousManifest := range previous {
+	// Resolve/download every new artifact before stopping the currently active
+	// set. A registry failure therefore leaves the old composition serving.
+	for _, manifest := range manifests {
+		prior, tracked := previous[strings.ToLower(strings.TrimSpace(manifest.ID))]
+		if existing, ok := s.plugins.Get(manifest.ID); ok && existing != nil && comparePluginVersions(existing.Descriptor().Version, manifest.Version) == 0 && (!tracked || samePluginActivation(prior, manifest)) {
+			continue
+		}
+		executable, err := installPlugin(ctx, s.root, manifest)
+		if err != nil {
+			return err
+		}
+		if tracked && !samePluginActivation(prior, manifest) && executable == "" {
+			return fmt.Errorf("replacement artifact unavailable for Package %s", manifest.ID)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	originals := make(map[string]Plugin)
+	wasReady := make(map[string]bool)
+	touched := make(map[string]bool)
+	for id := range previous {
+		if original, found := s.plugins.Get(id); found {
+			originals[id] = original
+			if lifecycle, ok := original.(PluginLifecycle); ok {
+				wasReady[id] = lifecycle.LifecycleState().Ready
+			}
+		}
+	}
+	defer func() {
+		if resultErr != nil {
+			recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			resultErr = errors.Join(resultErr, s.restorePluginCompositionLocked(recoveryCtx, previous, originals, wasReady, touched))
+		}
+	}()
+	for _, previousManifest := range pluginManifestMapValues(previous) {
+		id := strings.ToLower(strings.TrimSpace(previousManifest.ID))
 		nextManifest, stillSelected := next[id]
-		changed := stillSelected && comparePluginVersions(previousManifest.Version, nextManifest.Version) != 0
+		changed := stillSelected && !samePluginActivation(previousManifest, nextManifest)
 		if stillSelected && !changed {
 			continue
 		}
+		touched[id] = true
 		if err := s.stopWorkersForPackageLocked(ctx, previousManifest.ID); err != nil {
 			return err
 		}
@@ -880,15 +962,44 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 			}
 			s.plugins.Remove(previousManifest.ID)
 		}
-		if stillSelected {
-			s.store.ResumePackageWorkers(previousManifest.ID)
-		} else {
-			s.store.QuarantinePackageWorkers(previousManifest.ID, "Worker Package was removed from the active composition")
-		}
 	}
 
-	if err := s.configurePluginsLocked(ctx, s.root, manifests); err != nil {
+	for id := range next {
+		if _, tracked := previous[id]; !tracked {
+			// Preserve a caller-supplied Package already registered outside the
+			// selected manifest set; configure does not replace it at this version.
+			if existing, found := s.plugins.Get(id); found {
+				originals[id] = existing
+				if comparePluginVersions(existing.Descriptor().Version, next[id].Version) != 0 {
+					touched[id] = true
+					if lifecycle, ok := existing.(PluginLifecycle); ok {
+						wasReady[id] = lifecycle.LifecycleState().Ready
+					}
+				}
+			} else {
+				touched[id] = true
+			}
+		}
+	}
+	if err := s.configurePluginsWithStartupPolicyLocked(ctx, s.root, manifests, true); err != nil {
 		return err
+	}
+	// Cancellation before the persistence boundary must recover the previous
+	// selection, even when an empty set or a provider ignores its context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if accept != nil {
+		if err := accept(); err != nil {
+			return err
+		}
+	}
+	for id, prior := range previous {
+		if _, selected := next[id]; !selected {
+			s.store.QuarantinePackageWorkers(prior.ID, "Worker Package was removed from the active composition")
+		} else if touched[id] {
+			s.store.ResumePackageWorkers(prior.ID)
+		}
 	}
 	// configurePluginsLocked records the full set; retain an explicit copy here
 	// so a composition with no executable artifact still has durable intent.
@@ -903,6 +1014,25 @@ func (s *Supervisor) ApplyPluginComposition(ctx context.Context, manifests []Plu
 	}
 	s.WakeReconciler()
 	return nil
+}
+
+// Compare declarative content, ignoring JSON object order and whitespace while
+// retaining exact numbers and ordered arrays (such as command arguments).
+func samePluginActivation(a, b PluginManifest) bool {
+	normalize := func(manifest PluginManifest) (any, error) {
+		payload, err := json.Marshal(manifest)
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(payload))
+		decoder.UseNumber()
+		var value any
+		err = decoder.Decode(&value)
+		return value, err
+	}
+	left, leftErr := normalize(a)
+	right, rightErr := normalize(b)
+	return leftErr == nil && rightErr == nil && reflect.DeepEqual(left, right)
 }
 
 func (s *Supervisor) stopWorkersForPackageLocked(ctx context.Context, packageID string) error {
@@ -991,10 +1121,40 @@ func (s *Supervisor) SetVirtualizerComponent(component VirtualizerComponent) {
 }
 
 func (s *Supervisor) PluginLifecycleStates() []PluginLifecycleState {
-	if s == nil || s.plugins == nil {
+	if s == nil {
 		return nil
 	}
-	return s.plugins.LifecycleStates()
+	states := []PluginLifecycleState{}
+	if s.plugins != nil {
+		states = append(states, s.plugins.LifecycleStates()...)
+	}
+	seen := make(map[string]struct{}, len(states))
+	for _, state := range states {
+		seen[strings.ToLower(strings.TrimSpace(state.PluginID))] = struct{}{}
+	}
+	// A selected Package without a host artifact is still part of the
+	// composition. Report it explicitly so a headless operator can see why a
+	// capability is unavailable instead of mistaking it for an unselected
+	// Package. The reason is deliberately generic and contains no host path.
+	s.packageSelectionMu.RLock()
+	for _, manifest := range s.activePluginManifests {
+		key := strings.ToLower(strings.TrimSpace(manifest.ID))
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		states = append(states, PluginLifecycleState{
+			PluginID: manifest.ID, Version: manifest.Version,
+			Status: PluginStatusFailed, Health: "unavailable",
+			LastError: "Package artifact unavailable",
+		})
+		seen[key] = struct{}{}
+	}
+	s.packageSelectionMu.RUnlock()
+	sort.Slice(states, func(i, j int) bool { return states[i].PluginID < states[j].PluginID })
+	return states
 }
 
 func (s *Supervisor) StartPlugin(ctx context.Context, id string) error {
@@ -1058,8 +1218,18 @@ func (s *Supervisor) auditPackageLifecycle(packageID, kind string, workerCount i
 }
 
 func (s *Supervisor) CheckPluginHealth(ctx context.Context, id string) (PluginLifecycleState, error) {
-	if s == nil || s.plugins == nil {
+	if s == nil {
 		return PluginLifecycleState{}, fmt.Errorf("plugin registry is unavailable")
+	}
+	if s.plugins == nil {
+		return PluginLifecycleState{}, fmt.Errorf("plugin registry is unavailable")
+	}
+	if _, found := s.plugins.Get(id); !found {
+		for _, state := range s.PluginLifecycleStates() {
+			if strings.EqualFold(strings.TrimSpace(state.PluginID), strings.TrimSpace(id)) {
+				return state, nil
+			}
+		}
 	}
 	return s.plugins.CheckHealth(ctx, id)
 }

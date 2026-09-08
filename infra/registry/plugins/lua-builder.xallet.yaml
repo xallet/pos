@@ -28,6 +28,6 @@ config:
         - runtime.lua
   provides:
     - builder.observe.lua
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

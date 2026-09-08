@@ -181,7 +181,7 @@ func TestRegistryActivationManagersShareDeclarativeDriver(t *testing.T) {
 			continue
 		}
 		wanted[manifest.ID] = true
-		if manifest.Driver != "xallet.io/environment-activator" || manifest.Executable != "backend/bin/xallet-package-environment-activator" {
+		if manifest.Driver != "xallet.io/environment-activator" || manifest.Executable != "dist/packages/xallet-package-environment-activator" {
 			t.Fatalf("activation Package %s does not share the declarative driver: %+v", manifest.ID, manifest)
 		}
 		if !manifestProvides(manifest, "package.activation") || !packageRolePresent(manifest.EffectiveRoles(), PackageRoleManager) || !packageRolePresent(manifest.EffectiveRoles(), PackageRoleOrganizer) {

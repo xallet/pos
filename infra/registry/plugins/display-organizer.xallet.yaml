@@ -17,7 +17,7 @@ provides:
   - display.surface.native
   - display.permission
 transport: ipc
-executable: backend/bin/xallet-package-display-organizer
+executable: dist/packages/xallet-package-display-organizer
 permissions:
   - display:capture
   - display:input

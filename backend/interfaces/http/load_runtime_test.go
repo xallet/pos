@@ -2,6 +2,7 @@ package httpinterface
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,10 @@ func (loadRuntimeSourceStub) SetLoadDesired(_ context.Context, request LoadDesir
 	return InterfaceResponse{Payload: []byte(`{"loadId":"` + request.ID + `"}`), Status: http.StatusAccepted}, nil
 }
 
+func (loadRuntimeSourceStub) AcceptRemoteLoadLogs(_ context.Context, body json.RawMessage) (InterfaceResponse, error) {
+	return InterfaceResponse{Payload: []byte(`{"remote":true,"bytes":` + string(rune('0'+len(body))) + `}`)}, nil
+}
+
 func TestLoadRuntimeHandlerDispatchesLogsAndDesired(t *testing.T) {
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	handler := NewLoadRuntimeHandler(loadRuntimeSourceStub{}, fallback)
@@ -31,9 +36,9 @@ func TestLoadRuntimeHandlerDispatchesLogsAndDesired(t *testing.T) {
 	if desired.Code != http.StatusAccepted || !strings.Contains(desired.Body.String(), `"loadId":"load-one"`) {
 		t.Fatalf("desired: %d %s", desired.Code, desired.Body.String())
 	}
-	legacy := httptest.NewRecorder()
-	handler.ServeHTTP(legacy, httptest.NewRequest(http.MethodPost, "/api/loads/load-one/logs?source=remote", strings.NewReader(`{}`)))
-	if legacy.Code != http.StatusTeapot {
-		t.Fatalf("legacy fallback: %d", legacy.Code)
+	remote := httptest.NewRecorder()
+	handler.ServeHTTP(remote, httptest.NewRequest(http.MethodPost, "/api/loads/load-one/logs?source=remote", strings.NewReader(`{}`)))
+	if remote.Code != http.StatusOK || !strings.Contains(remote.Body.String(), `"remote":true`) {
+		t.Fatalf("remote logs: %d %s", remote.Code, remote.Body.String())
 	}
 }

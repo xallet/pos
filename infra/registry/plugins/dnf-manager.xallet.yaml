@@ -27,6 +27,6 @@ config:
       manager: dnf
       package: python3
       binary: python3
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

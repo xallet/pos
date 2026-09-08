@@ -23,6 +23,7 @@ The operation-to-surface mapping is:
 validate, plan, update → reconciliation
 apply, remove          → action
 observe, health        → observation
+interface.http         → interface
 ```
 
 Every message requires a request ID. Every non-handshake request can carry the
@@ -132,6 +133,131 @@ the four product roles. For example, `xallet.io/acp` is a Worker Package that
 exposes an ACP interface; its bridge, router, descriptor, and plugin handler
 are scoped under `backend/interfaces/acp`, while its command project contains
 only startup wiring.
+
+An HTTP Interface Package may also run as a separately supervised process. Its
+manifest declares `kinds: [interface]`, `surfaces: [interface]`, and a
+`config.prefix` such as `/v1`. xalletd keeps the public HTTP listener and
+authentication boundary, then forwards one bounded request at a time over the
+`xallet.interface.v1` payload carried by the normal `xallet.plugin.v1` IPC
+transport. The request includes method, path, query, safe headers, body, and
+deadline; bearer tokens, cookies, and other transport credentials are removed
+before crossing the Package boundary. The Package returns only a bounded
+status, safe headers, and body. It never receives the kernel database, a
+provider implementation, or a live host request object.
+
+When the host requires authorization, every external HTTP route requires a
+valid host bearer credential, including routes at custom prefixes. External
+routes do not inherit the signed peer-transport exemptions from `/api`.
+The `/v1` authentication and recovery endpoints retain their bootstrap flow;
+their handlers validate the submitted authentication or recovery proof.
+Built-in snapshot receipt and attestation callbacks are exempt from the
+operator-token gate only under `/api/volumes/`; matching a callback-shaped
+suffix elsewhere does not grant that exemption. The volume handlers still
+verify the receiver's signed proof.
+
+The runtime seam is opt-in so the built-in V1 and legacy Interfaces continue
+to provide the default headless experience when no external artifact is
+installed. A selected external Interface Package replaces the built-in route
+at the same prefix and inherits the host's lifecycle, failure, CORS, approval,
+audit, and authentication rules. The shipped `xallet.io/api-v1` Package is the
+first external implementation: it uses typed facade methods over a private
+host IPC endpoint and does not access kernel state directly.
+
+Interface selection updates the running HTTP router without restarting the
+listener. Removing an external replacement restores the host's configured
+built-in interface at that prefix. Requests already dispatched retain their
+router snapshot; subsequent requests use the updated selection. Package stop
+closes invocation admission and waits for admitted invocations before signaling
+the process, with a 30-second bound or the caller's earlier deadline. A drain
+timeout returns an error and reopens admission without stopping the process.
+New requests reaching a retiring Package are rejected while it drains; this
+does not yet provide uninterrupted traffic during replacement.
+
+Composition resolution rejects two external Interfaces claiming the same
+normalized HTTP prefix before installation or lifecycle changes. Prefixes must
+be literal, clean URL paths; route patterns, encoded paths, and the kernel's
+health, discovery, and peer-gateway paths cannot be claimed by an Interface.
+Non-HTTP Interface Packages can omit `config.prefix`.
+
+Host-assigned Package IPC names use bounded digests of canonical Package IDs
+so punctuation variants cannot collide. Unix sockets remain in the runtime
+data root's private IPC directory; Windows named pipes additionally include the
+runtime data root in their digest to separate independent instances. Package
+executables and registry artifacts still resolve from the installation root.
+The daemon defaults its IPC root to `XALLET_DATA_ROOT`, so two instances
+sharing `XALLET_ROOT` do not share Package or Interface-facade sockets.
+For a long Unix data path, set `XALLET_IPC_ROOT` to a short private directory;
+only sockets move, not state or keys. Use a distinct IPC root for each daemon
+and retain that selection across restarts. The host does not fall back to an
+unprotected shared temporary socket. Windows also uses the selected IPC root
+in its named-pipe identity.
+On Unix the final `.xallet/ipc` directory must be an actual directory with
+no group/other access. A symlink or overly broad permissions fail startup;
+the host does not rewrite an existing directory's permissions automatically.
+Endpoint
+names are host implementation details and must be supplied to Packages by the
+host rather than reconstructed by clients.
+Startup refuses an endpoint with a live listener and only removes stale Unix
+sockets; regular files and symlinks are preserved. An orphaned live Package after
+a daemon crash therefore requires explicit recovery instead of being silently
+displaced. Early child exit remains observable to both readiness and shutdown,
+so a failed startup cannot consume the only termination notification.
+The private Interface-facade listener uses the same startup check: a leftover
+non-listening socket can be recovered after a crash, but a live listener or
+unrelated file is never replaced.
+After a host startup attempt, IPC calls require its admitted child process to
+still be present and running. Health checks cannot turn an occupied-endpoint
+startup failure into implicit adoption of the existing listener.
+Every handshake must match both the selected Package ID and exact version,
+including prerelease/build suffixes. A different executable version fails
+readiness and invocation even when it advertises the same capabilities.
+Invocations must satisfy both the host-selected descriptor and the process
+handshake. A process cannot expand the selected kinds, operation capabilities,
+explicit surfaces, or secret references. Host selection checks occur before
+process invocation and before invocation environment construction.
+
+Composition updates compare the selected manifest's content as well as its
+version. Configuration, executable, and capability changes replace the Package
+even at the same version. JSON object ordering and whitespace alone do not
+trigger replacement. A changed Package's replacement artifact must resolve
+before the current process is stopped.
+
+Live composition activation requires newly started Package processes to become
+ready. On failure, the host attempts a bounded restoration of the previous
+process selection and provider bindings, removing Packages introduced by the
+failed attempt. Worker quarantine changes apply only after activation succeeds;
+stopped Workers resume through normal desired-state reconciliation. Recovery
+errors are reported rather than treating a partial restoration as success.
+Changed Packages stop in stable ID order. If recovery cannot stop a replacement,
+it does not start the original on that occupied endpoint; failure to restart an
+original Package also remains an explicit recovery error. Public recovery errors
+identify the affected Package without including provider diagnostics.
+Initial daemon startup remains tolerant of failed optional Packages and exposes
+their recorded lifecycle state. This is process-level recovery, not a durable
+transaction across external effects or a daemon crash. Failure to persist the
+accepted composition revision triggers the same process restoration before the
+host publishes the new selection. The store retains its previous in-memory
+revision, allowing a retry with the same expected revision.
+
+Downloaded artifacts use digest-keyed Package ID and version/artifact directories in
+`.xallet/plugins`. Registry IDs and version tags never become native path
+components, preventing traversal and filename collisions. Existing artifacts
+in the older readable cache layout are left untouched and may be downloaded
+again into the new layout; explicitly configured local executables are unchanged.
+Changing an artifact URL or checksum selects a separate cache entry even at the
+same version, preserving the previously cached executable.
+
+`GET /api/registry/plugins/{id}/status` reads the recorded lifecycle state
+without invoking the Package. Configured, failed, and stopped Packages remain
+visible; only an unknown Package returns 404. Use the explicit `POST` health
+action for a fresh probe. Failure details in lifecycle records remain generic
+so status reads do not expose provider credentials or private diagnostics.
+
+The facade method names are deliberately product-level (`v1.status`,
+`v1.computers`, `v1.pockets`, and so on). The host validates the calling
+Package identity and returns only the same public V1 projections used by the
+built-in implementation. This keeps the interface replaceable without making
+the public API responsible for runtime/provider mechanics.
 
 ## Package state
 
@@ -457,13 +583,27 @@ in this contract version.
 The operator control plane accepts a revisioned composition mutation at
 `PUT /api/registry/composition` with `{ "composition": { ... },
 "expectedRevision": 3 }`. Xallet resolves and verifies the requested Package
-graph, records an audited `composition.apply` operation, persists the desired
-composition, and applies Package lifecycle changes. A stale expected revision
+graph, records an audited `composition.apply` operation, activates the selected
+Packages, then persists the accepted composition before committing Worker
+policy changes. A stale expected revision
 is rejected. Worker records are not deleted when their Package is removed;
 they are stopped and quarantined until that Package is selected again.
 Package activation is preflight-validated before the current composition is
 stopped, so an invalid transport or Package declaration cannot leave the
 runtime partially dismantled.
+Cancellation is checked before lifecycle changes and before persistence. If
+the request is cancelled during activation, bounded recovery restores the
+previous Package selection without using the cancelled request context. Once
+persistence succeeds, the accepted selection is committed; a later client
+disconnect does not undo it. This is in-process recovery, not a crash-safe
+activation journal; interruption across the activation/persistence boundary
+still requires durable recovery work.
+Composition revision persistence writes the runtime snapshot only: composition
+selection does not mutate graph objects. It must not run an unrelated graph
+sync after saving and then roll back only the in-memory revision on a graph
+database error. Graph and Worker mutations retain their own synchronization
+path. This does not make filesystem snapshots and the graph database one
+cross-store transaction.
 
 Observation Packages are also policy-scoped. Local development Packages may
 publish the normalized graph directly. A trusted registry Package may publish
@@ -614,6 +754,10 @@ matrix and current platform limitations.
 
 The Package host reports `configured`, `starting`, `ready`, `stopped`, and
 `failed` states, plus health, restart/failure counts, and lifecycle timestamps.
+Selected Packages whose host-specific artifact is unavailable are reported as
+`failed` with `health: unavailable` and a generic artifact reason, so the
+headless operator can distinguish an unavailable capability from an
+unselected Package.
 The registry exposes these projections at `/api/registry/plugins`; approved
 control operations are available under each plugin's `start`, `stop`,
 `restart`, `health`, and `status` endpoints. Current stdio plugins are
@@ -667,4 +811,7 @@ manifests remain usable without signatures. A host can require signatures for
 manifests labelled `trust: trusted` with `XALLET_REGISTRY_REQUIRE_SIGNATURES=true`
 and provide a JSON key map through `XALLET_REGISTRY_TRUST_KEYS`, either inline
 or as a file path: `{ "team-key": "base64-ed25519-public-key" }`. Unknown or
-invalid keys fail composition loading before a Package is installed.
+invalid keys fail composition loading before a Package is installed. Host-specific
+artifacts may additionally declare a SHA-256 digest. xalletd verifies that
+digest for downloaded artifacts and for an already-present local executable
+before starting the Package; a mismatch fails closed.

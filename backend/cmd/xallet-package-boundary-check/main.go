@@ -121,9 +121,9 @@ func checkPackageArtifacts(repositoryRoot, backendRoot string) ([]string, error)
 		}
 
 		executablePath := filepath.ToSlash(strings.TrimSpace(executable))
-		const executablePrefix = "backend/bin/"
+		const executablePrefix = "dist/packages/"
 		if !strings.HasPrefix(executablePath, executablePrefix) {
-			violations = append(violations, fmt.Sprintf("%s: executable %q must be under backend/bin", display, executable))
+			violations = append(violations, fmt.Sprintf("%s: executable %q must be under dist/packages", display, executable))
 			continue
 		}
 		command := strings.TrimPrefix(executablePath, executablePrefix)

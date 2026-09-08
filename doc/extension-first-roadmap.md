@@ -1,10 +1,16 @@
 # Extension-First Roadmap
 
-Xallet should treat browser extensions as device `link` nodes with browser
-capabilities while the desktop app remains the device `host` node for local
-`xalletd`. The extension should connect browser accounts and page context into
-the entity graph, then let the user decide what account data or policy findings
-can be routed elsewhere.
+Xallet distributes backend and frontend/native SDKs, extension libraries, and
+binaries for other applications to incorporate. An integrating app can enroll
+as a Link peer with its own identity and granted capabilities. Existing Xallet
+apps are reference consumers; `xalletd` owns the Host Node's Main-peer runtime.
+See [SDK and Extension Model](sdk-and-extension-model.md) for the distribution
+boundary and the Browser Passport extraction plan.
+
+The browser extension is one Link integration. It connects browser accounts
+and page context into the Entity graph, then lets the user decide what account
+data or policy findings can be routed elsewhere. The browser-specific targets
+below remain integration surfaces within that broader direction.
 
 ## Targets
 

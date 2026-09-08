@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +33,10 @@ type Plugin interface {
 // transport for validate, plan, observe, update, and health operations.
 type PluginInvocation struct {
 	Operation string
+	// RequestID lets Interface and other concurrent Package callers preserve
+	// request correlation across the process boundary. Lifecycle callers may
+	// leave it empty and receive the legacy deterministic fallback.
+	RequestID string
 	Kind      pluginprotocol.Kind
 	Load      Manifest
 	Driver    *Driver
@@ -111,19 +114,24 @@ type PluginLifecycle interface {
 type VirtualizerComponent = Plugin
 
 type ProcessPlugin struct {
-	id          string
-	executable  string
-	args        []string
-	environment map[string]string
-	root        string
-	endpoint    string
-	descriptor  pluginprotocol.Descriptor
-	lifecycleMu sync.RWMutex
-	startMu     sync.Mutex
-	processMu   sync.Mutex
-	process     *exec.Cmd
-	processDone chan error
-	lifecycle   PluginLifecycleState
+	id                string
+	executable        string
+	args              []string
+	environment       map[string]string
+	root              string
+	endpoint          string
+	descriptor        pluginprotocol.Descriptor
+	lifecycleMu       sync.RWMutex
+	startMu           sync.Mutex
+	invocationMu      sync.Mutex
+	activeInvocations int
+	draining          bool
+	invocationsDone   chan struct{}
+	processMu         sync.Mutex
+	startAttempted    bool
+	process           *exec.Cmd
+	processDone       chan error
+	lifecycle         PluginLifecycleState
 }
 
 func NewProcessPlugin(id, executable string, args []string, environment map[string]string, root string) *ProcessPlugin {
@@ -230,6 +238,10 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	if state := c.LifecycleState(); state.Status == PluginStatusStopped {
 		return pluginprotocol.Result{}, fmt.Errorf("%s plugin is stopped", c.ID())
 	}
+	if err := c.beginInvocation(); err != nil {
+		return pluginprotocol.Result{}, err
+	}
+	defer c.endInvocation()
 	driver := invocation.Driver
 	if driver == nil {
 		driver = &Driver{}
@@ -242,7 +254,29 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	if kind == "" {
 		kind = c.defaultPluginKind()
 	}
-	requestID := strings.TrimSpace(invocation.Load.ID)
+	// The process may describe fewer abilities than its registry definition,
+	// but cannot expand the host-selected contract through its handshake.
+	if !containsPluginKind(c.descriptor.Kinds, kind) {
+		return pluginprotocol.Result{}, fmt.Errorf("%s selected Package does not declare %s kind", c.id, kind)
+	}
+	if !containsPluginCapability(c.descriptor.Capabilities, operation) {
+		return pluginprotocol.Result{}, fmt.Errorf("%s selected Package does not declare %s capability", c.id, operation)
+	}
+	if surface := pluginprotocol.SurfaceForOperation(operation); surface != "" && len(c.descriptor.Surfaces) > 0 && !containsPluginSurface(c.descriptor.Surfaces, surface) {
+		return pluginprotocol.Result{}, fmt.Errorf("%s selected Package does not declare %s surface", c.id, surface)
+	}
+	if err := packageprotocol.ValidateSecretReferences(invocation.SecretRefs); err != nil {
+		return pluginprotocol.Result{}, fmt.Errorf("%s plugin secret references: %w", c.id, err)
+	}
+	for _, requested := range invocation.SecretRefs {
+		if !containsSecretReference(c.descriptor.SecretRefs, requested) {
+			return pluginprotocol.Result{}, fmt.Errorf("%s selected Package does not declare secret reference %q", c.id, requested.Name)
+		}
+	}
+	requestID := strings.TrimSpace(invocation.RequestID)
+	if requestID == "" {
+		requestID = strings.TrimSpace(invocation.Load.ID)
+	}
 	if requestID == "" {
 		requestID = strings.TrimSpace(invocation.PocketID)
 	}
@@ -266,9 +300,6 @@ func (c *ProcessPlugin) Invoke(ctx context.Context, invocation PluginInvocation)
 	}
 	if requiredSurface := pluginprotocol.SurfaceForOperation(operation); requiredSurface != "" && len(handshakeDescriptor.Surfaces) > 0 && !containsPluginSurface(handshakeDescriptor.Surfaces, requiredSurface) {
 		return pluginprotocol.Result{}, fmt.Errorf("%s plugin does not advertise %s surface", c.id, requiredSurface)
-	}
-	if err := packageprotocol.ValidateSecretReferences(invocation.SecretRefs); err != nil {
-		return pluginprotocol.Result{}, fmt.Errorf("%s plugin secret references: %w", c.id, err)
 	}
 	for _, requested := range invocation.SecretRefs {
 		if !containsSecretReference(handshakeDescriptor.SecretRefs, requested) {
@@ -438,6 +469,19 @@ func (c *ProcessPlugin) persistent() bool {
 }
 
 func (c *ProcessPlugin) invokePersistent(ctx context.Context, request pluginprotocol.Request) (pluginprotocol.Response, error) {
+	c.processMu.Lock()
+	attempted, process, done := c.startAttempted, c.process, c.processDone
+	c.processMu.Unlock()
+	if attempted {
+		if process == nil || done == nil {
+			return pluginprotocol.Response{}, fmt.Errorf("%s Package has no admitted process", c.id)
+		}
+		select {
+		case <-done:
+			return pluginprotocol.Response{}, fmt.Errorf("%s Package process has exited", c.id)
+		default:
+		}
+	}
 	response, err := transportipc.PluginCall(ctx, c.endpoint, request)
 	if err != nil {
 		return response, err
@@ -456,15 +500,14 @@ func (c *ProcessPlugin) startPersistentProcess(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	c.processMu.Lock()
+	c.startAttempted = true
 	if c.process != nil {
 		c.processMu.Unlock()
 		return c.waitPersistentEndpoint(ctx)
 	}
-	if goruntime.GOOS != "windows" {
-		if err := os.Remove(c.endpoint); err != nil && !os.IsNotExist(err) {
-			c.processMu.Unlock()
-			return fmt.Errorf("remove stale %s Package IPC endpoint: %w", c.id, err)
-		}
+	if err := preparePackageEndpoint(ctx, c.endpoint); err != nil {
+		c.processMu.Unlock()
+		return fmt.Errorf("prepare %s Package IPC endpoint: %w", c.id, err)
 	}
 	command := exec.Command(c.executable, c.args...)
 	command.Dir = c.root
@@ -482,7 +525,12 @@ func (c *ProcessPlugin) startPersistentProcess(ctx context.Context) error {
 	c.process = command
 	c.processDone = done
 	c.processMu.Unlock()
-	go func() { done <- command.Wait() }()
+	go func() {
+		done <- command.Wait()
+		// Readiness may consume the exit result before Stop observes it. Keep
+		// completion observable to every later waiter after the result is read.
+		close(done)
+	}()
 	return c.waitPersistentEndpoint(ctx)
 }
 

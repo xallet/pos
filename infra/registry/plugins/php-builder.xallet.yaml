@@ -28,6 +28,6 @@ config:
         - runtime.php
   provides:
     - builder.observe.php
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

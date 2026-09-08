@@ -36,7 +36,7 @@ config:
   provides:
     - builder.observe.node
 transport: ipc
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 `), "node-builder.xallet.yaml")
 	if err != nil {
 		t.Fatalf("parse declarative Package manifest: %v", err)
@@ -64,7 +64,7 @@ func TestDeclarativePackagesMayShareOneDriver(t *testing.T) {
 		Version: "0.1.0", Protocol: pluginprotocol.Version, Roles: []PackageRole{PackageRoleBuilder},
 		Kinds: []pluginprotocol.Kind{pluginprotocol.KindPackage}, Capabilities: []string{"observe"},
 		Driver: "xallet.io/toolchain-observer", Config: json.RawMessage(`{"candidates":[]}`),
-		Executable: "backend/bin/xallet-package-toolchain-observer",
+		Executable: "dist/packages/xallet-package-toolchain-observer",
 	}
 	for _, id := range []string{"xallet.io/node-builder", "xallet.io/python-builder"} {
 		manifest := base
@@ -97,7 +97,7 @@ capabilities: [observe]
 driver: xallet.io/shell-probe
 config:
   maxArgs: 64
-executable: backend/bin/xallet-package-shell-probe
+executable: dist/packages/xallet-package-shell-probe
 `), "shell-organizer.xallet.yaml")
 	if err != nil {
 		t.Fatalf("parse Shell Organizer manifest: %v", err)

@@ -15,6 +15,6 @@ provides:
   - computer.display
   - packet.observe.peripheral
 transport: ipc
-executable: backend/bin/xallet-package-display-observer
+executable: dist/packages/xallet-package-display-observer
 permissions:
   - display:read

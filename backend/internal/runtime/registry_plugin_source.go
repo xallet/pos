@@ -27,18 +27,17 @@ func (source registryPluginSource) RegistryPlugins(_ context.Context) (json.RawM
 	})
 }
 
-func (source registryPluginSource) RegistryPluginStatus(ctx context.Context, pluginID string) (json.RawMessage, bool, error) {
+func (source registryPluginSource) RegistryPluginStatus(_ context.Context, pluginID string) (json.RawMessage, bool, error) {
 	if source.server == nil || source.server.supervisor == nil {
 		return nil, false, errors.New("registry plugin source unavailable")
 	}
-	state, err := source.server.supervisor.CheckPluginHealth(ctx, pluginID)
-	if err != nil {
-		// Keep the Interface Package responsible for the public 404 mapping while
-		// avoiding provider error text in the response body.
-		return nil, false, nil
+	for _, state := range source.server.supervisor.PluginLifecycleStates() {
+		if strings.EqualFold(state.PluginID, strings.TrimSpace(pluginID)) {
+			payload, err := json.Marshal(state)
+			return payload, true, err
+		}
 	}
-	payload, err := json.Marshal(state)
-	return payload, true, err
+	return nil, false, nil
 }
 
 func (source registryPluginSource) RegistryPluginAction(ctx context.Context, pluginID, action string) (json.RawMessage, int, error) {

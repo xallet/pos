@@ -22,6 +22,6 @@ requires:
     capability: host.capability.enforce
     role: organizer
 transport: ipc
-executable: backend/bin/xallet-package-process-runner
+executable: dist/packages/xallet-package-process-runner
 permissions:
   - process

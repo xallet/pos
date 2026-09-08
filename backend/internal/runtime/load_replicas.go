@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 
@@ -293,43 +292,4 @@ func (c *ControlPlane) GetLoadReplicaSet(parentLoadID string) (LoadReplicaSet, e
 		return value.Members[i].Ordinal < value.Members[j].Ordinal
 	})
 	return value, nil
-}
-
-func (s *Server) handleLoadReplicas(w http.ResponseWriter, r *http.Request, load Manifest) {
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		value, err := control.GetLoadReplicaSet(load.ID)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, value, http.StatusOK)
-	case http.MethodPost:
-		var input LoadReplicaScaleInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		driver, err := s.supervisor.driverFor(load)
-		if err != nil || driver.Kind != DriverOCI {
-			http.Error(w, "load does not have an OCI runtime definition", http.StatusUnprocessableEntity)
-			return
-		}
-		value, approval, err := s.scaleLoadAcrossHosts(r.Context(), control, load, driver, input)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		if approval != nil {
-			writeJSON(w, map[string]any{"replicaSet": value, "approval": approval}, http.StatusAccepted)
-			return
-		}
-		writeJSON(w, value, http.StatusOK)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
 }

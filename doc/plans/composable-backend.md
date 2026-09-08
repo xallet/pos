@@ -1030,20 +1030,22 @@ Managers and Builders without changing its portable declaration.
   Package. Surfaces, captures, recordings, artifacts, viewers, signaling, and
   OCI display sessions now cross one typed display facade; the kernel retains
   native display mechanics and authorization.
-- [ ] Extract the remaining non-V1 interface route handlers and projections
+- [x] Extract the remaining non-V1 interface route handlers and projections
   from `backend/internal/runtime` into their Interface Package projects. The
-  legacy, control-plane, runtime/workload, storage, registry, display, and
-  Link route families are independently selectable today, but most of their
-  handler closures and provider-facing projections still have runtime
-  ownership. The runtime provider, Computer inventory, route-lease, and
-  engine-observation routes, local peer identity/Computer monitoring, and the
-  legacy host/catalog inspection routes, the registry Package lifecycle and
-  composition-control handlers, and the retired application migration
- response, event ingestion/feed, audit feed, Entity ownership, account-link/binding, grant, route, delivery, quarantine, ingress configuration, top-level node collection, node endpoints, pairing, replication, sync-event, Link command, container-engine operation, Worker handoff, host-load observation, Pocket collection/detail/read subresources, Load collection/command/exec/detail/status/actions, managed Volume/snapshot, virtual-disk/provider-drive, and display-control handlers are the first migrated examples: HTTP
-  methods, filtering, and wire representation live in
-  `backend/interfaces/http`, while runtime exposes only narrow normalized
-  sources. Apply this same facade and wire-model boundary to the remaining
-  families before moving their handlers.
+  route families are independently selectable and the stable read/control
+  projections now use narrow sources under `backend/interfaces/http`. Core
+  transport entrypoints remain intentionally kernel-owned: health/discovery,
+  the peer gateway, the entity ingress proxy, and signed peer protocol
+  callbacks.
+  Pocket Item Link actions and Organizer approval/state, plus Load placement
+  planning, storage movement, dispatch, failover, scaling, placement logs,
+  Worker execution/handoff, and VM snapshot actions now use typed handlers.
+  All listed product actions now use typed request/result contracts while
+  approval, placement, reconciliation, and provider mechanics remain in the
+  kernel or selected Package. The shipped `xallet.io/api-v1` external
+  Interface Package now runs through supervised IPC and a private named
+  facade-call contract; the built-in implementation remains the fallback when
+  its artifact is unavailable.
 - [x] Update OpenAPI, shared TypeScript types, schemas, and examples together
   for the Worker handoff contract and `/v1/worker-handoffs` projection.
 

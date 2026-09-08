@@ -19,6 +19,6 @@ provides:
   - container.create
   - container.supervise
 transport: ipc
-executable: backend/bin/xallet-package-oci-manager
+executable: dist/packages/xallet-package-oci-manager
 permissions:
   - process

@@ -317,6 +317,23 @@ func (s *Store) persistLocked() error {
 	if s.snapshot == nil {
 		return nil
 	}
+	if err := s.persistSnapshotLocked(); err != nil {
+		return err
+	}
+	if s.controlPlane != nil {
+		return s.controlPlane.SyncGraph(s.nodes, s.control)
+	}
+	return nil
+}
+
+// persistSnapshotLocked saves only runtime state. Callers changing graph or
+// kernel Load state must use persistLocked instead. Keeping this boundary
+// separate prevents post-snapshot graph failures from undoing a composition
+// revision in memory after that revision was committed to the snapshot.
+func (s *Store) persistSnapshotLocked() error {
+	if s.snapshot == nil {
+		return nil
+	}
 
 	state := persistedRuntimeState{
 		Version:          persistedStateVersion,
@@ -386,13 +403,7 @@ func (s *Store) persistLocked() error {
 	sort.Slice(state.PairingTokens, func(i, j int) bool {
 		return state.PairingTokens[i].Token < state.PairingTokens[j].Token
 	})
-	if err := s.snapshot.save(&state); err != nil {
-		return err
-	}
-	if s.controlPlane != nil {
-		return s.controlPlane.SyncGraph(s.nodes, s.control)
-	}
-	return nil
+	return s.snapshot.save(&state)
 }
 
 func writeJSONAtomically(path string, payload any) error {

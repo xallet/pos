@@ -34,6 +34,7 @@ backend/tmp/
 /bin/*
 !/bin/build-cli.mjs
 !/bin/build-daemon.mjs
+!/bin/build-packages.mjs
 !/bin/build-extensions.mjs
 *.exe
 *.dll

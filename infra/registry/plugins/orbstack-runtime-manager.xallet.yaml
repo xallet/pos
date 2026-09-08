@@ -42,6 +42,6 @@ config:
     args: [-gj, -a, OrbStack]
   timeoutSeconds: 45
   pollMilliseconds: 500
-executable: backend/bin/xallet-package-environment-activator
+executable: dist/packages/xallet-package-environment-activator
 permissions:
   - process

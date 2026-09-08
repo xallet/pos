@@ -28,6 +28,6 @@ config:
         - runtime.node
   provides:
     - builder.observe.node
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

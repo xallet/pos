@@ -5,62 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 )
 
 func (s *Server) routing() (*ControlPlane, bool) {
 	control := s.store.ControlPlane()
 	return control, control != nil
-}
-
-func (s *Server) handleReplication(w http.ResponseWriter, r *http.Request) {
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", 503)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		afterText := r.URL.Query().Get("after")
-		if err := control.VerifyReplicationPull(r.URL.Query().Get("nodeId"), afterText, r.Header.Get("X-Xallet-Signature")); err != nil {
-			routingError(w, err)
-			return
-		}
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		events, next, err := control.ListReplicationEvents(parseReplicationCursor(afterText), limit)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		sourceNodeID, signature, err := control.SignReplicationBatch(events)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, map[string]any{"sourceNodeId": sourceNodeID, "events": events, "signature": signature, "nextCursor": next}, 200)
-	case http.MethodPost:
-		var input ReplicationBatchInput
-		if !decodeBody(w, r, &input) {
-			return
-		}
-		result, err := control.IngestReplication(input)
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		if replicationAffectsPocketReconciliation(input.Events, result.Applied) {
-			// A peer Computer, portable Pocket intent, or placement decision has
-			// changed. Wake now so locally materialized Pocket state and
-			// placement checks use it rather than waiting for the periodic
-			// supervisor pass. Reconciliation still obeys desired state and the
-			// existing grant/approval path, so intent replication alone is inert.
-			s.supervisor.WakeReconciler()
-		}
-		writeJSON(w, result, 201)
-	default:
-		http.Error(w, "method not allowed", 405)
-	}
 }
 
 func replicationAppliedKind(events []ReplicationEvent, applied []string, kind string) bool {
@@ -100,24 +49,6 @@ func replicationAffectsPocketReconciliation(events []ReplicationEvent, applied [
 	return false
 }
 
-func (s *Server) handleReplicationPeers(w http.ResponseWriter, r *http.Request) {
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", 503)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", 405)
-		return
-	}
-	values, err := control.ListReplicationPeers()
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"peers": values}, 200)
-}
-
 func decodeBody(w http.ResponseWriter, r *http.Request, value any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
@@ -143,58 +74,4 @@ func routingErrorStatus(err error) int {
 	default:
 		return http.StatusBadRequest
 	}
-}
-
-func (s *Server) handleDeliveries(w http.ResponseWriter, r *http.Request) {
-	control, ok := s.routing()
-	if !ok {
-		http.Error(w, "routing unavailable", 503)
-		return
-	}
-	suffix := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/deliveries"), "/")
-	if suffix == "" {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", 405)
-			return
-		}
-		values, err := control.ListDeliveries()
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, map[string]any{"deliveries": values}, 200)
-		return
-	}
-	parts := strings.Split(suffix, "/")
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		value, err := control.GetDelivery(parts[0])
-		if err != nil {
-			routingError(w, err)
-			return
-		}
-		writeJSON(w, value, 200)
-		return
-	}
-	if len(parts) != 2 || r.Method != http.MethodPost {
-		http.NotFound(w, r)
-		return
-	}
-	var value Delivery
-	var err error
-	switch parts[1] {
-	case "approve":
-		value, err = control.ApproveDelivery(parts[0])
-	case "reject":
-		value, err = control.RejectDelivery(parts[0])
-	case "retry":
-		value, err = control.RetryDelivery(parts[0])
-	default:
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		routingError(w, err)
-		return
-	}
-	writeJSON(w, value, 200)
 }

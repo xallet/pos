@@ -25,7 +25,7 @@ provides:
   - host.peripheral.observe
   - host.peripheral.access
 transport: ipc
-executable: backend/bin/xallet-package-host-broker
+executable: dist/packages/xallet-package-host-broker
 permissions:
   - process
   - filesystem

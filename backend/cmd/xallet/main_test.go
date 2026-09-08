@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -127,12 +129,89 @@ func TestNestedHelpDoesNotNeedDaemon(t *testing.T) {
 	if err := run(context.Background(), []string{"pockets", "apply", "--help"}, &stdout, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "xallet pockets apply POCKET.json") {
+	if !strings.Contains(stdout.String(), "xallet pockets apply POCKET.json|POCKET.yaml") {
 		t.Fatalf("stdout: %s", stdout.String())
 	}
 }
 
+func TestReadPocketDocumentAcceptsYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pocket.yaml")
+	if err := os.WriteFile(path, []byte(`apiVersion: xallet.io/v1alpha1
+kind: Pocket
+metadata:
+  name: research
+spec:
+  items:
+    - id: browser
+      kind: worker
+      desiredStatus: running
+      uses:
+        network: private
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	value, err := readPocketDocument(path)
+	if err != nil {
+		t.Fatalf("readPocketDocument: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(value, &document); err != nil {
+		t.Fatal(err)
+	}
+	if document["name"] != "research" || document["apiVersion"] != nil {
+		t.Fatalf("unexpected YAML document: %#v", document)
+	}
+	if items, ok := document["items"].([]any); !ok || len(items) != 1 {
+		t.Fatalf("items were not preserved: %#v", document["items"])
+	}
+}
+
+func TestPocketApplyTranslatesVersionedJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pocket.json")
+	if err := os.WriteFile(path, []byte(`{"apiVersion":"xallet.io/v1alpha1","kind":"Pocket","metadata":{"id":"research","name":"Research"},"spec":{"items":[{"id":"task","kind":"worker","source":"example.task"}],"composition":{"test":"preserved"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	client := testAPIClient(t, func(r *http.Request) *http.Response {
+		called = true
+		var input map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Fatal(err)
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/pockets" || string(input["id"]) != `"research"` || input["spec"] != nil || string(input["composition"]) != `{"test":"preserved"}` || !strings.Contains(string(input["items"]), "example.task") {
+			t.Fatalf("unexpected Pocket request: %s %s %+v", r.Method, r.URL.Path, input)
+		}
+		return testResponse(r, http.StatusCreated, `{"data":{"pocketId":"research"}}`)
+	})
+	if err := commandPockets(context.Background(), client, []string{"apply", path}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("Pocket was not submitted")
+	}
+}
+
 type roundTripFunc func(*http.Request) *http.Response
+
+func TestPocketApplyRejectsMultipleDocumentsBeforeRequest(t *testing.T) {
+	for _, document := range []string{
+		"name: first\nitems: []\n---\nname: second\nitems: []\n",
+		"name: first\nitems: []\n---\n",
+		"name: first\nitems: []\n---\n[invalid",
+	} {
+		path := filepath.Join(t.TempDir(), "pocket.yaml")
+		if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		client := testAPIClient(t, func(r *http.Request) *http.Response {
+			t.Fatal("invalid multi-document Pocket reached daemon")
+			return nil
+		})
+		if err := commandPockets(context.Background(), client, []string{"apply", path}, io.Discard); err == nil {
+			t.Fatal("multiple documents accepted")
+		}
+	}
+}
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request), nil
@@ -140,7 +219,7 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 
 func testAPIClient(t *testing.T, responder roundTripFunc) *apiClient {
 	t.Helper()
-	client, err := newAPIClient(cliConfig{baseURL: "http://xallet.test"})
+	client, err := newAPIClient(cliConfig{baseURL: "https://xallet.test"})
 	if err != nil {
 		t.Fatalf("new API client: %v", err)
 	}

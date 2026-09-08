@@ -42,6 +42,6 @@ config:
     args: [podman, machine, start]
   timeoutSeconds: 60
   pollMilliseconds: 500
-executable: backend/bin/xallet-package-environment-activator
+executable: dist/packages/xallet-package-environment-activator
 permissions:
   - process

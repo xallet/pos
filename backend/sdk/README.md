@@ -9,6 +9,62 @@ An SDK is not a Package and is not activated in a composition. It is a stable
 client/helper boundary used to keep repeated protocol mechanics out of
 individual Package projects.
 
+These helpers are the Package author side of Xallet's SDK offering. Backend
+application clients and frontend/native peer SDKs serve different integration
+needs through public APIs and peer contracts. See
+[SDK and Extension Model](../../doc/sdk-and-extension-model.md) for the accepted
+distribution direction and planned Browser Passport extraction.
+
+## Runtime installation SDK
+
+`runtimeinstall` is the initial standalone service-configuration helper. It
+renders deterministic per-user macOS LaunchAgent, Linux systemd, and Windows task definitions
+with separate installation, state, and IPC roots. Rendering does not register
+services, execute commands, inspect the host, or embed credentials. Windows
+tasks require an explicit user ID and launch the daemon directly using startup
+arguments, without a command-shell wrapper. Native Windows validation and
+existing-service reconciliation remain pending.
+All rendered services explicitly select platform key custody by default;
+file custody requires an explicit choice. Unix definitions do not inherit the
+key-provider setting from the service manager's environment.
+The explicit `Publish` operation stages a synced file and links it into an
+existing selected directory without replacing a destination. An identical
+regular definition is reusable; different files and symlinks are rejected.
+Unix destination directories writable by group or other users are rejected.
+This is atomic publication, not service registration or a claim of full
+power-loss durability. Filesystems lacking hard-link support fail closed.
+`Register` currently supports non-root macOS users: it publishes the definition
+and invokes a bounded `launchctl bootstrap` without unloading or replacing any
+service. Manager failure preserves the prepared file; success does not assert
+daemon health. Tests inject the command runner rather than registering a real
+service on the development host.
+Linux registration queries `LoadState` and `FragmentPath` first, rejects
+existing or indeterminate units before writes, and enables the published
+definition without `--force`. Output and execution time are bounded. This flow
+is tested with a fake runner; native systemd behavior remains unverified.
+Existing desktop generators have not yet migrated to this helper.
+
+Windows registration invokes system-directory Windows PowerShell without a
+profile, using an encoded script and Task Scheduler's create-only API. It
+requires a non-elevated session and an explicit account name or SID matching
+the current user. It never updates an existing task and does not start the
+new logon task immediately. Admission or registration failure leaves the
+prepared definition available for inspection. Script guards and escaping are
+unit-tested; native Windows execution and directory ACL protection still need
+verification. No password or credential is included in the script.
+The script submits the rendered XML in memory rather than rereading the
+published path. Oversized encoded commands are rejected before publication.
+This closes the XML file replacement window for Windows registration; it does
+not pin the daemon executable or protect against a compromised current user.
+
+Native Windows verification entrypoint: from `backend`, run
+`go test ./sdk/runtimeinstall`. Windows-specific tests use native temporary
+paths with a fake registration runner and invoke Windows PowerShell only to
+parse the generated script. They do not evaluate that script, create a task,
+or launch the daemon. Cross-compiling the test executable does not establish
+that these native tests passed. Actual Task Scheduler registration, startup,
+and ACL behavior require a separate disposable Windows environment.
+
 ## Interaction engine SDK
 
 `interactionengine` contains the provider-neutral HTTP client for the

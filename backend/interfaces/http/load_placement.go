@@ -11,6 +11,11 @@ type LoadPlacementReadRequest struct {
 	PreferredNodeID string
 }
 
+type LoadPlacementMutationRequest struct {
+	ID   string
+	Body []byte
+}
+
 type LoadPlacementReadSource interface {
 	GetLoadPlacement(context.Context, string) (InterfaceResponse, error)
 	GetPlacementCandidates(context.Context, LoadPlacementReadRequest) (InterfaceResponse, error)
@@ -19,18 +24,18 @@ type LoadPlacementReadSource interface {
 	GetLoadReplicaSet(context.Context, string) (InterfaceResponse, error)
 }
 
+type LoadPlacementMutationSource interface {
+	PlanLoadPlacement(context.Context, LoadPlacementMutationRequest) (InterfaceResponse, error)
+	MoveLoadPlacement(context.Context, LoadPlacementMutationRequest) (InterfaceResponse, error)
+	DispatchLoad(context.Context, LoadPlacementMutationRequest) (InterfaceResponse, error)
+	FailoverLoad(context.Context, LoadPlacementMutationRequest) (InterfaceResponse, error)
+	ScaleLoad(context.Context, LoadPlacementMutationRequest) (InterfaceResponse, error)
+}
+
 func NewLoadPlacementHandler(source LoadPlacementReadSource, action string, fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if source == nil {
 			http.Error(w, "Load placement source unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if r.Method != http.MethodGet {
-			if fallback != nil {
-				fallback.ServeHTTP(w, r)
-				return
-			}
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		id := r.PathValue("loadID")
@@ -39,6 +44,47 @@ func NewLoadPlacementHandler(source LoadPlacementReadSource, action string, fall
 		}
 		if id == "" || strings.Contains(id, "/") {
 			http.NotFound(w, r)
+			return
+		}
+		if mutation, ok := source.(LoadPlacementMutationSource); ok {
+			mutating := (action == "placement" && r.Method == http.MethodPut) ||
+				(action == "move" && r.Method == http.MethodPost) ||
+				(action == "dispatch" && r.Method == http.MethodPost) ||
+				(action == "failover" && r.Method == http.MethodPost) ||
+				(action == "replicas" && r.Method == http.MethodPost)
+			if mutating {
+				body := []byte(`{}`)
+				valid := true
+				if !(action == "failover" && r.ContentLength == 0) {
+					body, valid = readInterfaceBody(w, r)
+				}
+				if !valid {
+					return
+				}
+				request := LoadPlacementMutationRequest{ID: id, Body: body}
+				var response InterfaceResponse
+				var err error
+				if action == "placement" {
+					response, err = mutation.PlanLoadPlacement(r.Context(), request)
+				} else if action == "move" {
+					response, err = mutation.MoveLoadPlacement(r.Context(), request)
+				} else if action == "dispatch" {
+					response, err = mutation.DispatchLoad(r.Context(), request)
+				} else if action == "failover" {
+					response, err = mutation.FailoverLoad(r.Context(), request)
+				} else {
+					response, err = mutation.ScaleLoad(r.Context(), request)
+				}
+				writeInterfaceResponse(w, r, response, err)
+				return
+			}
+		}
+		if r.Method != http.MethodGet {
+			if fallback != nil {
+				fallback.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		var (

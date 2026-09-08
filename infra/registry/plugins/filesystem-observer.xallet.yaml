@@ -15,6 +15,6 @@ provides:
   - filesystem.usage
   - packet.observe.volume
 transport: ipc
-executable: backend/bin/xallet-package-filesystem-observer
+executable: dist/packages/xallet-package-filesystem-observer
 permissions:
   - filesystem:observe

@@ -52,6 +52,13 @@ const (
 	OperationHealth           = "health"
 	OperationCheckpointExport = "checkpoint.export"
 	OperationCheckpointImport = "checkpoint.import"
+	// OperationInterfaceHTTP carries one authenticated HTTP request to an
+	// external Interface Package. The HTTP boundary is still owned by
+	// xalletd; the Package owns only presentation and protocol translation.
+	OperationInterfaceHTTP = "interface.http"
+	// OperationInterfaceFacadeCall is the private host-facade callback used by
+	// an external Interface Package. It is never exposed as an HTTP endpoint.
+	OperationInterfaceFacadeCall = "interface.facade.call"
 )
 
 type Capability string
@@ -66,6 +73,8 @@ const (
 	CapabilityHealth           = "health"
 	CapabilityCheckpointExport = OperationCheckpointExport
 	CapabilityCheckpointImport = OperationCheckpointImport
+	CapabilityInterfaceHTTP    = OperationInterfaceHTTP
+	CapabilityInterfaceFacade  = OperationInterfaceFacadeCall
 )
 
 // Surface identifies the kind of boundary a Package exposes. A Package may
@@ -395,6 +404,10 @@ func SurfaceForOperation(operation string) Surface {
 		return SurfaceAction
 	case OperationObserve, OperationHealth:
 		return SurfaceObservation
+	case OperationInterfaceHTTP:
+		return SurfaceInterface
+	case OperationInterfaceFacadeCall:
+		return SurfaceInterface
 	default:
 		return ""
 	}

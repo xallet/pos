@@ -134,7 +134,7 @@ func validateRuntimeComposition(composition RuntimeComposition) error {
 func (c Catalog) PluginEntriesForComposition(composition RuntimeComposition) ([]PluginManifest, error) {
 	entries := c.PluginEntries()
 	if !composition.Enabled() {
-		return entries, nil
+		return entries, validateInterfaceSelection(entries)
 	}
 	if err := c.pluginTrust.VerifyPluginManifests(entries); err != nil {
 		return nil, fmt.Errorf("verify selected Package trust: %w", err)
@@ -274,6 +274,9 @@ func (c Catalog) PluginEntriesForComposition(composition RuntimeComposition) ([]
 		result = append(result, entry)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	if err := validateInterfaceSelection(result); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 

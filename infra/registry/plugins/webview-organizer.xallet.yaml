@@ -20,7 +20,7 @@ provides:
   - webview.screenshot
   - webview.scene
 transport: ipc
-executable: backend/bin/xallet-package-webview-organizer
+executable: dist/packages/xallet-package-webview-organizer
 permissions:
   - network:browser
   - filesystem:artifacts

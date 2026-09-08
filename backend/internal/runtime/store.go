@@ -168,7 +168,7 @@ func (s *Store) SetDesiredRuntimeComposition(composition RuntimeComposition, exp
 	composition.Revision = currentRevision + 1
 	s.runtimeComposition = cloneRuntimeComposition(composition)
 	s.hasRuntimeComposition = true
-	if err := s.persistLocked(); err != nil {
+	if err := s.persistSnapshotLocked(); err != nil {
 		s.runtimeComposition, s.hasRuntimeComposition = previous, hadPrevious
 		return RuntimeComposition{}, err
 	}

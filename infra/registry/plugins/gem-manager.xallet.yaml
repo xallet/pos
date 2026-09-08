@@ -20,6 +20,6 @@ transport: ipc
 driver: xallet.io/installer-manager
 config:
   manager: gem
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

@@ -35,6 +35,7 @@ func (ExecRunner) Run(ctx context.Context, dir string, environment map[string]st
 
 type Supervisor struct {
 	root                           string
+	ipcRoot                        string
 	host                           HostKind
 	store                          *Store
 	runner                         Runner
@@ -120,11 +121,18 @@ func (s *Supervisor) SetCompositionConfigured(configured bool) {
 }
 
 func NewSupervisor(root string, host HostKind, store *Store, runner Runner) *Supervisor {
+	return NewSupervisorWithIPCRoot(root, root, host, store, runner)
+}
+
+// NewSupervisorWithIPCRoot separates installed artifacts from instance-local
+// IPC endpoints. Instances sharing an installation must not share sockets.
+func NewSupervisorWithIPCRoot(root, ipcRoot string, host HostKind, store *Store, runner Runner) *Supervisor {
 	if runner == nil {
 		runner = ExecRunner{}
 	}
 	supervisor := &Supervisor{
 		root:                  root,
+		ipcRoot:               ipcRoot,
 		host:                  host,
 		store:                 store,
 		runner:                runner,

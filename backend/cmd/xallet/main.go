@@ -1,6 +1,7 @@
 // xallet is the headless command client for a local or trusted remote xalletd.
 //
-// It intentionally speaks only the product-level /v1 HTTP interface. It does
+// Runtime commands speak only the product-level /v1 HTTP interface. The
+// service renderer is an offline installation helper. The client does
 // not open the control-plane database, invoke Package processes, or implement
 // lifecycle behavior locally.
 package main
@@ -12,12 +13,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -76,6 +80,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 1 && isHelp(args[len(args)-1]) {
 		return writeCommandHelp(args[0], stdout)
 	}
+	if args[0] == "service" {
+		return commandService(ctx, args[1:], stdout)
+	}
 	client, err := newAPIClient(config)
 	if err != nil {
 		return err
@@ -101,6 +108,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return commandLoads(ctx, client, args[1:], stdout)
 	case "operations":
 		return commandOperations(ctx, client, args[1:], stdout)
+	case "permissions":
+		return commandPermissions(ctx, client, args[1:], stdout)
 	case "activity":
 		return commandActivity(ctx, client, args[1:], stdout)
 	case "help":
@@ -122,6 +131,7 @@ func parseGlobalOptions(args []string) (cliConfig, []string, error) {
 	if config.token == "" {
 		config.token = strings.TrimSpace(os.Getenv("XALLET_ADMIN_TOKEN"))
 	}
+	tokenOption := false
 	for len(args) > 0 {
 		switch args[0] {
 		case "--url":
@@ -129,9 +139,24 @@ func parseGlobalOptions(args []string) (cliConfig, []string, error) {
 				return cliConfig{}, nil, errors.New("--url requires a value")
 			}
 			config.baseURL, args = args[1], args[2:]
-		case "--token":
+		case "--token", "--token-file":
+			if tokenOption {
+				return cliConfig{}, nil, errors.New("specify only one --token or --token-file option")
+			}
 			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
-				return cliConfig{}, nil, errors.New("--token requires a value")
+				return cliConfig{}, nil, fmt.Errorf("%s requires a value", args[0])
+			}
+			tokenOption = true
+			if args[0] == "--token-file" {
+				value, err := readSecretFile(args[1])
+				if err != nil {
+					return cliConfig{}, nil, fmt.Errorf("--token-file: %w", err)
+				}
+				if strings.ContainsAny(value, "\r\n") {
+					return cliConfig{}, nil, errors.New("token file must contain a single line")
+				}
+				config.token, args = strings.TrimSpace(value), args[2:]
+				continue
 			}
 			config.token, args = args[1], args[2:]
 		case "--help", "-h":
@@ -146,10 +171,19 @@ func parseGlobalOptions(args []string) (cliConfig, []string, error) {
 func newAPIClient(config cliConfig) (*apiClient, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(config.baseURL), "/")
 	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return nil, fmt.Errorf("invalid Xallet URL %q", config.baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return nil, errors.New("Xallet URL must be an HTTP(S) address without credentials, query, or fragment")
 	}
-	return &apiClient{baseURL: baseURL, token: strings.TrimSpace(config.token), http: &http.Client{Timeout: requestTimeout}}, nil
+	if parsed.Scheme == "http" {
+		ip := net.ParseIP(parsed.Hostname())
+		if !strings.EqualFold(parsed.Hostname(), "localhost") && (ip == nil || !ip.IsLoopback()) {
+			return nil, errors.New("remote Xallet connections require HTTPS")
+		}
+	}
+	return &apiClient{baseURL: baseURL, token: strings.TrimSpace(config.token), http: &http.Client{
+		Timeout:       requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
 }
 
 func (c *apiClient) request(ctx context.Context, method, path string, input any) (json.RawMessage, error) {
@@ -177,9 +211,12 @@ func (c *apiClient) request(ctx context.Context, method, path string, input any)
 		return nil, fmt.Errorf("reach xalletd at %s: %w", c.baseURL, err)
 	}
 	defer response.Body.Close()
-	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, (4<<20)+1))
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if len(bodyBytes) > 4<<20 {
+		return nil, errors.New("xalletd response exceeds 4 MiB")
 	}
 	var envelope responseEnvelope
 	if len(bodyBytes) > 0 {
@@ -223,9 +260,21 @@ func commandEntity(ctx context.Context, client *apiClient, args []string, stdout
 		}
 		return getAndWrite(ctx, client, "/v1/entity/security", stdout)
 	case "create":
-		options, err := parseNamedOptions(args[1:], map[string]bool{"--profile": true, "--identity": true, "--recovery-phrase": true, "--recovery-passphrase": true})
+		options, err := parseNamedOptions(args[1:], map[string]bool{"--profile": true, "--identity": true, "--recovery-phrase": true, "--recovery-passphrase": true, "--recovery-phrase-file": true, "--recovery-passphrase-file": true})
 		if err != nil {
 			return err
+		}
+		for _, name := range []string{"--recovery-phrase", "--recovery-passphrase"} {
+			if path := options[name+"-file"]; path != "" {
+				if options[name] != "" {
+					return fmt.Errorf("%s and %s-file are mutually exclusive", name, name)
+				}
+				value, err := readRecoveryFile(path)
+				if err != nil {
+					return fmt.Errorf("%s-file: %w", name, err)
+				}
+				options[name] = value
+			}
 		}
 		passphrase := options["--recovery-passphrase"]
 		if passphrase == "" {
@@ -378,9 +427,9 @@ func commandPockets(ctx context.Context, client *apiClient, args []string, stdou
 		return getAndWrite(ctx, client, "/v1/pockets/"+url.PathEscape(args[1]), stdout)
 	case "apply":
 		if len(args) != 2 {
-			return errors.New("usage: xallet pockets apply POCKET.json")
+			return errors.New("usage: xallet pockets apply POCKET.json|POCKET.yaml")
 		}
-		input, err := readJSONObject(args[1])
+		input, err := readPocketDocument(args[1])
 		if err != nil {
 			return err
 		}
@@ -430,11 +479,69 @@ func commandLoads(ctx context.Context, client *apiClient, args []string, stdout 
 }
 
 func commandOperations(ctx context.Context, client *apiClient, args []string, stdout io.Writer) error {
-	if len(args) != 2 || args[0] != "show" {
-		fmt.Fprintln(stdout, "Usage: xallet operations show OPERATION_ID")
+	if len(args) == 0 || isHelp(args[0]) {
+		writeOperationsUsage(stdout)
 		return nil
 	}
-	return getAndWrite(ctx, client, "/v1/operations/"+url.PathEscape(args[1]), stdout)
+	if len(args) == 2 && args[0] == "show" {
+		return getAndWrite(ctx, client, "/v1/operations/"+url.PathEscape(args[1]), stdout)
+	}
+	if args[0] != "wait" || (len(args) != 2 && len(args) != 4) {
+		return errors.New("usage: xallet operations show OPERATION_ID | wait OPERATION_ID [--timeout 5m]")
+	}
+	timeout := 5 * time.Minute
+	if len(args) == 4 {
+		if args[2] != "--timeout" {
+			return errors.New("operations wait accepts --timeout DURATION")
+		}
+		var err error
+		timeout, err = time.ParseDuration(args[3])
+		if err != nil || timeout <= 0 {
+			return errors.New("operation timeout must be a positive duration")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return waitOperation(ctx, client, args[1], stdout, time.Second)
+}
+
+func waitOperation(ctx context.Context, client *apiClient, id string, stdout io.Writer, interval time.Duration) error {
+	for {
+		value, err := client.request(ctx, http.MethodGet, "/v1/operations/"+url.PathEscape(id), nil)
+		if err != nil {
+			return err
+		}
+		var operation struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(value, &operation); err != nil {
+			return fmt.Errorf("decode Operation: %w", err)
+		}
+		switch operation.Status {
+		case "accepted", "running":
+		case "completed", "blocked", "requires_approval", "failed", "cancelled":
+			if err := writeRawJSON(stdout, value); err != nil {
+				return err
+			}
+			if operation.Status != "completed" {
+				return fmt.Errorf("operation %s is %s", id, operation.Status)
+			}
+			return nil
+		default:
+			return fmt.Errorf("operation has unsupported status %q", operation.Status)
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("wait for operation %s: %w", id, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+func writeOperationsUsage(writer io.Writer) {
+	fmt.Fprintln(writer, "Usage:\n  xallet operations show OPERATION_ID\n  xallet operations wait OPERATION_ID [--timeout 5m]")
 }
 
 func commandActivity(ctx context.Context, client *apiClient, args []string, stdout io.Writer) error {
@@ -498,16 +605,79 @@ func parseNamedOptions(args []string, allowed map[string]bool) (map[string]strin
 	return values, nil
 }
 
-func readJSONObject(path string) (json.RawMessage, error) {
+func readPocketDocument(path string) (json.RawMessage, error) {
 	contents, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("read Pocket file: %w", err)
 	}
 	value := json.RawMessage(contents)
-	if !json.Valid(value) || !isJSONObject(value) {
-		return nil, errors.New("Pocket file must contain one JSON object")
+	if json.Valid(value) {
+		if !isJSONObject(value) {
+			return nil, errors.New("Pocket file must contain one JSON object")
+		}
+		return normalizePocketDocument(value)
 	}
-	return value, nil
+	var document any
+	decoder := yaml.NewDecoder(bytes.NewReader(contents))
+	if err := decoder.Decode(&document); err != nil {
+		return nil, fmt.Errorf("decode Pocket YAML: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, errors.New("Pocket file must contain exactly one document")
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return nil, fmt.Errorf("convert Pocket YAML to JSON: %w", err)
+	}
+	value = json.RawMessage(encoded)
+	if !isJSONObject(value) {
+		return nil, errors.New("Pocket file must contain one JSON or YAML object")
+	}
+	return normalizePocketDocument(value)
+}
+
+// Translate the authoring envelope without interpreting Item/provider schemas.
+// The daemon remains responsible for validating the resulting Pocket intent.
+func normalizePocketDocument(value json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(value, &fields); err != nil {
+		return nil, err
+	}
+	if _, versioned := fields["apiVersion"]; !versioned {
+		return value, nil
+	}
+	var document struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			ID   string `json:"id,omitempty"`
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			Composition json.RawMessage   `json:"composition,omitempty"`
+			Items       []json.RawMessage `json:"items"`
+		} `json:"spec"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&document); err != nil {
+		return nil, fmt.Errorf("decode Pocket document: %w", err)
+	}
+	if document.APIVersion != "xallet.io/v1alpha1" || document.Kind != "Pocket" {
+		return nil, errors.New("Pocket document requires apiVersion xallet.io/v1alpha1 and kind Pocket")
+	}
+	if strings.TrimSpace(document.Metadata.Name) == "" {
+		return nil, errors.New("Pocket metadata.name is required")
+	}
+	input := map[string]any{"name": strings.TrimSpace(document.Metadata.Name), "items": document.Spec.Items}
+	if document.Metadata.ID != "" {
+		input["id"] = strings.TrimSpace(document.Metadata.ID)
+	}
+	if len(document.Spec.Composition) > 0 {
+		input["composition"] = document.Spec.Composition
+	}
+	return json.Marshal(input)
 }
 
 func isJSONObject(value []byte) bool {
@@ -534,7 +704,7 @@ func writeUsage(writer io.Writer) {
 	fmt.Fprint(writer, `Xallet headless client
 
 Usage:
-  xallet [--url URL] [--token TOKEN] COMMAND
+  xallet [--url URL] [--token TOKEN | --token-file PATH] COMMAND
 
 Commands:
   status                                  Read the local Xallet's product status
@@ -544,8 +714,10 @@ Commands:
   capabilities list|explain                Inspect available or blocked abilities
   pockets list|show|apply|start|stop       Declare and control Pocket intent
   loads list|show|start|stop|restart       Inspect and control live work
-  operations show                          Follow a durable action
+  operations show|wait                     Inspect or await a durable action
+  permissions list|show|approve|reject     Inspect and decide permission requests
   activity list                            Read the safe Activity timeline
+  service render|prepare|register          Configure a per-user runtime service
 
 Run `+"`xallet COMMAND --help`"+` for the command's arguments.
 
@@ -561,10 +733,14 @@ func writeEntityUsage(writer io.Writer) {
   xallet entity create [--profile NAME] [--identity LABEL]
                        [--recovery-phrase PHRASE]
                        [--recovery-passphrase PASSPHRASE]
+                       [--recovery-phrase-file PATH]
+                       [--recovery-passphrase-file PATH]
 
 Omit --profile to create the default "Your Profile". Omit --recovery-phrase
-to create a new Xallet recovery phrase. Prefer XALLET_RECOVERY_PASSPHRASE to
-placing a recovery passphrase in shell history.
+to create a new Xallet recovery phrase. Prefer the file options to placing
+recovery material in shell history or process arguments. Keep those files
+private and offline when not in use. A file option cannot be combined with
+its corresponding literal option; explicit files override environment values.
 `)
 }
 
@@ -577,7 +753,7 @@ func writePackagesUsage(writer io.Writer) {
 }
 
 func writePocketsUsage(writer io.Writer) {
-	fmt.Fprint(writer, "Usage:\n  xallet pockets list\n  xallet pockets show POCKET_ID\n  xallet pockets apply POCKET.json\n  xallet pockets start POCKET_ID\n  xallet pockets stop POCKET_ID\n")
+	fmt.Fprint(writer, "Usage:\n  xallet pockets list\n  xallet pockets show POCKET_ID\n  xallet pockets apply POCKET.json|POCKET.yaml\n  xallet pockets start POCKET_ID\n  xallet pockets stop POCKET_ID\n")
 }
 
 func writeLoadsUsage(writer io.Writer) {
@@ -599,7 +775,11 @@ func writeCommandHelp(command string, writer io.Writer) error {
 	case "capabilities":
 		fmt.Fprintln(writer, "Usage: xallet capabilities list | xallet capabilities explain CAPABILITY_ID")
 	case "operations":
-		fmt.Fprintln(writer, "Usage: xallet operations show OPERATION_ID")
+		writeOperationsUsage(writer)
+	case "permissions":
+		writePermissionsUsage(writer)
+	case "service":
+		writeServiceUsage(writer)
 	case "activity":
 		fmt.Fprintln(writer, "Usage: xallet activity list")
 	case "status":

@@ -2,6 +2,7 @@ package httpinterface
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -16,9 +17,15 @@ type LoadRuntimeSource interface {
 	SetLoadDesired(context.Context, LoadDesiredRequest) (InterfaceResponse, error)
 }
 
+// LoadRemoteLogsSource is the signed peer callback used by a remote Computer
+// to read logs. It is optional so the runtime handler can still be mounted
+// with a read/desired-state source alone.
+type LoadRemoteLogsSource interface {
+	AcceptRemoteLoadLogs(context.Context, json.RawMessage) (InterfaceResponse, error)
+}
+
 // NewLoadRuntimeHandler owns the stable logs and desired-state paths. A
-// fallback keeps method-specific remote log ingestion and other legacy Load
-// operations reachable until those operations receive typed contracts.
+// fallback keeps host-specific operations reachable for transitional mounts.
 func NewLoadRuntimeHandler(source LoadRuntimeSource, fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if source == nil {
@@ -39,6 +46,24 @@ func NewLoadRuntimeHandler(source LoadRuntimeSource, fallback http.Handler) http
 				return
 			}
 			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Query().Get("source") == "remote" {
+			remote, ok := source.(LoadRemoteLogsSource)
+			if !ok {
+				if fallback != nil {
+					fallback.ServeHTTP(w, r)
+					return
+				}
+				http.NotFound(w, r)
+				return
+			}
+			body, valid := readInterfaceBody(w, r)
+			if !valid {
+				return
+			}
+			response, err := remote.AcceptRemoteLoadLogs(r.Context(), body)
+			writeInterfaceResponse(w, r, response, err)
 			return
 		}
 		if strings.HasSuffix(strings.Trim(r.URL.Path, "/"), "/logs") && r.Method == http.MethodGet {

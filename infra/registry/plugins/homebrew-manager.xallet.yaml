@@ -72,6 +72,6 @@ config:
       manager: homebrew
       package: rust
       binary: rustc
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

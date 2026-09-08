@@ -29,6 +29,6 @@ config:
         - build.cpp
   provides:
     - builder.observe.gcc
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

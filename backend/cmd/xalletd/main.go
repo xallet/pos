@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net"
 	"net/http"
@@ -16,20 +17,14 @@ import (
 )
 
 func main() {
-	port := envOr("PORT", "8090")
-	bind := envOr("XALLET_BIND", net.JoinHostPort("127.0.0.1", port))
-	root := envOr("XALLET_ROOT", ".")
-	dataRoot := strings.TrimSpace(os.Getenv("XALLET_DATA_ROOT"))
-	if dataRoot == "" {
-		// An explicit source root denotes a development or managed install and
-		// keeps its state beside that root. A plain installed daemon uses the
-		// canonical per-user data directory instead.
-		if _, rootConfigured := os.LookupEnv("XALLET_ROOT"); rootConfigured {
-			dataRoot = root
-		} else {
-			dataRoot = runtime.DefaultDataRoot()
-		}
+	options, err := parseStartupOptions(os.Args[1:], os.Getenv, runtime.DefaultDataRoot(), os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
 	}
+	if err != nil {
+		log.Fatalf("startup options: %v", err)
+	}
+	root, dataRoot, bind := options.root, options.dataRoot, options.bind
 	host := runtime.HostKind(envOr("XALLET_HOST_KIND", string(runtime.HostDesktop)))
 	statePath := envOr("XALLET_STATE_PATH", runtime.DefaultStatePath(dataRoot))
 	runtimeLease, err := runtime.AcquireRuntimeLease(dataRoot, bind, statePath)
@@ -63,7 +58,7 @@ func main() {
 		log.Fatalf("load runtime composition: %v", err)
 	}
 	keyStore := runtime.PlatformNodeKeyStore(statePath)
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("XALLET_NODE_KEY_PROVIDER"))) {
+	switch options.keyProvider {
 	case "", "platform":
 	case "file", "file-development":
 		keyStore = runtime.DevelopmentNodeKeyStore(statePath)
@@ -88,7 +83,10 @@ func main() {
 			log.Printf("publish xallet runtime node identity: %v", descriptorErr)
 		}
 	}
-	supervisor := runtime.NewSupervisor(root, host, store, nil)
+	// A short private IPC root can be selected independently of durable state
+	// when a Unix data directory exceeds the socket pathname limit.
+	ipcRoot := options.ipcRoot
+	supervisor := runtime.NewSupervisorWithIPCRoot(root, ipcRoot, host, store, nil)
 	if err := supervisor.ConfigurePlugins(context.Background(), root, activePlugins); err != nil {
 		log.Fatalf("configure plugins: %v", err)
 	}
@@ -100,6 +98,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	server := runtime.NewServer(host, catalog, store, supervisor)
+	if err := server.StartInterfaceFacade(ctx); err != nil {
+		log.Fatalf("start Interface host facade: %v", err)
+	}
 	server.SetRuntimeComposition(composition, activePlugins)
 	if rpID := strings.TrimSpace(os.Getenv("XALLET_PASSKEY_RP_ID")); rpID != "" {
 		origins := strings.Split(os.Getenv("XALLET_PASSKEY_ORIGINS"), ",")
@@ -192,6 +193,9 @@ func main() {
 		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownContext)
+		if shutdownErr := server.StopInterfaceFacade(shutdownContext); shutdownErr != nil {
+			log.Printf("stop Interface host facade: %v", shutdownErr)
+		}
 		if shutdownErr := supervisor.Shutdown(shutdownContext); shutdownErr != nil {
 			log.Printf("stop Package processes: %v", shutdownErr)
 		}

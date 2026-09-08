@@ -364,7 +364,7 @@ func guestInventoryAdmissionPayload(guestComputerID string, input GuestInventory
 
 func isGuestEnrollmentInventoryPath(requestURL *url.URL) bool {
 	parts := nodePathParts(requestURL)
-	return len(parts) == 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[3] != "" && parts[4] == "inventory"
+	return len(parts) >= 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[len(parts)-1] == "inventory" && strings.Join(parts[3:len(parts)-1], "/") != ""
 }
 
 func nodePathParts(requestURL *url.URL) []string {

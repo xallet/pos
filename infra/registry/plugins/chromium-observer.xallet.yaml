@@ -50,6 +50,6 @@ config:
             - registry
           confidence: high
 transport: ipc
-executable: backend/bin/xallet-package-software-observer
+executable: dist/packages/xallet-package-software-observer
 permissions:
   - process

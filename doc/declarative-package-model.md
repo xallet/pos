@@ -53,7 +53,7 @@ config:
       capabilities: [runtime.node]
   provides: [builder.observe.node]
 transport: ipc
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 ```
 
 An npm Manager uses the same pattern with a smaller configuration:
@@ -67,7 +67,7 @@ driver: xallet.io/installer-manager
 config:
   manager: npm
 transport: ipc
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 ```
 
 A host software observer follows the same rule. The Package Observer does

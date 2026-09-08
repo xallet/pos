@@ -28,6 +28,6 @@ config:
         - runtime.ruby
   provides:
     - builder.observe.ruby
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

@@ -19,7 +19,7 @@ provides:
   - virtualizer.disk
   - virtualizer.machine
 transport: ipc
-executable: backend/bin/xallet-package-virtualizer-organizer
+executable: dist/packages/xallet-package-virtualizer-organizer
 permissions:
   - process
   - filesystem:project

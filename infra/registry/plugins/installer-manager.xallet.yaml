@@ -21,6 +21,6 @@ provides:
   - package.list
   - package.builder.catalog
 transport: ipc
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

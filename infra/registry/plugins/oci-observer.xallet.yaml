@@ -17,6 +17,6 @@ provides:
   - runtime.oci
   - image.oci
 transport: ipc
-executable: backend/bin/xallet-package-oci-observer
+executable: dist/packages/xallet-package-oci-observer
 permissions:
   - process

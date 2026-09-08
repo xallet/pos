@@ -80,7 +80,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 ### Backend Workloads
 
 - `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, HTTP API, and future entity sync.
-- `backend/xalletd`: Xallet shell/runtime capability entrypoint for device and remote host nodes.
+- `backend/cmd/xalletd`: canonical Xallet daemon entrypoint for headless device and remote host nodes; `bin/build-daemon.mjs` builds this command.
 - `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads

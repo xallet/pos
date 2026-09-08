@@ -14,6 +14,6 @@ capabilities:
 provides:
   - computer.processes
 transport: ipc
-executable: backend/bin/xallet-package-process-observer
+executable: dist/packages/xallet-package-process-observer
 permissions:
   - process

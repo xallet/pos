@@ -4,10 +4,13 @@ Status: Accepted
 
 ## Decision
 
-Xallet mobile uses React Native for the shared iOS and Android application UI.
-Platform-native link engines written in Swift and Kotlin own device capabilities
-and communicate with Xallet hosts through a versioned, language-neutral
-protocol.
+Xallet's mobile reference application uses React Native for its shared iOS and
+Android UI. The distribution direction is reusable frontend/native SDKs that
+other apps can incorporate, as defined in
+[SDK and Extension Model](sdk-and-extension-model.md). Platform-native Link
+engines written in Swift and Kotlin own device capabilities and communicate
+with Xallet hosts through a versioned, language-neutral protocol. Extract shared
+behavior from app modules before presenting it as an independently usable SDK.
 
 The mobile application is a `link` node. It is not a durable `host` for
 `xalletd`, workload supervision, grants, route policy, or always-on sync.

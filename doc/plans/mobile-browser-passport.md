@@ -2,6 +2,21 @@
 
 Status: In progress
 
+## SDK delivery direction
+
+Browser Passport will be extracted into a reusable native capability SDK with
+optional frontend bindings, following the
+[SDK and Extension Model](../sdk-and-extension-model.md). The existing Mobile
+app is its reference consumer. Each integrating app supplies its own storage
+namespace, presentation and lifecycle hooks, and required platform entitlements.
+The delivery slices below describe the existing implementation and capability
+backlog; they do not require every consumer to ship the Xallet Mobile UI.
+
+An app can separately enroll as a Link peer through the peer SDK. Enrollment,
+record sharing, and any future credential connection each require their own
+authorization. Browser data portability and credential/session connections are
+distinct capabilities; this extraction does not add credential import support.
+
 ## Product boundary
 
 Browser Passport is a Mobile capability. iOS uses Apple's BrowserKit framework

@@ -15,6 +15,6 @@ provides:
   - runtime.toolchain-observation
   - build.toolchain-observation
 transport: ipc
-executable: backend/bin/xallet-package-toolchain-observer
+executable: dist/packages/xallet-package-toolchain-observer
 permissions:
   - process

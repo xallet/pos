@@ -1,10 +1,12 @@
 # Xallet API v1
 
-`xallet-api-v1` is Xallet's built-in interface plugin. It is enabled with
-`xalletd` by default and presents one product-level HTTP API to desktop,
-mobile, CLI, browser-link, agent, and trusted remote clients. It is independent
-of the `xallet-api-legacy` compatibility plugin: a host may expose either or
-both without changing the control plane.
+`xallet-api-v1` is Xallet's product interface. `xalletd` includes a built-in
+implementation and can replace it with the registry-selected
+`xallet.io/api-v1` Interface Package when that artifact is installed. Both
+implementations present one product-level HTTP API to desktop, mobile, CLI,
+browser-link, agent, and trusted remote clients. It is independent of the
+`xallet-api-legacy` compatibility plugin: a host may expose either or both
+without changing the control plane.
 
 The daemon owns the HTTP listener, TLS, CORS, bearer-token checks, and audit
 boundary. The plugin only presents product views through a narrow internal
@@ -46,14 +48,54 @@ daemon, provide `XALLET_TOKEN` or `XALLET_ADMIN_TOKEN`; the command passes it
 as a bearer credential and leaves listener, TLS, CORS, approval, and audit
 policy with `xalletd`.
 
-Pocket intent stays declarative. Submit a JSON Pocket file and follow the
-returned Operation rather than managing a process or a Container directly:
+Use `xallet --token-file PATH COMMAND` to read a bearer token from a private
+single-line file instead of a command argument or environment variable. The
+file overrides token environment variables, is bounded to 16 KiB, and cannot
+be combined with `--token`. Keep it protected using the host's file permissions.
+
+For existing recovery material, `entity create --recovery-phrase-file PATH`
+and `--recovery-passphrase-file PATH` read private text files instead of putting
+secrets in command arguments or shell history. Each input is limited to 16 KiB;
+one final newline is removed, while passphrase spaces are preserved. File and
+literal options for the same value are mutually exclusive. Explicit file input
+overrides the passphrase environment variable. Protect the files with OS
+permissions and keep recovery backups offline. File input does not protect
+against a compromised user account, and creation output can itself contain a
+new recovery seed—do not send it to shared logs.
+
+The CLI permits plain HTTP only for literal loopback addresses or `localhost`;
+remote URLs require HTTPS. Base URLs cannot contain embedded credentials,
+queries, or fragments. API redirects are not followed, including redirects to
+another port on the same host, so credentials and action bodies stay with the
+configured endpoint. Responses larger than 4 MiB are rejected explicitly.
+
+For an approval-required action, use `xallet permissions list` and
+`xallet permissions show PERMISSION_ID` to inspect the pending request, then
+explicitly `approve` or `reject` that ID. Standing permissions support `enable`,
+`disable`, and terminal `revoke`. Each mutation posts to the existing permission
+action endpoint and prints its durable Operation; use `operations show` or
+`operations wait` to inspect the outcome. The CLI never automatically approves
+a blocked Pocket or bypasses the daemon's ownership and authorization checks.
+
+Pocket intent stays declarative. Submit one JSON or YAML Pocket document. The
+CLI translates the `xallet.io/v1alpha1` / `Pocket` envelope's `metadata` and
+`spec` into the public API's `id`, `name`, `composition`, and `items` fields;
+files already using those API fields are also accepted. Multiple YAML documents
+are rejected before submission. Creation returns the Pocket; starting it returns
+an Operation to inspect:
 
 ```sh
-go run ./cmd/xallet pockets apply ./jangolova-pocket.json
+go run ./cmd/xallet pockets apply ./jangolova-pocket.yaml
 go run ./cmd/xallet pockets start jangolova-browser-workspace
 go run ./cmd/xallet operations show OPERATION_ID
+go run ./cmd/xallet operations wait OPERATION_ID --timeout 5m
 ```
+
+`operations wait` polls until completion or an attention state. It prints the
+final Operation as JSON and exits successfully only for `completed`; blocked,
+approval-required, failed, and cancelled Operations return a nonzero exit.
+The default wait limit is five minutes. A timeout ends the local wait without
+cancelling the remote Operation; inspect it again with `operations show`.
 
 Run `xallet help` for the complete supported command surface. Build a portable
 client artifact at `dist/<os>-<arch>/xallet` with `npm run build:cli`.

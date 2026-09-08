@@ -222,7 +222,7 @@ func writeArtifactFixture(t *testing.T, root string, withTest bool) {
 			t.Fatal(err)
 		}
 	}
-	writeArtifactFile(t, filepath.Join(manifestRoot, "demo.xallet.yaml"), "id: xallet.io/demo\nexecutable: backend/bin/xallet-package-demo\n")
+	writeArtifactFile(t, filepath.Join(manifestRoot, "demo.xallet.yaml"), "id: xallet.io/demo\nexecutable: dist/packages/xallet-package-demo\n")
 	writeArtifactFile(t, filepath.Join(commandRoot, "main.go"), "package main\n\nimport _ \"github.com/akive/xallet/backend/components/workers/demo\"\n\nfunc main() {}\n")
 	writeArtifactFile(t, filepath.Join(componentRoot, "demo.go"), "package demo\n")
 	if withTest {

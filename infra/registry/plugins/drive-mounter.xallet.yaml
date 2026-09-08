@@ -15,7 +15,7 @@ capabilities:
   - health
 provides:
   - storage.mount
-executable: backend/bin/xallet-package-drive-mounter
+executable: dist/packages/xallet-package-drive-mounter
 transport: ipc
 permissions:
   - process

@@ -27,6 +27,6 @@ config:
       manager: macports
       package: python312
       binary: python3.12
-executable: backend/bin/xallet-package-installer-manager
+executable: dist/packages/xallet-package-installer-manager
 permissions:
   - process

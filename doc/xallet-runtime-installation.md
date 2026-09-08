@@ -73,9 +73,77 @@ runtime status, and quit actions while the LaunchAgent keeps the control plane
 alive. Quitting the menu-bar client does not remove the LaunchAgent or stop
 `xalletd`; removal is an explicit installation action.
 
+Set `XALLET_IPC_ROOT` to a short private directory if the data path is too long
+for Unix sockets. It defaults to the data root and affects Package sockets and
+the private Interface callback only; it does not move state, keys, or the
+singleton lease. Each daemon needs its own IPC root. Keep this value stable
+across restarts and do not point it at another running daemon's directory.
+For service-managed launches, put this setting in the service's environment;
+exporting it in an interactive shell does not configure an existing service.
+The current desktop-owned service generators do not persist this override.
+The headless CLI uses the shared service-configuration SDK to register a macOS
+user LaunchAgent, Linux user systemd unit, or Windows user logon task. Migrating
+the desktop generators to the same SDK remains release work.
+
+`xallet service render --executable /absolute/path/to/xalletd --root
+/absolute/install --data-root /absolute/state --ipc-root /absolute/ipc`
+previews a per-user service definition as JSON containing `name` and `content`.
+It uses the shared `backend/sdk/runtimeinstall` renderer and works offline.
+The renderer supports macOS, Linux, and Windows; `--platform` selects the target
+explicitly. It does not register a service or modify an existing installation.
+Rendered services explicitly pin platform key custody unless `--key-provider
+file` is requested; an inherited service-manager key-provider environment
+setting must not silently change that choice.
+Use `service prepare` with the same options plus `--directory ABSOLUTE_DIRECTORY`
+to publish the definition in an existing directory. It returns `path` and
+`created` as JSON, reuses an identical file, and refuses different files or
+symlink destinations. It does not invoke the service manager. Do not confuse a
+prepared definition with an installed or running service.
+On macOS, `service register` accepts the same options and directory, publishes
+the definition, and calls `launchctl bootstrap` for the current non-root user's
+GUI domain. It does not unload or replace existing services. A failed bootstrap
+leaves the definition available for inspection; a successful registration can
+start the daemon but does not prove API readiness. Check `xallet status`
+afterward. Registration has been exercised with a fake runner, not by changing
+the development machine's services.
+On Linux, registration first requires `xalletd.service` to be reported as
+`not-found` with no fragment path. It then publishes the definition and invokes
+`systemctl --user enable --now` without forcing replacement. An existing unit
+or an uncertain manager response blocks the operation before file publication.
+This is fake-runner tested, not yet native-Linux verified.
+The macOS output passes native `plutil` validation; Linux service-manager
+execution and native Windows task registration still require verification.
+Windows previews require `--user-id` with an explicit account name or SID and
+local drive paths. They use an interactive, least-privilege principal and a
+direct daemon command rather than a shell wrapper. UNC/device paths, alternate
+data streams, and percent-expansion paths are rejected. XML structure follows
+the [Task Scheduler schema](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema).
+
+On Windows, `service register` publishes the task definition, then invokes
+Windows PowerShell from the system directory with profiles disabled. The
+registration script rejects elevated sessions and requires `--user-id` to
+match the current account name or SID. Task Scheduler is called with
+create-only semantics: an existing `Xallet Runtime` task is never updated.
+The new task runs at user logon, not immediately on registration. A rejected
+registration leaves the prepared definition in place. Native Windows execution
+and directory ACL protection remain validation work; script tests alone do
+not establish installation readiness.
+Windows registration passes the rendered XML directly in the encoded command,
+not by reopening the prepared file. Oversized definitions fail before file
+publication. This binds registration to the requested configuration, not to an
+immutable executable: normal installation-directory protection is still needed.
+
 Use `XALLET_DATA_ROOT` when a managed install needs to choose an explicit
 per-user runtime directory. Use `XALLET_ROOT` for registry/source files and
 `XALLET_STATE_PATH` when durable state must live at a specific path.
+
+The daemon also accepts `--root`, `--data-root`, `--ipc-root`, `--bind`, and
+`--node-key-provider` startup options. Flags override the corresponding
+environment variables. A selected installation root becomes the default data
+root only when no data root is supplied; IPC defaults to the selected data root.
+These options carry non-secret settings only. `xalletd --help` exits before
+creating state or acquiring the runtime lease. Service managers can use these
+arguments directly without a shell wrapper.
 
 The runtime is local-only by default. Its HTTP control surface binds to
 `127.0.0.1:8090`; remote nodes use their explicit peer transport and

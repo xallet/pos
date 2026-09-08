@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -268,6 +269,11 @@ func validatePluginManifest(manifest PluginManifest) error {
 	if err := packageprotocol.ValidateSecretReferences(manifest.SecretRefs); err != nil {
 		return fmt.Errorf("plugin %s: %w", manifest.ID, err)
 	}
+	for _, artifact := range manifest.Artifacts {
+		if err := validatePluginChecksum(artifact.SHA256); err != nil {
+			return fmt.Errorf("plugin %s artifact: %w", manifest.ID, err)
+		}
+	}
 	if err := validatePluginManifestSignature(manifest); err != nil {
 		return fmt.Errorf("plugin %s: %w", manifest.ID, err)
 	}
@@ -385,14 +391,24 @@ func majorPluginVersion(version string) int { return pluginVersionParts(version)
 func minorPluginVersion(version string) int { return pluginVersionParts(version)[1] }
 
 func pluginExecutable(manifest PluginManifest, root string) string {
+	return pluginExecutableForPlatform(manifest, root, runtime.GOOS, runtime.GOARCH)
+}
+
+func pluginExecutableForPlatform(manifest PluginManifest, root, goos, goarch string) string {
 	path := strings.TrimSpace(manifest.Executable)
 	if path == "" {
 		for _, artifact := range manifest.Artifacts {
-			if artifact.OS == runtime.GOOS && artifact.Arch == runtime.GOARCH && artifact.Executable != "" {
+			if artifact.OS == goos && artifact.Arch == goarch && artifact.Executable != "" {
 				path = artifact.Executable
 				break
 			}
 		}
+	}
+	// Registry driver names are portable, but Windows builds emit .exe. Do
+	// not depend on PATH/PATHEXT lookup: checksum verification and execution
+	// must refer to the same explicit local artifact.
+	if path != "" && goos == "windows" && filepath.Ext(strings.ReplaceAll(path, `\`, "/")) == "" {
+		path += ".exe"
 	}
 	if path == "" || filepath.IsAbs(path) {
 		return path
@@ -401,17 +417,25 @@ func pluginExecutable(manifest PluginManifest, root string) string {
 }
 
 func installPlugin(ctx context.Context, root string, manifest PluginManifest) (string, error) {
+	cachePath, err := pluginCachePath(root, manifest)
+	if err != nil {
+		return "", err
+	}
 	local := pluginExecutable(manifest, root)
+	artifact, hasArtifact := pluginArtifactForHost(manifest)
 	if strings.TrimSpace(local) != "" {
 		if info, err := os.Stat(local); err == nil && !info.IsDir() {
+			if hasArtifact {
+				if err := verifyPluginChecksum(local, artifact.SHA256); err != nil {
+					return "", fmt.Errorf("verify local plugin %s: %w", manifest.ID, err)
+				}
+			}
 			return local, nil
 		}
 	}
-	artifact, ok := pluginArtifactForHost(manifest)
-	if !ok || strings.TrimSpace(artifact.URL) == "" {
+	if !hasArtifact || strings.TrimSpace(artifact.URL) == "" {
 		return "", nil
 	}
-	cachePath := filepath.Join(root, ".xallet", "plugins", safePluginPath(manifest.ID), manifest.Version, runtime.GOOS+"-"+runtime.GOARCH, "plugin")
 	if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
 		if err := verifyPluginChecksum(cachePath, artifact.SHA256); err == nil {
 			return cachePath, nil
@@ -472,6 +496,9 @@ func verifyPluginBytes(payload []byte, expected string) error {
 	if expected == "" {
 		return nil
 	}
+	if err := validatePluginChecksum(expected); err != nil {
+		return err
+	}
 	digest := sha256.Sum256(payload)
 	if fmt.Sprintf("%x", digest) != expected {
 		return fmt.Errorf("sha256 mismatch")
@@ -479,8 +506,38 @@ func verifyPluginBytes(payload []byte, expected string) error {
 	return nil
 }
 
-func safePluginPath(id string) string {
-	return strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(strings.TrimSpace(id))
+func validatePluginChecksum(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if len(value) != sha256.Size*2 {
+		return fmt.Errorf("sha256 must contain %d hexadecimal characters", sha256.Size*2)
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return fmt.Errorf("sha256 must be hexadecimal")
+	}
+	return nil
+}
+
+func pluginCachePath(root string, manifest PluginManifest) (string, error) {
+	if strings.TrimSpace(manifest.ID) == "" || strings.TrimSpace(manifest.Version) == "" {
+		return "", fmt.Errorf("plugin cache requires id and version")
+	}
+	// Registry identities are data, never filesystem path components. Hash
+	// versions too: remote registries may use tags rather than semantic versions.
+	id := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(manifest.ID))))
+	artifact, _ := pluginArtifactForHost(manifest)
+	identity, err := json.Marshal(struct {
+		Version string
+		URL     string
+		SHA256  string
+	}{strings.TrimSpace(manifest.Version), strings.TrimSpace(artifact.URL), strings.ToLower(strings.TrimSpace(artifact.SHA256))})
+	if err != nil {
+		return "", err
+	}
+	version := sha256.Sum256(identity)
+	return filepath.Join(root, ".xallet", "plugins", fmt.Sprintf("%x", id), fmt.Sprintf("%x", version), runtime.GOOS+"-"+runtime.GOARCH, "plugin"), nil
 }
 
 func defaultRegistryHTTPClient() *http.Client {
