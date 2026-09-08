@@ -1,6 +1,7 @@
-// Package runtimeinstall renders and publishes per-user service definitions.
+// Package runtimeinstall owns Xallet's backend service definitions and
+// registration. Clients connect to the independently installed backend;
+// they do not bundle the daemon or maintain their own service generators.
 // Rendering is pure; publication never replaces existing configuration.
-// Installers own admission, existing-service discovery, and registration.
 package runtimeinstall
 
 import (
@@ -87,7 +88,7 @@ func Render(c Config) (Definition, error) {
 		pair := func(key, value string) {
 			fmt.Fprintf(&out, "<key>%s</key><string>%s</string>\n", xmlText(key), xmlText(value))
 		}
-		pair("Label", "com.xallet.runtime")
+		pair("Label", "com.xallet")
 		fmt.Fprintf(&out, "<key>ProgramArguments</key><array><string>%s</string></array>\n", xmlText(c.Executable))
 		pair("WorkingDirectory", c.Root)
 		out.WriteString("<key>EnvironmentVariables</key><dict>\n")
@@ -96,7 +97,7 @@ func Render(c Config) (Definition, error) {
 		}
 		out.WriteString("</dict>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>ThrottleInterval</key><integer>5</integer>\n")
 		out.WriteString("</dict></plist>\n")
-		return Definition{Name: "com.xallet.runtime.plist", Content: out.String()}, nil
+		return Definition{Name: "com.xallet.plist", Content: out.String()}, nil
 	}
 	out.WriteString("[Unit]\nDescription=Xallet Runtime\n\n[Service]\n")
 	// systemd performs specifier expansion in these fields and dollar

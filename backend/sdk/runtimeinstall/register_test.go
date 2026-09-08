@@ -27,7 +27,7 @@ func TestRegisterUsesUserBootstrapWithoutReplacement(t *testing.T) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("registration has no deadline")
 		}
-		if binary != "/bin/launchctl" || !reflect.DeepEqual(args, []string{"bootstrap", "gui/501", filepath.Join(dir, "com.xallet.runtime.plist")}) {
+		if binary != "/bin/launchctl" || !reflect.DeepEqual(args, []string{"bootstrap", "gui/501", filepath.Join(dir, "com.xallet.plist")}) {
 			t.Fatal("unexpected service manager invocation")
 		}
 		return nil, nil

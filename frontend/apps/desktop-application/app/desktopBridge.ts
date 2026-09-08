@@ -58,10 +58,13 @@ export type DesktopProfile = {
   peerRole: 'link';
   parentNodeId?: string;
   features: string;
-  host: boolean;
-  macosVirtualization: boolean;
   capabilities: string[];
   gatewayUrl: string;
+};
+
+export type DesktopGatewayStatus = {
+  ready: boolean;
+  message: string;
 };
 
 export type DesktopRuntimeInventory = {
@@ -112,7 +115,7 @@ export type NearbyVolumeSnapshotHandoffAttestation = {
 
 export type NativeApp = {
   GetServices: () => Promise<DesktopService[]>;
-  GetGatewayStatus: () => Promise<string>;
+  GetGatewayStatus: () => Promise<DesktopGatewayStatus>;
   GetNodeIdentity: () => Promise<XalletLocalNodeIdentity>;
   GetNodes: () => Promise<XalletNodeRecord[]>;
   CreatePairingToken: (entityId: string, peerRole: string) => Promise<XalletPairingToken>;

@@ -17,8 +17,9 @@ distribution direction and planned Browser Passport extraction.
 
 ## Runtime installation SDK
 
-`runtimeinstall` is the initial standalone service-configuration helper. It
-renders deterministic per-user macOS LaunchAgent, Linux systemd, and Windows task definitions
+`runtimeinstall` owns the backend's service definitions and registration. It
+renders deterministic per-user macOS `com.xallet.plist` (label `com.xallet`),
+Linux `xalletd.service`, and Windows `Xallet Runtime` task definitions
 with separate installation, state, and IPC roots. Rendering does not register
 services, execute commands, inspect the host, or embed credentials. Windows
 tasks require an explicit user ID and launch the daemon directly using startup
@@ -42,7 +43,10 @@ Linux registration queries `LoadState` and `FragmentPath` first, rejects
 existing or indeterminate units before writes, and enables the published
 definition without `--force`. Output and execution time are bounded. This flow
 is tested with a fake runner; native systemd behavior remains unverified.
-Existing desktop generators have not yet migrated to this helper.
+The desktop's duplicate service generators and daemon bootstrap/build paths
+have been removed. The backend CLI is the authoritative registration path;
+clients connect to the independent installation. Service definitions point to
+backend executable/registry paths, never client application resources.
 
 Windows registration invokes system-directory Windows PowerShell without a
 profile, using an encoded script and Task Scheduler's create-only API. It

@@ -211,8 +211,8 @@ function App() {
     }
     try {
       const status = await app.GetGatewayStatus();
-      setGatewayStatus(status);
-      return status.startsWith('gateway listening on ');
+      setGatewayStatus(status.message);
+      return status.ready;
     } catch {
       setGatewayStatus('');
       return false;

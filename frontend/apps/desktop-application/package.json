@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tauri dev --config tauri.conf.json",
     "build": "node scripts/build-desktop.mjs",
-    "daemon:build": "node scripts/build-desktop-daemon.mjs",
+    "test:backend-boundary": "node --test scripts/backend-boundary.test.mjs",
     "extensions:build": "npm --prefix ../../.. run build:extensions",
     "web:dev": "vite --host 0.0.0.0",
     "web:build": "tsc --noEmit && vite build",

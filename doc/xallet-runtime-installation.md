@@ -11,11 +11,18 @@ One OS user / one Xallet runtime
 └─ Link clients        Desktop, menu bar, browser extension, CLI, and mobile links
 ```
 
-The desktop bundle includes the `xalletd` executable so a new installation can
-start immediately. That does not make the desktop window the owner of the
-runtime. If a compatible `xalletd` is already running, the desktop attaches to
-it. If it starts the bundled daemon as a bootstrap fallback, the daemon stays
-available after the desktop window closes.
+The backend distribution owns `xalletd`, its installation layout, and the OS
+service definition. The OS service manager supervises the process. Desktop,
+CLI, browser, mobile, and SDK clients connect to the independently installed
+backend; they do not bundle the daemon, generate its service configuration,
+or start a private fallback process. Closing or uninstalling a client does
+not stop the backend, remove its service, or delete its durable state.
+
+`backend/sdk/runtimeinstall` is the authoritative service-definition renderer
+and registrar. The backend's `xallet service` commands expose it without
+requiring a GUI or a running daemon. A future client installation prompt may
+delegate an explicit action to backend installation tooling; it must not
+reintroduce client-owned service generation or lifecycle logic.
 
 The Host Broker is not a second control plane. It is a supervised Organizer
 Package selected by the runtime composition. `xalletd` decides whether an
@@ -48,30 +55,58 @@ address, state path, and (when available) public node ID. It never contains
 recovery material, passkeys, bearer tokens, or provider secrets. A second
 `xalletd` using the same runtime data root is rejected by the OS file lease.
 
-The desktop also verifies `/healthz` before attaching. It requires the
-`xalletd` service identity and the `xallet.runtime/v1` protocol. A random
-process or incompatible daemon occupying port 8090 is reported as an occupied
-runtime; the desktop does not launch a competing daemon on top of it.
+The desktop checks `/healthz` for connection status. It requires the `xalletd`
+service identity and the `xallet.runtime/v1` protocol. An unexpected service
+or unsupported protocol on port 8090 is reported as occupied. An unavailable
+backend produces independent installation/startup guidance. Neither condition
+causes a client to build, install, start, or stop a daemon.
 
-## Installation modes
+## Backend installation and optional clients
 
-The same runtime supports two user-facing installation paths:
+Install the backend independently through backend tooling or a package
+manager. Install any desired clients separately, before or after the backend.
+The service executable and registry paths must refer to the backend
+installation, never to a client's application bundle or build directory.
 
-- **Desktop installation:** installs Xallet Desktop and its bundled runtime.
-  On macOS, the desktop registers the bundled runtime as the
-  `com.xallet.runtime` per-user LaunchAgent. On Linux it registers a systemd
-  user unit at `~/.config/systemd/user/xalletd.service`. On Windows it
-  registers a least-privilege Task Scheduler task named `Xallet Runtime`. The
-  desktop window and menu
-  bar remain Link clients; closing the window does not stop the runtime.
-- **Headless installation:** installs `xalletd` through a shell or package
-  manager. Xallet Desktop later discovers the running local runtime and joins
-  it instead of creating another one.
+| OS | Backend-owned definition | Supervisor |
+| --- | --- | --- |
+| macOS | `com.xallet.plist`, label `com.xallet`, published to the selected per-user LaunchAgents directory | launchd in the current user's GUI domain |
+| Linux | `xalletd.service`, registered as a user unit | systemd user manager |
+| Windows | `Xallet Runtime.xml`, registered as `Xallet Runtime` | Task Scheduler, least-privilege user logon task |
+
+Definitions are generated from explicit executable, installation, state, and
+IPC paths. They are not static files with a developer's paths baked in.
+
+From the repository root, `npm run build:backend` builds the daemon, CLI, and
+registry Package drivers independently of every frontend workspace. The
+daemon and CLI are written to `dist/<os>-<arch>/`; Package drivers are written
+to `dist/packages/`. `npm run build:daemon` builds only the daemon and accepts
+the existing cross-platform/signing options in `bin/build-daemon.mjs`.
+Virtualization signing belongs to that backend build, not desktop feature
+flags or app entitlements. Backend builds do not register or start a service.
+
+These commands produce build artifacts, not a complete package-manager
+installer: the deployment must also supply the registry and the selected
+Packages' dependencies under the configured installation layout. Service
+registration does not copy binaries or registry files into that layout.
+
+The current CLI implements `service render`, `prepare`, and `register`, plus
+the API-level `xallet status` check. Automated binary upgrades and explicit
+service start/stop/uninstall commands remain backend installation work; they
+are not implemented by this ownership change. Until those commands exist,
+operators manage the registered service explicitly through its OS supervisor.
+No client performs that lifecycle work on startup or exit.
+
+Desktop builds contain the client and optional browser-extension artifacts
+only. Start the backend separately before running the desktop in development.
+There is no `XALLET_DAEMON`, desktop daemon build step, or `go run` fallback in
+the client. The desktop's former host/virtualization feature flags are removed;
+the desktop is always a Link client, and host capabilities come from `xalletd`.
 
 The macOS menu-bar client is part of Xallet Desktop. It provides `Open Xallet`,
-runtime status, and quit actions while the LaunchAgent keeps the control plane
-alive. Quitting the menu-bar client does not remove the LaunchAgent or stop
-`xalletd`; removal is an explicit installation action.
+runtime status, and quit actions while the OS service keeps the control plane
+alive. Quitting the menu-bar client does not remove the service or stop
+`xalletd`; removal is an explicit backend installation operation.
 
 Set `XALLET_IPC_ROOT` to a short private directory if the data path is too long
 for Unix sockets. It defaults to the data root and affects Package sockets and
@@ -80,10 +115,8 @@ singleton lease. Each daemon needs its own IPC root. Keep this value stable
 across restarts and do not point it at another running daemon's directory.
 For service-managed launches, put this setting in the service's environment;
 exporting it in an interactive shell does not configure an existing service.
-The current desktop-owned service generators do not persist this override.
-The headless CLI uses the shared service-configuration SDK to register a macOS
-user LaunchAgent, Linux user systemd unit, or Windows user logon task. Migrating
-the desktop generators to the same SDK remains release work.
+The backend-owned renderer persists this override for all supported service
+definitions. Clients do not configure the service environment.
 
 `xallet service render --executable /absolute/path/to/xalletd --root
 /absolute/install --data-root /absolute/state --ipc-root /absolute/ipc`
@@ -104,8 +137,11 @@ the definition, and calls `launchctl bootstrap` for the current non-root user's
 GUI domain. It does not unload or replace existing services. A failed bootstrap
 leaves the definition available for inspection; a successful registration can
 start the daemon but does not prove API readiness. Check `xallet status`
-afterward. Registration has been exercised with a fake runner, not by changing
-the development machine's services.
+afterward. Registration is tested with a fake runner, not by changing the
+development machine's services. Existing client-installed services are not
+automatically renamed, adopted, unloaded, or deleted. An operator must
+explicitly remove an obsolete registration before installing its replacement;
+client startup never performs that operation.
 On Linux, registration first requires `xalletd.service` to be reported as
 `not-found` with no fragment path. It then publishes the definition and invokes
 `systemctl --user enable --now` without forcing replacement. An existing unit

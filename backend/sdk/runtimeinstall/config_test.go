@@ -34,7 +34,7 @@ func TestRenderServiceRootsAndIdentity(t *testing.T) {
 		if d != again {
 			t.Fatal("nondeterministic rendering")
 		}
-		if platform == "darwin" && d.Name != "com.xallet.runtime.plist" {
+		if platform == "darwin" && d.Name != "com.xallet.plist" {
 			t.Fatal("changed LaunchAgent identity")
 		}
 		if platform == "linux" && d.Name != "xalletd.service" {

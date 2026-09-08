@@ -34,8 +34,11 @@ authority. `xalletd` retains graph, trust, permissions, audit, routing, and
 reconciliation ownership. Applications call public APIs and versioned peer
 contracts. SDKs do not import kernel code or open its database.
 
-Desktop and server applications can connect to an installed daemon or launch
-an appropriately managed sidecar. Mobile and browser integrations use Link
+Desktop and server applications connect to an independently installed backend.
+Its binaries, registry, and per-user OS service definitions belong to backend
+installation tooling; clients do not bundle or spawn a private daemon. See
+[Runtime Installation](xallet-runtime-installation.md). Mobile and browser
+integrations use Link
 capabilities and platform lifecycle hooks to reach an authorized host; they
 do not require a daemon inside every app. Applications may use local SDK
 features before enrollment, subject to platform permissions. Entity ownership

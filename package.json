@@ -14,6 +14,8 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
+    "build:daemon": "node bin/build-daemon.mjs",
+    "build:backend": "npm run build:daemon && npm run build:cli && npm run build:packages",
     "build:cli": "node bin/build-cli.mjs",
     "build:packages": "node bin/build-packages.mjs",
     "build:extensions": "node bin/build-extensions.mjs",

@@ -5,8 +5,8 @@
 The desktop UI is a Tauri 2 application:
 
 - React/Vite renders the console.
-- Rust owns the native window, Tauri commands, registry runner execution,
-  native integrations, and local runtime discovery/bootstrap.
+- Rust owns the native window, Tauri commands, native client integrations,
+  and connection status for the independently installed local backend.
 - `xalletd` remains the Go device/remote host runtime and exposes durable node,
   routing, workload, and sync behavior through its loopback HTTP API. There is
   one local runtime per OS user; the desktop window and menu bar are Link
@@ -22,33 +22,33 @@ npm install
 npm --workspace @xallet/desktop-application run dev
 ```
 
-Tauri requires a stable Rust toolchain. Before development or production
-frontend builds, `npm run daemon:build` compiles `backend/cmd/xalletd` into the
-ignored `app/bin/` directory. The Rust shell starts that deterministic
-binary when port 8090 is not already serving a runtime, and writes startup
-output to `.xallet/xalletd-desktop.log`. The Rust shell first verifies the
-local runtime identity at `/healthz`; it will not start a second daemon when
-an incompatible process already occupies the gateway. Set `XALLET_DAEMON` to
-use a specific `xalletd` binary or `XALLET_ROOT` to point the shell at a
-workspace explicitly. The source-checkout `go run` path is retained only as a
-fallback.
+Tauri requires a stable Rust toolchain. Build and start the backend separately
+before starting the desktop. `npm run build:backend` builds its daemon, CLI,
+and Package drivers from the repository root; the backend's `xallet service`
+commands render, prepare, and register the per-user service definition.
+See [Runtime Installation](../xallet-runtime-installation.md).
 
-The desktop registers a per-user background service when no compatible local
-runtime is already present: a `com.xallet.runtime` LaunchAgent on macOS, a
-systemd user unit on Linux, or a least-privilege Task Scheduler task on
-Windows. Each starts the bundled daemon and keeps it alive independently of
-the desktop window. The menu bar is part of the desktop client and only opens
-or reports on the runtime; it does not own the daemon.
+The Rust client checks the local runtime identity at `/healthz`. If the
+backend is unavailable, it displays independent installation/startup guidance;
+if another service occupies the endpoint, it reports that conflict. It never
+builds or spawns `xalletd`, registers a service, or falls back to `go run`.
+It does not honor an `XALLET_DAEMON` executable override. Backend service
+configuration uses backend installation paths, not desktop resources.
+
+The menu bar belongs to the desktop client and only opens the UI or reports
+runtime status. Closing or uninstalling the client does not change the OS
+service or backend state. The desktop's old host/virtualization build flags
+and service-uninstall command have been removed; it is always a Link client.
 
 ## Packaging
 
-Release packaging should build `backend/cmd/xalletd` for the same target triple as
-the Tauri bundle and place it beside the desktop executable as `xalletd`
-(`xalletd.exe` on Windows). The Rust shell first honors `XALLET_DAEMON`, then
-looks for that sibling binary, and only uses `go run` in a source checkout.
-The bundled daemon is a bootstrap path; it claims the same per-user runtime
-lease as a shell-installed daemon and remains available when the desktop
-window closes.
+The desktop bundle includes the UI and optional browser-extension artifacts.
+It contains no daemon, backend registry, or virtualization entitlement.
+Daemon signing and cross-platform builds are owned by `bin/build-daemon.mjs`.
+The backend owns the macOS `com.xallet.plist`, Linux `xalletd.service`, and
+Windows task definitions through `backend/sdk/runtimeinstall`; the OS owns
+process supervision. Native backend lifecycle verification and release
+installers remain separate from Tauri packaging.
 
 ## Client-owned Nearby transport
 

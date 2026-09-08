@@ -132,9 +132,12 @@ logon tasks. Installation, durable state, and IPC roots are explicit. Existing
 registrations are not automatically replaced or adopted; registration success
 does not prove daemon readiness. Windows registration creates the task but
 does not run it immediately. Native Linux/Windows execution, Windows ACL
-validation, service adoption/replacement, and migration of the desktop's
-separate generators remain work. These must preserve singleton attach behavior
-rather than create a second daemon.
+validation, and explicit service adoption/replacement remain work. The desktop's
+separate service generators, bundled daemon, and automatic bootstrap paths
+have been removed; it is connection-only. The backend owns macOS
+`com.xallet.plist`, Linux `xalletd.service`, and the Windows task definition.
+Existing registrations are not automatically migrated or removed. See
+[Runtime Installation](../xallet-runtime-installation.md).
 
 ## Cluster Control Model
 

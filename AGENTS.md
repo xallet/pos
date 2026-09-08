@@ -13,6 +13,13 @@
   authorize a peer. Browser Passport imports browser data; credential and
   session connections require separate supported adapters and scoped grants.
 - `xalletd` is the Xallet shell/node runtime. It is the Main peer on a Host Node or the Sync peer on a Guest Node, including inside/beside macOS, Windows, Linux, and cloud/server placements.
+- The backend owns the independently installed `xalletd` binary and per-user
+  OS service definitions through `backend/sdk/runtimeinstall` and the
+  `xallet service` commands: macOS `com.xallet.plist` (label `com.xallet`),
+  Linux `xalletd.service`, and Windows `Xallet Runtime`. The OS supervises the
+  daemon. Clients only connect; they must not bundle/build/spawn `xalletd`,
+  generate service definitions, or register/uninstall its service. Client
+  closure or removal must not affect the backend or its durable state.
 - Desktop, browser extensions, and the iOS app are Link peers. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
 - Xallet owns the Entity graph, Profiles, managing Identities, provider account links, peer membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. A Profile is the user-facing subject within an Entity; a managing Identity is distinct from a peer's cryptographic identity.
 - Entity ownership is optional for local monitoring. A fresh `xalletd` starts in
@@ -145,6 +152,9 @@
 - Install JS workspace deps: `npm install`.
 - Build all JS workspaces: `npm run build`.
 - Build the standalone headless CLI: `npm run build:cli`.
+- Build the independently distributed daemon: `npm run build:daemon`.
+  Build the daemon, CLI, and registry Package drivers together with
+  `npm run build:backend`. These builds do not install or start OS services.
 - Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.

@@ -83,6 +83,8 @@ needs, and safe state across trusted Computers.
 
 The desktop app is a client of the local Xallet runtime. The same runtime can
 also be used by a CLI, browser link, mobile link, or another trusted Computer.
+The backend is installed independently and owns its OS service definition;
+clients do not carry or start their own daemon.
 
 ## For developers
 
@@ -120,6 +122,15 @@ Use `XALLET_URL` to target another trusted daemon and `XALLET_TOKEN` (or
 `XALLET_ADMIN_TOKEN`) for a protected non-loopback daemon. Build a distributable
 CLI at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
+Build the independent backend with `npm run build:backend`, or just the daemon
+with `npm run build:daemon`. The daemon and CLI are placed in
+`dist/<os>-<arch>/`; reusable Package drivers are placed in `dist/packages/`.
+The backend's `xallet service render|prepare|register` commands own macOS
+`com.xallet.plist`, Linux `xalletd.service`, and the Windows `Xallet Runtime`
+task definition. Building does not register or start a service. See
+[runtime installation](doc/xallet-runtime-installation.md) for explicit paths
+and registration constraints.
+
 The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON
 `RuntimeComposition` file to select the Packages and capabilities active for a
@@ -134,7 +145,7 @@ XALLET_ROOT=.. XALLET_COMPOSITION=infra/registry/compositions/minimal.xallet.yam
   go run ./cmd/xalletd
 ```
 
-Start the desktop client with:
+With the backend already running, start the desktop client with:
 
 ```sh
 npm install

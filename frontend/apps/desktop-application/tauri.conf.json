@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.akive.xallet",
   "build": {
-    "beforeDevCommand": "npm run daemon:build && npm run web:dev",
+    "beforeDevCommand": "npm run web:dev",
     "devUrl": "http://localhost:5190",
-    "beforeBuildCommand": "npm run extensions:build && npm run daemon:build && npm run web:build",
+    "beforeBuildCommand": "npm run extensions:build && npm run web:build",
     "frontendDist": "../../../dist/desktop/web"
   },
   "app": {
@@ -33,9 +33,7 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../../../dist/desktop/daemon/xalletd": "xalletd",
-      "../../../dist/extensions": "extensions",
-      "../../../infra/registry": "infra/registry"
+      "../../../dist/extensions": "extensions"
     },
     "icon": [
       "icons/32x32.png",
@@ -45,8 +43,7 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "minimumSystemVersion": "11.0",
-      "entitlements": "vz.entitlements"
+      "minimumSystemVersion": "11.0"
     }
   }
 }
