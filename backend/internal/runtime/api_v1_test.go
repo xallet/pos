@@ -21,8 +21,26 @@ func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 
 	descriptors := server.InterfacePlugins()
-	if len(descriptors) != 8 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" || descriptors[2].ID != "xallet-api-registry" || descriptors[3].ID != "xallet-api-control" || descriptors[4].ID != "xallet-api-runtime" || descriptors[5].ID != "xallet-api-storage" || descriptors[6].ID != "xallet-api-display" || descriptors[7].ID != "xallet-api-link" {
+	if len(descriptors) != 8 {
 		t.Fatalf("unexpected default interfaces: %#v", descriptors)
+	}
+	found := map[string]struct{}{}
+	for _, descriptor := range descriptors {
+		found[descriptor.ID] = struct{}{}
+	}
+	for _, expectedID := range []string{
+		"xallet-api-v1",
+		"xallet-api-legacy",
+		"xallet-api-registry",
+		"xallet-api-control",
+		"xallet-api-runtime",
+		"xallet-api-storage",
+		"xallet-api-display",
+		"xallet-api-link",
+	} {
+		if _, ok := found[expectedID]; !ok {
+			t.Fatalf("missing default interface %s in %#v", expectedID, descriptors)
+		}
 	}
 
 	legacy := httptest.NewRecorder()

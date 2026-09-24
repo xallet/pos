@@ -72,11 +72,18 @@ type Server struct {
 	composition                RuntimeComposition
 	activePluginEntries        []PluginManifest
 	extensionHost              *extensionhost.Registry
+	compiledExtensionFactories map[string]CompiledExtensionFactory
+	compiledExtensionFactoryMu sync.RWMutex
 	activeExtensionSelections  []extension.Selection
 	extensionStatusMu          sync.Mutex
 	extensionLifecycleWarnings []string
 	compositionMu              sync.RWMutex
 }
+
+// CompiledExtensionFactory binds a registry-declared driver to a trusted
+// compiled-in contribution. Registry IDs remain data; only an explicitly
+// registered driver can link code into the Kernel.
+type CompiledExtensionFactory func(context.Context, ExtensionManifest, extension.Selection) (extensionhost.Factory, error)
 
 // StartInterfaceFacade starts the private host callback socket used by
 // process-backed Interface Packages. The socket is local to this daemon and
@@ -166,34 +173,66 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 	if supervisor != nil {
 		surfaceRuntime.SetNativeDisplayAdapter(supervisor.NativeDisplayAdapter())
 	}
+	interfaces := []InterfacePlugin{NewV1InterfacePlugin(), NewLegacyAPIPlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()}
+	// Production registries declare the v1 API as a platform extension. Keep
+	// the direct value only for intentionally minimal embedded/test catalogs
+	// that have no extension declaration at all.
+	if _, declared := catalog.Extension("xallet.io/api-v1"); declared {
+		interfaces = nil
+	}
 	server := &Server{
-		host:                     host,
-		catalog:                  catalog,
-		store:                    store,
-		controlEvents:            store,
-		supervisor:               supervisor,
-		engines:                  supervisor.engines,
-		containerEngines:         supervisor.containerEngines,
-		pocketController:         supervisor.pocketController,
-		ingressTransport:         http.DefaultTransport,
-		surfaceRuntime:           surfaceRuntime,
-		surfaces:                 map[string]*DisplaySurfaceHandle{},
-		surfaceAccess:            map[string]display.AccessGrantReferences{},
-		displayArtifactDir:       filepath.Join(os.TempDir(), "xallet-artifacts"),
-		displayArtifacts:         map[string]displayArtifactRecord{},
-		displayViewers:           map[string]display.ViewerSession{},
-		displayViewerCredentials: map[string]displayViewerCredential{},
-		signalingQueues:          map[string][]display.WebRTCSignalingMessage{},
-		displayRate:              map[string]displayRateWindow{},
-		displayRecordings:        map[string]displayRecordingRecord{},
-		interfacePlugins:         []InterfacePlugin{NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()},
-		externalInterfaceIDs:     map[string]struct{}{},
-		activePluginEntries:      catalog.PluginEntries(),
-		passkeyRPID:              "localhost",
-		passkeyOrigins:           []string{"http://localhost:8090"},
+		host:                       host,
+		catalog:                    catalog,
+		store:                      store,
+		controlEvents:              store,
+		supervisor:                 supervisor,
+		engines:                    supervisor.engines,
+		containerEngines:           supervisor.containerEngines,
+		pocketController:           supervisor.pocketController,
+		ingressTransport:           http.DefaultTransport,
+		surfaceRuntime:             surfaceRuntime,
+		surfaces:                   map[string]*DisplaySurfaceHandle{},
+		surfaceAccess:              map[string]display.AccessGrantReferences{},
+		displayArtifactDir:         filepath.Join(os.TempDir(), "xallet-artifacts"),
+		displayArtifacts:           map[string]displayArtifactRecord{},
+		displayViewers:             map[string]display.ViewerSession{},
+		displayViewerCredentials:   map[string]displayViewerCredential{},
+		signalingQueues:            map[string][]display.WebRTCSignalingMessage{},
+		displayRate:                map[string]displayRateWindow{},
+		displayRecordings:          map[string]displayRecordingRecord{},
+		interfacePlugins:           interfaces,
+		externalInterfaceIDs:       map[string]struct{}{},
+		activePluginEntries:        catalog.PluginEntries(),
+		compiledExtensionFactories: defaultCompiledExtensionFactories(),
+		passkeyRPID:                "localhost",
+		passkeyOrigins:             []string{"http://localhost:8090"},
 	}
 	server.extensionHost = extensionhost.New(serverExtensionAdmission{server: server})
 	return server
+}
+
+// RegisterCompiledExtensionFactory adds a trusted compiled-in driver before
+// a composition is applied. The registry manifest selects the driver; it does
+// not select an arbitrary Go symbol or package ID. Registration is intended
+// for the Kernel distribution and embedding test hosts, not remote callers.
+func (s *Server) RegisterCompiledExtensionFactory(driver string, factory CompiledExtensionFactory) error {
+	if s == nil {
+		return errors.New("extension host is unavailable")
+	}
+	driver = strings.TrimSpace(driver)
+	if driver == "" || factory == nil {
+		return errors.New("compiled extension driver and factory are required")
+	}
+	s.compiledExtensionFactoryMu.Lock()
+	defer s.compiledExtensionFactoryMu.Unlock()
+	if s.compiledExtensionFactories == nil {
+		s.compiledExtensionFactories = map[string]CompiledExtensionFactory{}
+	}
+	if _, exists := s.compiledExtensionFactories[driver]; exists {
+		return fmt.Errorf("compiled extension driver %q is already registered", driver)
+	}
+	s.compiledExtensionFactories[driver] = factory
+	return nil
 }
 
 // SetRuntimeComposition records the resolved Package composition used by this
@@ -279,11 +318,26 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 			return RuntimeComposition{}, nil, fmt.Errorf("%w: expected %d, current %d", ErrRuntimeCompositionConflict, *mutation.ExpectedRevision, currentRevision)
 		}
 	}
+	currentRevision := uint64(0)
+	if current, found := s.store.DesiredRuntimeComposition(); found {
+		currentRevision = current.Revision
+	}
+	if err := s.store.PrepareRuntimeCompositionTransition(composition, currentRevision); err != nil {
+		return RuntimeComposition{}, nil, err
+	}
+	transitionPrepared := true
+	defer func() {
+		if transitionPrepared {
+			if abortErr := s.store.AbortRuntimeCompositionTransition(); abortErr != nil {
+				s.recordExtensionLifecycleWarning(abortErr)
+			}
+		}
+	}()
 	active, err := s.catalog.PluginEntriesForComposition(composition)
 	if err != nil {
 		return RuntimeComposition{}, nil, err
 	}
-	if _, err := s.extensionRegistrations(composition); err != nil {
+	if _, err := s.extensionRegistrations(ctx, composition); err != nil {
 		return RuntimeComposition{}, nil, err
 	}
 	preparedExtensions, err := s.prepareRuntimeExtensions(ctx, composition)
@@ -303,7 +357,7 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 	var accepted RuntimeComposition
 	if err := s.supervisor.applyPluginComposition(ctx, active, func() error {
 		var persistErr error
-		accepted, persistErr = s.store.SetDesiredRuntimeComposition(composition, mutation.ExpectedRevision)
+		accepted, persistErr = s.store.CommitRuntimeCompositionTransition(composition, currentRevision)
 		if persistErr != nil {
 			return persistErr
 		}
@@ -361,6 +415,12 @@ func (s *Server) ApplyRuntimeComposition(ctx context.Context, mutation RuntimeCo
 	} else if err := s.publishExtensionHTTP(); err != nil {
 		return RuntimeComposition{}, nil, err
 	}
+	if err := s.store.FinalizeRuntimeCompositionTransition(); err != nil {
+		// The durable desired state is already safe. Leave the marker in place so
+		// the next daemon startup can clear it without changing the selection.
+		s.recordExtensionLifecycleWarning(err)
+	}
+	transitionPrepared = false
 	return cloneRuntimeComposition(accepted), append([]PluginManifest(nil), active...), nil
 }
 

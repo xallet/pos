@@ -522,16 +522,23 @@ func (computerFacade) V1Computer(id string) (V1ComputerDetail, bool, error) {
 		V1ComputerMonitorEntry: V1ComputerMonitorEntry{NodeID: id, Platform: "desktop"},
 		Packages: []V1ComputerPackage{{
 			V1SoftwarePackage: V1SoftwarePackage{ID: "xallet.io/manager", Name: "Manager", Roles: []string{"manager", "worker"}},
-			Workers:           []V1SoftwareWorker{{ID: "worker:one", PackageID: "xallet.io/manager", ContainerID: "container:one"}},
-			Containers:        []V1SoftwareContainer{{ID: "container:one", ManagerPackageID: "xallet.io/manager", WorkerIDs: []string{"worker:one"}}},
 			Installations:     []V1Installation{},
 		}},
+		Packs: []V1SoftwarePack{
+			{ID: "pack:one", Kind: "worker", PackageID: "xallet.io/manager", ParentPackID: "container:one"},
+			{ID: "container:one", Kind: "container", ManagerPackageID: "xallet.io/manager"},
+		},
 		Packets: V1ComputerPackets{
 			Volumes:     V1PacketCollection{Status: "not_observed", Items: []V1Packet{}},
 			Networks:    V1PacketCollection{Status: "complete", Items: []V1Packet{{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available"}}},
 			Peripherals: V1PacketCollection{Status: "unsupported", Items: []V1Packet{}},
 		},
-		Relations: []V1SoftwareRelation{{From: "worker:one", To: "packet:network:computer", Kind: "uses"}},
+		Relations: []V1SoftwareRelation{
+			{From: "container:one", To: "pack:one", Kind: "contains"},
+			{From: "container:one", To: "packet:network:computer", Kind: "uses"},
+			{From: "pack:one", To: "packet:network:computer", Kind: "uses"},
+			{From: "xallet.io/manager", To: "packet:network:computer", Kind: "uses"},
+		},
 	}, true, nil
 }
 
@@ -559,11 +566,29 @@ func TestV1HandlerOwnsComputerRoutes(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packages"`) || !strings.Contains(response.Body.String(), `"packets"`) || strings.Contains(response.Body.String(), `"software"`) {
 		t.Fatalf("Computer hierarchy: %d %s", response.Code, response.Body.String())
 	}
-	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packages/xallet.io%2Fmanager/workers", nil)
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs", nil)
 	response = httptest.NewRecorder()
 	routes[0].Handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"worker:one"`) {
-		t.Fatalf("nested Package Workers: %d %s", response.Code, response.Body.String())
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"pack:one"`) || !strings.Contains(response.Body.String(), `"kind":"container"`) || strings.Contains(response.Body.String(), `"containers"`) {
+		t.Fatalf("Computer Packs: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs/pack:one/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Worker Pack Packet use: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs/container:one/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Container Pack Packet use: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packages/xallet.io%2Fmanager/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Package Packet use: %d %s", response.Code, response.Body.String())
 	}
 	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packets/networks/packet:network:computer", nil)
 	response = httptest.NewRecorder()

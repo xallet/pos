@@ -15,11 +15,12 @@ func TestCopyBackendArtifactsAndManifest(t *testing.T) {
 	artifacts := filepath.Join(root, "artifacts")
 	registry := filepath.Join(root, "registry")
 	packages := filepath.Join(root, "packages")
+	migrator := filepath.Join(root, "database-migrator")
 	installRoot := filepath.Join(root, "Backend")
 	dataRoot := filepath.Join(root, "State")
 	ipcRoot := filepath.Join(root, "IPC")
 	serviceDir := filepath.Join(root, "services")
-	for _, directory := range []string{artifacts, registry, packages, serviceDir} {
+	for _, directory := range []string{artifacts, registry, packages, migrator, serviceDir} {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -34,9 +35,12 @@ func TestCopyBackendArtifactsAndManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(packages, "worker-driver"), []byte("driver-v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(migrator, "worker"), []byte("migrator-v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c := BackendConfig{
 		Platform: runtime.GOOS, ArtifactDir: artifacts, RegistryDir: registry,
-		PackagesDir: packages, InstallRoot: installRoot, DataRoot: dataRoot,
+		PackagesDir: packages, MigratorDir: migrator, InstallRoot: installRoot, DataRoot: dataRoot,
 		IPCRoot: ipcRoot, ServiceDir: serviceDir, Port: 18090,
 		KeyProvider: "platform", Version: "v1",
 	}
@@ -60,6 +64,7 @@ func TestCopyBackendArtifactsAndManifest(t *testing.T) {
 		layout.DaemonPath: "daemon-v1",
 		filepath.Join(layout.RegistryRoot, "service.xallet.yaml"): "id: service-v1\n",
 		filepath.Join(layout.PackagesRoot, "worker-driver"):       "driver-v1",
+		filepath.Join(layout.MigratorRoot, "worker"):              "migrator-v1",
 	} {
 		value, err := os.ReadFile(path)
 		if err != nil || string(value) != want {
@@ -73,7 +78,7 @@ func TestCopyBackendArtifactsAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if installed.ServiceDir != serviceDir || installed.DefinitionPath != filepath.Join(serviceDir, definitionName(runtime.GOOS)) || installed.DataRoot != dataRoot || installed.IPCRoot != ipcRoot {
+	if installed.ServiceDir != serviceDir || installed.DefinitionPath != filepath.Join(serviceDir, definitionName(runtime.GOOS)) || installed.DataRoot != dataRoot || installed.IPCRoot != ipcRoot || installed.MigratorRoot != layout.MigratorRoot {
 		t.Fatalf("installed layout lost paths: %+v", installed)
 	}
 
@@ -100,7 +105,8 @@ func TestCopyBackendArtifactsRequiresExplicitReplacement(t *testing.T) {
 	artifacts := filepath.Join(root, "artifacts")
 	registry := filepath.Join(root, "registry")
 	packages := filepath.Join(root, "packages")
-	for _, directory := range []string{artifacts, registry, packages} {
+	migrator := filepath.Join(root, "database-migrator")
+	for _, directory := range []string{artifacts, registry, packages, migrator} {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +117,7 @@ func TestCopyBackendArtifactsRequiresExplicitReplacement(t *testing.T) {
 	c := BackendConfig{
 		Platform: runtime.GOOS, ArtifactDir: artifacts, RegistryDir: registry,
 		PackagesDir: packages, InstallRoot: filepath.Join(root, "Backend"),
-		DataRoot: filepath.Join(root, "State"), IPCRoot: filepath.Join(root, "IPC"),
+		MigratorDir: migrator, DataRoot: filepath.Join(root, "State"), IPCRoot: filepath.Join(root, "IPC"),
 		ServiceDir: filepath.Join(root, "services"),
 	}
 	layout, err := c.Layout()

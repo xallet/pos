@@ -34,31 +34,32 @@ var (
 )
 
 type Store struct {
-	host                  HostKind
-	catalog               Catalog
-	mu                    sync.RWMutex
-	states                map[string]State
-	manifests             map[string]Manifest
-	events                []ChannelEvent
-	nodes                 map[string]NodeRecord
-	control               []ControlEvent
-	controlWake           chan struct{}
-	pocketRuntimes        map[string]PocketRuntimeRecord
-	pockets               map[string]PocketRecord
-	disks                 map[string]DiskRecord
-	drives                map[string]DriveRecord
-	driveMounts           map[string]DriveMountRecord
-	pairingTokens         map[string]PairingToken
-	localIdentity         *LocalNodeIdentity
-	eventSeq              int64
-	nodeSeq               int64
-	syncSeq               int64
-	statePath             string
-	snapshot              stateSnapshotStore
-	controlPlane          *ControlPlane
-	nodeKeyStore          NodeKeyStore
-	runtimeComposition    RuntimeComposition
-	hasRuntimeComposition bool
+	host                         HostKind
+	catalog                      Catalog
+	mu                           sync.RWMutex
+	states                       map[string]State
+	manifests                    map[string]Manifest
+	events                       []ChannelEvent
+	nodes                        map[string]NodeRecord
+	control                      []ControlEvent
+	controlWake                  chan struct{}
+	pocketRuntimes               map[string]PocketRuntimeRecord
+	pockets                      map[string]PocketRecord
+	disks                        map[string]DiskRecord
+	drives                       map[string]DriveRecord
+	driveMounts                  map[string]DriveMountRecord
+	pairingTokens                map[string]PairingToken
+	localIdentity                *LocalNodeIdentity
+	eventSeq                     int64
+	nodeSeq                      int64
+	syncSeq                      int64
+	statePath                    string
+	snapshot                     stateSnapshotStore
+	controlPlane                 *ControlPlane
+	nodeKeyStore                 NodeKeyStore
+	runtimeComposition           RuntimeComposition
+	hasRuntimeComposition        bool
+	runtimeCompositionTransition *RuntimeCompositionTransition
 }
 
 func NewStore(host HostKind, catalog Catalog) *Store {
@@ -151,6 +152,9 @@ func (s *Store) SetDesiredRuntimeComposition(composition RuntimeComposition, exp
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.runtimeCompositionTransition != nil {
+		return RuntimeComposition{}, errors.New("runtime composition transition is already in progress")
+	}
 	if expectedRevision != nil {
 		currentRevision := uint64(0)
 		if s.hasRuntimeComposition {
@@ -173,6 +177,141 @@ func (s *Store) SetDesiredRuntimeComposition(composition RuntimeComposition, exp
 		return RuntimeComposition{}, err
 	}
 	return cloneRuntimeComposition(composition), nil
+}
+
+// PrepareRuntimeCompositionTransition durably records that the runtime is
+// about to replace its active Package generation. It does not change the
+// desired composition yet, so a restart before Commit can safely retain the
+// previous selection.
+func (s *Store) PrepareRuntimeCompositionTransition(next RuntimeComposition, expectedRevision uint64) error {
+	if s == nil {
+		return errors.New("runtime store is unavailable")
+	}
+	next.Configured = true
+	if err := validateRuntimeComposition(next); err != nil {
+		return err
+	}
+	if strings.TrimSpace(next.ID) == "" {
+		return errors.New("runtime composition id is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runtimeCompositionTransition != nil {
+		return errors.New("runtime composition transition is already in progress")
+	}
+	currentRevision := uint64(0)
+	if s.hasRuntimeComposition {
+		currentRevision = s.runtimeComposition.Revision
+	}
+	if currentRevision != expectedRevision {
+		return fmt.Errorf("%w: expected %d, current %d", ErrRuntimeCompositionConflict, expectedRevision, currentRevision)
+	}
+	next.Revision = currentRevision + 1
+	transition := RuntimeCompositionTransition{
+		Next: next, ExpectedRevision: expectedRevision,
+		Phase: runtimeCompositionTransitionPrepared,
+	}
+	if s.hasRuntimeComposition {
+		previous := cloneRuntimeComposition(s.runtimeComposition)
+		transition.Previous = &previous
+		transition.HadPrevious = true
+	}
+	s.runtimeCompositionTransition = &transition
+	if err := s.persistSnapshotLocked(); err != nil {
+		s.runtimeCompositionTransition = nil
+		return err
+	}
+	return nil
+}
+
+// CommitRuntimeCompositionTransition makes the prepared composition the
+// durable desired state. The phase and composition are persisted together so
+// a crash cannot leave a new desired composition without a recovery marker.
+func (s *Store) CommitRuntimeCompositionTransition(composition RuntimeComposition, expectedRevision uint64) (RuntimeComposition, error) {
+	if s == nil {
+		return RuntimeComposition{}, errors.New("runtime store is unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	transition := s.runtimeCompositionTransition
+	if transition == nil || transition.Phase != runtimeCompositionTransitionPrepared {
+		return RuntimeComposition{}, errors.New("runtime composition transition is not prepared")
+	}
+	if transition.ExpectedRevision != expectedRevision || !sameRuntimeCompositionIntent(composition, transition.Next) {
+		return RuntimeComposition{}, errors.New("runtime composition transition does not match the prepared selection")
+	}
+	composition.Configured = true
+	composition.Revision = transition.Next.Revision
+	if err := validateRuntimeComposition(composition); err != nil {
+		return RuntimeComposition{}, err
+	}
+	// Keep the prepared selection's complete declarative content authoritative;
+	// the caller's object may have arrived with an unset revision only.
+	composition = cloneRuntimeComposition(transition.Next)
+	previousComposition, previousHasComposition := s.runtimeComposition, s.hasRuntimeComposition
+	previousPhase := transition.Phase
+	s.runtimeComposition = composition
+	s.hasRuntimeComposition = true
+	transition.Phase = runtimeCompositionTransitionDurable
+	if err := s.persistSnapshotLocked(); err != nil {
+		s.runtimeComposition, s.hasRuntimeComposition = previousComposition, previousHasComposition
+		transition.Phase = previousPhase
+		return RuntimeComposition{}, err
+	}
+	return cloneRuntimeComposition(composition), nil
+}
+
+// AbortRuntimeCompositionTransition clears an interrupted transition. If the
+// new desired state was already durable, it restores the previous desired
+// selection in the same snapshot write before returning control to the caller.
+func (s *Store) AbortRuntimeCompositionTransition() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	transition := s.runtimeCompositionTransition
+	if transition == nil {
+		return nil
+	}
+	previousComposition, previousHasComposition := s.runtimeComposition, s.hasRuntimeComposition
+	if transition.Phase == runtimeCompositionTransitionDurable {
+		if transition.HadPrevious && transition.Previous != nil {
+			s.runtimeComposition = cloneRuntimeComposition(*transition.Previous)
+			s.hasRuntimeComposition = true
+		} else {
+			s.runtimeComposition = RuntimeComposition{}
+			s.hasRuntimeComposition = false
+		}
+	}
+	s.runtimeCompositionTransition = nil
+	if err := s.persistSnapshotLocked(); err != nil {
+		s.runtimeComposition, s.hasRuntimeComposition = previousComposition, previousHasComposition
+		s.runtimeCompositionTransition = transition
+		return err
+	}
+	return nil
+}
+
+// FinalizeRuntimeCompositionTransition removes a completed marker. If a
+// daemon crashes before this best-effort cleanup, startup still has a durable
+// composition and can safely clear the marker itself.
+func (s *Store) FinalizeRuntimeCompositionTransition() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runtimeCompositionTransition == nil {
+		return nil
+	}
+	transition := s.runtimeCompositionTransition
+	s.runtimeCompositionTransition = nil
+	if err := s.persistSnapshotLocked(); err != nil {
+		s.runtimeCompositionTransition = transition
+		return err
+	}
+	return nil
 }
 
 // ListRuntimeManifestsForPackage identifies Worker Loads whose process driver
@@ -359,6 +498,9 @@ func (s *Store) upsertPocket(input PocketInput, replicated bool) (PocketRecord, 
 	}
 	if _, err := uuid.Parse(pocketID); err != nil {
 		return PocketRecord{}, errors.New("pocket id must be a UUID")
+	}
+	if err := validateKernelPocket(pocketID, items); err != nil {
+		return PocketRecord{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

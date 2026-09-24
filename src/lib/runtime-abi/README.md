@@ -4,6 +4,14 @@ This directory defines the language-neutral runtime contract shared by Go,
 Rust, Swift, and Kotlin hosts. It is intentionally a small C ABI, not a
 second copy of the runtime control plane or a mandatory native implementation.
 
+`xallet_extension.h` separately defines the native platform-extension ABI.
+It is for explicitly trusted, in-process libraries only: descriptor discovery,
+instance lifecycle, and buffer ownership cross this boundary. The Kernel still
+owns admission, configuration validation, contribution contracts, identity,
+permissions, audit, and every host operation. Declaring this ABI does not make
+`native-library` selectable until each platform loader and contribution binding
+is implemented and tested.
+
 ## Contract
 
 - Implementations may expose `xallet_runtime_*` symbols with C linkage for

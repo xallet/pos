@@ -1,12 +1,12 @@
 # Xallet API v1
 
-`xallet-api-v1` is Xallet's product interface. `xalletd` includes a built-in
-implementation and can replace it with the registry-selected
-`xallet.io/api-v1` Interface Package when that artifact is installed. Both
-implementations present one product-level HTTP API to desktop, mobile, CLI,
-browser-link, agent, and trusted remote clients. It is independent of the
-`xallet-api-legacy` compatibility plugin: a host may expose either or both
-without changing the control plane.
+`xallet.io/api-v1` is Xallet's product interface contribution. Its
+registry-backed default is a compiled-in extension; a composition may instead
+select its separately supervised `process-ipc` artifact. Both bindings present
+one product-level HTTP API to mobile, CLI, browser-link, agent, and trusted
+remote clients. It is independent of the `xallet.io/api-legacy` compatibility
+extension: a composition may expose either or both without changing the
+control plane.
 
 The daemon owns the HTTP listener, TLS, CORS, bearer-token checks, and audit
 boundary. The plugin only presents product views through a narrow internal
@@ -27,6 +27,22 @@ The machine-readable contract is available from every daemon at:
 ```text
 GET /v1/openapi.json
 ```
+
+The Computer resource mirrors the product hierarchy directly:
+
+```text
+GET /v1/computers/{id}
+  ├─ packages[]  installed or available software definitions
+  ├─ packs[]     active worker and container runtime units
+  ├─ packets     volumes, networks, and peripherals
+  └─ relations[] provides/requires/hosts/creates/contains/observes/uses
+```
+
+Use `/packages`, `/packs`, and `/packets` beneath the Computer when a client
+needs one branch. Package and Pack resources also expose a nested `/packets`
+collection derived from their `uses` relationships. There are no parallel
+public Worker or Container collections: `worker` and `container` are Pack
+kinds.
 
 ## Headless CLI
 
@@ -91,6 +107,14 @@ go run ./cmd/xallet operations show OPERATION_ID
 go run ./cmd/xallet operations wait OPERATION_ID --timeout 5m
 ```
 
+An edge Item selects a registry Service through its `source`. The Service
+defines the reusable runner and the Manager or Organizer that can carry out
+the work; the Item does not define a host command or provider implementation.
+Core Items such as Network, Storage, and Display are portable foundations and
+do not need a Service. A configured runtime blocks an edge Item whose Service
+is absent instead of inventing a direct-execution runtime. The unconfigured
+development runtime may use its explicitly documented local fallback.
+
 `operations wait` polls until completion or an attention state. It prints the
 final Operation as JSON and exits successfully only for `completed`; blocked,
 approval-required, failed, and cancelled Operations return a nonzero exit.
@@ -147,7 +171,7 @@ Computer ID and preserves its pre-ownership observation Activity.
 | Load actions | `POST /v1/loads/{id}/actions` | `start`, `stop`, `restart`, `scale`, or `failover`. A cross-Computer scale-down stops excess Loads before removing durable membership; remote stops may leave the Operation in `requires_approval`. |
 | Permissions | `GET`, `POST /v1/permissions`; `GET`, `PATCH /v1/permissions/{id}` | Read/create/update standing policies and pending requests. PATCH changes policy content; lifecycle state changes use actions. |
 | Permission actions | `POST /v1/permissions/{id}/actions` | `approve` or `reject` a pending request; `enable`, `disable`, or `revoke` a standing permission. Disable is reversible. Revoke is terminal. Every action returns a durable Operation. |
-| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. The detail endpoint returns the complete hierarchy: Packages with their Workers, Manager-created Containers, and installation evidence; Packets grouped as Volumes, Networks, and Peripherals; and typed cross-branch relationships. |
+| Computers | `GET /v1/computers`; `GET /v1/computers/{id}` | Privacy-safe monitoring. Before ownership, only the local provisional Computer is visible. The detail endpoint returns Packages, active Packs, installation evidence, Packets grouped as Volumes, Networks, and Peripherals, and typed relationships. A Pack has `kind: worker` or `kind: container`; Container Packs are Manager-created execution boundaries, not a separate Computer branch. A selected observer failure is reported as a stable `observationWarnings` entry and degrades Computer health. |
 | Computer actions | `POST /v1/computers/{id}/actions` | Refresh the local Computer inventory. |
 | Capabilities | `GET /v1/capabilities` | Available Organizers, engines, Packages, and plugins. |
 | Activity | `GET /v1/activity` | Safe user-visible timeline. |
@@ -163,12 +187,9 @@ hierarchy in one request and may use nested routes only for focused reads.
 /v1/computers/{computerId}
 ├── /packages
 │   └── /{packageId}
-│       ├── /workers
-│       │   └── /{workerId}
-│       │       └── /packets
-│       └── /containers
-│           └── /{containerId}
-│               └── /workers
+├── /packs
+│   └── /{packId}
+│       └── /packets
 └── /packets
     ├── /volumes
     │   └── /{packetId}
@@ -179,8 +200,10 @@ hierarchy in one request and may use nested routes only for focused reads.
 ```
 
 Package roles are filters because a Package may have more than one role:
-`GET /v1/computers/{id}/packages?role=manager`. Package, Worker, Container,
-and Packet IDs must be percent-encoded when placed in a path segment.
+`GET /v1/computers/{id}/packages?role=manager`. Package, Pack, and Packet IDs
+must be percent-encoded when placed in a path segment. Worker Packs and
+Container Packs share the `/packs` collection; `relations` uses `creates` and
+`contains` to show their topology.
 
 Packet collections report observation completeness even when privacy prevents
 Xallet from exposing individual identities. For example, Xallet can report an

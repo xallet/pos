@@ -1,13 +1,20 @@
 # Platform Extension Contracts and Execution Plan
 
-Status: initial compiled-in HTTP slice complete. `xalletd` now loads separate
+Status: compiled-in, process-stdio, and local process-IPC HTTP slices complete. `xalletd` now loads separate
 extension registry declarations, persists exact extension selections in
 `RuntimeComposition`, admits and stages a complete healthy candidate
-generation, and publishes the built-in `/v1` interface only after persistence.
+generation, and publishes the selected `/v1` interface only after persistence.
 The registry control projection distinguishes available, selected, and active
-extensions without exposing configuration, paths, or secrets. Native library,
-Go standard-loader, process bindings, authenticated RPC, WASM, and the other
-contribution points remain explicitly unavailable unless noted below.
+extensions without exposing configuration, paths, or secrets. Process-IPC
+extensions run as Kernel-supervised local artifacts and receive bounded
+versioned invocation envelopes. Native library, Go standard-loader,
+authenticated RPC, WASM, and the other contribution points remain explicitly
+unavailable unless noted below.
+
+The default interface composition selects only `xallet.io/api-v1`.
+`xallet.io/api-legacy` is kept as an explicit compatibility extension and is
+not selected by default in new installs; operators can add it through
+`RuntimeComposition` without changing daemon code.
 
 The accepted product boundary and implementation rules are in
 [ADR 0001: Platform extensions are a separate declarative composition plane](../adr/0001-platform-extension-composition.md).
@@ -124,16 +131,35 @@ WASM remains an exploratory additional mode, not a requirement of this matrix.
 
 The initial implementation now lives at
 [`backend/protocol/extension`](../../backend/protocol/extension),
-[`backend/extensions/host`](../../backend/extensions/host), and
+[`backend/transport/ipc`](../../backend/transport/ipc),
+[`backend/extensions/host`](../../backend/extensions/host),
+[`backend/extensions/process`](../../backend/extensions/process), and
 [`backend/extensions/httpbinding`](../../backend/extensions/httpbinding). It
 defines the descriptor, explicit selection mode, host-bound invocation
 generation, admission-before-activation, health checking, bounded draining,
 partial-activation rollback, and late-result fencing. The HTTP binding adapts
-the existing compiled-in and process-IPC interfaces to that same contribution
-contract. It is a conformance foundation, not yet a persisted extension
-selection section in `RuntimeComposition`; existing Package-manifest selection
-continues to own public interface replacement while that composition work is
-specified.
+the compiled-in, process-stdio, and process-IPC interfaces to that same
+contribution contract.
+`RuntimeComposition.extensions` is persisted and selects the binding. The
+Kernel resolves only a declared extension filename from its installed Package
+layout, creates the private IPC endpoint, verifies the handshake, and retains
+the public listener plus the typed facade callback.
+The process HTTP binding is generic for admitted `api-interface`
+contributions, not a special path for the v1 implementation. A process obtains
+the private facade callback only when its contribution explicitly declares
+an allowed facade family such as `interface.facade.v1`.
+The host registry also provides the shared invocation gate: active-generation
+validation and admission are rechecked before a process-backed contribution
+call, and optional activation failures are projected as selected-but-inactive
+with safe reasons.
+
+For distribution, a process extension declaration can name a preinstalled
+artifact or a platform artifact with `os`, `arch`, `url`, `sha256`, and
+`executable`. Remote artifacts are checksum-verified and cached privately;
+they remain inert until selected in `RuntimeComposition.extensions`.
+Compiled-in declarations select a trusted, pre-registered `driver` name rather
+than an implementation ID. This keeps registry identity as data and prevents
+the composition path from growing an implementation-specific switch.
 
 | Mechanism | Benefit | Boundary and limitation | Proposed position |
 | --- | --- | --- | --- |
@@ -304,10 +330,10 @@ projects use IPC/RPC and avoid kernel/private implementation imports.
 - [x] Agree the platform-extension vocabulary and protected kernel invariants.
   `AGENTS.md` now separates extension contributions from Computer Package roles.
 - [x] Specify one contribution descriptor and host-call envelope, plus an
-  initial conformance suite. Existing HTTP compiled-in and process-IPC bindings
+  initial conformance suite. Existing HTTP compiled-in, process-stdio, and process-IPC bindings
   now register through the same descriptor, admission, lifecycle, and
   generation-fencing contracts.
-- [ ] Add a persisted, distinct extension-selection section to
+- [x] Add a persisted, distinct extension-selection section to
   `RuntimeComposition`, with durable recovery semantics and a production
   authority admission implementation. Do not overload Package roles or
   reinterpret existing Package manifests as extension grants.

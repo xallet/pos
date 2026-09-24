@@ -13,7 +13,7 @@ Package definition (registry YAML)
 Package driver (reusable external process)
         │ versioned xallet.plugin.v1 IPC/RPC
         ▼
-xalletd kernel and control plane
+Xallet Kernel control plane (run by xalletd)
 ```
 
 ## Package definitions and drivers

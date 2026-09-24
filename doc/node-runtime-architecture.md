@@ -105,7 +105,7 @@ architecture, Go runtime, CPU count, containerized state, a redacted network
 shape, and observed Packages. Chrome, Docker, Podman, and Homebrew are Manager
 Packages, while a virtualizer is an Organizer Package. Browser and container
 controls have the Manager role. The Computer also carries safe relationships, installation
-evidence, Containers, Workers, and executable Builder Package observations.
+evidence, Container and Worker Packs, and executable Builder Package observations.
 
 A **Builder Package** is a usable execution surface. Xallet observes
 interpreters and toolchains such as PHP, Python, Perl, Node.js, Java, Go, GCC,

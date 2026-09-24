@@ -23,11 +23,16 @@ type testRuntime struct {
 	healthErr   error
 	drainErr    error
 	stopErr     error
+	invokes     int
 }
 
 func (r *testRuntime) Health(context.Context) error { return r.healthErr }
 func (r *testRuntime) Drain(context.Context) error  { r.drain++; return r.drainErr }
 func (r *testRuntime) Stop(context.Context) error   { r.stop++; return r.stopErr }
+func (r *testRuntime) Invoke(context.Context, extension.Invocation) ([]byte, error) {
+	r.invokes++
+	return []byte("invoked"), nil
+}
 
 type testFactory struct {
 	descriptor extension.Descriptor
@@ -48,7 +53,24 @@ func testDescriptor() extension.Descriptor {
 	return extension.Descriptor{Protocol: extension.Version, ID: "http", Version: "1", Modes: []extension.Mode{extension.ModeCompiledIn}, Contributions: []extension.Contribution{{ID: "routes", Point: extension.PointAPIInterface, ContractVersion: extension.Version}}}
 }
 func testRegistration(factory *testFactory) Registration {
-	return Registration{Factory: factory, Selection: extension.Selection{ImplementationID: "http", ContributionID: "routes", ContractVersion: extension.Version, Mode: extension.ModeCompiledIn}}
+	return Registration{Factory: factory, Selection: extension.Selection{ImplementationID: "http", ContributionID: "routes", ContractVersion: extension.Version, Mode: extension.ModeCompiledIn, Required: true}}
+}
+
+func TestOptionalExtensionFailureDoesNotBlockTheGeneration(t *testing.T) {
+	registry := New(&testAdmission{})
+	factory := &testFactory{descriptor: testDescriptor(), runtime: &testRuntime{}, err: errors.New("optional process unavailable")}
+	registration := testRegistration(factory)
+	registration.Selection.Required = false
+	if err := registry.Apply(context.Background(), []Registration{registration}); err != nil {
+		t.Fatal(err)
+	}
+	if active := registry.Active(); len(active) != 0 {
+		t.Fatalf("failed optional extension became active: %+v", active)
+	}
+	failures := registry.Failures()
+	if failures["http:routes"] != "extension activation failed" {
+		t.Fatalf("optional extension failure was not retained safely: %+v", failures)
+	}
 }
 
 func TestAdmissionPrecedesActivationAndFencesReplacement(t *testing.T) {
@@ -73,6 +95,27 @@ func TestAdmissionPrecedesActivationAndFencesReplacement(t *testing.T) {
 	}
 	if registry.Accepts(invocation) || firstRuntime.drain != 1 || firstRuntime.stop != 1 {
 		t.Fatal("replacement did not fence and drain old instance")
+	}
+}
+
+func TestInvokeRequiresThePublishedGenerationAndRechecksAdmission(t *testing.T) {
+	admission := &testAdmission{}
+	runtime := &testRuntime{}
+	registry := New(admission)
+	if err := registry.Apply(context.Background(), []Registration{{Factory: &testFactory{descriptor: testDescriptor(), runtime: runtime}, Selection: extension.Selection{
+		ImplementationID: "http", ContributionID: "routes", ContractVersion: extension.Version, Mode: extension.ModeCompiledIn, Required: true,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	active := registry.Active()[0]
+	invocation := extension.Invocation{Protocol: extension.Version, InstanceID: active.ID, Generation: active.Generation, ContributionID: "routes", RequestID: "request", Operation: "invoke"}
+	payload, err := registry.Invoke(context.Background(), invocation)
+	if err != nil || string(payload) != "invoked" || runtime.invokes != 1 || admission.calls != 2 {
+		t.Fatalf("active invocation = %q, %v; invokes=%d admissions=%d", payload, err, runtime.invokes, admission.calls)
+	}
+	invocation.Generation++
+	if _, err := registry.Invoke(context.Background(), invocation); err == nil {
+		t.Fatal("stale extension invocation was accepted")
 	}
 }
 
@@ -139,5 +182,20 @@ func TestCommitReturnsCleanupErrorsAfterPublishingFence(t *testing.T) {
 	}
 	if active := registry.Active(); len(active) != 1 || active[0].Generation == 1 {
 		t.Fatalf("cleanup failure rolled back published fence: %+v", active)
+	}
+}
+
+func TestActiveProjectsRuntimeHealthRatherThanPublicationHistory(t *testing.T) {
+	registry := New(&testAdmission{})
+	runtime := &testRuntime{}
+	if err := registry.Apply(context.Background(), []Registration{testRegistration(&testFactory{descriptor: testDescriptor(), runtime: runtime})}); err != nil {
+		t.Fatal(err)
+	}
+	if active := registry.Active(); len(active) != 1 || !active[0].Ready {
+		t.Fatalf("healthy extension status = %+v", active)
+	}
+	runtime.healthErr = errors.New("process exited")
+	if active := registry.Active(); len(active) != 1 || active[0].Ready {
+		t.Fatalf("unhealthy extension remained ready: %+v", active)
 	}
 }

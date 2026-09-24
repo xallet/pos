@@ -110,6 +110,7 @@ func emptyV1ComputerDetail(monitor httpinterface.V1ComputerMonitorEntry) V1Compu
 	return V1ComputerDetail{
 		V1ComputerMonitorEntry: monitor,
 		Packages:               []V1ComputerPackage{},
+		Packs:                  []V1SoftwarePack{},
 		Packets:                emptyV1ComputerPackets(),
 		Relations:              []V1SoftwareRelation{},
 	}
@@ -126,6 +127,7 @@ func emptyV1ComputerPackets() V1ComputerPackets {
 
 func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory) (V1ComputerDetail, error) {
 	packages := make([]V1ComputerPackage, 0, len(inventory.Packages))
+	packs := make([]V1SoftwarePack, 0, len(inventory.Workers))
 	packageIndexes := make(map[string]int, len(inventory.Packages))
 	relations := make([]V1SoftwareRelation, 0, len(inventory.Relations))
 	provides := map[string][]string{}
@@ -141,7 +143,7 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 			ID: pkg.ID, Name: pkg.Name, Roles: packageRoleStrings(pkg.Roles), SourceKind: pkg.SourceKind, Version: pkg.Version,
 			InstalledBy: pkg.InstalledBy, RuntimeID: string(pkg.RuntimeID), Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status,
 			Ownership: pkg.Ownership, Provides: append([]string(nil), provides[pkg.ID]...), ObservedByPackageID: pkg.ObservedByPackageID, ObservedAt: pkg.ObservedAt,
-		}, Workers: []V1SoftwareWorker{}, Containers: []V1SoftwareContainer{}, Installations: []V1Installation{}})
+		}, Installations: []V1Installation{}})
 	}
 	for _, installation := range inventory.Installations {
 		index, ok := packageIndexes[installation.PackageID]
@@ -154,32 +156,19 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 		})
 	}
 	for _, worker := range inventory.Workers {
-		index, ok := packageIndexes[worker.PackageID]
-		if !ok {
+		if _, ok := packageIndexes[worker.PackageID]; !ok {
 			continue
 		}
-		packages[index].Workers = append(packages[index].Workers, V1SoftwareWorker{ID: worker.ID, PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ContainerID: worker.ContainerID, ManagerPackageID: worker.ManagerPackageID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
+		packs = append(packs, V1SoftwarePack{ID: worker.ID, Kind: "worker", PackageID: worker.PackageID, BuilderPackageID: worker.BuilderPackageID, ManagerPackageID: worker.ManagerPackageID, ParentPackID: worker.ContainerID, Status: worker.Status, Health: worker.Health, Ownership: worker.Ownership, ObservedByPackageID: worker.ObservedByPackageID, ObservedAt: worker.ObservedAt})
 	}
 	for _, container := range inventory.Containers {
-		index, ok := packageIndexes[container.ManagerPackageID]
-		if !ok {
-			continue
-		}
-		workerIDs := make([]string, 0)
-		for _, worker := range inventory.Workers {
-			if worker.ContainerID == container.ID {
-				workerIDs = append(workerIDs, worker.ID)
-			}
-		}
-		sort.Strings(workerIDs)
-		packages[index].Containers = append(packages[index].Containers, V1SoftwareContainer{ID: container.ID, ManagerPackageID: container.ManagerPackageID, RuntimeID: string(container.RuntimeID), Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt, WorkerIDs: workerIDs})
+		packs = append(packs, V1SoftwarePack{ID: container.ID, Kind: "container", ManagerPackageID: container.ManagerPackageID, Status: container.Status, Health: container.Health, Ownership: container.Ownership, ObservedByPackageID: container.ObservedByPackageID, ObservedAt: container.ObservedAt})
 	}
 	for index := range packages {
 		sort.Slice(packages[index].Installations, func(i, j int) bool { return packages[index].Installations[i].ID < packages[index].Installations[j].ID })
-		sort.Slice(packages[index].Workers, func(i, j int) bool { return packages[index].Workers[i].ID < packages[index].Workers[j].ID })
-		sort.Slice(packages[index].Containers, func(i, j int) bool { return packages[index].Containers[i].ID < packages[index].Containers[j].ID })
 	}
 	sort.Slice(packages, func(i, j int) bool { return packages[i].ID < packages[j].ID })
+	sort.Slice(packs, func(i, j int) bool { return packs[i].ID < packs[j].ID })
 	sort.Slice(relations, func(i, j int) bool {
 		if relations[i].From != relations[j].From {
 			return relations[i].From < relations[j].From
@@ -193,7 +182,7 @@ func v1ComputerDetail(entry ComputerMonitorEntry, inventory HostRuntimeInventory
 	if err != nil {
 		return V1ComputerDetail{}, err
 	}
-	return V1ComputerDetail{V1ComputerMonitorEntry: monitor, Packages: packages, Packets: v1ComputerPackets(inventory), Relations: relations}, nil
+	return V1ComputerDetail{V1ComputerMonitorEntry: monitor, Packages: packages, Packs: packs, Packets: v1ComputerPackets(inventory), Relations: relations}, nil
 }
 
 func v1ComputerPackets(inventory HostRuntimeInventory) V1ComputerPackets {

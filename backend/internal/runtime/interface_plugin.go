@@ -33,6 +33,33 @@ func NewDisplayInterfacePlugin() InterfacePlugin {
 }
 func NewLinkInterfacePlugin() InterfacePlugin { return httpinterface.NewLinkPlugin() }
 
+// NewLegacyCompatibilityInterfacePlugin keeps the old `/api` implementation
+// surface available as one explicitly selected interface contribution. The
+// Kernel still supplies facade sources, but it no longer mounts these routes
+// merely because a Server was constructed.
+func NewLegacyCompatibilityInterfacePlugin() InterfacePlugin {
+	return legacyCompatibilityInterfacePlugin{plugins: []InterfacePlugin{
+		NewLegacyAPIPlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(),
+		NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin(),
+	}}
+}
+
+type legacyCompatibilityInterfacePlugin struct{ plugins []InterfacePlugin }
+
+func (plugin legacyCompatibilityInterfacePlugin) Descriptor() InterfacePluginDescriptor {
+	return InterfacePluginDescriptor{ID: "xallet-api-legacy", Version: "1.0.0", Prefix: "/api"}
+}
+
+func (plugin legacyCompatibilityInterfacePlugin) Routes(facade InterfaceFacade) []InterfaceRoute {
+	routes := make([]InterfaceRoute, 0)
+	for _, child := range plugin.plugins {
+		if child != nil {
+			routes = append(routes, child.Routes(facade)...)
+		}
+	}
+	return routes
+}
+
 type serverInterfaceFacade struct{ server *Server }
 
 func (f serverInterfaceFacade) V1Handler() http.Handler {

@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -189,29 +188,5 @@ func (c *PluginClient) Close() error {
 // decodePluginMessage bounds each newline-delimited JSON frame independently.
 // A persistent connection must not consume its message budget cumulatively.
 func decodePluginMessage(reader *bufio.Reader, target any) error {
-	if reader == nil {
-		return fmt.Errorf("plugin IPC reader is not configured")
-	}
-	message := make([]byte, 0, 1024)
-	for {
-		part, err := reader.ReadSlice('\n')
-		message = append(message, part...)
-		if len(message) > maxMessageBytes {
-			return fmt.Errorf("plugin IPC message exceeds %d bytes", maxMessageBytes)
-		}
-		if err == nil {
-			break
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return err
-	}
-	if len(bytes.TrimSpace(message)) == 0 {
-		return fmt.Errorf("plugin IPC message is empty")
-	}
-	if err := json.Unmarshal(message, target); err != nil {
-		return fmt.Errorf("decode plugin IPC message: %w", err)
-	}
-	return nil
+	return decodeJSONLine(reader, target, "plugin IPC")
 }

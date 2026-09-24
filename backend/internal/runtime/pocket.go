@@ -1208,6 +1208,39 @@ func normalizePocketItems(items []PocketItemInput, _ []PocketCore) ([]PocketItem
 	return result, nil
 }
 
+// validateKernelPocket keeps the runtime's provider-rich Pocket record behind
+// the neutral Kernel contract. Runtime owns runner fields and native adapter
+// configuration; the Kernel owns Item identity, core dependencies, and which
+// Items materialize as live Loads.
+func validateKernelPocket(id string, items []PocketItem) error {
+	portable := kernelPocketFromItems(id, items)
+	if err := portable.Validate(); err != nil {
+		return fmt.Errorf("invalid Pocket intent: %w", err)
+	}
+	return nil
+}
+
+func kernelPocketFromItems(id string, items []PocketItem) packagekernel.Pocket {
+	portable := packagekernel.Pocket{ID: id, Items: make([]packagekernel.PocketItem, 0, len(items))}
+	for _, item := range items {
+		portableItem := packagekernel.PocketItem{
+			ID: item.ID, Group: packagekernel.PocketItemGroup(item.Group),
+			Kind: packagekernel.PocketItemKind(item.Kind), DesiredStatus: strings.ToLower(strings.TrimSpace(item.DesiredStatus)),
+		}
+		if item.Uses.Network != "" {
+			portableItem.Uses = append(portableItem.Uses, packagekernel.PocketUse{Kind: packagekernel.PocketItemNetwork, Target: item.Uses.Network})
+		}
+		if item.Uses.Display != "" {
+			portableItem.Uses = append(portableItem.Uses, packagekernel.PocketUse{Kind: packagekernel.PocketItemDisplay, Target: item.Uses.Display})
+		}
+		for _, storage := range item.Uses.Storage {
+			portableItem.Uses = append(portableItem.Uses, packagekernel.PocketUse{Kind: packagekernel.PocketItemStorage, Target: storage.Ref})
+		}
+		portable.Items = append(portable.Items, portableItem)
+	}
+	return portable
+}
+
 func normalizePocketCore(input []PocketCore) ([]PocketCore, error) {
 	if input == nil {
 		return nil, nil
@@ -1490,10 +1523,18 @@ func (s *Store) materializePocketItemsLocked(pocket *PocketRecord, inert bool) e
 		// controller, preserving their dependency, network, and volume topology.
 		return nil
 	}
+	loadIntents, err := kernelPocketFromItems(pocket.PocketID, pocket.Items).MaterializedLoadIntents()
+	if err != nil {
+		return fmt.Errorf("derive Pocket Loads: %w", err)
+	}
+	loadableItems := make(map[string]bool, len(loadIntents))
+	for _, intent := range loadIntents {
+		loadableItems[intent.ItemID] = true
+	}
 	activeLoadIDs := make([]string, 0, len(pocket.Items))
 	for index := range pocket.Items {
 		item := &pocket.Items[index]
-		if item.Materialization == PocketItemMaterializesState {
+		if !loadableItems[item.ID] {
 			item.LoadIDs = nil
 			continue
 		}

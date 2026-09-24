@@ -42,6 +42,15 @@ func (f *Factory) Descriptor() extension.Descriptor {
 	return f.descriptor
 }
 
+// Plugin exposes only the already-validated route declaration to xalletd for
+// preflight conflict checks; it does not expose listener or host authority.
+func (f *Factory) Plugin() httpinterface.Plugin {
+	if f == nil {
+		return nil
+	}
+	return f.plugin
+}
+
 func (f *Factory) Activate(_ context.Context, instance host.Instance) (host.Runtime, error) {
 	if f == nil || f.plugin == nil {
 		return nil, fmt.Errorf("HTTP extension plugin is unavailable")

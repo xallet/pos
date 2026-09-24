@@ -32,8 +32,9 @@ assistant crosses a boundary you have not already allowed.
 ## The simple model
 
 Xallet starts in **Observe mode**. It detects this Computer, its Packages,
-active Xallet-managed Workers and Containers, and available Packets. Packets
-are the Computer's Volumes, Networks, and Peripherals. This is
+active Packs, and available Packets. Packets are the Computer's Volumes,
+Networks, and Peripherals. Packs are the runtime branch: Worker Packs perform
+work and Container Packs provide optional isolation. This is
 local and read-only; no Entity or Profile is created.
 
 Packet discovery is composable: selected Filesystem, Network, and Display
@@ -81,10 +82,32 @@ Packages on a Computer, not Connections. Xallet currently supports monitoring
 and managing declared work, provider connections, approvals, display/storage
 needs, and safe state across trusted Computers.
 
-The desktop app is a client of the local Xallet runtime. The same runtime can
-also be used by a CLI, browser link, mobile link, or another trusted Computer.
-The backend is installed independently and owns its OS service definition;
-clients do not carry or start their own daemon.
+`xalletd` is the independently distributed daemon that runs the Xallet Kernel
+on the Computer. A CLI, browser link, mobile link, SDK consumer, or another
+trusted Computer can connect to it; clients do not carry or start a daemon.
+
+The daemon observes each Computer as one privacy-safe graph:
+
+```text
+Computer
+├── Packages         # installed/available software
+└── Packets
+    ├── Volumes
+    ├── Networks
+    └── Peripherals
+
+Pocket
+└── Load             # active execution of the Pocket's intent
+    └── Packs        # Worker Packs and optional Container Packs
+```
+
+A Manager Package creates a Container Pack only when a Load needs isolation.
+A Worker Pack may run directly on the Computer, inside a virtual Computer, or
+inside a Container Pack.
+
+This graph is available in observe mode before an Entity is established.
+Entity ownership adds control, permissions, Pockets, and trusted peer
+coordination; it does not change what the Computer observes.
 
 ## For developers
 
@@ -145,13 +168,6 @@ Development profiles live under `infra/registry/compositions/`: `minimal`,
 ```sh
 XALLET_ROOT=.. XALLET_COMPOSITION=infra/registry/compositions/minimal.xallet.yaml \
   go run ./cmd/xalletd
-```
-
-With the backend already running, start the desktop client with:
-
-```sh
-npm install
-npm --workspace @xallet/desktop-application run dev
 ```
 
 Useful references:

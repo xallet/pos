@@ -19,6 +19,7 @@ import (
 	"time"
 
 	httpinterface "github.com/akive/xallet/backend/interfaces/http"
+	extension "github.com/akive/xallet/backend/protocol/extension"
 	interfaceprotocol "github.com/akive/xallet/backend/protocol/interface"
 	pluginprotocol "github.com/akive/xallet/backend/protocol/plugin"
 	transportipc "github.com/akive/xallet/backend/transport/ipc"
@@ -29,8 +30,9 @@ const defaultPackageID = "xallet.io/api-v1"
 var facadeSequence uint64
 
 func main() {
+	extensionEndpoint := strings.TrimSpace(os.Getenv("XALLET_EXTENSION_IPC_ENDPOINT"))
 	endpoint := strings.TrimSpace(os.Getenv("XALLET_PACKAGE_IPC_ENDPOINT"))
-	if endpoint == "" {
+	if endpoint == "" && extensionEndpoint == "" {
 		fatal("XALLET_PACKAGE_IPC_ENDPOINT is required")
 	}
 	packageID := strings.TrimSpace(os.Getenv("XALLET_PACKAGE_ID"))
@@ -44,6 +46,17 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if extensionEndpoint != "" {
+		server, err := transportipc.NewExtensionServer(extensionEndpoint, newExtensionHandler(packageID, facadeEndpoint))
+		if err != nil {
+			fatal(err.Error())
+		}
+		defer server.Close()
+		if err := server.Serve(ctx); err != nil {
+			fatal(err.Error())
+		}
+		return
+	}
 	server, err := transportipc.NewPluginServer(endpoint, newHandler(packageID, facadeEndpoint))
 	if err != nil {
 		fatal(err.Error())
@@ -51,6 +64,35 @@ func main() {
 	defer server.Close()
 	if err := server.Serve(ctx); err != nil {
 		fatal(err.Error())
+	}
+}
+
+func newExtensionHandler(packageID, facadeEndpoint string) transportipc.ExtensionHandler {
+	descriptor := extension.Descriptor{Protocol: extension.Version, ID: packageID, Version: envOr("XALLET_PACKAGE_VERSION", "1.0.0"), Modes: []extension.Mode{extension.ModeProcessIPC}, Contributions: []extension.Contribution{{ID: "http-routes", Point: extension.PointAPIInterface, ContractVersion: extension.Version, HostOperations: []string{"interface.http", "interface.facade.v1"}}}}
+	return func(ctx context.Context, request extension.IPCRequest) extension.IPCResponse {
+		switch request.Operation {
+		case extension.IPCHandshake:
+			return extension.IPCResponse{OK: true, Descriptor: descriptor}
+		case extension.IPCHealth, extension.IPCDrain:
+			return extension.IPCResponse{OK: true}
+		case extension.IPCInvoke:
+			if request.Invocation == nil || request.Invocation.Operation != "interface.http" {
+				return extension.IPCResponse{Error: "unsupported extension invocation"}
+			}
+			var incoming interfaceprotocol.Request
+			if err := json.Unmarshal(request.Invocation.Payload, &incoming); err != nil {
+				return extension.IPCResponse{Error: "invalid HTTP invocation"}
+			}
+			if err := incoming.Validate(); err != nil {
+				return extension.IPCResponse{Error: "invalid HTTP invocation"}
+			}
+			caller := newFacadeCaller(packageID, facadeEndpoint, incoming.RequestID)
+			response := invokeHTTPHandler(ctx, httpinterface.NewV1Handler(httpinterface.NewRemoteFacade(packageID, caller)), incoming)
+			payload, _ := json.Marshal(response)
+			return extension.IPCResponse{OK: true, Payload: payload}
+		default:
+			return extension.IPCResponse{Error: "unsupported extension operation"}
+		}
 	}
 }
 

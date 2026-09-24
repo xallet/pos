@@ -240,6 +240,11 @@ Completed in the current slice:
   failed Item counts plus the underlying per-Item detail available to a
   headless client.
 
+Computer monitoring also reports stable, privacy-safe observer warnings. A
+selected Package observer failure degrades the Computer snapshot and names the
+missing observation area without exposing provider diagnostics, commands,
+paths, process data, or credentials.
+
 ### Milestone 3: Client-owned nearby capability routing
 
 Keep nearby discovery and byte transfer in link-node clients while making the
@@ -405,9 +410,10 @@ restoration, authentication for custom external prefixes, pre-activation prefix
 validation, and bounded Package invocation draining on stop. New invocations
 are rejected during draining; a drain timeout preserves the process and reopens
 admission. Replacement is not yet a zero-interruption rollout, and a multi-Package
-composition change now attempts bounded restoration if a later Package startup
-fails or the accepted revision cannot be persisted. Crash-safe recovery across
-the activation/persistence boundary is still unfinished.
+composition change now uses a durable prepared/durable transition marker: a
+restart discards a pre-persistence transition or retains a fully persisted
+selection without inferring desired state from live Package processes. Runtime
+rollback remains bounded and explicit when a Package cannot be restored.
 
 Verification on 2026-09-07:
 

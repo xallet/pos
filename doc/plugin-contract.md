@@ -155,13 +155,16 @@ operator-token gate only under `/api/volumes/`; matching a callback-shaped
 suffix elsewhere does not grant that exemption. The volume handlers still
 verify the receiver's signed proof.
 
-The runtime seam is opt-in so the built-in V1 and legacy Interfaces continue
-to provide the default headless experience when no external artifact is
-installed. A selected external Interface Package replaces the built-in route
-at the same prefix and inherits the host's lifecycle, failure, CORS, approval,
-audit, and authentication rules. The shipped `xallet.io/api-v1` Package is the
-first external implementation: it uses typed facade methods over a private
-host IPC endpoint and does not access kernel state directly.
+This Package interface path is transitional compatibility coverage. The
+default headless API is selected through the platform-extension composition:
+`xallet.io/api-v1` owns `/v1`. `xallet.io/api-legacy` owns `/api` and is now
+an optional compatibility extension in `RuntimeComposition`.
+An external Package interface can still be selected where needed, but new
+public API contributions use `xallet.extension.v1` and its compiled-in,
+process-stdio, or process-IPC binding. All keep the listener, lifecycle, CORS, approval, audit,
+and authentication rules in the Kernel. The shipped
+`xallet-package-api-v1` process uses typed facade methods over a private IPC
+endpoint and does not access kernel state directly.
 
 Interface selection updates the running HTTP router without restarting the
 listener. Removing an external replacement restores the host's configured

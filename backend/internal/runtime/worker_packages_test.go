@@ -93,6 +93,46 @@ func TestWorkerItemSelectsPackageAndRunsThroughWorkerProtocol(t *testing.T) {
 	}
 }
 
+func TestWorkerPackageReconciliationWaitsForStartingAndUsesKernelStopDecision(t *testing.T) {
+	store := NewStore(HostDesktop, NewCatalog(nil))
+	pocket, err := store.UpsertPocket(PocketInput{ID: "abababab-abab-4aba-8aba-ababababac01", Items: []PocketItemInput{{
+		ID: "worker", Kind: PocketItemWorker, Plugin: &PluginReference{Source: "xallet.io/script-runner", Version: "^0.1.0"},
+		DesiredStatus: string(StatusRunning),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	load, found := store.GetRuntimeManifest(pocket.Items[0].LoadIDs[0])
+	if !found {
+		t.Fatal("Worker Load was not materialized")
+	}
+	driver := &Driver{Kind: DriverProcess, Package: "xallet.io/script-runner", PluginVersion: "0.1.0"}
+	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
+	worker := &recordingWorkerPackage{}
+	supervisor.SetPlugin(worker)
+
+	store.SetStatus(load.ID, StatusStarting, "starting Worker Package")
+	supervisor.reconcileWorkerPackage(context.Background(), load, driver, mustGetState(t, store, load.ID))
+	if len(worker.invocations) != 0 {
+		t.Fatalf("in-flight Worker start was invoked a second time: %+v", worker.invocations)
+	}
+
+	store.SetDesiredStatus(load.ID, StatusStopped)
+	supervisor.reconcileWorkerPackage(context.Background(), load, driver, mustGetState(t, store, load.ID))
+	if len(worker.invocations) != 1 || worker.invocations[0].Operation != pluginprotocol.OperationRemove {
+		t.Fatalf("Kernel stop decision did not invoke Worker removal once: %+v", worker.invocations)
+	}
+}
+
+func mustGetState(t *testing.T, store *Store, loadID string) State {
+	t.Helper()
+	state, found := store.Get(loadID)
+	if !found {
+		t.Fatalf("missing Worker state %s", loadID)
+	}
+	return state
+}
+
 func TestWorkerPackageBlocksWhenDeclaredBuilderIsUnavailable(t *testing.T) {
 	load := Manifest{
 		ID: "missing-builder-load", ServiceID: "missing-builder-service", Name: "Missing Builder",

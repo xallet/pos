@@ -58,13 +58,24 @@ installation:
   approvals, and audit records now live in `backend/kernel`; delivery
   execution and remaining trust admission are still runtime concerns.
 - [x] Package, Worker, Container, and relationship graph.
+
+  The graph validator now enforces the product hierarchy directly: Organizer
+  Packages observe Packet resources; Managers may create Containers; and
+  Containers contain Worker instances.
+- [x] Pocket Item and Load intent contract. The Kernel validates portable Item
+  identity, core Packet uses, and desired status, then derives live Load
+  intents for Worker, Container, and Virtualizer Items; runtime retains only
+  provider-specific execution details and replica materialization.
 - [ ] Capability resolution and authorization.
 - [ ] Event routing, subscriptions, and normalized event identity. Kernel now
   owns identity and pure routing plans; subscriptions, persistence, and
   delivery execution remain runtime work.
-- [ ] Desired-state reconciliation and Worker lifecycle coordination. Kernel
-  now owns restart policy decisions; lifecycle orchestration remains runtime
-  work.
+- [x] Desired-state reconciliation and Worker lifecycle coordination. Kernel
+  now owns restart policy decisions and the provider-neutral Worker recovery
+  decision (`start`, `restart`, `wait`, `stop`, `probe`, `fail`, or `noop`),
+  including the guard that prevents an in-progress launch from being started
+  twice; lifecycle effects remain runtime work and are performed by the
+  selected Manager or Worker Package.
 - [ ] Namespaced state storage and secret references.
 - [ ] Plugin discovery, installation, health, and supervision.
 - [ ] Node replication, synchronization, and placement decisions. Neutral
@@ -317,8 +328,10 @@ Directory rules:
   `backend/kernel`; runtime retains only a thin migration wrapper for existing
  tests and callers.
 - [x] Kernel reconciliation owns restart-policy normalization, retry
-  admission, backoff, and due-time decisions; runtime keeps lifecycle effects
- in the owning Manager or Worker.
+  admission, backoff, due-time decisions, normal/unexpected termination
+  classification, and the shared Worker lifecycle decision; runtime keeps
+  lifecycle effects in the owning Manager or Worker and only persists a retry
+  after the Kernel admits it.
 - [x] Neutral control-event subscription and Node-sync batch records live under
   `backend/kernel`; runtime keeps persistence and sync transport adapters.
 - [x] Control-event listing, cursor waiting, and sync ingestion are consumed
@@ -761,7 +774,10 @@ interfaces, and reports the missing capability clearly.
   Legacy provider-specific virtualizer components are also resolved only from
   active Organizer manifests, so a stopped registry instance cannot become a
   hidden execution path. Direct Worker execution, Worker handoff admission,
-  and external storage readiness use the same active-manifest authority.
+	and external storage readiness use the same active-manifest authority.
+	Composition activation also persists a prepared/durable transition marker;
+	restart recovery clears an interrupted marker while retaining the last
+	atomically durable desired selection.
 
 Example:
 
@@ -824,6 +840,11 @@ on a composition profile.
 **Acceptance:** Xallet can answer what is installed, what is running, what
 capabilities exist, and which Package supplied each observation.
 
+Selected observer Packages are also part of the operational contract: if one
+cannot publish a snapshot, the Computer remains privacy-safe but is marked
+degraded with a stable observation-area warning. Provider error text and
+native diagnostics stay outside the Computer graph.
+
 ## Phase 6 — Move reconciliation and execution out of the kernel
 
 - [x] Make the kernel resolve intent to capabilities and select eligible Nodes.
@@ -851,6 +872,9 @@ capabilities exist, and which Package supplied each observation.
 - [x] Resolve Pocket Builder requirements through the kernel. Version and
   capability filtering remains an observation eligibility check; the selected
   Builder Package and Computer Node are resolved and retained in the use state.
+  Portable version constraints are evaluated by the kernel resolver, so
+  availability, placement, graph explanations, and execution admission share
+  one fail-closed version rule.
 - [x] Let Organizer Packages plan and request approved environment changes
   through the typed `Result.Plan` contract. xalletd validates and persists the
   safe plan projection, then gates `apply` and `remove` on the kernel approval

@@ -389,7 +389,7 @@ type NodeTopologyDetail struct {
 
 // ComputerMonitorEntry is the compact entity-wide operator view of a host
 // Computer. It deliberately reports only identity, safe health, timestamps,
-// and graph counts; clients use GET /api/nodes/{nodeId} when they need the
+// and graph counts; clients use GET /v1/computers/{id} when they need the
 // full privacy-safe Computer inventory.
 //
 // A host may appear before it has published an inventory. In that case Health

@@ -45,10 +45,23 @@ func (s *Supervisor) reconcileWorkerPackage(ctx context.Context, load Manifest, 
 		}
 		return
 	}
-	if state.DesiredStatus == StatusStopped {
+	decision, err := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, state, state.Status == StatusRunning))
+	if err != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+		return
+	}
+	switch decision.Action {
+	case packagekernel.WorkerReconcileStop:
 		if state.Status == StatusRunning || state.Status == StatusStarting {
 			_, _ = s.stopWorkerPackage(ctx, load, driver)
 		}
+		return
+	case packagekernel.WorkerReconcileWait:
+		return
+	case packagekernel.WorkerReconcileFail:
+		// The Kernel has made the terminal recovery decision. Quarantine is a
+		// host-owned state transition; the Worker Package is not invoked.
+		s.store.Quarantine(load.ID, decision.Message)
 		return
 	}
 	if state.Reconcile.Quarantined {
@@ -71,24 +84,10 @@ func (s *Supervisor) reconcileWorkerPackage(ctx context.Context, load Manifest, 
 		}
 		return
 	}
-	if !s.workerRestartAllowed(load, state) || !s.restartDue(state) {
+	if decision.Action != packagekernel.WorkerReconcileStart && decision.Action != packagekernel.WorkerReconcileRestart {
 		return
 	}
 	_, _ = s.startWorkerPackage(ctx, load, driver)
-}
-
-func (s *Supervisor) workerRestartAllowed(load Manifest, state State) bool {
-	policy := effectiveRestartPolicy(load)
-	allowed, _ := packagekernel.RestartAllowed(policy, state.Reconcile.RestartAttempts)
-	if !allowed && policy.Mode == "never" {
-		s.store.Quarantine(load.ID, "Worker automatic restart is disabled by recovery policy")
-		return false
-	}
-	if !allowed {
-		s.store.Quarantine(load.ID, "Worker quarantined after retry limit reached")
-		return false
-	}
-	return true
 }
 
 func (s *Supervisor) startWorkerPackage(ctx context.Context, load Manifest, driver *Driver) (State, error) {

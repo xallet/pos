@@ -19,9 +19,6 @@ func (s *Server) handleInterfaceFacadeRequest(ctx context.Context, request plugi
 	if request.Operation != pluginprotocol.OperationInterfaceFacadeCall || request.Surface != pluginprotocol.SurfaceInterface {
 		return pluginprotocol.ErrorResponse(request, errors.New("invalid Interface facade operation"))
 	}
-	if !s.authorizedInterfaceFacadePackage(request.PackageID, request.Plugin) {
-		return pluginprotocol.ErrorResponse(request, errors.New("Interface Package is not active"))
-	}
 	var call interfaceprotocol.FacadeCall
 	if err := json.Unmarshal(request.Intent, &call); err != nil {
 		return pluginprotocol.ErrorResponse(request, fmt.Errorf("decode Interface facade call: %w", err))
@@ -31,6 +28,9 @@ func (s *Server) handleInterfaceFacadeRequest(ctx context.Context, request plugi
 	}
 	if !strings.EqualFold(call.InterfaceID, request.PackageID) || !strings.EqualFold(call.InterfaceID, request.Plugin) {
 		return pluginprotocol.ErrorResponse(request, errors.New("Interface facade identity does not match Package request"))
+	}
+	if !s.authorizedInterfaceFacadePackage(request.PackageID, request.Plugin, call.Method) {
+		return pluginprotocol.ErrorResponse(request, errors.New("Interface Package is not active or is not granted this facade method"))
 	}
 	if call.Deadline.IsZero() && !request.Deadline.IsZero() {
 		call.Deadline = request.Deadline
@@ -57,10 +57,16 @@ func (s *Server) handleInterfaceFacadeRequest(ctx context.Context, request plugi
 	return pluginprotocol.NewResponse(request, pluginprotocol.Result{Payload: response})
 }
 
-func (s *Server) authorizedInterfaceFacadePackage(packageID, pluginID string) bool {
+func (s *Server) authorizedInterfaceFacadePackage(packageID, pluginID, method string) bool {
 	packageID = strings.TrimSpace(packageID)
 	pluginID = strings.TrimSpace(pluginID)
-	if packageID == "" || !strings.EqualFold(packageID, pluginID) || s == nil || s.supervisor == nil || s.supervisor.plugins == nil {
+	if packageID == "" || !strings.EqualFold(packageID, pluginID) || s == nil {
+		return false
+	}
+	if s.authorizedInterfaceFacadeExtension(packageID, method) {
+		return true
+	}
+	if s.supervisor == nil || s.supervisor.plugins == nil {
 		return false
 	}
 	manifestFound := false
@@ -80,6 +86,41 @@ func (s *Server) authorizedInterfaceFacadePackage(packageID, pluginID string) bo
 	}
 	descriptor := plugin.Descriptor()
 	return containsPluginKind(descriptor.Kinds, pluginprotocol.KindInterface)
+}
+
+// authorizedInterfaceFacadeExtension admits only an active API-interface
+// extension that explicitly declares its private typed-facade callback. A
+// process gaining the endpoint alone never creates this authority.
+func (s *Server) authorizedInterfaceFacadeExtension(implementationID, method string) bool {
+	if s == nil || s.extensionHost == nil {
+		return false
+	}
+	for _, selection := range s.activeExtensionSelections {
+		if !strings.EqualFold(selection.ImplementationID, implementationID) {
+			continue
+		}
+		manifest, found := s.catalog.Extension(selection.ImplementationID)
+		if !found {
+			continue
+		}
+		for _, contribution := range manifest.Contributions {
+			if contribution.ID != selection.ContributionID || contribution.Point != "api-interface" || !containsStringFold(contribution.HostOperations, facadeHostOperation(method)) {
+				continue
+			}
+			if _, active := s.extensionHost.RuntimeFor(selection.ImplementationID, selection.ContributionID); active {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func facadeHostOperation(method string) string {
+	family, _, _ := strings.Cut(strings.TrimSpace(method), ".")
+	if family == "" {
+		return ""
+	}
+	return "interface.facade." + family
 }
 
 type facadeLookup struct {

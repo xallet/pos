@@ -1,6 +1,6 @@
 # ADR 0001: Platform extensions are a separate declarative composition plane
 
-Status: accepted — initial compiled-in HTTP implementation complete
+Status: accepted — compiled-in, process-stdio, and local process-IPC HTTP bindings complete
 Date: 2026-09-08
 
 ## Context
@@ -24,9 +24,10 @@ descriptors, selections, invocation envelopes, admission before activation,
 health checks, generation fencing, and an HTTP conformance wrapper. The first
 production path is now live: `xalletd` loads separate extension declarations,
 persists exact selections in `RuntimeComposition`, stages and health-checks a
-candidate generation, then publishes the compiled-in `/v1` HTTP contribution
-only after persistence succeeds. Other extension points and execution modes
-remain deliberately unavailable.
+candidate generation, then publishes either the compiled-in or separately
+supervised process-stdio/process-IPC `/v1` HTTP contribution only after
+persistence succeeds. Other extension points and execution modes remain
+deliberately unavailable.
 
 ## Decision
 
@@ -91,6 +92,18 @@ needed, and narrowly scoped admission metadata. Multiple declarations may use
 the same driver or compiled-in factory; a new declaration does not justify a
 new executable by itself.
 
+A `process-ipc` declaration may refer to an already installed filename or a
+platform-specific artifact (`os`, `arch`, `url`, `sha256`, `executable`). A
+remote artifact requires SHA-256 and is downloaded into the Kernel's private
+extension cache only after verification. Artifact presence still does not
+select or activate it: that requires an exact `RuntimeComposition` selection.
+
+Compiled-in declarations use a registry-only `driver` name. The Kernel
+distribution registers trusted factories for those names before startup; the
+manifest's implementation ID never selects a Go symbol or imports a package.
+This keeps the built-in interface replaceable without adding an
+implementation-specific switch to the composition path.
+
 Selection resolution is exact. The runtime rejects unknown IDs, duplicate or
 conflicting selected contributions, mismatched contract versions, unavailable
 platforms, unsupported modes, invalid/unknown config, unsatisfied
@@ -113,13 +126,29 @@ stable vocabulary:
 Recognition is not operational support. This implementation slice may enable
 only bindings that have a real host binding and end-to-end tests:
 
-- `compiled-in` is the required first working binding.
-- `process-ipc` may be enabled only after it has a real isolated process
-  lifecycle, versioned IPC contract, admission, health, cancellation, and
-  end-to-end test.
-- `process-stdio`, `authenticated-rpc`, `native-library`, `go-plugin`, and
-  WASM must be rejected explicitly until each has its own concrete binding,
-  lifecycle, and security tests.
+- `compiled-in` is supported for trusted Kernel-linked contributions.
+- `process-ipc` is supported for local installed extension artifacts. The
+  Kernel resolves a declared filename only from its Package layout, creates a
+private endpoint, starts and handshakes the process, checks health, drains
+it on replacement, and provides only a versioned invocation envelope.
+  Its local transport uses bounded newline-delimited JSON frames, so a
+  persistent connection preserves message boundaries across host calls.
+
+- `process-stdio` is supported for local installed extension artifacts. The
+  Kernel starts one supervised process and exchanges the same versioned
+  invocation envelope over serialized newline-delimited JSON on stdin/stdout.
+  Stderr is outside the protocol, and the child cannot bind a public listener
+  or receive Kernel state. This binding is intended for low-rate or short
+  request/response contributions; socket IPC remains the choice for
+  higher-throughput or independently reconnectable processes.
+
+The process handshake attests the selected implementation ID/version, selected
+binding mode, and selected contribution contract. The Kernel independently
+validates registry-only facts such as platform availability, artifact identity,
+and alternate supported bindings.
+- `authenticated-rpc`, `native-library`, `go-plugin`, and WASM must be
+  rejected explicitly until each has its own concrete binding, lifecycle, and
+  security tests.
 
 The product direction remains to support external processes via stdio, local
 IPC/RPC, and authenticated RPC, plus native dynamic libraries and the Go
@@ -130,12 +159,15 @@ Native shared libraries and Go standard plugins are trusted in-process code,
 not portable or sandboxed code. They require platform-specific loader and ABI
 work, explicit operator trust, and a measured need. In particular, Go plugins
 are platform-limited and cannot be unloaded; they must never be silently
-selected in place of any other binding. WASM is an exploratory additional
+selected in place of any other binding. The versioned native lifecycle ABI is
+declared in `src/lib/runtime-abi/xallet_extension.h`; platform loaders and
+contribution bindings remain unavailable until individually implemented and
+tested. WASM is an exploratory additional
 binding, not a shortcut to support or isolate the other modes.
 
-### 5. xalletd is the extension host and retains kernel authority
+### 5. The Xallet Kernel is the extension host and retains authority
 
-`xalletd` remains the owner of identity, trust, graph state, capability and
+The Xallet Kernel remains the owner of identity, trust, graph state, capability and
 grant checks, approvals, audit, reconciliation, durable state, and plugin
 supervision. It also owns every public HTTP listener, authentication, CORS,
 reserved routes, approval/audit integration, and shutdown. An HTTP extension
@@ -175,8 +207,9 @@ The extension host uses this lifecycle for every composition application:
 
 If a required extension fails validation, admission, activation, health, or
 the commit path, the previous active composition remains active. Optional
-behavior must be explicit in the selection and status; it must not turn a
-required contribution into a silent absence. Cleanup failures after publication
+behavior is explicit in the selection and is published as selected-but-inactive
+with a privacy-safe reason when it cannot activate; it must not turn a required
+contribution into a silent absence. Cleanup failures after publication
 do not reactivate replaced code, but they must be recorded through a
 privacy-safe lifecycle status/audit event.
 
@@ -205,11 +238,29 @@ target details.
 
 ## First implementation: HTTP interface contribution
 
-The first live extension point is the existing HTTP interface facade. A real
-compiled-in HTTP extension must be selectable from `RuntimeComposition` and
-activated through the extension host. A process-IPC HTTP binding is added only
-when its full production boundary is implemented and tested; otherwise it is
-explicitly unavailable.
+The first live extension point is the existing HTTP interface facade. The
+`xallet.io/api-v1` declaration supports both `compiled-in` and `process-ipc`.
+For the latter, `xallet-package-api-v1` is selected declaratively and runs as
+an independently supervised process. It receives a bounded
+`xallet.extension.ipc.v1` request and returns a bounded interface response;
+the Kernel retains the listener, authentication, CORS, approvals, audit, and
+the typed facade boundary.
+
+The `process-ipc` HTTP binding is not reserved to `xallet.io/api-v1`: any
+registry declaration with an admitted `api-interface` contribution and
+`interface.http` host operation can use it. A contribution receives the
+private typed facade endpoint only when it additionally declares
+an allowed facade family such as `interface.facade.v1`; the Kernel accepts a
+callback only while that exact contribution is active and only for that family.
+All process-backed contribution calls pass through the host's active-generation
+and admission gate; a retained runtime reference cannot bypass replacement or
+revocation.
+
+`xallet.io/api-legacy` is a separate compiled-in compatibility contribution
+for the old `/api` surface. On a fresh registry-backed daemon,
+`DefaultRuntimeComposition` selects only `xallet.io/api-v1`; legacy surfaces
+are selected intentionally only when persisted in `RuntimeComposition`.
+Interface contributions are never mounted directly by the Kernel constructor.
 
 The host detects prefix conflicts before either conflicting extension starts.
 Existing Package-manifest HTTP replacement remains a transitional seam for
@@ -233,8 +284,8 @@ The work following this ADR must:
    appropriate runtime owner).
 4. Coordinate Package and extension application so required failure preserves
    the prior active composition, and fix any discarded drain/stop error path.
-5. Deliver the compiled-in HTTP end-to-end path and keep current behavior when
-   no extension is selected.
+5. Deliver the compiled-in, process-stdio, and process-IPC HTTP end-to-end
+   paths and keep current behavior when no extension is selected.
 6. Update the extension plan, schemas, API documentation, and repository
    guidance when the selected behavior becomes real.
 
@@ -246,7 +297,7 @@ callbacks; visible drain/stop failure; safe status projection; and authenticated
 HTTP facade behavior. At minimum, run:
 
 ```sh
-cd backend && go test ./protocol/extension ./extensions/host ./extensions/httpbinding ./internal/runtime ./cmd/xalletd
+cd backend && go test ./protocol/extension ./transport/ipc ./extensions/host ./extensions/process ./extensions/httpbinding ./internal/runtime ./cmd/xalletd
 ```
 
 plus the affected registry/schema and end-to-end tests. If an environment
@@ -291,7 +342,8 @@ routes, shutdown, and the boundary that protects Xallet's own control plane.
 
 ## Deferred work
 
-- Process stdio and authenticated-RPC bindings.
+- Authenticated-RPC binding. Process stdio and local process-IPC bindings are
+  implemented and share the same admitted invocation contract.
 - Native shared-library ABI and platform loader implementations.
 - Go standard plugin loader support and its platform/build policy.
 - WASM engine choice, host-import policy, resource controls, and lifecycle.

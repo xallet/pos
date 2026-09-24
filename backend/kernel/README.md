@@ -14,6 +14,11 @@ composition rules for Packages, live Worker instances, Manager-created
 Containers, and the canonical relationship vocabulary. Runtime adapters may
 project richer observations into this graph, but provider-specific records
 remain outside the kernel until they have a neutral contract of their own.
+The validated Package execution chain is Organizer → Manager → Builder →
+Worker; a Manager may additionally create a Container that contains a Worker.
+Packet edges are equally deliberate: Organizer Packages observe Packets, while
+Packages and Workers may use them. A Packet never becomes a Package, Worker, or
+Container through graph validation.
 
 Durable Entity, Profile, managing Identity, account-link, grant, approval,
 operation, and audit record shapes are defined in the kernel as well. Provider
@@ -78,6 +83,13 @@ verification and recovery/passkey policy remain runtime-specific.
 boundary. The kernel owns the Node/Entity envelope and observation timestamp;
 the runtime validates the Package graph and adapts its versioned payload to
 SQLite or another persistence implementation.
+
+`pocket.go` defines the neutral Pocket Item contract. Runtime Pocket records
+may carry provider-specific runner configuration, but persistence first passes
+their portable identity, core Packet uses, and desired status through this
+Kernel validation. Worker, Container, and Virtualizer Items derive live Load
+intents; Network, Storage, Display, and Organizer Items remain control state
+rather than being mistaken for Loads.
 
 `link_store.go` defines the durable Link control boundary. Binding and command
 records carry only routing identities and opaque payloads; runtime owns
@@ -167,6 +179,18 @@ the deterministic CID construction and conservative identity rules.
 and due-time decisions. Managers and Workers still perform start, stop, probe,
 and recovery operations after the kernel returns a decision.
 
+`worker_reconciliation.go` combines those decisions into one provider-neutral
+Worker lifecycle step. It receives only desired state, observed liveness,
+health counters, recovery policy, launch-in-progress state, and an optional
+normal or unexpected termination observation, then returns `start`, `restart`,
+`wait`, `stop`, `probe`, `fail`, or `noop`. An in-progress launch is never
+started a second time, while a confirmed running Worker may still be probed
+for health. Process, OCI, virtualizer, and standalone Worker runtimes consume
+that decision through their selected Package boundary;
+they do not implement separate recovery policy. Runtime scheduling only
+persists the retry time after this decision has admitted recovery, so a
+`never` policy or exhausted retry budget cannot be bypassed by an error path.
+
 `control_events.go` owns the durable control-event and Node-sync batch shapes
 used by subscriptions and replication; runtime storage and transport adapters
 consume those neutral records.
@@ -188,7 +212,10 @@ never exposes the underlying store.
 Capability resolution is represented by `resolution.go`. The kernel selects an
 eligible Package and records a safe trail through the Computer Node, Manager,
 Builder, Container, and Worker identities supplied by the host's neutral graph
-projection. Provider adapters do not participate in this decision contract.
+projection. It also evaluates the portable Package version constraint supplied
+by Pocket intent, using only the bounded numeric release token from an observed
+Package version. Unknown versions are rejected rather than treated as ready.
+Provider adapters do not participate in this decision contract.
 
 Authorization binding is represented by `authorization.go`. The kernel binds a
 decision to the exact Package action, capability, Node, Worker, Container, and

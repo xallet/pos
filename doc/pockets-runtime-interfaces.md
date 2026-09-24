@@ -889,10 +889,9 @@ migrated to the canonical identities when loaded. Native engine adapters may
 retain private provider labels for cleanup, but the v1 Interface Package
 removes them from Pocket, Item, Load, spec, and observation projections.
 
-Historical executable Items recorded as `kind: layer` are inferred from their
-bound Package driver and rewritten as Worker, Container, or virtualizer Items.
-An old process or scripted Item therefore becomes a Worker rather than keeping
-a compatibility kind in the product graph.
+Pre-release executable Item records are normalized from their bound Package
+driver and rewritten as Worker, Container, or virtualizer Items. No retired
+kind remains in the product graph or public API.
 
 The former `/api/applications` resource is retired and returns `410 Gone` with
 `/api/pockets` as its replacement. New clients use `/api/pockets` for intent,

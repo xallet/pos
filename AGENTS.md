@@ -38,7 +38,13 @@
   permission-scoped file provider because no universal headless Secret Service
   exists. Private key bytes must never enter runtime state or subprocess
   arguments.
-- Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software performing an active task). A running Package is a Worker instance; Container describes an isolation boundary and is managed by a Manager. The retired generic runtime term is not a product concept.
+- Software vocabulary: every software unit observed on a Computer is a Package. Packages are categorized by role: Organizer (shells, webviews, native displays, virtualizers, and similar environment coordinators), Manager (browsers, installers, package managers, and container managers), Builder (language runtimes and execution engines), or Worker (software capable of performing an active task). Active runtime units are Packs; Container is a Pack kind managed by a Manager, not a Package role. The retired generic runtime term is not a product concept.
+- Packs are the product-facing name for active runtime units. A Worker Pack is
+  an active Worker Package instance; a Container Pack is a Manager-created
+  isolation boundary. A Computer exposes Packages, Packs, and Packets.
+  Containers are Pack kind `container`, not a fifth Package role or a separate
+  Computer inventory branch. A Pocket Load may contain both kinds; direct and
+  virtual-Computer execution remain valid placements.
 - Computer environment vocabulary: every observed non-software unit made
   available to work is a Packet. Packets are categorized as Volume, Network,
   or Peripheral. A Packet is not a Package role and is not a generic synonym
@@ -54,7 +60,7 @@
   `creates`, `contains`, `observes`, and `uses`; capability or role requirements
   that do not name a graph object remain structured requirements.
 - When a product or nomenclature decision becomes clear, update the relevant product and architecture documentation in the same change. Treat that documentation as a durable part of the implementation.
-- Backend composition: keep `xalletd` as the identity, trust, graph, capability, event, audit, reconciliation, and plugin-supervision kernel. Provider-specific behavior is installed as Package plugins and selected through a `RuntimeComposition`; do not bundle provider implementations directly into the kernel.
+- Backend composition: the **Xallet Kernel** owns identity, trust, graph, capability, event, audit, reconciliation, and plugin supervision. `xalletd` is the independently distributed daemon that runs the Kernel on a Node. Provider-specific behavior is installed as Package plugins and selected through a `RuntimeComposition`; do not bundle provider implementations directly into the Kernel.
 - Platform extensions contribute behavior to Xallet itself and are separate
   from observed or managed Computer Packages. Their contribution points are
   API interfaces, policy evaluators, event processors, storage backends,
@@ -118,7 +124,6 @@
 - `backend/sdk/`: deliberately named public SDKs shared by independent
   Packages; SDKs may depend on protocol/transport but not on kernel internals.
 - `backend/components/`: independently scoped Xallet capability projects, each communicating with the kernel through protocol and IPC/RPC boundaries.
-- `frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
 - `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
 - `frontend/exts/ios-share-extension/` and `frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
 - `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
@@ -162,18 +167,21 @@
 - Build all JS workspaces: `npm run build`.
 - Build the standalone headless CLI: `npm run build:cli`.
 - Build the independently distributed daemon: `npm run build:daemon`.
-  Build the daemon, CLI, and registry Package drivers together with
-  `npm run build:backend`. These builds do not install or start OS services.
+  Build the daemon, CLI, registry Package drivers, and locked database-migrator
+  Worker together with `npm run build:backend`. These builds do not install or
+  start OS services. `xallet service install`/`upgrade` receives
+  `dist/database-migrator` as `--migrator-dir` and installs it beside the
+  daemon; a durable installation must never rely on a repository-local
+  Composer vendor directory.
 - Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
-- Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
-- Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Build all registry Package drivers referenced by the manifests:
   `npm run build:packages`. Package definitions are declarative; multiple
   definitions may share one driver executable.
   Built drivers belong in root `dist/packages/`, not `backend/bin/`.
 - Run backend tests: `cd backend && go test ./internal/runtime ./cmd/xalletd`.
 - Backend installation is owned by the headless CLI: `xallet service install`
-  copies `xalletd`, registry files, and reusable Package drivers into the
+  copies `xalletd`, registry files, reusable Package drivers, and the database
+  migration Worker into the
   stable Backend layout; `service upgrade`, `status`, `start`, `stop`, and
   `uninstall` manage that installation and preserve the separate State root.
   `service cleanup-legacy` or explicit `--replace-legacy` handles only the

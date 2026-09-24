@@ -50,34 +50,21 @@ export type XalletV1Installation = {
   observedAt: string;
 };
 
-export type XalletV1Worker = {
+export type XalletV1Pack = {
   id: string;
-  packageId: string;
+  kind: 'worker' | 'container';
+  packageId?: string;
   builderPackageId?: string;
-  containerId?: string;
   managerPackageId?: string;
+  parentPackId?: string;
   status: string;
   health?: string;
   ownership?: string;
   observedByPackageId: string;
   observedAt: string;
-};
-
-export type XalletV1Container = {
-  id: string;
-  managerPackageId: string;
-  runtimeId?: string;
-  status: string;
-  health?: string;
-  ownership?: string;
-  observedByPackageId: string;
-  observedAt: string;
-  workerIds: string[];
 };
 
 export type XalletV1ComputerPackage = XalletV1SoftwarePackage & {
-  workers: XalletV1Worker[];
-  containers: XalletV1Container[];
   installations: XalletV1Installation[];
 };
 
@@ -123,11 +110,26 @@ export type XalletV1ComputerPackets = {
 export type XalletV1ComputerRelation = {
   from: string;
   to: string;
-  kind: 'provides' | 'requires' | 'hosts' | 'creates' | 'contains' | 'observes' | 'uses' | string;
+  kind: 'provides' | 'requires' | 'hosts' | 'creates' | 'contains' | 'observes' | 'uses';
   evidence?: string[];
   confidence?: string;
   observedByPackageId: string;
   observedAt: string;
+};
+
+export type XalletV1ComputerLoadSummary = {
+  observedLoadCount?: number;
+  currentPlacementLoadCount?: number;
+  unplannedLoadCount?: number;
+  historicalLoadCount?: number;
+  freshLoadCount?: number;
+  staleLoadCount?: number;
+  desiredRunningCount?: number;
+  runningCount?: number;
+  startingCount?: number;
+  blockedCount?: number;
+  failedCount?: number;
+  unhealthyCount?: number;
 };
 
 export type XalletV1Computer = {
@@ -139,7 +141,16 @@ export type XalletV1Computer = {
   lastSeen?: string;
   observedAt?: string;
   health: Record<string, unknown>;
+  loads: XalletV1ComputerLoadSummary;
+  packageCount?: number;
+  managerPackageCount?: number;
+  builderPackageCount?: number;
+  linkContextCount?: number;
+  availableLinkContextCount?: number;
+  guestComputerCount?: number;
+  runningGuestComputerCount?: number;
   packages: XalletV1ComputerPackage[];
+  packs: XalletV1Pack[];
   packets: XalletV1ComputerPackets;
   relations: XalletV1ComputerRelation[];
 };

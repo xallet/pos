@@ -47,9 +47,9 @@ type databaseMigrationResponse struct {
 	Error    string   `json:"error,omitempty"`
 }
 
-// NewProcessDatabaseMigrator resolves the development PHP Worker or an
-// installed Static PHP binary. XALLET_DATABASE_MIGRATOR_BIN takes precedence
-// so packaged installations can point at their bundled Worker explicitly.
+// NewProcessDatabaseMigrator resolves the installed migration Worker before
+// its source-development location. XALLET_DATABASE_MIGRATOR_BIN takes
+// precedence for releases that bundle a Static PHP executable.
 func NewProcessDatabaseMigrator(root string) (*ProcessDatabaseMigrator, error) {
 	packageRoot := databaseMigratorRoot(root)
 	migrationsPath := filepath.Join(packageRoot, "database", "migrations")
@@ -90,6 +90,7 @@ func NewProcessDatabaseMigrator(root string) (*ProcessDatabaseMigrator, error) {
 // always prefers the current component path.
 func databaseMigratorRoot(root string) string {
 	candidates := []string{
+		filepath.Join(root, "components", "workers", "database-migrator"),
 		filepath.Join(root, "backend", "components", "workers", "database-migrator"),
 		filepath.Join(root, "backend", "packages", "workers", "database-migrator"),
 	}

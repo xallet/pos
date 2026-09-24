@@ -71,6 +71,25 @@ func TestNewProcessDatabaseMigratorUsesScopedComponentWorker(t *testing.T) {
 	}
 }
 
+func TestNewProcessDatabaseMigratorUsesInstalledWorkerBeforeSourceTree(t *testing.T) {
+	root := t.TempDir()
+	workerRoot := filepath.Join(root, "components", "workers", "database-migrator")
+	workerScript := filepath.Join(workerRoot, "bin", "xallet-migrate.php")
+	if err := os.MkdirAll(filepath.Dir(workerScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workerScript, []byte("<?php\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	migrator, err := NewProcessDatabaseMigrator(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrator.Executable != "php" || len(migrator.Arguments) != 1 || migrator.Arguments[0] != workerScript {
+		t.Fatalf("installed Worker was not selected: %+v", migrator)
+	}
+}
+
 func TestNewProcessDatabaseMigratorKeepsPackagedWorkerFallback(t *testing.T) {
 	root := t.TempDir()
 	workerRoot := filepath.Join(root, "backend", "packages", "workers", "database-migrator")

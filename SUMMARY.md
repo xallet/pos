@@ -63,12 +63,12 @@ The old location-based Proof of Presence backend has been removed from the activ
 ### Desktop
 
 - `frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
-  frontend and Rust command layer for the device host interface.
+  frontend and Rust command bridge for the device host interface.
 - The desktop app starts or connects to the Go `xalletd` runtime over its
   loopback HTTP API; the Tauri shell does not embed the Go runtime.
 - Desktop services are read dynamically from the local registry and rendered as target runners.
 - `xalletd` directly manages OCI workload lifecycle across Docker, Podman, and
-  Apple Container; there is no Compose execution layer.
+  Apple Container; there is no separate Compose execution system.
 
 ### Browser Extensions
 

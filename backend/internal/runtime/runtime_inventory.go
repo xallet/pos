@@ -64,6 +64,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	}
 	observedAt := c.now()
 	previous, previousErr := c.GetHostRuntimeInventory(identity.NodeID)
+	observationWarnings := []string{}
 	serviceCandidates := c.builderServiceCandidates()
 	packages := []HostRuntimePackage(nil)
 	if observer := c.builderPackageObserverSnapshot(); observer != nil {
@@ -75,6 +76,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		} else if c.builderPackageFallbackEnabled() {
 			packages = discoverComputerToolchainPackages(ctx, observedAt)
 			packages = append(packages, discoverServiceBuilderPackages(ctx, serviceCandidates, observedAt)...)
+		} else {
+			observationWarnings = append(observationWarnings, "builder observer unavailable")
 		}
 	} else if c.builderPackageFallbackEnabled() {
 		packages = discoverComputerToolchainPackages(ctx, observedAt)
@@ -94,6 +97,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			displayProbe = observed
 		} else if c.displayPackageFallbackEnabled() {
 			displayProbe = probeHostRuntimeDisplayContext(ctx)
+		} else {
+			observationWarnings = append(observationWarnings, "display observer unavailable")
 		}
 	} else if c.displayPackageFallbackEnabled() {
 		displayProbe = probeHostRuntimeDisplayContext(ctx)
@@ -150,6 +155,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			computer = observed
 		} else if c.computerPackageFallbackEnabled() {
 			computer = probeComputer(observedAt)
+		} else {
+			observationWarnings = append(observationWarnings, "Computer observer unavailable")
 		}
 	} else if c.computerPackageFallbackEnabled() {
 		computer = probeComputer(observedAt)
@@ -160,6 +167,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			processObservation = observed
 		} else if c.computerProcessPackageFallbackEnabled() {
 			processObservation = observeComputerProcesses(ctx)
+		} else {
+			observationWarnings = append(observationWarnings, "process observer unavailable")
 		}
 	} else if c.computerProcessPackageFallbackEnabled() {
 		processObservation = observeComputerProcesses(ctx)
@@ -184,6 +193,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		installerPackages, installations, installerRelations, observeErr = observer(ctx, observedAt)
 		if observeErr != nil && c.installerPackageFallbackEnabled() {
 			installerPackages, installations, installerRelations = discoverPackageManagers(ctx)
+		} else if observeErr != nil {
+			observationWarnings = append(observationWarnings, "installer observer unavailable")
 		}
 	} else if c.installerPackageFallbackEnabled() {
 		installerPackages, installations, installerRelations = discoverPackageManagers(ctx)
@@ -199,6 +210,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		if packagesFound, relationsFound, observeErr := observer(ctx, observedAt); observeErr == nil {
 			observedPackages = packagesFound
 			observedRelations = append(observedRelations, relationsFound...)
+		} else {
+			observationWarnings = append(observationWarnings, "Package observer unavailable")
 		}
 	}
 	value.Packages = append(value.Packages, observedPackages...)
@@ -207,6 +220,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			value.Packages = append(value.Packages, packetPackages...)
 			value.Packets = mergeRuntimePackets(packets)
 			value.Relations = append(value.Relations, packetRelations...)
+		} else {
+			observationWarnings = append(observationWarnings, "Packet observer unavailable")
 		}
 	}
 	value.Packages = append(value.Packages, displayRuntimeOrganizers(displayProbe, observedAt)...)
@@ -216,6 +231,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 			ociPackages = observedPackages
 		} else if c.ociPackageFallbackEnabled() {
 			ociPackages = computerOCIPackages(engines, observedAt)
+		} else {
+			observationWarnings = append(observationWarnings, "Container observer unavailable")
 		}
 	} else if c.ociPackageFallbackEnabled() {
 		ociPackages = computerOCIPackages(engines, observedAt)
@@ -233,6 +250,8 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 		virtualizerPackages, virtualizerRelations, observeErr = observer(ctx, observedAt)
 		if observeErr != nil && c.virtualizerPackageFallbackEnabled() {
 			virtualizerPackages, virtualizerRelations = computerVirtualizerPackages(ctx, observedAt)
+		} else if observeErr != nil {
+			observationWarnings = append(observationWarnings, "virtualizer observer unavailable")
 		}
 	} else if c.virtualizerPackageFallbackEnabled() {
 		virtualizerPackages, virtualizerRelations = computerVirtualizerPackages(ctx, observedAt)
@@ -255,6 +274,7 @@ func (c *ControlPlane) PublishLocalRuntimeInventoryContext(ctx context.Context, 
 	value.Relations = append(value.Relations, localRuntimePackageRelations(value.Packages, observedAt)...)
 	value.Relations = append(value.Relations, workerBuilderPackageRelations(value.Packages, value.Workers, observedAt)...)
 	value.Relations = mergeRuntimeRelations(value.Relations)
+	value.Computer.ObservationWarnings = uniqueSortedStrings(observationWarnings)
 	if previousErr == nil {
 		value.Computer.LinkContexts = append([]ComputerLinkContext(nil), previous.Computer.LinkContexts...)
 		value.Computer.GuestComputers = cloneComputerGuests(previous.Computer.GuestComputers)
@@ -648,10 +668,11 @@ func validateRuntimeComputerGraph(inventory HostRuntimeInventory) error {
 			}
 			from := packages[relation.From]
 			to := packages[relation.To]
+			validOrganizerManager := packageHasRole(from, PackageRoleOrganizer) && packageHasRole(to, PackageRoleManager)
 			validManagerBuilder := packageHasRole(from, PackageRoleManager) && packageHasRole(to, PackageRoleBuilder)
 			validBuilderWorker := packageHasRole(from, PackageRoleBuilder) && packageHasRole(to, PackageRoleWorker)
-			if !validManagerBuilder && !validBuilderWorker {
-				return errors.New("hosts must connect a Manager to a Builder or a Builder to a Worker Package")
+			if !validOrganizerManager && !validManagerBuilder && !validBuilderWorker {
+				return errors.New("hosts must connect an Organizer to a Manager, a Manager to a Builder, or a Builder to a Worker Package")
 			}
 		case packageRelationCreates:
 			if !fromPackage {
@@ -680,9 +701,12 @@ func validateRuntimeComputerGraph(inventory HostRuntimeInventory) error {
 			if !fromPackage || !toKnown {
 				return errors.New("observes must originate from a Package and target a known graph object")
 			}
+			if packets[relation.To] && !packageHasRole(packages[relation.From], PackageRoleOrganizer) {
+				return errors.New("only an Organizer Package can observe a Packet")
+			}
 		case packageRelationUses:
-			if (!fromPackage && !workers[relation.From]) || !toKnown {
-				return errors.New("uses must originate from a Package or Worker and target a known graph object")
+			if (!fromPackage && !workers[relation.From] && !containers[relation.From]) || !toKnown {
+				return errors.New("uses must originate from a Package or Pack and target a known graph object")
 			}
 		default:
 			return fmt.Errorf("unsupported Package relationship %q", relation.Kind)
@@ -927,6 +951,7 @@ func cloneHostRuntimeInventory(value HostRuntimeInventory) HostRuntimeInventory 
 		computer.LinkContexts[index].Capabilities = append([]string(nil), value.Computer.LinkContexts[index].Capabilities...)
 	}
 	computer.GuestComputers = cloneComputerGuests(value.Computer.GuestComputers)
+	computer.ObservationWarnings = append([]string(nil), value.Computer.ObservationWarnings...)
 	computer.Health.Reasons = append([]string(nil), value.Computer.Health.Reasons...)
 	computer.Health.PlacementReasons = append([]string(nil), value.Computer.Health.PlacementReasons...)
 	value.Engines = cloneEngineInventories(value.Engines)
@@ -1065,6 +1090,10 @@ func summarizeComputerHealth(inventory HostRuntimeInventory, now time.Time) Comp
 	}
 	health.InventoryFresh = true
 	degraded := false
+	if len(inventory.Computer.ObservationWarnings) > 0 {
+		degraded = true
+		health.Reasons = append(health.Reasons, inventory.Computer.ObservationWarnings...)
+	}
 	for _, runtime := range inventory.Engines {
 		if !runtime.Available {
 			continue

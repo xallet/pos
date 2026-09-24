@@ -219,6 +219,9 @@ func (s *Store) BindCompositionPocket(pocketID, applicationID string) error {
 }
 
 func (s *Supervisor) reconcilePocketComposition(ctx context.Context, pocket PocketRecord) error {
+	if !s.validatePocketItemServices(pocket) {
+		return nil
+	}
 	if pocketCompositionDistributed(pocket.Composition) {
 		return s.resolveDistributedPocketContainerFoundations(ctx, pocket)
 	}

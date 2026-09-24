@@ -26,6 +26,7 @@ type BackendConfig struct {
 	ArtifactDir   string
 	RegistryDir   string
 	PackagesDir   string
+	MigratorDir   string
 	InstallRoot   string
 	DataRoot      string
 	IPCRoot       string
@@ -43,6 +44,7 @@ type BackendLayout struct {
 	DaemonPath     string `json:"daemonPath"`
 	RegistryRoot   string `json:"registryRoot"`
 	PackagesRoot   string `json:"packagesRoot"`
+	MigratorRoot   string `json:"migratorRoot"`
 	DataRoot       string `json:"dataRoot"`
 	IPCRoot        string `json:"ipcRoot"`
 	ServiceDir     string `json:"serviceDir"`
@@ -57,6 +59,7 @@ type installationManifest struct {
 	DaemonPath   string `json:"daemonPath"`
 	RegistryRoot string `json:"registryRoot"`
 	PackagesRoot string `json:"packagesRoot"`
+	MigratorRoot string `json:"migratorRoot"`
 	DataRoot     string `json:"dataRoot"`
 	IPCRoot      string `json:"ipcRoot"`
 	ServiceDir   string `json:"serviceDir"`
@@ -214,6 +217,7 @@ func (c BackendConfig) layout() (BackendLayout, error) {
 		DaemonPath:     filepath.Join(c.InstallRoot, "bin", executable),
 		RegistryRoot:   filepath.Join(c.InstallRoot, "infra", "registry"),
 		PackagesRoot:   filepath.Join(c.InstallRoot, "dist", "packages"),
+		MigratorRoot:   filepath.Join(c.InstallRoot, "components", "workers", "database-migrator"),
 		DataRoot:       filepath.Clean(c.DataRoot),
 		IPCRoot:        filepath.Clean(c.IPCRoot),
 		ServiceDir:     filepath.Clean(c.ServiceDir),
@@ -318,6 +322,7 @@ func Upgrade(ctx context.Context, c BackendConfig) (BackendInstallResult, error)
 		(manifest.Platform != "" && manifest.Platform != effectivePlatform(c.Platform)) ||
 		(manifest.ServiceDir != "" && manifest.ServiceDir != layout.ServiceDir) ||
 		(manifest.IPCRoot != "" && manifest.IPCRoot != layout.IPCRoot) ||
+		(manifest.MigratorRoot != "" && manifest.MigratorRoot != layout.MigratorRoot) ||
 		(manifest.Port != 0 && manifest.Port != effectivePort(c)) ||
 		(manifest.KeyProvider != "" && manifest.KeyProvider != effectiveKeyProvider(c.KeyProvider)) {
 		return BackendInstallResult{}, errors.New("backend upgrade paths do not match the installed backend")
@@ -376,10 +381,10 @@ func validateNativeConfig(c BackendConfig) error {
 	if platform != runtime.GOOS {
 		return errors.New("backend installation must target the current operating system")
 	}
-	if strings.TrimSpace(c.ArtifactDir) == "" || strings.TrimSpace(c.RegistryDir) == "" || strings.TrimSpace(c.PackagesDir) == "" {
-		return errors.New("backend installation requires artifact, registry, and Package driver directories")
+	if strings.TrimSpace(c.ArtifactDir) == "" || strings.TrimSpace(c.RegistryDir) == "" || strings.TrimSpace(c.PackagesDir) == "" || strings.TrimSpace(c.MigratorDir) == "" {
+		return errors.New("backend installation requires artifact, registry, Package driver, and database migration Worker directories")
 	}
-	if !filepath.IsAbs(c.ArtifactDir) || !filepath.IsAbs(c.RegistryDir) || !filepath.IsAbs(c.PackagesDir) {
+	if !filepath.IsAbs(c.ArtifactDir) || !filepath.IsAbs(c.RegistryDir) || !filepath.IsAbs(c.PackagesDir) || !filepath.IsAbs(c.MigratorDir) {
 		return errors.New("backend source directories must be absolute")
 	}
 	if strings.TrimSpace(c.ServiceDir) == "" {
@@ -492,7 +497,10 @@ func copyBackendArtifacts(c BackendConfig, layout BackendLayout, replace bool) e
 	if err := requireDirectory(c.PackagesDir); err != nil {
 		return fmt.Errorf("Package drivers: %w", err)
 	}
-	for _, source := range []string{c.ArtifactDir, c.RegistryDir, c.PackagesDir} {
+	if err := requireDirectory(c.MigratorDir); err != nil {
+		return fmt.Errorf("database migration Worker: %w", err)
+	}
+	for _, source := range []string{c.ArtifactDir, c.RegistryDir, c.PackagesDir, c.MigratorDir} {
 		if sameOrNested(source, layout.InstallRoot) {
 			return errors.New("backend source directories cannot be the installation directory")
 		}
@@ -511,6 +519,9 @@ func copyBackendArtifacts(c BackendConfig, layout BackendLayout, replace bool) e
 	}
 	if err := copyTree(c.PackagesDir, layout.PackagesRoot, replace); err != nil {
 		return fmt.Errorf("install Package drivers: %w", err)
+	}
+	if err := copyTree(c.MigratorDir, layout.MigratorRoot, replace); err != nil {
+		return fmt.Errorf("install database migration Worker: %w", err)
 	}
 	return nil
 }
@@ -670,6 +681,7 @@ func writeManifest(c BackendConfig, layout BackendLayout) error {
 		DaemonPath:   layout.DaemonPath,
 		RegistryRoot: layout.RegistryRoot,
 		PackagesRoot: layout.PackagesRoot,
+		MigratorRoot: layout.MigratorRoot,
 		DataRoot:     layout.DataRoot,
 		IPCRoot:      layout.IPCRoot,
 		ServiceDir:   layout.ServiceDir,
@@ -764,6 +776,7 @@ func ReadBackendLayout(installRoot string) (BackendLayout, error) {
 		DaemonPath:     manifest.DaemonPath,
 		RegistryRoot:   manifest.RegistryRoot,
 		PackagesRoot:   manifest.PackagesRoot,
+		MigratorRoot:   manifest.MigratorRoot,
 		DataRoot:       manifest.DataRoot,
 		IPCRoot:        manifest.IPCRoot,
 		ServiceDir:     manifest.ServiceDir,

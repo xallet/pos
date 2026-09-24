@@ -5,16 +5,16 @@ For new clients, use the product-level [Xallet API v1](http-api-v1.md) at
 surface while it is retired deliberately; it is not the recommended starting
 point for a desktop, agent, browser, mobile, or CLI client.
 
-The compatibility surface is supplied by the built-in `xallet-api-legacy`
-interface plugin. `xalletd` enables it alongside `xallet-api-v1` by default so
-existing clients continue to work. An embedded or purpose-built host can choose
-its interface plugins before routing and omit this legacy surface entirely;
-core still owns the listener, TLS, authentication, CORS, approval, and audit
-boundaries.
+The compatibility surface is supplied by the `xallet.io/api-legacy` platform
+extension. A fresh registry-backed daemon selects only `xallet.io/api-v1`;
+`xallet.io/api-legacy` is an explicit compatibility option set in
+`RuntimeComposition` and can be omitted or added per deployment.
+The Kernel still owns the listener, TLS, authentication, CORS, approval, and
+audit boundaries.
 
-`xalletd` is Xallet's local Computer runtime. The desktop app is one client of
-this API; it is not the API's owner. A CLI, mobile client, browser link, or
-another trusted Xallet Computer can use the same contract.
+The Xallet Kernel owns this API. `xalletd` is its local Computer daemon
+distribution; a CLI, mobile client, browser link, SDK consumer, or another
+trusted Xallet Computer can use the same contract.
 
 This reference describes the current `v1alpha1` HTTP surface. It is an
 implementation reference while the stable public API is being shaped: clients

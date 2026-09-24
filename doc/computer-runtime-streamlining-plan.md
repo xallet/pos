@@ -1,9 +1,7 @@
 # Computer Runtime Streamlining Plan
 
-Status: proposed implementation plan. It follows
-[Computer Runtime Model](computer-runtime-model.md) and is intentionally
-sequenced so existing Pocket and OCI behaviour remains testable throughout the
-development-phase migration.
+Status: implemented architecture; retained as migration history. The canonical
+current model is [Computer Runtime Model](computer-runtime-model.md).
 
 ## Outcome
 
@@ -11,31 +9,34 @@ Make the Computer the single observed runtime graph:
 
 ```text
 Computer
-  ├─ Xallet Runtime → Organizers
-  ├─ Managers
   ├─ Packages
-  └─ Containers
+  │   ├─ Organizers
+  │   ├─ Managers
+  │   ├─ Builders
+  │   └─ Workers
+  ├─ Packs
+  │   ├─ Worker Packs
+  │   └─ Container Packs
+  └─ Packets
+      ├─ Volumes
+      ├─ Networks
+      └─ Peripherals
 ```
 
 Registry Services describe reusable behaviour. Pocket Items declare portable
-intent. Local Organizers execute on a Computer, select its Managers, and
-produce verified Packages or Containers.
+intent. Selected Packages execute on a Computer and produce active Packs.
+Container isolation is represented by a Container Pack rather than a separate
+Computer inventory branch.
 
-## Current Mismatches to Correct
+## Historical Mismatches Addressed
 
-- `HostRuntimeInventory` splits engines, managers, packages, packages, display,
-  and Computer fields across several parallel top-level collections. The API
-  view does not yet expose one explicit Computer graph.
-- OCI engines are recorded separately from Packages, even though the desired
-  model treats each engine as an `oci.containers` runtime Package.
-- `PocketSetup` embeds Manager/package preparation in a Pocket. That makes
-  portable Pocket intent carry host-provisioning detail.
-- Documentation still describes an Organizer as a Load in places, although the
-  current code has begun treating organizer Items as State-producing control
-  work.
-- Pocket Item kinds mix desired role (`organizer`) with implementation
-  foundations (`package`, `container`, `virtualizer`) without consistently
-  resolving them through a registry Service and a selected Computer Manager.
+- The public Computer view now exposes Packages, Packs, Packets, and typed
+  relationships as one hierarchy.
+- OCI engines and virtualizers resolve through Package observations instead of
+  becoming additional product branches.
+- Pocket intent no longer embeds host package-manager setup recipes.
+- Active Worker and Container runtime objects project as Pack kinds, while the
+  lower-level runtime records remain implementation details.
 
 ## Phase 1 — Establish the Computer Graph
 
@@ -57,13 +58,13 @@ produce verified Packages or Containers.
    they provide a guest environment. A product may expose both virtualizer and
    OCI runtime-Package facets, linked by product identity rather than duplicated
    as unrelated software.
-6. Discover the Containers created through each OCI runtime Package and expose only
-   Xallet-managed identity/state plus safe engine metadata; never import
+6. Discover Container Packs created through each OCI runtime Package and expose
+   only Xallet-managed identity/state plus safe engine metadata; never import
    unrelated container secrets or environment values.
 
-**Acceptance:** `GET /api/nodes/{nodeId}` shows a coherent Computer graph in
-which a Manager's provided Packages and managed Containers can be followed
-without consulting unrelated response collections.
+**Acceptance:** `GET /v1/computers/{id}` shows a coherent Computer hierarchy in
+which a Manager's Packages and managed Container Packs can be followed without
+consulting unrelated response collections.
 
 ## Phase 2 — Make Manager-to-Package Resolution Explicit
 
@@ -120,7 +121,11 @@ Xallet selects an eligible local Manager and verifies the Package afterward.
 
 1. Require every edge Pocket Item to reference a registry Service or a
    first-class built-in Service contract. Item kind describes desired behaviour,
-   while the Service owns runners and supported Manager types.
+   while the Service owns runners and supported Manager types. This is now
+   enforced for explicit compositions: an unknown or missing edge Service is
+   durably blocked rather than lowered into a synthetic direct-execution
+   Manifest; the unconfigured development runtime retains its explicit
+   fallback.
 2. Keep Core Pocket Items (network, storage, display) as portable desired
    foundations. Their runtime providers resolve to the selected Computer and
    produce State; they never become ad-hoc Manager definitions.

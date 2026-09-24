@@ -16,7 +16,8 @@ import (
 var backendServiceOptions = map[string]bool{
 	"--platform": true, "--artifact-dir": true, "--registry-dir": true,
 	"--packages-dir": true, "--install-root": true, "--data-root": true,
-	"--ipc-root": true, "--directory": true, "--port": true,
+	"--migrator-dir": true,
+	"--ipc-root":     true, "--directory": true, "--port": true,
 	"--key-provider": true, "--user-id": true, "--version": true,
 }
 
@@ -124,6 +125,7 @@ func commandServiceInstallation(ctx context.Context, command string, args []stri
 		"--artifact-dir": "artifact",
 		"--registry-dir": "registry",
 		"--packages-dir": "Package driver",
+		"--migrator-dir": "database migration Worker",
 	} {
 		if strings.TrimSpace(options[name]) == "" {
 			return fmt.Errorf("service %s requires %s source directory", command, label)
@@ -232,6 +234,7 @@ func backendConfigFromOptions(options map[string]string, replaceLegacy bool) (ru
 	config.ArtifactDir = options["--artifact-dir"]
 	config.RegistryDir = options["--registry-dir"]
 	config.PackagesDir = options["--packages-dir"]
+	config.MigratorDir = options["--migrator-dir"]
 	if value := options["--install-root"]; value != "" {
 		config.InstallRoot = value
 	}
@@ -277,6 +280,7 @@ func writeServiceUsage(writer io.Writer) {
   xallet service install --artifact-dir ABSOLUTE_DIRECTORY
                          --registry-dir ABSOLUTE_DIRECTORY
                          --packages-dir ABSOLUTE_DIRECTORY
+                         --migrator-dir ABSOLUTE_DIRECTORY
                          [--install-root ABSOLUTE_PATH]
                          [--data-root ABSOLUTE_PATH] [--ipc-root ABSOLUTE_PATH]
                          [--directory ABSOLUTE_DIRECTORY] [--version VERSION]

@@ -72,6 +72,8 @@ func main() {
 	if !composition.Enabled() {
 		if persistedComposition, found := store.DesiredRuntimeComposition(); found {
 			composition = persistedComposition
+		} else {
+			composition = runtime.DefaultRuntimeComposition(catalog)
 		}
 	}
 	activePlugins, err := catalog.PluginEntriesForComposition(composition)

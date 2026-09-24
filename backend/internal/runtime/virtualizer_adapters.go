@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	packagekernel "github.com/akive/xallet/backend/kernel"
 	"github.com/akive/xallet/backend/protocol/plugin"
 )
 
@@ -310,7 +311,18 @@ func (s *Supervisor) reconcileVirtualizerLoad(ctx context.Context, load Manifest
 	if state.Status == StatusRunning {
 		return
 	}
-	if !s.restartAllowed(load, state) || !s.restartDue(state) {
+	decision, err := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, state, false))
+	if err != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileWait || decision.Action == packagekernel.WorkerReconcileFail {
+		if decision.Action == packagekernel.WorkerReconcileFail {
+			s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+		}
+		return
+	}
+	if decision.Action != packagekernel.WorkerReconcileStart && decision.Action != packagekernel.WorkerReconcileRestart {
 		return
 	}
 	if _, err := s.startVirtualizerLoad(ctx, load, driver); err != nil {

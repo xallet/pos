@@ -1,0 +1,21 @@
+apiVersion: xallet.extension.v1
+kind: PlatformExtension
+id: xallet.io/api-legacy
+version: 1.0.0
+default: false
+driver: http-legacy
+platforms:
+  - darwin
+  - linux
+  - windows
+modes:
+  - compiled-in
+contributions:
+  - id: http-routes
+    point: api-interface
+    contractVersion: xallet.extension.v1
+    hostOperations:
+      - interface.http
+configSchema:
+  type: object
+  additionalProperties: false

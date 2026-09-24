@@ -23,21 +23,29 @@ roles above; for example, ACP is a Worker Package because it performs active
 agent-session work while exposing the `interface` protocol kind.
 
 ```text
-Organizer → Manager → Builder → Worker
-Manager → Container → Worker
+Organizer → Manager → Builder → Worker Package → Worker Pack
+Manager → Container Pack → Worker Pack
 ```
 
-A **Worker** is the live observation of active work performed by a Worker
-Package. It records safe runtime state, health, placement, and resource use;
-it does not expose process names, arguments, or host paths.
+The second line is execution topology, not another Computer inventory branch.
+The Manager Package creates the optional Container Pack for a Pocket Load. Pack
+is the umbrella for active runtime units: a Worker Pack is an active instance
+of a Worker Package, while a Container Pack is an isolation boundary.
+
+A **Pack** is the live observation of an active runtime unit. A Worker Pack
+records the active work performed by a Worker Package; a Container Pack records
+the Manager-created isolation boundary around that work. Packs record safe
+runtime state, health, placement, and Packet use; they do not expose process
+names, arguments, or host paths. “Worker” remains the Package role; “Pack” is
+the running instance or boundary.
 
 A **Container** is an optional isolation boundary. It is created and managed
-by a Manager Package, and may contain zero or more Workers. It is never a
-Package role. A Worker may also run directly on a Computer or inside a virtual
-Computer.
+by a Manager Package, and may contain zero or more Worker Packs. It is itself a
+Container Pack, not a Package role. A Worker Pack may also run directly on a
+Computer or inside a virtual Computer.
 
 Software is only one branch of a Computer observation. An observed non-software
-unit made available to Packages and Workers is a **Packet**. Packets have one
+unit made available to Packages and Packs is a **Packet**. Packets have one
 of three kinds:
 
 - **Volume** — durable or temporary storage;
@@ -47,7 +55,7 @@ of three kinds:
 A Packet is not a Package and has no Package role. It is also not a generic
 replacement for implementation uses of “resource,” such as CPU and memory
 limits, HTTP response objects, provider-native objects, or network traffic.
-Packages and Workers may have `uses` relationships to Packets, and observer
+Packages and Packs may have `uses` relationships to Packets, and observer
 Packages may have `observes` relationships to Packets, through the same typed
 graph.
 
@@ -64,13 +72,14 @@ Package relationships use a small canonical vocabulary:
 
 - `provides` — the source Package supplies or publishes the target Package.
 - `requires` — the source Package depends on the target Package.
-- `hosts` — an execution Package provides the environment for another Package
-  or Worker, such as a Manager hosting a Builder or a Builder hosting a Worker.
-- `creates` — a Manager creates a Container or other managed execution object.
-- `contains` — a Container contains a live Worker instance.
+- `hosts` — an execution Package provides the environment for another Package,
+  such as a Manager hosting a Builder or a Builder hosting a Worker Package.
+- `creates` — a Package creates a managed Pack or virtual Computer; a Manager
+  creates a Container Pack.
+- `contains` — a Container Pack contains a Worker Pack.
 - `observes` — a trusted Package reports an observation about the target.
-- `uses` — a Package consumes a target capability or execution object without
-  owning its lifecycle.
+- `uses` — a Package or Pack consumes a Packet or another known graph object
+  without owning its lifecycle.
 
 Relationship targets are graph identities. Capability and role requirements
 that do not name one graph object remain structured Package requirements.
@@ -79,20 +88,20 @@ that do not name one graph object remain structured Package requirements.
 
 Xallet observes direct host work at two privacy levels. Arbitrary operating
 system processes contribute only aggregate health and count telemetry. A
-process that Xallet itself starts and supervises is represented as a Worker,
+process that Xallet itself starts and supervises is represented as a Pack,
 because its Pocket Load and registry Package identity are already known. The
-Worker record still excludes its PID, command, arguments, and executable path.
+Pack record still excludes its PID, command, arguments, and executable path.
 
-`xalletd` is itself observed as an Organizer, Manager, and active Worker
+`xalletd` is itself observed as an Organizer, Manager, and active Pack of a Worker
 Package. Its Organizer role coordinates discovered Manager Packages; its
-Manager role supervises direct Workers. This makes the local control plane part
+Manager role supervises direct Packs. This makes the local control plane part
 of the same graph instead of treating it as invisible infrastructure.
 
 For OCI execution, the container manager is a Manager Package, the Container
-is its isolation boundary, and active software inside it is a Worker. A
+is its isolation boundary, and active software inside it is a Pack. A
 Xallet-managed Container resolves its Worker Package from the Pocket Load and
 registry service identity. An external Container remains an anonymized,
-image-backed Worker observation and never gains lifecycle authority.
+image-backed Pack observation and never gains lifecycle authority.
 
 Virtualizer Packages publish provider-specific capabilities in addition to the
 portable guest lifecycle contract. Examples include native display support,
@@ -122,16 +131,16 @@ facts; each fact retains the Builder Package ID that observed it. Family default
 candidate sets remain available only to the unconfigured xalletd development
 fallback and are not bundled into the generic Package.
 
-**Events** record what a Worker or its environment did. **Capabilities**
-record what a Package or Worker can safely access or perform. Neither changes
-the Package, Worker, or Container relationship.
+**Events** record what a Pack or its environment did. **Capabilities** record
+what a Package or Pack can safely access or perform. Neither changes the
+Package, Pack, or Container relationship.
 
 ## Pockets
 
 A Pocket is desired execution intent for an Entity, comparable to a
 Kubernetes Deployment in that it continuously manages a desired goal. A Pocket
 may declare Core Items (network, storage, display) and edge Items. An edge
-Item may represent Worker work, a Container, a virtualizer, or an Organizer.
+Item may represent Pack work, a Container, a virtualizer, or an Organizer.
 The reconciler resolves those intents against the Package graph and creates
 durable Loads for active work.
 
@@ -141,9 +150,8 @@ The public inventory shape is:
 Computer
   ├─ Packages
   │   ├─ roles: Organizer, Manager, Builder, Worker
-  │   ├─ Workers (live instances of Worker Packages)
-  │   ├─ Containers (Manager-created isolation boundaries)
   │   └─ installation observations
+  ├─ Packs (live instances of Worker Packages)
   ├─ Packets
   │   ├─ Volumes
   │   ├─ Networks

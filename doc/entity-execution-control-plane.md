@@ -46,22 +46,22 @@ Composed Organizer / Manager / Builder / Worker Packages
 Provider account session and authorized action
 ```
 
-## Packages, Workers, and Containers
+## Packages, Packs, and Packets
 
 Every observed software unit is a Package with one or more Organizer, Manager,
 Builder, and Worker roles. A virtualizer is an Organizer Package;
 a browser or installer is a Manager Package; Node.js and Python are Builder
-Packages. A Worker is the live instance of a Worker Package.
+Packages. A Worker Pack is the live instance of a Worker Package.
 
-A Container is not a Package role: it is an isolation boundary created by a
-Manager Package and may contain Workers. Plugins are replaceable provider
-components that implement operations for Packages, Containers, or virtualizer
+A Container is not a Package role: it is a Container Pack created by a
+Manager Package and may contain Worker Packs. Plugins are replaceable provider
+components that implement operations for Packages, Packs, Packets, or virtualizer
 Items; they do not alter the Package graph.
 
 An **Organizer** Item is a Pocket-level control-plane action. It plans,
 applies, observes, and removes desired state through Terraform, Kubernetes, or
-a direct provider API. Loads remain the live Worker, Container, and
-virtualizer realizations.
+a direct provider API. Loads are realized through Worker or Container Packs
+and may also target virtual Computers.
 
 Examples include:
 

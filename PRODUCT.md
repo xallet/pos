@@ -102,7 +102,7 @@ Initial workloads include:
 - Local Model Runtimes
 
 See [doc/plans/federated-compose.md](doc/plans/federated-compose.md) for the
-proposed multi-engine workload layer that places OCI services across Docker,
+proposed multi-engine placement plan that places OCI services across Docker,
 Podman, and Apple Container while keeping lifecycle and cross-engine endpoints
 under `xalletd`.
 
