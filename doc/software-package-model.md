@@ -160,5 +160,5 @@ Computer
 ```
 
 This vocabulary is canonical across the backend, `/v1`, shared client types,
-plugins, desktop client, and documentation. The retired generic runtime term
+plugins, optional clients, and documentation. The retired generic runtime term
 is not part of Xallet's software vocabulary.

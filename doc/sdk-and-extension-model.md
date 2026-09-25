@@ -2,11 +2,24 @@
 
 Status: Accepted direction; SDK extraction and credential integration are planned.
 
-Xallet is distributed through reusable backend SDKs, frontend/native SDKs,
-extension libraries, declarative Package definitions, and binaries. Application
+Xallet is library-first software distributed through its Kernel, versioned
+protocols and transports, reusable backend SDKs, frontend/native SDKs,
+extension libraries, declarative Package definitions, and reference binaries. Application
 developers incorporate the capabilities they need and provide their own user
 experience. Existing Xallet applications serve as reference consumers and
-integration fixtures; they are not required to use Xallet.
+integration fixtures; they are not Xallet's primary product boundary and are
+not required to use Xallet.
+
+The distribution contract has two equal outputs:
+
+- **Application libraries** embed Xallet identity, peer enrollment, graph,
+  policy, capability, Package, and event behavior into another product.
+- **Composable binaries** run the Kernel Node, command-line clients,
+  Interfaces, and Package processes independently over the same versioned
+  protocol and transport contracts.
+
+Libraries do not grant authority merely by being imported, and binaries do not
+become a monolithic Xallet application merely because they are shipped together.
 
 The application-facing extensions described here are distinct from platform
 extensions that contribute behavior to `xalletd` itself. Platform contribution
@@ -34,7 +47,7 @@ authority. `xalletd` retains graph, trust, permissions, audit, routing, and
 reconciliation ownership. Applications call public APIs and versioned peer
 contracts. SDKs do not import kernel code or open its database.
 
-Desktop and server applications connect to an independently installed backend.
+Native and server applications connect to an independently installed backend.
 Its binaries, registry, and per-user OS service definitions belong to backend
 installation tooling; clients do not bundle or spawn a private daemon. See
 [Runtime Installation](xallet-runtime-installation.md). Mobile and browser

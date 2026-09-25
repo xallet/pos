@@ -1,17 +1,18 @@
 # Xallet Runtime Installation
 
-Xallet has one local runtime per OS user and runtime data directory. The
-runtime is the durable part of Xallet; CLI, browser links, SDK consumers, and
-other clients attach to it.
+The reference `xalletd` distribution has one local runtime per OS user and
+runtime data directory. It composes the Xallet Kernel, protocols, transports,
+and selected Package libraries into a durable Node. CLI, browser links, SDK
+consumers, and other clients attach to it.
 
 ```text
-One OS user / one Xallet runtime
+One OS user / one reference Xallet runtime
 ├─ xalletd             daemon distribution of the Xallet Kernel and Main peer
 ├─ Host Broker Package native capability enforcement
 └─ Link clients        browser extensions, CLI, mobile links, and SDK consumers
 ```
 
-The backend distribution owns `xalletd`, its installation layout, and the OS
+This backend distribution owns `xalletd`, its installation layout, and the OS
 service definition. The OS service manager supervises the process. CLI,
 browser, mobile, and SDK clients connect to the independently installed
 backend; they do not bundle the daemon, generate its service configuration,
@@ -55,8 +56,8 @@ address, state path, and (when available) public node ID. It never contains
 recovery material, passkeys, bearer tokens, or provider secrets. A second
 `xalletd` using the same runtime data root is rejected by the OS file lease.
 
-The desktop checks `/healthz` for connection status. It requires the `xalletd`
-service identity and the `xallet.runtime/v1` protocol. An unexpected service
+A client checks `/healthz` for connection status. It requires the `xalletd`
+distribution identity and the `xallet.runtime/v1` protocol. An unexpected service
 or unsupported protocol on port 8090 is reported as occupied. An unavailable
 backend produces independent installation/startup guidance. Neither condition
 causes a client to build, install, start, or stop a daemon.

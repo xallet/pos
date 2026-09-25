@@ -1,10 +1,10 @@
 {
   "name": "xallet",
   "private": true,
-  "description": "Xallet: a wallet and command center for digital accounts and action routing",
+  "description": "Composable Xallet libraries, runtime distributions, and extensions for digital-life control",
   "packageManager": "npm@10.9.2",
   "workspaces": [
-    "frontend/apps/*",
+    "frontend/apps/native-mobile-application",
     "frontend/exts/*",
     "frontend/exts/*/*",
     "frontend/libs/*",

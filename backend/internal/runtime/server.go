@@ -929,8 +929,6 @@ func allowedCORSOrigin(origin string) bool {
 	switch scheme {
 	case "http":
 		return parsed.Port() != "" && (host == "localhost" || host == "127.0.0.1" || host == "::1")
-	case "tauri":
-		return host == "localhost" && parsed.Port() == ""
 	default:
 		// Link clients hosted by an extension runtime use an extension-origin
 		// scheme. The kernel authorizes the transport shape, not a catalog of

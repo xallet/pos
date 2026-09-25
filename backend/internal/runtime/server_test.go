@@ -29,7 +29,6 @@ func (f *fakeRunner) Run(ctx context.Context, dir string, environment map[string
 
 func TestAllowedCORSOriginIncludesExtensionLinkClients(t *testing.T) {
 	origins := []string{
-		"tauri://localhost",
 		"xallet-extension://abc123",
 		"vendor-extension://abc123",
 	}
@@ -41,28 +40,10 @@ func TestAllowedCORSOriginIncludesExtensionLinkClients(t *testing.T) {
 }
 
 func TestAllowedCORSOriginRejectsRemoteAndMalformedOrigins(t *testing.T) {
-	for _, origin := range []string{"https://example.com", "http://localhost", "xallet://abc123/path", "not-an-origin"} {
+	for _, origin := range []string{"https://example.com", "http://localhost", "tauri://localhost", "xallet://abc123/path", "not-an-origin"} {
 		if allowedCORSOrigin(origin) {
 			t.Fatalf("expected origin %q to be rejected", origin)
 		}
-	}
-}
-
-func TestCORSAllowsTauriDesktopOrigin(t *testing.T) {
-	handler := withCORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	req := httptest.NewRequest(http.MethodOptions, "/v1/entity", nil)
-	req.Header.Set("Origin", "tauri://localhost")
-	res := httptest.NewRecorder()
-
-	handler.ServeHTTP(res, req)
-
-	if got := res.Header().Get("Access-Control-Allow-Origin"); got != "tauri://localhost" {
-		t.Fatalf("allow origin = %q, want tauri://localhost", got)
-	}
-	if got := res.Code; got != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", got, http.StatusNoContent)
 	}
 }
 

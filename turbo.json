@@ -5,7 +5,6 @@
       "dependsOn": ["^build"],
       "outputs": [
         "../../../dist/**",
-        "app/tauri/target/**",
         ".next/**",
         "out/**"
       ],

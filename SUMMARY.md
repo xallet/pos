@@ -5,6 +5,14 @@
 Xallet is a wallet for digital life: a cross-host control and command center
 for digital accounts, provider identities, account data, and action routing.
 
+It is library-first software: the Kernel, protocols, transports, SDKs, and
+extension contracts are reusable artifacts. The included daemon and CLI are
+reference headless distributions composed from those artifacts.
+
+Xallet's distribution outputs are application libraries and composable
+binaries. Applications can embed the libraries; operators and applications can
+run the Node, client, Interface, and Package binaries over the same contracts.
+
 Its primary job is to let an entity connect social accounts, financial accounts,
 browser profiles, storage accounts, and other provider accounts, then serve as
 the route point between those providers and approved services that want to send
@@ -49,8 +57,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 ### Shared Runtime
 
 - `src/lib/runtime-core`: service manifests, registry source, host capability types, and runtime state helpers.
-- Workloads declare desktop and browser-extension drivers from the same catalog.
-- `infra/registry/services/*.xallet.yaml`: development registry entries loaded by `xalletd`; the Tauri desktop host consumes the daemon catalog API.
+- Workloads declare host and browser-extension drivers from the same catalog.
+- `infra/registry/services/*.xallet.yaml`: development registry entries loaded by `xalletd`.
 - `infra/registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
 - `doc/node-runtime-architecture.md`: role and placement model for device and
   remote nodes with capability-driven behavior.
@@ -60,15 +68,17 @@ The old location-based Proof of Presence backend has been removed from the activ
   resource, including remote/cloud drives (NetDrive capability) mountable as
   disks for packages, containers, and virtualisers.
 
-### Desktop
+### Reference Headless Distribution
 
-- `frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
-  frontend and Rust command bridge for the device host interface.
-- The desktop app starts or connects to the Go `xalletd` runtime over its
-  loopback HTTP API; the Tauri shell does not embed the Go runtime.
-- Desktop services are read dynamically from the local registry and rendered as target runners.
+- `backend/cmd/xalletd` is the independently installed daemon and is supervised
+  by the operating system.
+- `backend/cmd/xallet` is the headless client for setup, observation, Pocket
+  submission, actions, and Operation tracking.
 - `xalletd` directly manages OCI workload lifecycle across Docker, Podman, and
-  Apple Container; there is no separate Compose execution system.
+  Apple Container; clients never own that lifecycle.
+- Xallet does not build or ship an official desktop application. Applications
+  may compose its libraries directly or join a distribution as independent
+  Link peers over the public contracts.
 
 ### Browser Extensions
 
@@ -95,8 +105,8 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ## Next Decisions
 
-- Complete the Tauri host bridge and move Nearby session ownership behind the
-  `xalletd` API.
+- Complete the headless Package, Packet, Pack, Pocket, and policy flows through
+  the CLI and stable interface contracts.
 - Define node identity, entity membership, trust level, and sync cursor storage.
 - Define the first durable profile/account/routing API shape.
 - Decide whether Telegram account automation uses `paul-nameless/tg`, `telegram-bot-api`, or both as separate workload manifests.

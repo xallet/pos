@@ -4,6 +4,17 @@
 digital accounts, provider identities, account data, and user-authorized
 actions.
 
+Xallet is delivered as library-first software. The Kernel, protocols,
+transports, Package SDKs, client SDKs, and extension contracts are the reusable
+product. `xalletd` and `xallet` are reference headless distributions assembled
+from those parts; applications may compose the same libraries without becoming
+forks of a single official app.
+
+The product distribution goal is **application libraries and composable
+binaries**. Libraries embed Xallet into applications and services. Binaries run
+Nodes, clients, Interfaces, and Packages as independent processes over the same
+versioned contracts. Neither path requires a single first-party application.
+
 The goal is to let an entity connect social accounts, financial accounts,
 browser profiles, storage accounts, and other provider accounts once, then use
 Xallet as the route point between those providers and any approved service that
@@ -75,8 +86,8 @@ Examples:
 
 Xallet workloads are implementation units behind provider adapters, route
 destinations, or local capabilities. They are described as service manifests in
-`@xallet/runtime-core`. The desktop host reads local registry manifests from
-`xalletd` registry sources; development uses
+`@xallet/runtime-core`. `xalletd` reads local registry manifests through its
+registry sources; development uses
 `infra/registry/services/*.xallet.yaml`, while packaged and deployed hosts can
 use a bundle or remote registry without changing the manifest shape.
 
@@ -86,8 +97,8 @@ Each manifest declares:
 - which runners/targets can run it;
 - the driver each target should use, such as managed OCI, local process, WebContainer, NodePod, Cloudflare Workers, Vercel, or remote control.
 
-For OCI workloads, Xallet is the cluster control plane. A desktop, CLI, mobile,
-or remote client changes desired state; it does not run container commands.
+For OCI workloads, Xallet is the cluster control plane. The CLI or an optional
+Link client changes desired state; it does not run container commands.
 `xalletd` schedules each service onto an eligible local engine and continuously
 reconciles desired state against inspected container state.
 
@@ -106,10 +117,13 @@ proposed multi-engine placement plan that places OCI services across Docker,
 Podman, and Apple Container while keeping lifecycle and cross-engine endpoints
 under `xalletd`.
 
-## Desktop First
+## Library-First Delivery
 
-The desktop app is the primary device `host` interface. It should launch,
-embed, or supervise local `xalletd`, then use the local gateway API to provide:
+The reusable libraries own the Xallet model and security boundaries. The
+repository's reference local distribution assembles them as an independently
+installed `xalletd` service and the `xallet` CLI. The operating system
+supervises the daemon; clients attach through authenticated interfaces and
+cannot bundle, launch, or own it. The reference distribution demonstrates:
 
 - service catalog and desired-state controls;
 - direct managed OCI orchestration across Docker, Podman, and Apple Container;
@@ -118,7 +132,13 @@ embed, or supervise local `xalletd`, then use the local gateway API to provide:
 - account session management for WhatsApp, Telegram, and similar services;
 - profile/account linking, grants, and route controls;
 - logs, health checks, ports, secrets, and persistent volumes;
-- an API bridge that browser extensions and mobile clients can control.
+- authenticated interfaces that browser extensions, mobile clients, and other
+  independently built Link peers can use.
+
+Xallet does not ship an official desktop application. Native applications may
+embed the appropriate Xallet libraries or consume the public SDK and `/v1`
+contract as Link peers without changing the independently installed runtime
+lifecycle.
 
 ## Link Nodes
 

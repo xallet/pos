@@ -132,7 +132,7 @@ You might link your Telegram account once, but use it from three places:
 
 | Device | Binding Status | Priority |
 |--------|---------------|----------|
-| Your Mac (desktop app) | online | 1 (highest) |
+| Your Mac (Main peer) | online | 1 (highest) |
 | Your browser extension | online | 2 |
 | Your iPhone (iOS app) | offline | 3 (fallback) |
 
@@ -148,7 +148,7 @@ Each binding also records:
 ### What you can do with it
 
 - See which devices have access to which accounts
-- Prioritize devices ("prefer desktop over browser")
+- Prioritize devices ("prefer my Mac over the browser")
 - Disable a binding without unlinking the account
 
 ---
@@ -187,13 +187,13 @@ Example routes:
 
 | Source | Event | Grant | Target |
 |--------|-------|-------|--------|
-| Telegram (personal) | `message` | G1 | `telegram.send` → desktop |
+| Telegram (personal) | `message` | G1 | `telegram.send` → Mac Main peer |
 | WhatsApp (work) | `message` | G2 | `browser.cdp` → browser extension |
 | GitHub | `push` | G3 | `webhook.deliver` → cloud runtime |
 
 Routes are the **wiring diagram** of your digital life. They are how Xallet knows
-that when a Telegram message arrives, it should be delivered to your desktop app’s
-Telegram adapter — not your phone.
+that when a Telegram message arrives, it should be delivered to the Telegram
+Package on your Mac — not your phone.
 
 ### What you can do with it
 
@@ -345,8 +345,8 @@ Here is how the pieces connect in practice.
 1. **Profile** — you create your Profile on first launch. Xallet creates the
    backing Entity and attaches your first managing Identity.
 
-2. **Peers** — the MacBook runs the Main peer; the desktop app and browser
-   extension join as Link peers in the Entity network.
+2. **Peers** — the MacBook runs the Main peer; the browser extension joins as a
+   Link peer in the Entity network.
 
 3. **Account Links** — you link your GitHub account and your Telegram account.
 

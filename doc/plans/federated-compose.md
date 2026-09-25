@@ -81,7 +81,7 @@ xallet workload logs api
 xallet workload down ./xallet-application.yaml
 ```
 
-The desktop application should expose the same operations as a visual plan:
+An optional visual client may expose the same operations as a visual plan:
 
 ```text
 SERVICE    ENGINE           ENDPOINT                     STATUS

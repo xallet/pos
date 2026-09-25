@@ -8,6 +8,28 @@ what information an agent can use, and when it needs your permission. Xallet
 keeps your accounts, browser context, files, apps, and automations connected to
 you—not quietly absorbed into whichever AI tool you try next.
 
+## Library-first software
+
+Xallet is not one application. It is a composable set of Kernel libraries,
+protocols, transports, Package SDKs, client SDKs, and extension contracts that
+applications and system integrations can embed.
+
+Its distribution goal is straightforward: **application libraries and
+composable binaries**. The libraries let an application adopt Xallet behavior;
+the binaries let that application—or an operator—run a Node, client, Interface,
+or Package without rebuilding the underlying capability.
+
+This repository includes `xalletd` as a reference headless Node distribution
+of the Xallet Kernel and `xallet` as its reference command-line client. They
+prove and expose the same library contracts available to other distributions;
+they do not define the limits of Xallet. The repository does not ship an
+official desktop GUI.
+
+The included binaries currently cover the `xalletd` Node runtime, the `xallet`
+CLI, Interface processes, Host Packages, and registry-selected Package drivers.
+Every binary communicates through the same versioned contracts exposed to
+library consumers.
+
 ## What it feels like to use
 
 With Xallet, you can:
@@ -121,8 +143,10 @@ The user-facing language deliberately hides the runtime model:
 | Active now | Load |
 | Permission | Grant or approval |
 
-`xalletd` is the standalone local runtime and HTTP control plane. The desktop
-app is optional.
+`xalletd` is the repository's standalone reference runtime and HTTP control
+plane. `xallet` is its thin reference client. Independently built services,
+agents, extensions, and GUIs may instead compose the SDKs or attach through the
+public contracts.
 
 ```sh
 cd backend

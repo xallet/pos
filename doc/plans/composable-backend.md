@@ -1151,7 +1151,7 @@ it.
   private state directly. The boundary checker covers Packages and public
   SDKs; the scoped database-migrator Worker remains the documented schema
   evolution exception.
-- [x] Run an isolated headless `xalletd` without the desktop application. The
+- [x] Run an isolated headless `xalletd` without any GUI client. The
   daemon starts in `observe` mode, returns the provisional local Computer from
   `/v1/status` and `/v1/computers`, and its Computer detail reports real,
   privacy-safe Volume, Network, and Display Peripheral Packets from the

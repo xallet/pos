@@ -79,15 +79,13 @@ The first implementation should stay small:
 - Keep pairing tokens ephemeral and in memory; the durable result is the paired
   node record plus the emitted control event.
 
-### 6. Desktop Node Console
+### 6. Headless Node Console
 
-- Add Tauri commands for local node identity, registered nodes, pairing
-  token creation, and recent sync control events.
-- Add a desktop `Nodes` view that shows the durable local public identity,
-  creates scoped pairing tokens, lists paired nodes with sync cursors, and
-  displays the control-plane event log.
-- Keep this as an operator console for the current local gateway; browser and
-  remote sync clients still need their own pairing and delivery flows.
+- Expose local node identity, registered nodes, pairing-token creation, and
+  recent sync control events through the stable interface contracts.
+- Provide the corresponding workflows through the `xallet` CLI.
+- Keep browser, mobile, and remote sync clients on their own pairing and
+  delivery flows.
 
 ### 7. Browser Hub Link Node Pairing
 
@@ -101,7 +99,7 @@ The first implementation should stay small:
 - Replace the page-injected floating hub UI with an extension-action popup that
   lists peers, local link-node status, and compact pairing controls.
 - Add a small hub-owned link outbox that records active-tab browser context
-  events and flushes them to `/api/sync/events` once the desktop host is paired
+  events and flushes them to `/api/sync/events` once the Host Node is paired
   and online.
 - Add browser extension origins to backend CORS so extension UIs and background
   workers can call the local gateway consistently.

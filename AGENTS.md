@@ -3,8 +3,16 @@
 ## Product Frame
 - Xallet is a wallet for digital life: a control and command center for digital accounts, provider identities, account data, services, and user-authorized actions.
 - Treat social accounts, financial accounts, browser profiles, storage accounts, WhatsApp, Telegram, browser extensions, local scripts, webhooks, and model runtimes as provider adapters into Xallet.
-- Distribution centers on reusable backend SDKs, frontend/native SDKs,
-  extension libraries, and binaries that other applications can incorporate.
+- Xallet is library-first software. Its primary artifacts are the Kernel,
+  versioned protocols and transports, backend SDKs, frontend/native SDKs, and
+  extension libraries that other software can compose. `xalletd` and `xallet`
+  are reference headless distributions of those libraries, not the definition
+  of Xallet itself.
+- The distribution goal is application libraries and composable binaries.
+  Libraries let applications embed Xallet identity, graph, policy, capability,
+  Package, and peer behavior. Binaries provide ready-to-run Nodes, clients,
+  Interfaces, and Package processes over the same contracts. Do not turn these
+  artifacts back into one required first-party application.
   Existing Xallet applications are reference consumers; reusable behavior
   belongs outside their screens and app-specific modules. See
   `doc/sdk-and-extension-model.md` for the accepted direction and extraction plan.
@@ -20,7 +28,12 @@
   daemon. Clients only connect; they must not bundle/build/spawn `xalletd`,
   generate service definitions, or register/uninstall its service. Client
   closure or removal must not affect the backend or its durable state.
-- Desktop, browser extensions, and the iOS app are Link peers. Capabilities describe the specific browser, mobile, runtime, and store-forward behavior.
+- Native applications, browser extensions, and mobile clients may enroll as
+  Link peers. Xallet does not ship an official desktop application; the
+  repository's reference local distribution is the independently installed
+  `xalletd` daemon plus the headless `xallet` CLI. Optional clients attach to that
+  runtime and never own or supervise it. Capabilities describe the specific
+  browser, mobile, runtime, and store-forward behavior.
 - Xallet owns the Entity graph, Profiles, managing Identities, provider account links, peer membership, routing, grants, approvals, audit, runtime placement, sync cursors, and workload state. A Profile is the user-facing subject within an Entity; a managing Identity is distinct from a peer's cryptographic identity.
 - Entity ownership is optional for local monitoring. A fresh `xalletd` starts in
   `observe` mode, persists only its privacy-safe local Computer graph under the
@@ -219,7 +232,8 @@
 
 ## Coding Style & Naming
 - Go: run `gofmt`; keep runtime handlers small and table-test registry/host behavior.
-- Rust: run `cargo fmt` and `cargo clippy`; keep Tauri commands thin and delegate durable runtime behavior to `xalletd`.
+- Rust: run `cargo fmt` and `cargo clippy` in native SDKs and extensions; keep
+  client bindings thin and delegate durable runtime behavior to `xalletd`.
 - TypeScript/React: keep strict types; components in PascalCase, hooks/utilities in camelCase.
 - Service manifests: use stable lowercase IDs, explicit capability strings, and runner messages that explain why a target is local, cloud, browser, or unsupported.
 - CSS: keep UI dense, functional, and consistent with the desktop console style.
