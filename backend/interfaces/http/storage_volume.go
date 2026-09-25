@@ -102,3 +102,47 @@ func NewVolumeHandler(source VolumeSource) http.Handler {
 		writeInterfaceResponse(w, r, response, err)
 	})
 }
+
+// NewVolumeHandoffTransportHandler exposes only the signed receiver receipt
+// and target attestation callbacks used by the storage peer protocol. It is a
+// transport boundary, not a public volume-management collection.
+func NewVolumeHandoffTransportHandler(prefix string, source VolumeSource) http.Handler {
+	prefix = strings.TrimRight(prefix, "/")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if source == nil {
+			http.Error(w, "volume source unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, prefix+"/")
+		if path == r.URL.Path || path == "" {
+			http.NotFound(w, r)
+			return
+		}
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		if len(parts) != 6 || parts[0] == "" || parts[1] != "snapshots" || parts[2] == "" || parts[3] != "handoffs" || parts[4] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		request := VolumeOperationRequest{VolumeID: parts[0], SnapshotID: parts[2], HandoffID: parts[4]}
+		switch parts[5] {
+		case "receipt":
+			request.Action = "confirm-handoff"
+		case "attestations":
+			request.Action = "attest-handoff"
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		var ok bool
+		request.Body, ok = readInterfaceBody(w, r)
+		if !ok {
+			return
+		}
+		response, err := source.ExecuteVolume(r.Context(), request)
+		writeInterfaceResponse(w, r, response, err)
+	})
+}

@@ -522,12 +522,12 @@ parent Computer
             └─ guest OCI runtime Package ─creates→ guest Container
 ```
 
-The guest binding is an API action, not a guessed network relationship:
+The guest binding is an explicit action, not a guessed network relationship:
 
-- `POST /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/bind`
-  binds `{ "hostNodeId": "..." }` after the guest Sync peer is trusted; and
-- `GET /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/oci/{engine}`
-  explains the guest OCI resolution without starting a container.
+- a Computer action or Kernel SDK call binds `{ "hostNodeId": "..." }` after
+  the guest Sync peer is trusted; and
+- capability explanation or the Kernel SDK resolves the guest OCI engine
+  without starting a Container.
 
 An OCI load can then explicitly select that guest at placement time:
 
@@ -557,9 +557,8 @@ and change checklist, see [Guest Computer Execution](guest-computer-execution.md
 
 ### Guest enrollment
 
-For a running, unbound guest, the parent creates a short-lived bootstrap with:
-
-- `POST /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/enrollment`
+For a running, unbound guest, a Computer action or Kernel SDK call creates a
+short-lived Guest Computer enrollment bootstrap.
 
 The response contains a one-time host-only pairing token, the parent/guest
 identifiers, and claim/inventory URLs. It is a secret handoff, never manifest

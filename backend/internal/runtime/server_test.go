@@ -50,7 +50,7 @@ func TestAllowedCORSOriginRejectsRemoteAndMalformedOrigins(t *testing.T) {
 func TestHealthIdentifiesCompatibleXalletRuntime(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, nil)
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
@@ -90,7 +90,7 @@ func TestServerListsCatalogAndStartsLoad(t *testing.T) {
 			ops: operations,
 		}),
 	)
-	server := NewServer(HostDesktop, catalog, store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, supervisor)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/catalog?host=desktop", nil)
 	res := httptest.NewRecorder()
@@ -158,7 +158,7 @@ func TestServerAcceptsDeclarativeLoadDesiredState(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop,
 		catalog,
 		store,
@@ -196,7 +196,7 @@ func TestUnsupportedHostStartReturnsBadGateway(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostWebExtension, catalog)
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostWebExtension,
 		catalog,
 		store,
@@ -223,7 +223,7 @@ func TestServerResolvesLoadByServiceID(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/loads/by-service-id/telegram-headless", nil)
 	res := httptest.NewRecorder()
@@ -261,7 +261,7 @@ func TestServerPocketsExposeLoadUUIDAsPocketID(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 	telegram, ok := catalog.GetByServiceID("telegram-headless")
 	if !ok {
 		t.Fatal("expected telegram registry load")
@@ -330,7 +330,7 @@ func TestServerPocketsExposeLoadUUIDAsPocketID(t *testing.T) {
 func TestServerCreatesPocketIntentWithItems(t *testing.T) {
 	catalog := NewCatalog(nil)
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 
 	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{
 		"name":"customer-support",
@@ -383,7 +383,7 @@ func TestServerLoadsExposeCanonicalLoadViews(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/loads", nil)
 	res := httptest.NewRecorder()
@@ -422,7 +422,7 @@ func TestServerPocketDesiredUsesLoadState(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop,
 		catalog,
 		store,
@@ -505,7 +505,7 @@ func TestServerListsDynamicRegistryHosts(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/hosts", nil)
 	res := httptest.NewRecorder()
@@ -537,7 +537,7 @@ func TestServerExposesNodeDiscovery(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/.well-known/xallet-node", nil)
 	res := httptest.NewRecorder()
@@ -557,8 +557,8 @@ func TestServerExposesNodeDiscovery(t *testing.T) {
 	if discovery.Host != HostDesktop {
 		t.Fatalf("expected desktop host, got %s", discovery.Host)
 	}
-	if discovery.Endpoints["pairingClaim"] != "/api/pairing/claim" {
-		t.Fatalf("expected pairing claim endpoint, got %v", discovery.Endpoints)
+	if discovery.Endpoints["connectionActions"] != "/v1/connections/actions" {
+		t.Fatalf("expected connection actions endpoint, got %v", discovery.Endpoints)
 	}
 	if !containsPeerRole(discovery.PeerRoles, PeerRoleLink) {
 		t.Fatalf("expected link peer role in discovery roles %v", discovery.PeerRoles)
@@ -678,7 +678,7 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	tokenPayload := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
@@ -723,7 +723,7 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	if err := json.NewEncoder(claimPayload).Encode(claimInput); err != nil {
 		t.Fatalf("encode claim payload: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	req = httptest.NewRequest(http.MethodPost, peerPairingClaimPath, claimPayload)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusCreated {
@@ -746,8 +746,8 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	if claim.Node.PublicKey != nodeKey.publicKey {
 		t.Fatalf("expected paired node public key to persist")
 	}
-	if claim.Discovery.Endpoints["syncEvents"] != "/api/sync/events" {
-		t.Fatalf("expected sync endpoint in discovery, got %v", claim.Discovery.Endpoints)
+	if claim.Discovery.Endpoints["connectionActions"] != "/v1/connections/actions" {
+		t.Fatalf("expected product pairing endpoint in discovery, got %v", claim.Discovery.Endpoints)
 	}
 
 	node, ok := store.GetNode("chrome-link-1")
@@ -770,7 +770,7 @@ func TestServerPairsNodeWithToken(t *testing.T) {
 	if err := json.NewEncoder(claimPayload).Encode(reuseInput); err != nil {
 		t.Fatalf("encode reuse claim payload: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	req = httptest.NewRequest(http.MethodPost, peerPairingClaimPath, claimPayload)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusConflict {
@@ -785,7 +785,7 @@ func TestServerRejectsUnsignedPairingClaim(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	tokenPayload := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
@@ -821,7 +821,7 @@ func TestServerRejectsUnsignedPairingClaim(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("encode claim payload: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	req = httptest.NewRequest(http.MethodPost, peerPairingClaimPath, claimPayload)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
@@ -836,7 +836,7 @@ func TestServerRejectsPairingRoleOutsideTokenScope(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	tokenPayload := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(tokenPayload).Encode(PairingTokenInput{
@@ -871,7 +871,7 @@ func TestServerRejectsPairingRoleOutsideTokenScope(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("encode host claim payload: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/api/pairing/claim", claimPayload)
+	req = httptest.NewRequest(http.MethodPost, peerPairingClaimPath, claimPayload)
 	res = httptest.NewRecorder()
 	server.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
@@ -886,7 +886,7 @@ func TestServerIngestsAndListsAdapterEvents(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	payload := strings.NewReader(`{
 		"provider": "telegram",
@@ -952,7 +952,7 @@ func TestServerRejectsEventWithoutAdapter(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/events", strings.NewReader(`{"provider":"telegram"}`))
 	res := httptest.NewRecorder()
@@ -970,7 +970,7 @@ func TestServerRegistersAndListsNodes(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	payload := strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
@@ -1054,7 +1054,7 @@ func TestServerGroupsLinkPeersUnderTheirNode(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 	for _, payload := range []string{
 		`{"nodeId":"mac-1","entityId":"entity-ada","nodeKind":"host","peerRole":"main","placement":"device","platform":"darwin","capabilities":["core.runtime"],"trustLevel":"trusted"}`,
 		`{"nodeId":"desktop-link-mac-1","entityId":"entity-ada","peerRole":"link","parentNodeId":"mac-1","placement":"device","platform":"darwin","capabilities":["desktop.ui"],"trustLevel":"trusted"}`,
@@ -1091,7 +1091,7 @@ func TestServerListsNodeControlEventsWithCursor(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
@@ -1181,7 +1181,7 @@ func TestServerIngestsTrustedSyncEventsAndDeduplicates(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "sync-node-1",
@@ -1282,7 +1282,7 @@ func TestServerRejectsUntrustedSyncEventSource(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "link-node-1",
@@ -1327,7 +1327,7 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create persistent store: %v", err)
 	}
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "chrome-peer-1",
@@ -1351,7 +1351,7 @@ func TestPersistentStoreRestoresNodesAndControlEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore persistent store: %v", err)
 	}
-	restoredServer := NewServer(HostDesktop, catalog, restoredStore, NewSupervisor(root, HostDesktop, restoredStore, &fakeRunner{}))
+	restoredServer := newLegacyInterfaceTestServer(HostDesktop, catalog, restoredStore, NewSupervisor(root, HostDesktop, restoredStore, &fakeRunner{}))
 
 	req = httptest.NewRequest(http.MethodGet, "/api/nodes/chrome-peer-1", nil)
 	res = httptest.NewRecorder()
@@ -1431,7 +1431,7 @@ func TestPersistentStoreRestoresIngestedSyncEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create persistent store: %v", err)
 	}
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"nodeId": "sync-node-1",
@@ -1517,7 +1517,7 @@ func TestServerAcceptsNodePeerTopology(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	tests := []struct {
 		name         string
@@ -1596,7 +1596,7 @@ func TestServerRejectsInvalidNode(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"entityId": "entity-ada",
@@ -1620,7 +1620,7 @@ func TestServerRejectsPeerRoleForNewNode(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"entityId": "entity-ada",
@@ -1645,7 +1645,7 @@ func TestServerRejectsBrowserPlacementForNewNode(t *testing.T) {
 		t.Fatalf("load registry catalog: %v", err)
 	}
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(root, HostDesktop, store, &fakeRunner{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{
 		"entityId": "entity-ada",
@@ -1810,7 +1810,7 @@ func TestServerVMSnapshotEndpoints(t *testing.T) {
 	store := NewStore(HostDesktop, catalog)
 	runner := &fakeRunner{}
 	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, runner)
-	server := NewServer(HostDesktop, catalog, store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, supervisor)
 	base := "/api/loads/" + load.ID + "/vm-snapshots"
 
 	req := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"baseline"}`))

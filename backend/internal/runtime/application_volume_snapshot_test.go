@@ -176,7 +176,7 @@ func TestLinkStagedSnapshotImportsOnlyVerifiedMetadata(t *testing.T) {
 
 	supervisor := NewSupervisor(controller.root, HostDesktop, store, &fakeRunner{})
 	supervisor.pocketController = controller
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	body, _ := json.Marshal(input)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/volumes/"+volume.ID+"/snapshots/import", strings.NewReader(string(body))))
@@ -243,7 +243,7 @@ func TestSnapshotHandoffUsesTrustedTargetAndSignedNearbyReceiverIntent(t *testin
 	}
 	supervisor := NewSupervisor(controller.root, HostDesktop, store, &fakeRunner{})
 	supervisor.pocketController = controller
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	request := httptest.NewRequest(http.MethodPost, "/api/volumes/"+volume.ID+"/snapshots/"+snapshot.ID+"/handoffs", strings.NewReader(`{"targetComputerNodeId":"target-computer","receiverNodeId":"target-nearby"}`))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
@@ -397,7 +397,7 @@ func TestSnapshotHandoffRecordsOnlySignedReceiverReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/api/volumes/"+volume.ID+"/snapshots/"+snapshot.ID+"/handoffs/"+handoff.ID+"/attestations", strings.NewReader(string(body)))
+	request := httptest.NewRequest(http.MethodPost, snapshotHandoffBasePath+"/"+volume.ID+"/snapshots/"+snapshot.ID+"/handoffs/"+handoff.ID+"/attestations", strings.NewReader(string(body)))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -450,14 +450,14 @@ func TestTargetComputerSignsSnapshotHandoffAttestation(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	if _, err := control.UpsertEndpoint("source-computer", NodeEndpointInput{Capability: snapshotHandoffControlCapability, URL: "https://source.example/api/volumes", Enabled: &enabled}); err != nil {
+	if _, err := control.UpsertEndpoint("source-computer", NodeEndpointInput{Capability: snapshotHandoffControlCapability, URL: "https://source.example" + snapshotHandoffBasePath, Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	request, err := control.NewVolumeSnapshotHandoffAttestationRequest("source-computer", "volume-1", "snapshot-1", "handoff-1", attestation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request.URL.String() != "https://source.example/api/volumes/volume-1/snapshots/snapshot-1/handoffs/handoff-1/attestations" || request.Header.Get("Content-Type") != "application/json" {
+	if request.URL.String() != "https://source.example"+snapshotHandoffBasePath+"/volume-1/snapshots/snapshot-1/handoffs/handoff-1/attestations" || request.Header.Get("Content-Type") != "application/json" {
 		t.Fatalf("unexpected attestation request: %s %#v", request.URL.String(), request.Header)
 	}
 }
@@ -537,7 +537,7 @@ func TestTargetComputerSubmitsImportedHandoffAttestationToSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	if _, err := targetControl.UpsertEndpoint(sourceIdentity.NodeID, NodeEndpointInput{Capability: snapshotHandoffControlCapability, URL: "https://source.example/api/volumes", Enabled: &enabled}); err != nil {
+	if _, err := targetControl.UpsertEndpoint(sourceIdentity.NodeID, NodeEndpointInput{Capability: snapshotHandoffControlCapability, URL: "https://source.example" + snapshotHandoffBasePath, Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	sourceSupervisor := NewSupervisor(sourceController.root, HostDesktop, sourceStore, &fakeRunner{})
@@ -575,7 +575,7 @@ func TestVolumeSnapshotAPIExposesOnlyMetadata(t *testing.T) {
 	}
 	supervisor := NewSupervisor(controller.root, HostDesktop, store, &fakeRunner{})
 	supervisor.pocketController = controller
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	request := httptest.NewRequest(http.MethodPost, "/api/volumes/"+volume.ID+"/snapshots", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)

@@ -281,15 +281,14 @@ The runtime API supports two directions:
 
 ## Discovery And Pairing
 
-The runtime supports API-level discovery before network-level discovery:
+The runtime supports protocol discovery before network-level discovery:
 
-- `GET /.well-known/xallet-node` and `GET /api/discovery` return the runtime's
-  supported node kinds, peer roles, placements, primitive capabilities, and endpoint paths.
-- `GET /api/identity` returns the runtime's durable local node identity public
-  key. The private key is stored only in local `.xallet/state.json`.
-- `POST /api/pairing/tokens` creates a short-lived pairing token scoped to an
-  entity and optional allowed peer roles.
-- `POST /api/pairing/claim` lets another peer submit the token with its
+- `GET /.well-known/xallet-node` returns supported node kinds, peer roles,
+  placements, primitive capabilities, and endpoint paths;
+- `/v1/computers` presents privacy-safe Computer identity and state; and
+- `POST /v1/connections/actions` with `start-pairing` creates a short-lived
+  pairing token scoped to the Entity and optional allowed peer roles.
+- `POST /rpc/xallet.peer.v1/pairing/claim` lets another peer submit the token with its
   descriptor and an Ed25519 signature. A successful Link claim is attached to
   the gateway that issued its token (`parentNodeId=<gateway-node>`), then
   registered as `trustLevel=paired`.

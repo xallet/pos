@@ -13,84 +13,14 @@ import (
 type testFacade struct{}
 
 func (testFacade) V1Handler() http.Handler { return http.NotFoundHandler() }
-func (testFacade) LegacyRoutes() []Route {
-	return []Route{{Pattern: "/api/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) RegistryRoutes() []Route {
-	return []Route{{Pattern: "/api/registry/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) ControlPlaneRoutes() []Route {
-	return []Route{{Pattern: "/api/entity/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) RuntimeRoutes() []Route {
-	return []Route{{Pattern: "/api/loads/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) StorageRoutes() []Route {
-	return []Route{{Pattern: "/api/volumes/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) DisplayRoutes() []Route {
-	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) LinkRoutes() []Route {
-	return []Route{{Pattern: "/api/link/test", Handler: http.NotFoundHandler()}}
-}
 
-func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
+func TestHTTPInterfacePluginExposesV1Routes(t *testing.T) {
 	v1 := NewV1Plugin()
 	if descriptor := v1.Descriptor(); descriptor.ID != "xallet-api-v1" || descriptor.Prefix != "/v1" {
 		t.Fatalf("unexpected V1 descriptor: %+v", descriptor)
 	}
 	if routes := v1.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/v1/" {
 		t.Fatalf("unexpected V1 routes: %+v", routes)
-	}
-	legacy := NewLegacyPlugin()
-	if descriptor := legacy.Descriptor(); descriptor.ID != "xallet-api-legacy" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected legacy descriptor: %+v", descriptor)
-	}
-	if routes := legacy.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/test" {
-		t.Fatalf("unexpected legacy routes: %+v", routes)
-	}
-	registry := NewRegistryPlugin()
-	if descriptor := registry.Descriptor(); descriptor.ID != "xallet-api-registry" || descriptor.Prefix != "/api/registry" {
-		t.Fatalf("unexpected registry descriptor: %+v", descriptor)
-	}
-	if routes := registry.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/registry/test" {
-		t.Fatalf("unexpected registry routes: %+v", routes)
-	}
-	controlPlane := NewControlPlanePlugin()
-	if descriptor := controlPlane.Descriptor(); descriptor.ID != "xallet-api-control" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected control-plane descriptor: %+v", descriptor)
-	}
-	if routes := controlPlane.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/entity/test" {
-		t.Fatalf("unexpected control-plane routes: %+v", routes)
-	}
-	runtime := NewRuntimePlugin()
-	if descriptor := runtime.Descriptor(); descriptor.ID != "xallet-api-runtime" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected runtime descriptor: %+v", descriptor)
-	}
-	if routes := runtime.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/loads/test" {
-		t.Fatalf("unexpected runtime routes: %+v", routes)
-	}
-	storage := NewStoragePlugin()
-	if descriptor := storage.Descriptor(); descriptor.ID != "xallet-api-storage" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected storage descriptor: %+v", descriptor)
-	}
-	if routes := storage.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/volumes/test" {
-		t.Fatalf("unexpected storage routes: %+v", routes)
-	}
-	display := NewDisplayPlugin()
-	if descriptor := display.Descriptor(); descriptor.ID != "xallet-api-display" || descriptor.Prefix != "/api/display" {
-		t.Fatalf("unexpected display descriptor: %+v", descriptor)
-	}
-	if routes := display.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/display/test" {
-		t.Fatalf("unexpected display routes: %+v", routes)
-	}
-	link := NewLinkPlugin()
-	if descriptor := link.Descriptor(); descriptor.ID != "xallet-api-link" || descriptor.Prefix != "/api/link" {
-		t.Fatalf("unexpected Link descriptor: %+v", descriptor)
-	}
-	if routes := link.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/link/test" {
-		t.Fatalf("unexpected Link routes: %+v", routes)
 	}
 }
 

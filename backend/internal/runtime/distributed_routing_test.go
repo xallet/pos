@@ -46,7 +46,7 @@ func TestHostSyncPeersExchangeSignedControlPlaneMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(".", HostDesktop, storeB, nil))
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(".", HostDesktop, storeB, nil))
 	controlA.client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		recorder := httptest.NewRecorder()
 		serverB.Routes().ServeHTTP(recorder, request)
@@ -126,7 +126,7 @@ func TestReplicatedComputerInventoryWakesPocketReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{})
-	server := NewServer(HostDesktop, NewCatalog(nil), storeB, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, supervisor)
 	request := httptest.NewRequest(http.MethodPost, "/api/replication/events", bytes.NewReader(body))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)
@@ -287,7 +287,7 @@ func TestCoordinatorDispatchesPocketLoadToFreshTargetWithoutReplicationRace(t *t
 		NewEngineRegistry(staticEngineProbe{inventory: targetInventory.Engines[0]}),
 		NewContainerEngineRegistry(&fakeContainerEngine{id: EngineDocker, mu: &operationsMu, ops: &operations}),
 	)
-	serverB := NewServer(HostDesktop, catalog, storeB, supervisorB)
+	serverB := newLegacyInterfaceTestServer(HostDesktop, catalog, storeB, supervisorB)
 	controlA.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		response := httptest.NewRecorder()
 		serverB.Routes().ServeHTTP(response, request)
@@ -297,7 +297,7 @@ func TestCoordinatorDispatchesPocketLoadToFreshTargetWithoutReplicationRace(t *t
 	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: "runtime.load.control", URL: "https://target.test/api/loads", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	serverA := NewServer(HostDesktop, catalog, storeA, NewSupervisor(t.TempDir(), HostDesktop, storeA, &fakeRunner{}))
+	serverA := newLegacyInterfaceTestServer(HostDesktop, catalog, storeA, NewSupervisor(t.TempDir(), HostDesktop, storeA, &fakeRunner{}))
 	command, err := serverA.dispatchRemoteLoadCommand(context.Background(), controlA, loadID, StatusRunning, approval.ID)
 	if err != nil || command.Status != "desired-recorded" || command.TargetNodeID != identityB.NodeID {
 		t.Fatalf("dispatch Pocket command: command=%+v err=%v", command, err)

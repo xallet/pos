@@ -17,7 +17,7 @@ func selectionInterface(id, prefix string) PluginManifest {
 }
 
 func TestInterfaceSelectionRejectsUnsafePrefixes(t *testing.T) {
-	for _, prefix := range []string{"", "/", "/test//nested", "/test/../v1", "/test/{id}", "/test%2fv1", "/test?query", "/test\\path", "/test path", "/healthz", "/.well-known/xallet-node/nested", "/api/peer-gateway"} {
+	for _, prefix := range []string{"", "/", "/test//nested", "/test/../v1", "/test/{id}", "/test%2fv1", "/test?query", "/test\\path", "/test path", "/healthz", "/.well-known/xallet-node/nested", "/api", "/api/custom", peerGatewayBasePath, snapshotHandoffBasePath, peerPairingClaimPath, guestInventoryBasePath, linkCommandBasePath} {
 		t.Run(prefix, func(t *testing.T) {
 			if err := validateInterfaceSelection([]PluginManifest{selectionInterface("test", prefix)}); err == nil {
 				t.Fatalf("accepted prefix %q", prefix)

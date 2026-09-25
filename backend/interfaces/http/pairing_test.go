@@ -34,3 +34,18 @@ func TestPairingHandlerOwnsTokenAndClaimRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestPairingClaimTransportCannotCreateTokens(t *testing.T) {
+	const path = "/rpc/xallet.peer.v1/pairing/claim"
+	handler := NewPairingClaimTransportHandler(path, pairingSourceStub{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"node:one"`) {
+		t.Fatalf("claim: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/rpc/xallet.peer.v1/pairing/tokens", strings.NewReader(`{}`)))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("token creation leaked into claim transport: %d", response.Code)
+	}
+}

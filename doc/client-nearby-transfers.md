@@ -70,9 +70,9 @@ than adding a nearby server to the backend. No official desktop transport is
 shipped.
 
 After the target daemon has a verified imported snapshot (and, later, a
-verified restore), `POST /api/volumes/{targetVolumeId}/snapshots/{snapshotId}/handoff-attestations`
-lets it verify the source handoff signature, sign with the target Computer
-identity, and submit the attestation to the source's advertised XSI endpoint.
+verified restore), the storage handoff operation verifies the source signature,
+signs with the target Computer identity, and submits the attestation to the
+source's advertised `xallet.storage.v1` RPC endpoint.
 The Link need not hold a Computer private key or make an arbitrary
 cross-Computer request; source endpoint discovery, Computer signing, and remote
 delivery remain in the daemon's verified XSI handoff flow.

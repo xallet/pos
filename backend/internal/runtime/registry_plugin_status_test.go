@@ -18,8 +18,7 @@ func TestRegistryStatusPreservesUnavailablePackageState(t *testing.T) {
 			p.recordPluginFailure(errors.New("secret provider credential"))
 			p.lifecycle.Status = status
 			supervisor.SetPlugin(p)
-			server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
-			server.SetInterfacePlugins(NewRegistryInterfacePlugin())
+			server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 			handler := server.Routes()
 			before := p.LifecycleState()
 			for i := 0; i < 2; i++ {

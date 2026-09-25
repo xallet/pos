@@ -123,7 +123,7 @@ func TestWorkerHandoffUsesSignedPrepareStopActivateFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create handoff grant: %v", err)
 	}
-	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
 	serverBHTTP := httptest.NewTLSServer(serverB.Routes())
 	defer serverBHTTP.Close()
 	controlA.client = serverBHTTP.Client()
@@ -133,7 +133,7 @@ func TestWorkerHandoffUsesSignedPrepareStopActivateFlow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	serverA := NewServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
+	serverA := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
 	record, approval, authorized, err := serverA.dispatchWorkerHandoff(context.Background(), controlA, load, workerHandoffStartInput{
 		TargetNodeID: identityB.NodeID, Mode: packageprotocol.WorkerHandoffRestart, GrantID: grant.ID,
 	})
@@ -212,7 +212,7 @@ func TestStatefulWorkerHandoffTransfersCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
 	controlA.client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		response := httptest.NewRecorder()
 		serverB.Routes().ServeHTTP(response, request)
@@ -222,7 +222,7 @@ func TestStatefulWorkerHandoffTransfersCheckpoint(t *testing.T) {
 	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: workerHandoffEndpointCapability, URL: "https://checkpoint-target.test/api/worker-handoffs", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	serverA := NewServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
+	serverA := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
 	record, _, authorized, err := serverA.dispatchWorkerHandoff(context.Background(), controlA, load, workerHandoffStartInput{
 		TargetNodeID: identityB.NodeID, Mode: packageprotocol.WorkerHandoffCheckpoint, Stateful: true, GrantID: grant.ID,
 	})
@@ -270,7 +270,7 @@ func TestV1WorkerHandoffStatusAndEarlyCancel(t *testing.T) {
 	if err := control.SaveWorkerHandoff(record); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	handler := server.Routes()
 	list := httptest.NewRecorder()
 	handler.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/v1/worker-handoffs", nil))
@@ -334,7 +334,7 @@ func TestSignedWorkerHandoffCancellationReconcilesPreparedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{}))
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{}))
 	request := httptest.NewRequest(http.MethodPost, "/api/worker-handoffs/"+record.ID+"/cancel", strings.NewReader(mustJSON(t, input)))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -399,7 +399,7 @@ func TestWorkerHandoffResumesAfterActivationDeliveryFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeB, supervisorB)
 	activationAttempts := 0
 	controlA.client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(request.URL.Path, "/activate") && activationAttempts == 0 {
@@ -417,7 +417,7 @@ func TestWorkerHandoffResumesAfterActivationDeliveryFailure(t *testing.T) {
 	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: workerHandoffEndpointCapability, URL: "https://resume-target.test/api/worker-handoffs", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	serverA := NewServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
+	serverA := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), storeA, supervisorA)
 	_, _, _, dispatchErr := serverA.dispatchWorkerHandoff(context.Background(), controlA, load, workerHandoffStartInput{TargetNodeID: identityB.NodeID, Mode: packageprotocol.WorkerHandoffRestart, GrantID: grant.ID})
 	if dispatchErr == nil {
 		t.Fatal("expected the first activation delivery to fail")

@@ -49,7 +49,7 @@ func TestOCIDisplaySessionSmoke(t *testing.T) {
 	defer store.ControlPlane().Close()
 	audioGrants := createSmokeAudioGrants(t, store.ControlPlane())
 	supervisor := NewSupervisor(root, HostDesktop, store, nil)
-	server := NewServer(HostDesktop, catalog, store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, supervisor)
 	api := httptest.NewServer(server.Routes())
 	defer api.Close()
 

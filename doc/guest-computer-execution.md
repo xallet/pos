@@ -91,13 +91,13 @@ Guest IDs must be URL path-escaped because their normal form contains `/`.
 
 | API | Owner | Purpose |
 | --- | --- | --- |
-| `POST /api/nodes/{parent}/computer/guests/{guest}/enrollment` | parent | Create and return a one-time bootstrap. |
-| `POST /api/pairing/claim` | guest | Submit the signed Guest Node / Sync peer enrollment claim. |
-| `POST /api/nodes/{parent}/computer/guests/{guest}/inventory` | guest | Submit signed observed guest inventory after admission. |
-| `POST /api/nodes/{parent}/computer/guests/{guest}/bind` | parent | Explicit/manual binding path for a pre-existing trusted guest Sync peer. |
-| `GET /api/nodes/{parent}/computer/guests/{guest}/oci/{engine}` | parent | Explain guest OCI resolution without starting a Load. |
-| `PUT /api/loads/{load}/placement` with `guestComputerId` | parent | Pin an OCI Load to that guest’s trusted Sync peer and selected engine. |
-| `POST /api/loads/{load}/desired` | parent | Run or stop the already placed Load through normal signed remote command delivery. |
+| Computer action / Kernel SDK | parent | Create and return a one-time bootstrap. |
+| `POST /rpc/xallet.peer.v1/pairing/claim` | guest | Submit the signed Guest Node / Sync peer enrollment claim. |
+| `POST /rpc/xallet.peer.v1/guest-inventories/{parent}/{guest}` | guest | Submit signed observed guest inventory after admission. |
+| Computer action / Kernel SDK | parent | Explicit/manual binding path for a pre-existing trusted guest Sync peer. |
+| Capability explanation / Kernel SDK | parent | Explain guest OCI resolution without starting a Load. |
+| Pocket placement policy / Kernel SDK | parent | Pin an OCI Load to that guest’s trusted Sync peer and selected engine. |
+| `/v1/loads/{load}/actions` | parent | Run or stop the already placed Load through a durable product Operation. |
 
 The enrollment claim and signed inventory endpoints are allowed through the
 control-auth wrapper because they authenticate themselves with a single-use

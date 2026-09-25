@@ -200,7 +200,7 @@ func TestPocketOrganizerRequiresApprovalForApplyAndRemove(t *testing.T) {
 	if loadState.Status != StatusApprovalRequired {
 		t.Fatalf("expected organizer to gate live load, got %+v", loadState)
 	}
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	request := httptest.NewRequest(http.MethodPost, "/api/pockets/"+pocketID+"/items/terraform/organizer/approve", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)

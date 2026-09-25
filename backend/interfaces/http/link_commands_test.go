@@ -34,3 +34,15 @@ func TestLinkCommandHandlerOwnsPollAndResultRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkCommandTransportUsesVersionedNamespace(t *testing.T) {
+	const prefix = "/rpc/xallet.link.v1/commands"
+	handler := NewLinkCommandTransportHandler(prefix, linkCommandSourceStub{})
+	for _, path := range []string{prefix + "/poll", prefix + "/results"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}

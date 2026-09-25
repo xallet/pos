@@ -10,12 +10,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	extensionhost "github.com/akive/xallet/backend/extensions/host"
+	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 	"github.com/akive/xallet/backend/internal/display"
 	packagekernel "github.com/akive/xallet/backend/kernel"
 	extension "github.com/akive/xallet/backend/protocol/extension"
@@ -173,7 +173,7 @@ func NewServer(host HostKind, catalog Catalog, store *Store, supervisor *Supervi
 	if supervisor != nil {
 		surfaceRuntime.SetNativeDisplayAdapter(supervisor.NativeDisplayAdapter())
 	}
-	interfaces := []InterfacePlugin{NewV1InterfacePlugin(), NewLegacyAPIPlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewStorageInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin()}
+	interfaces := []InterfacePlugin{NewV1InterfacePlugin()}
 	// Production registries declare the v1 API as a platform extension. Keep
 	// the direct value only for intentionally minimal embedded/test catalogs
 	// that have no extension declaration at all.
@@ -578,7 +578,11 @@ func (s *Server) buildInterfaceRouter() http.Handler {
 	// The peer gateway is core transport, not a presentation interface. Its
 	// requests authenticate with a route-scoped peer signature instead of an
 	// operator token.
-	mux.HandleFunc("/api/peer-gateway/", s.handlePeerGateway)
+	mux.HandleFunc(peerGatewayPathPrefix, s.handlePeerGateway)
+	mux.Handle(snapshotHandoffPathPrefix, httpinterface.NewVolumeHandoffTransportHandler(snapshotHandoffBasePath, volumeInterfaceSource{server: s}))
+	mux.Handle(peerPairingClaimPath, httpinterface.NewPairingClaimTransportHandler(peerPairingClaimPath, pairingInterfaceSource{server: s}))
+	mux.Handle(guestInventoryPathPrefix, httpinterface.NewGuestInventoryTransportHandler(guestInventoryBasePath, guestComputerInterfaceSource{server: s}))
+	mux.Handle(linkCommandPathPrefix, httpinterface.NewLinkCommandTransportHandler(linkCommandBasePath, linkCommandInterfaceSource{server: s}))
 	facade := serverInterfaceFacade{server: s}
 	for _, plugin := range s.interfacePlugins {
 		if plugin == nil {
@@ -613,34 +617,9 @@ func (s *Server) withExternalInterfaceAuth(prefix string, next http.Handler) htt
 
 func (s *Server) withControlAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Remote load commands are authenticated by their signed payload and
-		// placement revision in the Load Interface Package. They must remain
-		// reachable by a paired host even when the local gateway requires an
-		// admin token for ordinary control-plane mutations.
-		if r.Method == http.MethodPost && (r.URL.Path == "/api/loads" || r.URL.Path == "/api/loads/exec") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if r.Method == http.MethodPost && isWorkerHandoffPath(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Guest enrollment claims and the first signed inventory report use a
-		// one-time claim or the admitted guest node key, respectively.
-		if r.Method == http.MethodPost && (r.URL.Path == "/api/pairing/claim" || isGuestEnrollmentInventoryPath(r.URL)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// A Nearby receiver confirms a snapshot hand-off with its own node
-		// signature. It cannot use this narrow callback to mutate any other
-		// volume or handoff state.
-		if r.Method == http.MethodPost && (isSnapshotHandoffReceiptPath(r.URL.Path) || isSnapshotHandoffAttestationPath(r.URL.Path)) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		// Peer gateway requests are authorized inside handlePeerGateway with a
 		// trusted-Main-peer signature bound to one live route lease.
-		if isPeerGatewayPath(r.URL.Path) {
+		if isPeerGatewayPath(r.URL.Path) || isSnapshotHandoffTransportPath(r.URL.Path) || isPeerEnrollmentTransportPath(r.URL.Path) || isLinkCommandTransportPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -652,28 +631,20 @@ func (s *Server) withControlAuth(next http.Handler) http.Handler {
 	})
 }
 
-func isSnapshotHandoffReceiptPath(path string) bool {
-	if !strings.HasPrefix(path, "/api/volumes/") {
-		return false
-	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
-	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "receipt"
-}
-
-func isSnapshotHandoffAttestationPath(path string) bool {
-	if !strings.HasPrefix(path, "/api/volumes/") {
-		return false
-	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/volumes/"), "/"), "/")
-	return len(parts) == 6 && parts[0] != "" && parts[1] == "snapshots" && parts[2] != "" && parts[3] == "handoffs" && parts[4] != "" && parts[5] == "attestations"
-}
-
 func isPeerGatewayPath(path string) bool {
-	return strings.HasPrefix(path, "/api/peer-gateway/")
+	return strings.HasPrefix(path, peerGatewayPathPrefix)
 }
 
-func isWorkerHandoffPath(path string) bool {
-	return path == "/api/worker-handoffs" || strings.HasPrefix(path, "/api/worker-handoffs/")
+func isSnapshotHandoffTransportPath(path string) bool {
+	return strings.HasPrefix(path, snapshotHandoffPathPrefix)
+}
+
+func isPeerEnrollmentTransportPath(path string) bool {
+	return path == peerPairingClaimPath || strings.HasPrefix(path, guestInventoryPathPrefix)
+}
+
+func isLinkCommandTransportPath(path string) bool {
+	return strings.HasPrefix(path, linkCommandPathPrefix)
 }
 
 func isPasskeyAuthenticationPath(path string) bool {
@@ -694,25 +665,10 @@ func (s *Server) hasControlAuthorization(r *http.Request) bool {
 }
 
 func isControlPlanePath(path string) bool {
-	if path == "/api/replication/peers" {
-		return true
-	}
-	for _, prefix := range []string{"/v1", "/api/nodes", "/api/computers", "/api/pairing/tokens", "/api/inventories", "/api/runtime", "/api/route-leases", "/api/loads", "/api/worker-handoffs", "/api/ingress", "/api/events", "/api/engines", "/api/volumes", "/api/display", "/api/disks", "/api/drives", "/api/registry"} {
-		if path == prefix || strings.HasPrefix(path, prefix+"/") {
-			return true
-		}
-	}
-	for _, prefix := range []string{"/api/pockets"} {
-		if path == prefix || strings.HasPrefix(path, prefix+"/") {
-			return true
-		}
-	}
-	for _, prefix := range []string{"/api/entity", "/api/account-links", "/api/quarantine", "/api/grants", "/api/routes", "/api/deliveries", "/api/canonical-events", "/api/audit"} {
-		if path == prefix || strings.HasPrefix(path, prefix+"/") {
-			return true
-		}
-	}
-	return strings.HasPrefix(path, "/api/nodes/") && strings.Contains(path, "/endpoints")
+	// /api has no production routes and cannot be selected by an external
+	// Interface. Keep the guard as defense-in-depth for test-only migration
+	// fixtures while those lower-level handler tests are retired.
+	return path == "/v1" || strings.HasPrefix(path, "/v1/") || path == "/api" || strings.HasPrefix(path, "/api/")
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -760,87 +716,6 @@ func (s *Server) recordPocketIntent(pocket PocketRecord) {
 		"itemCount": len(intent.Items), "applicationId": intent.ApplicationID,
 	})
 	control.recordReplicationValue("POCKET_INTENT_UPDATED", pocket.PocketID, entity.ID, intent)
-}
-
-func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/sync/events" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	if r.Method == http.MethodPost {
-		s.ingestSyncEvents(w, r)
-		return
-	}
-
-	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 0 {
-			http.Error(w, "invalid limit", http.StatusBadRequest)
-			return
-		}
-		limit = parsed
-	}
-	afterID := r.URL.Query().Get("after")
-	events := s.controlEvents.ListControlEvents(afterID, limit)
-	waited := false
-	if len(events) == 0 && r.URL.Query().Get("waitMs") != "" {
-		waitMs, err := strconv.Atoi(r.URL.Query().Get("waitMs"))
-		if err != nil || waitMs < 0 || waitMs > 30000 {
-			http.Error(w, "invalid waitMs", http.StatusBadRequest)
-			return
-		}
-		if waitMs > 0 {
-			waited = true
-			waitContext, cancel := context.WithTimeout(r.Context(), time.Duration(waitMs)*time.Millisecond)
-			waitedEvents, waitErr := s.controlEvents.WaitForControlEvents(waitContext, afterID, limit)
-			cancel()
-			if waitErr == nil {
-				events = waitedEvents
-			}
-		}
-	}
-	nextCursor := ""
-	if len(events) > 0 {
-		nextCursor = events[len(events)-1].ID
-	}
-	writeJSON(w, map[string]any{"events": events, "nextCursor": nextCursor, "waited": waited}, http.StatusOK)
-}
-
-func (s *Server) ingestSyncEvents(w http.ResponseWriter, r *http.Request) {
-	var input SyncEventBatchInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid sync event payload", http.StatusBadRequest)
-		return
-	}
-	if input.SourceNodeID == "" {
-		http.Error(w, "sourceNodeId is required", http.StatusBadRequest)
-		return
-	}
-	result, err := s.controlEvents.IngestControlEvents(input)
-	if err != nil {
-		switch {
-		case errors.Is(err, ErrNodeNotFound):
-			http.Error(w, err.Error(), http.StatusNotFound)
-		case errors.Is(err, ErrNodeNotTrusted):
-			http.Error(w, err.Error(), http.StatusForbidden)
-		case errors.Is(err, ErrInvalidControlEvent):
-			http.Error(w, err.Error(), http.StatusBadRequest)
-		default:
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-		return
-	}
-	if err := s.materializeLinkContextEvents(r.Context(), result.Ingested); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, result, http.StatusCreated)
 }
 
 func (s *Server) materializeLinkContextEvents(ctx context.Context, events []ControlEvent) error {
@@ -1025,21 +900,18 @@ func (s *Server) discovery() NodeDiscovery {
 			"sync.deliveryRetry",
 		},
 		Endpoints: map[string]string{
-			"discovery":      "/api/discovery",
-			"identity":       "/api/identity",
-			"pockets":        "/api/pockets",
-			"pairingToken":   "/api/pairing/tokens",
-			"pairingClaim":   "/api/pairing/claim",
-			"nodes":          "/api/nodes",
-			"computers":      "/api/computers",
-			"inventories":    "/api/inventories",
-			"localInventory": "/api/inventories/local",
-			"syncEvents":     "/api/sync/events",
-			"replication":    "/api/replication/events",
-			"loads":          "/api/loads",
-			"workerHandoff":  "/api/worker-handoffs",
-			"ingress":        "/api/ingress",
-			"peerGateway":    "/api/peer-gateway/{routeLeaseId}/{path}",
+			"discovery":         "/.well-known/xallet-node",
+			"entity":            "/v1/entity",
+			"connections":       "/v1/connections",
+			"connectionActions": "/v1/connections/actions",
+			"computers":         "/v1/computers",
+			"pockets":           "/v1/pockets",
+			"loads":             "/v1/loads",
+			"operations":        "/v1/operations/{operationId}",
+			"pairingClaim":      peerPairingClaimPath,
+			"guestInventory":    guestInventoryBasePath + "/{parentNodeId}/{guestComputerId}",
+			"linkCommands":      linkCommandBasePath,
+			"peerGateway":       peerGatewayBasePath + "/{routeLeaseId}/{path}",
 		},
 	}
 }

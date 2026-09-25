@@ -47,3 +47,28 @@ func NewPairingHandler(source PairingSource) http.Handler {
 		writeInterfaceResponse(w, r, response, err)
 	})
 }
+
+// NewPairingClaimTransportHandler exposes only the one-time, signed peer
+// claim operation. Pairing-token creation remains a product action under v1.
+func NewPairingClaimTransportHandler(path string, source PairingSource) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if source == nil {
+			http.Error(w, "pairing source unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		body, ok := readInterfaceBody(w, r)
+		if !ok {
+			return
+		}
+		response, err := source.ClaimPairing(r.Context(), body)
+		writeInterfaceResponse(w, r, response, err)
+	})
+}

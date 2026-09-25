@@ -69,7 +69,7 @@ func ParsePocketYAML(payload []byte) (PocketInput, error) {
 }
 
 // decodePocketInput keeps JSON API clients source-compatible while allowing
-// a versioned Pocket YAML resource to be submitted directly to /api/pockets.
+// a versioned Pocket YAML resource to be submitted through /v1/pockets.
 func decodePocketInput(w http.ResponseWriter, r *http.Request, value *PocketInput) bool {
 	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 	switch mediaType {

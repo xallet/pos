@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { XalletNodeRecord } from '@xallet/runtime-core';
+import type { XalletV1Connection } from '@xallet/runtime-core';
 
 type HubRuntimeState = {
   linkNode: {
@@ -13,7 +13,7 @@ type HubRuntimeState = {
     lastSyncAt?: string;
     lastError?: string;
   };
-  peers: XalletNodeRecord[];
+  peers: XalletV1Connection[];
 };
 
 export default function App() {
@@ -76,12 +76,16 @@ export default function App() {
           <p className="empty">No peers loaded yet.</p>
         ) : (
           peers.map((peer) => (
-            <article key={peer.nodeId} className="peer-row">
+            <article key={peer.id} className="peer-row">
               <div>
-                <strong>{peer.nodeId}</strong>
-                <span>{peer.nodeKind ? `${peer.nodeKind} / ` : ''}{peer.peerRole} / {peer.placement} / {peer.platform}</span>
+                <strong>{peer.name}</strong>
+                <span>
+                  {peer.kind}
+                  {peer.provider ? ` / ${peer.provider}` : ''}
+                  {peer.computerId ? ` / ${peer.computerId}` : ''}
+                </span>
               </div>
-              <em>{peer.trustLevel}</em>
+              <em>{peer.status}</em>
             </article>
           ))
         )}

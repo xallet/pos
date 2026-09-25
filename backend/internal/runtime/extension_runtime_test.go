@@ -98,14 +98,7 @@ func TestCompiledInFactoryResolvesByDriverRatherThanImplementationID(t *testing.
 
 func TestDefaultCompositionSelectsV1ExtensionWithoutSelectingPackages(t *testing.T) {
 	catalog := NewCatalog(nil)
-	legacy := testAPIExtensionManifest()
-	legacy.ID = "xallet.io/api-legacy"
-	legacy.Driver = "http-legacy"
-	legacy.Executable = ""
-	legacy.Default = false
-	legacy.Modes = []extension.Mode{extension.ModeCompiledIn}
-	legacy.Contributions = []extension.Contribution{{ID: "http-routes", Point: extension.PointAPIInterface, ContractVersion: extension.Version, HostOperations: []string{"interface.http"}}}
-	catalog.extensionEntries = []ExtensionManifest{testAPIExtensionManifest(), legacy}
+	catalog.extensionEntries = []ExtensionManifest{testAPIExtensionManifest()}
 	catalog.pluginEntries = []PluginManifest{{ID: "xallet.io/api-v1", Version: "1.0.0"}, {ID: "example.io/observer", Version: "1.0.0"}}
 	composition := DefaultRuntimeComposition(catalog)
 	if composition.Configured || len(composition.Extensions) != 1 || composition.Extensions[0].Mode != extension.ModeCompiledIn {

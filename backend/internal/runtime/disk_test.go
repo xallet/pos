@@ -160,7 +160,7 @@ func TestDeleteDiskRefusesWhenAttached(t *testing.T) {
 func TestDiskAPI(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/disks",
 		strings.NewReader(`{"name":"api-disk","size":"5G","placement":"vm"}`))

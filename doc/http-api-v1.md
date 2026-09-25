@@ -4,9 +4,8 @@
 registry-backed default is a compiled-in extension; a composition may instead
 select its separately supervised `process-ipc` artifact. Both bindings present
 one product-level HTTP API to mobile, CLI, browser-link, agent, and trusted
-remote clients. It is independent of the `xallet.io/api-legacy` compatibility
-extension: a composition may expose either or both without changing the
-control plane.
+remote clients. The retired `/api` compatibility interface is no longer
+registered or distributed.
 
 The daemon owns the HTTP listener, TLS, CORS, bearer-token checks, and audit
 boundary. The plugin only presents product views through a narrow internal
@@ -19,8 +18,13 @@ At the runtime boundary, a Computer-level Node can have an `xalletd` Main peer
 (Host Node) or Sync peer (Guest Node). Desktop, browser, and mobile clients are
 Link peers attached through a Node. `/v1` deliberately presents these as
 Computers, Connections, Capabilities, and Activity—not as provider mechanics.
-The low-level Node/Peer registration protocol remains documented in the
-[standalone `/api` reference](http-api.md).
+Low-level Node/Peer synchronization remains a separate versioned transport
+contract rather than a product HTTP collection. Its HTTP-carried peer gateway
+uses the `/rpc/xallet.peer.v1/route-leases/...` namespace. Signed pairing
+claims and Guest inventory reports use `/rpc/xallet.peer.v1/...`; signed Link
+command polling uses `/rpc/xallet.link.v1/commands/...`; signed snapshot
+handoff callbacks use `/rpc/xallet.storage.v1/volumes/...`. These are protocol
+transports, not public product collections.
 
 The machine-readable contract is available from every daemon at:
 
@@ -288,19 +292,16 @@ more old Loads than `maxUnavailable`; every new batch waits for readiness. A
 timed-out or unhealthy replacement becomes a failed operation and the backend
 restores the prior healthy revision.
 
-The existing [`/api` reference](http-api.md) remains an implementation and
-compatibility reference while clients migrate to `/v1`.
-
 ## Interface composition
 
-`xalletd` starts with both built-in interfaces enabled. A host embedding the
-runtime can select a different public surface before it builds its router:
+`xalletd` starts with `xallet-api-v1` enabled. A host embedding the runtime can
+replace it with another admitted Interface before it builds its router:
 
 ```go
 server.SetInterfacePlugins(runtime.NewV1InterfacePlugin())
 ```
 
-That leaves `/.well-known/xallet-node`, `/healthz`, and `/v1` available while
-the legacy `/api` and `/ingress` compatibility routes are not mounted. This
-changes only presentation: lifecycle, permissions, approvals, audit, and
-provider boundaries remain in the Xallet control plane.
+The Kernel always retains `/.well-known/xallet-node`, `/healthz`, and its
+authenticated peer-transport boundary. Interface selection changes only
+presentation: lifecycle, permissions, approvals, audit, and provider
+boundaries remain in the Xallet control plane.

@@ -19,7 +19,12 @@ import (
 	"time"
 )
 
-const guestEnrollmentPurpose = "guest-enrollment"
+const (
+	guestEnrollmentPurpose   = "guest-enrollment"
+	peerPairingClaimPath     = "/rpc/xallet.peer.v1/pairing/claim"
+	guestInventoryBasePath   = "/rpc/xallet.peer.v1/guest-inventories"
+	guestInventoryPathPrefix = guestInventoryBasePath + "/"
+)
 
 func (s *Supervisor) prepareVirtualMachineGuestEnrollment(load Manifest, driver *Driver) (string, error) {
 	if driver == nil || driver.Kind != DriverVirtualMachine || driver.Hypervisor != HypervisorQEMU {
@@ -55,8 +60,8 @@ func (s *Supervisor) prepareVirtualMachineGuestEnrollment(load Manifest, driver 
 		EntityID:        token.EntityID,
 		ParentNodeID:    token.ParentNodeID,
 		GuestComputerID: token.GuestComputerID,
-		ClaimURL:        controlURL + "/api/pairing/claim",
-		InventoryURL:    controlURL + "/api/nodes/" + url.PathEscape(token.ParentNodeID) + "/computer/guests/" + url.PathEscape(token.GuestComputerID) + "/inventory",
+		ClaimURL:        strings.TrimRight(controlURL, "/") + peerPairingClaimPath,
+		InventoryURL:    strings.TrimRight(controlURL, "/") + guestInventoryBasePath + "/" + url.PathEscape(token.ParentNodeID) + "/" + url.PathEscape(token.GuestComputerID),
 		ExpiresAt:       token.ExpiresAt,
 	}
 	encoded, err := json.Marshal(bootstrap)
@@ -360,22 +365,6 @@ func guestInventoryAdmissionPayload(guestComputerID string, input GuestInventory
 		strconv.FormatInt(input.Inventory.ObservedAt.UTC().UnixNano(), 10),
 		string(inventory),
 	}, "\n")
-}
-
-func isGuestEnrollmentInventoryPath(requestURL *url.URL) bool {
-	parts := nodePathParts(requestURL)
-	return len(parts) >= 5 && parts[0] != "" && parts[1] == "computer" && parts[2] == "guests" && parts[len(parts)-1] == "inventory" && strings.Join(parts[3:len(parts)-1], "/") != ""
-}
-
-func nodePathParts(requestURL *url.URL) []string {
-	raw := strings.TrimPrefix(requestURL.EscapedPath(), "/api/nodes/")
-	parts := strings.Split(raw, "/")
-	for index, value := range parts {
-		if decoded, err := url.PathUnescape(value); err == nil {
-			parts[index] = decoded
-		}
-	}
-	return parts
 }
 
 // ParseGuestEnrollmentBootstrap validates the small secret handoff read by a

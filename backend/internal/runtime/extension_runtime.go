@@ -150,9 +150,6 @@ func defaultCompiledExtensionFactories() map[string]CompiledExtensionFactory {
 		"http-v1": func(_ context.Context, manifest ExtensionManifest, _ extension.Selection) (extensionhost.Factory, error) {
 			return httpbinding.New(manifest.Descriptor(), NewV1InterfacePlugin())
 		},
-		"http-legacy": func(_ context.Context, manifest ExtensionManifest, _ extension.Selection) (extensionhost.Factory, error) {
-			return httpbinding.New(manifest.Descriptor(), NewLegacyCompatibilityInterfacePlugin())
-		},
 	}
 }
 

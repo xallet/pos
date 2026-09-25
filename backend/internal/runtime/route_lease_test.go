@@ -147,7 +147,7 @@ func TestRouteLeaseAPIListsByPocket(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert route lease: %v", err)
 	}
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 	request := httptest.NewRequest(http.MethodGet, "/api/route-leases?pocketId=pocket-api&hostname=api.pocket-api.xt", nil)
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)

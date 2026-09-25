@@ -210,7 +210,7 @@ spec: {}
 
 func TestServerCreatesPocketFromYAMLResource(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`
 apiVersion: xallet.io/v1alpha1
 kind: Pocket
@@ -237,7 +237,7 @@ spec:
 
 func TestServerRejectsMismatchedPocketYAMLMetadataID(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	pocketID := uuid.NewString()
 	request := httptest.NewRequest(http.MethodPut, "/api/pockets/"+pocketID, strings.NewReader(`
 apiVersion: xallet.io/v1alpha1
@@ -257,7 +257,7 @@ spec: {}
 
 func TestServerRejectsLegacyPackageAndProcessItems(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	for _, body := range []string{
 		`{"name":"legacy-package","items":[{"id":"ffmpeg","kind":"package"}]}`,
 		`{"name":"legacy-process","items":[{"id":"worker","kind":"process"}]}`,
@@ -274,7 +274,7 @@ func TestServerRejectsLegacyPackageAndProcessItems(t *testing.T) {
 
 func TestServerRejectsLegacyPocketSetupJSON(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{"name":"legacy-setup","setup":{"managers":[{"id":"homebrew"}]}}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()

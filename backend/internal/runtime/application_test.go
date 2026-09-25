@@ -398,7 +398,7 @@ func TestApplicationStoreGeneratesAndPreservesVolumeUUID(t *testing.T) {
 
 func TestApplicationVolumeAPIUsesInternalUUID(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	spec := PocketSpec{
 		Name:    "volume-api",
 		Volumes: map[string]PocketVolumeSpec{"data": {Driver: "xallet-local"}},
@@ -499,7 +499,7 @@ func TestApplicationPlannerRejectsEngineLocalNetworkAcrossEngines(t *testing.T) 
 func TestApplicationsEndpointIsRemoved(t *testing.T) {
 	catalog := NewCatalog(nil)
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	for _, path := range []string{"/api/applications", "/api/applications/plan", "/api/applications/demo"} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		response := httptest.NewRecorder()
@@ -512,7 +512,7 @@ func TestApplicationsEndpointIsRemoved(t *testing.T) {
 
 func TestPocketItemsEndpointReportsCanonicalPocketHealth(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	pocketID := uuid.NewString()
 	request := httptest.NewRequest(http.MethodPost, "/api/pockets", strings.NewReader(`{"id":"`+pocketID+`","items":[{"id":"worker","kind":"worker","source":"worker"}]}`))
 	response := httptest.NewRecorder()

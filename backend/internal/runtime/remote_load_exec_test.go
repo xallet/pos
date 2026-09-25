@@ -97,7 +97,7 @@ func TestRemoteLoadExecRequiresSignatureApprovalAndSingleUseNonce(t *testing.T) 
 	engine := &remoteExecTestEngine{fakeContainerEngine: &fakeContainerEngine{id: EngineDocker, mu: &sync.Mutex{}, ops: &[]string{}}, output: "command output"}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetOCIRuntime(nil, NewContainerEngineRegistry(engine))
-	server := NewServer(HostDesktop, NewCatalog([]Manifest{load}), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog([]Manifest{load}), store, supervisor)
 	persistedPlacement, err := control.GetLoadPlacement(load.ID)
 	if err != nil {
 		t.Fatal(err)

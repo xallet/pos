@@ -43,7 +43,7 @@ func TestGuestEnrollmentClaimsBindsAndPublishesInventory(t *testing.T) {
 	}
 
 	parentSupervisor := NewSupervisor(t.TempDir(), HostDesktop, parentStore, &fakeRunner{})
-	parentServer := NewServer(HostDesktop, NewCatalog(nil), parentStore, parentSupervisor)
+	parentServer := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), parentStore, parentSupervisor)
 	parentHTTP := httptest.NewServer(parentServer.Routes())
 	defer parentHTTP.Close()
 	parentServer.SetControlAdvertiseURL(parentHTTP.URL)
@@ -70,7 +70,7 @@ func TestGuestEnrollmentClaimsBindsAndPublishesInventory(t *testing.T) {
 	guestSupervisor := NewSupervisor(t.TempDir(), HostDesktop, guestStore, &fakeRunner{})
 	podman := EngineInventory{EngineID: EnginePodman, Available: true, Health: "healthy", Capabilities: []string{"image.oci"}, ObservedAt: now}
 	guestSupervisor.SetOCIRuntime(NewEngineRegistry(staticEngineProbe{inventory: podman}), NewContainerEngineRegistry())
-	guestServer := NewServer(HostDesktop, NewCatalog(nil), guestStore, guestSupervisor)
+	guestServer := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), guestStore, guestSupervisor)
 	guestNode, err := guestServer.ClaimGuestEnrollment(context.Background(), bootstrap)
 	if err != nil {
 		t.Fatalf("claim guest enrollment: %v", err)
@@ -122,7 +122,7 @@ func TestQEMUVirtualMachineReceivesGuestEnrollmentFirmwareBootstrap(t *testing.T
 	manager := newFakeVirtualMachineManager(HypervisorQEMU)
 	supervisor := newDiskTestSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetVirtualMachineManagers(map[VMHypervisor]VirtualMachineManager{HypervisorQEMU: manager})
-	server := NewServer(HostDesktop, NewCatalog([]Manifest{load}), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog([]Manifest{load}), store, supervisor)
 	server.SetControlAdvertiseURL("https://parent.example")
 	if _, err := supervisor.Start(context.Background(), load); err != nil {
 		t.Fatalf("start guest virtual machine: %v", err)
@@ -136,7 +136,7 @@ func TestQEMUVirtualMachineReceivesGuestEnrollmentFirmwareBootstrap(t *testing.T
 		t.Fatalf("read parent-side bootstrap: %v", err)
 	}
 	bootstrap, err := ParseGuestEnrollmentBootstrap(body)
-	if err != nil || bootstrap.GuestComputerID != guestComputerID(load.ID) || bootstrap.ClaimURL != "https://parent.example/api/pairing/claim" {
+	if err != nil || bootstrap.GuestComputerID != guestComputerID(load.ID) || bootstrap.ClaimURL != "https://parent.example"+peerPairingClaimPath {
 		t.Fatalf("unexpected VM bootstrap: %+v, %v", bootstrap, err)
 	}
 	args, err := qemuRuntimeArgs(manager.starts[0], "arm64")

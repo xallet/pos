@@ -283,7 +283,7 @@ func TestDisplaySurfaceAPIControlsNativeSurface(t *testing.T) {
 
 	catalog := NewCatalog(nil)
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop,
 		catalog,
 		store,
@@ -324,7 +324,7 @@ func TestDisplaySurfaceAPIRequiresControlAuthorization(t *testing.T) {
 
 	catalog := NewCatalog(nil)
 	store := NewStore(HostDesktop, catalog)
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop,
 		catalog,
 		store,

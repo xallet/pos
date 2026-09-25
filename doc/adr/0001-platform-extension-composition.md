@@ -256,11 +256,10 @@ All process-backed contribution calls pass through the host's active-generation
 and admission gate; a retained runtime reference cannot bypass replacement or
 revocation.
 
-`xallet.io/api-legacy` is a separate compiled-in compatibility contribution
-for the old `/api` surface. On a fresh registry-backed daemon,
-`DefaultRuntimeComposition` selects only `xallet.io/api-v1`; legacy surfaces
-are selected intentionally only when persisted in `RuntimeComposition`.
-Interface contributions are never mounted directly by the Kernel constructor.
+The former `xallet.io/api-legacy` contribution and its `/api` presentation
+surface have been retired. `DefaultRuntimeComposition` selects
+`xallet.io/api-v1`; Interface contributions are never mounted directly by the
+Kernel constructor.
 
 The host detects prefix conflicts before either conflicting extension starts.
 Existing Package-manifest HTTP replacement remains a transitional seam for

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 // LinkCommandSource is the narrow signed-command facade for Link peers. The
@@ -15,6 +16,17 @@ type LinkCommandSource interface {
 }
 
 func NewLinkCommandHandler(source LinkCommandSource) http.Handler {
+	return newLinkCommandHandler("/api/link/commands", source)
+}
+
+// NewLinkCommandTransportHandler exposes the signed Link command queue under
+// a versioned transport namespace rather than the retired public API.
+func NewLinkCommandTransportHandler(prefix string, source LinkCommandSource) http.Handler {
+	return newLinkCommandHandler(prefix, source)
+}
+
+func newLinkCommandHandler(prefix string, source LinkCommandSource) http.Handler {
+	prefix = strings.TrimRight(prefix, "/")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if source == nil {
 			http.Error(w, "Link command source unavailable", http.StatusServiceUnavailable)
@@ -31,9 +43,9 @@ func NewLinkCommandHandler(source LinkCommandSource) http.Handler {
 		var response InterfaceResponse
 		var err error
 		switch r.URL.Path {
-		case "/api/link/commands/poll":
+		case prefix + "/poll":
 			response, err = source.PollLinkCommands(r.Context(), body)
-		case "/api/link/commands/results":
+		case prefix + "/results":
 			response, err = source.CompleteLinkCommand(r.Context(), body)
 		default:
 			http.NotFound(w, r)

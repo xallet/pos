@@ -11,10 +11,9 @@ versioned invocation envelopes. Native library, Go standard-loader,
 authenticated RPC, WASM, and the other contribution points remain explicitly
 unavailable unless noted below.
 
-The default interface composition selects only `xallet.io/api-v1`.
-`xallet.io/api-legacy` is kept as an explicit compatibility extension and is
-not selected by default in new installs; operators can add it through
-`RuntimeComposition` without changing daemon code.
+The default interface composition selects only `xallet.io/api-v1`. The former
+`xallet.io/api-legacy` compatibility extension has been removed and cannot be
+selected through `RuntimeComposition`.
 
 The accepted product boundary and implementation rules are in
 [ADR 0001: Platform extensions are a separate declarative composition plane](../adr/0001-platform-extension-composition.md).

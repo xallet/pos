@@ -74,7 +74,7 @@ func TestEntityIngressRoutesOnlyToFreshHealthyLoadEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	var upstreamPath, ingressHeader string
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop, catalog, store,
 		NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}),
 	)

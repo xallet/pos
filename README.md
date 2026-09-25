@@ -184,7 +184,7 @@ The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON
 `RuntimeComposition` file to select the Packages and capabilities active for a
 specific Computer. Inspect the resolved composition at
-`GET /api/registry/composition`.
+`GET /v1/composition`.
 
 Development profiles live under `infra/registry/compositions/`: `minimal`,
 `desktop`, `guest`, `server`, and `development`. For example:
@@ -197,7 +197,6 @@ XALLET_ROOT=.. XALLET_COMPOSITION=infra/registry/compositions/minimal.xallet.yam
 Useful references:
 
 - [Xallet API v1](doc/http-api-v1.md)
-- [Standalone HTTP API](doc/http-api.md)
 - [Pockets and Runtime Interfaces](doc/pockets-runtime-interfaces.md)
 - [Software Package Model](doc/software-package-model.md)
 - [Computer Runtime Model](doc/computer-runtime-model.md)

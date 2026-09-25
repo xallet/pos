@@ -59,14 +59,15 @@ export class XalletHostTransport {
   }
 
   async claimPairing(input: XalletPairingClaimInput): Promise<XalletPairingClaimResult> {
-    return this.request(this.endpoint('pairingClaim', '/api/pairing/claim'), {
+    return this.request(this.endpoint('pairingClaim', '/rpc/xallet.peer.v1/pairing/claim'), {
       method: 'POST',
       body: JSON.stringify(input),
     });
   }
 
   async reportNodeSeen(nodeId: string, input: XalletNodeRecordInput): Promise<XalletNodeRecord> {
-    return this.request(this.endpoint('nodeSeen', `/api/nodes/${encodeURIComponent(nodeId)}`), {
+    const endpoint = this.endpoint('nodeSeen').replace('{nodeId}', encodeURIComponent(nodeId));
+    return this.request(endpoint, {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -75,18 +76,22 @@ export class XalletHostTransport {
   async readEvents(after?: string, limit = 100): Promise<XalletSyncEventPage> {
     const query = new URLSearchParams({ limit: String(limit) });
     if (after) query.set('after', after);
-    return this.request(`${this.endpoint('syncEvents', '/api/sync/events')}?${query}`);
+    return this.request(`${this.endpoint('syncEvents')}?${query}`);
   }
 
   async sendEvents(input: XalletSyncEventBatchInput): Promise<XalletSyncEventBatchResult> {
-    return this.request(this.endpoint('syncEvents', '/api/sync/events'), {
+    return this.request(this.endpoint('syncEvents'), {
       method: 'POST',
       body: JSON.stringify(input),
     });
   }
 
-  private endpoint(name: string, fallback: string) {
-    return this.discovery?.endpoints[name] ?? fallback;
+  private endpoint(name: string, fallback?: string) {
+    const endpoint = this.discovery?.endpoints[name] ?? fallback;
+    if (!endpoint) {
+      throw new XalletHostTransportError(`Xallet host does not advertise the ${name} transport.`);
+    }
+    return endpoint;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {

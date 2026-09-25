@@ -74,7 +74,7 @@ The first implementation should stay small:
 - Expose `GET /api/identity` for the local node ID and public key.
 - Expose `POST /api/pairing/tokens` to mint short-lived pairing tokens scoped to
   an entity and optional allowed peer roles.
-- Expose `POST /api/pairing/claim` so a node can claim a token with its node
+- Expose `POST /rpc/xallet.peer.v1/pairing/claim` so a node can claim a token with its node
   descriptor and Ed25519 signature, then be registered as `trustLevel=paired`.
 - Keep pairing tokens ephemeral and in memory; the durable result is the paired
   node record plus the emitted control event.
@@ -92,7 +92,7 @@ The first implementation should stay small:
 - Add local link-node identity storage to the browser hub using an Ed25519 key
   pair persisted in extension storage.
 - Add host discovery against `/.well-known/xallet-node`, signed pairing claims
-  against `/api/pairing/claim`, and scoped browser link capabilities.
+  against `/rpc/xallet.peer.v1/pairing/claim`, and scoped browser link capabilities.
 - Treat browser-use as a hub built-in because tabs, page context, scripting,
   DOM extraction, and screenshots are default capabilities of a browser link
   node, not a separate node.

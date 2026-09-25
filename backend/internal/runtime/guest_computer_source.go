@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	httpinterface "github.com/akive/xallet/backend/interfaces/http"
 )
@@ -50,8 +51,8 @@ func (source guestComputerInterfaceSource) CreateGuestEnrollment(_ context.Conte
 	return guestComputerSourceJSON(http.StatusCreated, GuestEnrollmentBootstrap{
 		Token: token.Token, EntityID: token.EntityID, ParentNodeID: token.ParentNodeID,
 		GuestComputerID: token.GuestComputerID,
-		ClaimURL:        source.server.controlAdvertiseURL + "/api/pairing/claim",
-		InventoryURL:    source.server.controlAdvertiseURL + "/api/nodes/" + url.PathEscape(token.ParentNodeID) + "/computer/guests/" + url.PathEscape(token.GuestComputerID) + "/inventory",
+		ClaimURL:        strings.TrimRight(source.server.controlAdvertiseURL, "/") + peerPairingClaimPath,
+		InventoryURL:    strings.TrimRight(source.server.controlAdvertiseURL, "/") + guestInventoryBasePath + "/" + url.PathEscape(token.ParentNodeID) + "/" + url.PathEscape(token.GuestComputerID),
 		ExpiresAt:       token.ExpiresAt,
 	})
 }

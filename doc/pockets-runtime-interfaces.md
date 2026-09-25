@@ -636,7 +636,7 @@ Nearby client; it never means the archive was transmitted, imported, or that
 the workload may move. After the approved receiver Link peer has verified the
 signed handoff and put the bytes in its own private inbox, it submits a signed
 receipt to `POST`
-`/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/receipt`.
+`/rpc/xallet.storage.v1/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/receipt`.
 Xallet records the handoff as `received`; that proves receipt by the selected
 Link peer, not target-Computer import, restore, or placement. After expiry it
 becomes `expired`; cancellation is explicit and becomes `cancelled`. The
@@ -645,7 +645,7 @@ file bytes and are audited.
 
 The target Computer's local storage provider then posts a signed generic
 attestation to `POST`
-`/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/attestations`.
+`/rpc/xallet.storage.v1/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/attestations`.
 Only `imported` after `received`, and `restored` after `imported`, are valid.
 These attestations bind the source snapshot digest and receiver receipt to the
 target Computer key, but carry no local artifact reference. They do not move

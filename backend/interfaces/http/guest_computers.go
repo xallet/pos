@@ -93,3 +93,47 @@ func NewGuestComputerHandler(source GuestComputerSource) http.Handler {
 		writeInterfaceResponse(w, r, response, err)
 	})
 }
+
+// NewGuestInventoryTransportHandler accepts only a signed guest inventory
+// report. Enrollment creation, binding, and runtime resolution remain product
+// or Kernel SDK actions and are not exposed on this transport.
+func NewGuestInventoryTransportHandler(prefix string, source GuestComputerSource) http.Handler {
+	prefix = strings.TrimRight(prefix, "/") + "/"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if source == nil {
+			http.Error(w, "guest Computer source unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		escapedPath := r.URL.EscapedPath()
+		if !strings.HasPrefix(escapedPath, prefix) {
+			http.NotFound(w, r)
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(escapedPath, prefix), "/")
+		parts := strings.Split(path, "/")
+		if len(parts) != 2 {
+			http.NotFound(w, r)
+			return
+		}
+		for index, part := range parts {
+			decoded, err := url.PathUnescape(part)
+			if err != nil || decoded == "" {
+				http.NotFound(w, r)
+				return
+			}
+			parts[index] = decoded
+		}
+		body, ok := readInterfaceBody(w, r)
+		if !ok {
+			return
+		}
+		response, err := source.AcceptGuestInventory(r.Context(), GuestComputerRequest{
+			NodeID: parts[0], GuestID: parts[1], Action: "inventory", Body: body,
+		})
+		writeInterfaceResponse(w, r, response, err)
+	})
+}

@@ -20,6 +20,7 @@ import type {
   XalletNodeRecordInput,
   XalletPairingClaimResult,
   XalletSyncEventBatchResult,
+  XalletV1Connection,
 } from '@xallet/runtime-core';
 
 type XalletControlEventLike = {
@@ -71,7 +72,7 @@ type BrowserUseState = {
 type HubRuntimeState = {
   linkNode: BrowserLinkNodeView;
   browserUse: BrowserUseState;
-  peers: XalletNodeRecord[];
+  peers: XalletV1Connection[];
 };
 
 type LinkIdentity = {
@@ -86,6 +87,7 @@ type LinkPairing = {
   nodeId: string;
   entityId: string;
   pairedNode: XalletNodeRecord;
+  endpoints?: Record<string, string>;
   syncCursor?: string;
   pairedAt: string;
 };
@@ -204,7 +206,7 @@ export default defineBackground(() => {
   refreshActiveTab();
   setInterval(() => discoverHost().catch(() => undefined), 15000);
   setInterval(() => flushOutbox().catch(() => undefined), 10000);
-	setInterval(() => pollBrowserInbox().catch(() => undefined), 10000);
+  setInterval(() => pollBrowserInbox().catch(() => undefined), 10000);
   setInterval(() => {
     enqueueBrowserAvailability().then(() => flushOutbox()).catch(() => undefined);
   }, 30000);
@@ -453,7 +455,7 @@ export default defineBackground(() => {
       await discoverHost(pairing?.hostUrl ?? DEFAULT_HOST_URL);
       await enqueueBrowserAvailability();
       await flushOutbox();
-		await pollBrowserInbox();
+    await pollBrowserInbox();
     } catch (error) {
       applyLinkError(error instanceof Error ? error.message : String(error));
     }
@@ -497,20 +499,21 @@ export default defineBackground(() => {
       throw new Error('Entity id is required.');
     }
 
-    await discoverHost(hostUrl);
+    const discovery = await discoverHost(hostUrl);
     const identity = await getOrCreateIdentity();
     const node = buildNodeRecordInput(identity, entityId);
     const signature = await signPairingClaim(token, node, identity);
-    const claim = await hostJSON<XalletPairingClaimResult>(hostUrl, '/api/pairing/claim', {
-      token,
-      node,
-      signature,
-    });
+    const claim = await hostJSON<XalletPairingClaimResult>(
+      hostUrl,
+      discovery.endpoints.pairingClaim ?? '/rpc/xallet.peer.v1/pairing/claim',
+      { token, node, signature },
+    );
     const pairing: LinkPairing = {
       hostUrl,
       nodeId: claim.node.nodeId,
       entityId,
       pairedNode: claim.node,
+      endpoints: claim.discovery.endpoints,
       syncCursor: claim.syncCursor,
       pairedAt: new Date().toISOString(),
     };
@@ -537,8 +540,8 @@ export default defineBackground(() => {
   async function refreshPeers() {
     const hostUrl = runtimeState.linkNode.hostUrl || DEFAULT_HOST_URL;
     try {
-      const payload = await hostJSON<{ nodes: XalletNodeRecord[] }>(hostUrl, '/api/nodes');
-      runtimeState = { ...runtimeState, peers: payload.nodes ?? [] };
+      const payload = await hostJSON<{ data: XalletV1Connection[] }>(hostUrl, '/v1/connections');
+      runtimeState = { ...runtimeState, peers: payload.data ?? [] };
       updateLinkState({ lastError: undefined });
       return runtimeState.peers;
     } catch (error) {
@@ -637,7 +640,12 @@ export default defineBackground(() => {
     updateLinkState({ status: 'syncing' });
     const batch = outbox.slice(0, 25);
     const cursor = batch[batch.length - 1].id;
-    const result = await hostJSON<XalletSyncEventBatchResult>(pairing.hostUrl, '/api/sync/events', {
+    const syncEndpoint = pairing.endpoints?.syncEvents;
+    if (!syncEndpoint) {
+      updateLinkState({ status: 'paired', lastError: 'Host does not advertise a signed Link event transport.' });
+      return { ingested: [], duplicates: [], nextCursor: pairing.syncCursor };
+    }
+    const result = await hostJSON<XalletSyncEventBatchResult>(pairing.hostUrl, syncEndpoint, {
       sourceNodeId: pairing.nodeId,
       events: batch,
       cursor,
@@ -673,7 +681,8 @@ export default defineBackground(() => {
         identity,
       ),
     };
-    const response = await hostJSON<{ commands: BrowserInboxCommand[] }>(pairing.hostUrl, '/api/link/commands/poll', input);
+    const commandEndpoint = pairing.endpoints?.linkCommands ?? '/rpc/xallet.link.v1/commands';
+    const response = await hostJSON<{ commands: BrowserInboxCommand[] }>(pairing.hostUrl, `${commandEndpoint}/poll`, input);
     for (const command of response.commands ?? []) {
       if (command.contextId !== contextId || new Date(command.expiresAt).getTime() < Date.now()) continue;
       const operation = command.payload?.command;
@@ -691,7 +700,7 @@ export default defineBackground(() => {
       const resultJson = JSON.stringify(result);
       const resultOccurredAt = new Date().toISOString();
       const digest = await sha256Hex(resultJson);
-      await hostJSON(pairing.hostUrl, '/api/link/commands/results', {
+      await hostJSON(pairing.hostUrl, `${commandEndpoint}/results`, {
         nodeId: identity.nodeId,
         contextId,
         commandId: command.id,
@@ -744,12 +753,12 @@ export default defineBackground(() => {
   }
 
   async function signPairingClaim(token: string, node: XalletNodeRecordInput, identity: LinkIdentity) {
-		return signLinkPayload([
-		  'xallet-pairing-v2', token, node.nodeId ?? '', node.entityId, node.nodeKind ?? '', node.peerRole ?? '', node.parentNodeId ?? '', node.placement, node.platform, node.publicKey ?? '',
-		].join('\n'), identity);
-	}
+    return signLinkPayload([
+      'xallet-pairing-v2', token, node.nodeId ?? '', node.entityId, node.nodeKind ?? '', node.peerRole ?? '', node.parentNodeId ?? '', node.placement, node.platform, node.publicKey ?? '',
+    ].join('\n'), identity);
+  }
 
-	async function signLinkPayload(payload: string, identity: LinkIdentity) {
+  async function signLinkPayload(payload: string, identity: LinkIdentity) {
     const privateKey = await crypto.subtle.importKey(
       'pkcs8',
       base64URLToBytes(identity.privateKey),
@@ -757,7 +766,7 @@ export default defineBackground(() => {
       false,
       ['sign'],
     );
-	    const signature = await crypto.subtle.sign(
+      const signature = await crypto.subtle.sign(
       { name: 'Ed25519' } as AlgorithmIdentifier,
       privateKey,
       new TextEncoder().encode(payload),

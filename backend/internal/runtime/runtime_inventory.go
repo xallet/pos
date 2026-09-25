@@ -1324,42 +1324,35 @@ func (s *Server) PublishLocalRuntimeInventory(ctx context.Context) (HostRuntimeI
 	// Observation-only Computers are local and do not advertise control,
 	// replication, handoff, or peer-gateway endpoints.
 	if value.EntityID != "" {
-		if err := s.publishRemoteLoadEndpoint(control, value.NodeID); err != nil {
+		if err := s.publishRemoteTransportEndpoints(control, value.NodeID); err != nil {
 			return HostRuntimeInventory{}, err
 		}
 	}
 	return value, nil
 }
 
-func (s *Server) publishRemoteLoadEndpoint(control *ControlPlane, nodeID string) error {
+func (s *Server) publishRemoteTransportEndpoints(control *ControlPlane, nodeID string) error {
 	if s.controlAdvertiseURL == "" {
 		return nil
 	}
+	disabled := false
+	endpoints, err := control.ListEndpoints(nodeID)
+	if err != nil {
+		return err
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.Capability != "runtime.load.control" && endpoint.Capability != "sync.control" && endpoint.Capability != workerHandoffEndpointCapability {
+			continue
+		}
+		parsed, parseErr := url.Parse(endpoint.URL)
+		if parseErr != nil || (parsed.Path != "/api" && !strings.HasPrefix(parsed.Path, "/api/")) {
+			continue
+		}
+		if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{ID: endpoint.ID, Capability: endpoint.Capability, URL: endpoint.URL, Enabled: &disabled}); err != nil {
+			return err
+		}
+	}
 	enabled := true
-	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
-		ID:         "ep-runtime-control-" + nodeID,
-		Capability: "runtime.load.control",
-		URL:        s.controlAdvertiseURL + "/api/loads",
-		Enabled:    &enabled,
-	}); err != nil {
-		return err
-	}
-	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
-		ID:         "ep-sync-control-" + nodeID,
-		Capability: "sync.control",
-		URL:        s.controlAdvertiseURL + "/api/replication/events",
-		Enabled:    &enabled,
-	}); err != nil {
-		return err
-	}
-	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
-		ID:         "ep-worker-handoff-" + nodeID,
-		Capability: workerHandoffEndpointCapability,
-		URL:        s.controlAdvertiseURL + "/api/worker-handoffs",
-		Enabled:    &enabled,
-	}); err != nil {
-		return err
-	}
 	if endpoint := s.peerGatewayEndpointURL(); endpoint != "" {
 		parsed, err := url.Parse(endpoint)
 		if err != nil {
@@ -1381,7 +1374,7 @@ func (s *Server) publishRemoteLoadEndpoint(control *ControlPlane, nodeID string)
 	if _, err := control.UpsertEndpoint(nodeID, NodeEndpointInput{
 		ID:         "ep-xsi-handoff-" + nodeID,
 		Capability: snapshotHandoffControlCapability,
-		URL:        s.controlAdvertiseURL + "/api/volumes",
+		URL:        strings.TrimRight(s.controlAdvertiseURL, "/") + snapshotHandoffBasePath,
 		Enabled:    &enabled,
 	}); err != nil {
 		return err

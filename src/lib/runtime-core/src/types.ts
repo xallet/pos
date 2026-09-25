@@ -409,7 +409,7 @@ export type XalletNodePeer = {
 };
 
 // Peer registration is an internal control-plane operation. Product clients
-// read Nodes with their Peers through GET /api/nodes.
+// read normalized device and Computer relationships through /v1/connections.
 export type XalletNodeRecordInput = {
   nodeId?: string;
   entityId: string;
