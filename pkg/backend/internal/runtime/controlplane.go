@@ -69,6 +69,7 @@ type ControlPlane struct {
 	loadReplicaStore         packagekernel.LoadReplicaStore
 	remoteLoadLogNonceStore  packagekernel.RemoteLoadLogNonceStore
 	replicationStore         packagekernel.ReplicationStore
+	computerGraph            computerGraphRepository
 	deliveryExecutorMu       sync.RWMutex
 	deliveryExecutor         EventDeliveryExecutor
 	allowDeliveryFallback    bool
@@ -511,12 +512,27 @@ func OpenControlPlane(statePath string, store *Store, migrators ...DatabaseMigra
 		db.Close()
 		return nil, fmt.Errorf("recover interrupted control-plane operations: %w", err)
 	}
+	computerGraph, err := openComputerGraphRepository(statePath)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	cp.computerGraph = computerGraph
+	if err := cp.hydrateComputerGraphs(context.Background()); err != nil {
+		_ = computerGraph.Close()
+		db.Close()
+		return nil, err
+	}
 	return cp, nil
 }
 
 func (c *ControlPlane) Close() error {
 	c.once.Do(func() { close(c.stop) })
-	return c.db.Close()
+	var graphErr error
+	if c.computerGraph != nil {
+		graphErr = c.computerGraph.Close()
+	}
+	return errors.Join(graphErr, c.db.Close())
 }
 
 func (c *ControlPlane) migrate() error {

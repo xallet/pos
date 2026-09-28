@@ -69,3 +69,10 @@ func TestGraphRejectsUnownedContainer(t *testing.T) {
 		t.Fatal("expected a Worker Package to be rejected as a Container manager")
 	}
 }
+
+func TestGraphRejectsUnknownPackageRole(t *testing.T) {
+	graph := Graph{Packages: []Package{{ID: "package:unknown", Roles: []protocol.Role{"layer"}}}}
+	if err := graph.Validate(); err == nil {
+		t.Fatal("expected a non-product Package role to be rejected")
+	}
+}

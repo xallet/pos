@@ -55,6 +55,7 @@
   that do not name a graph object remain structured requirements.
 - When a product or nomenclature decision becomes clear, update the relevant product and architecture documentation in the same change. Treat that documentation as a durable part of the implementation.
 - Backend composition: keep `xalletd` as the identity, trust, graph, capability, event, audit, reconciliation, and plugin-supervision kernel. Provider-specific behavior is installed as Package plugins and selected through a `RuntimeComposition`; do not bundle provider implementations directly into the kernel.
+- Generic graph transactions, revisions, cursors, snapshots, and watches use the pinned CTX Go library through pkg/backend/kernel/ctxgraph. Xallet remains authoritative for graph meaning, validation, policy, and identity; see doc/adr/0002-ctx-runtime-substrate.md.
 - The Go module is `github.com/xallet/xallet`. Its monorepo source root is
   `pkg/backend/`, but that local directory is not part of any Go import path.
   Import public contracts as `github.com/xallet/xallet/protocol/...`, public

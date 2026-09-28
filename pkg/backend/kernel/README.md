@@ -11,9 +11,13 @@ there; extracted code belongs in a scoped component and communicates through
 
 The neutral graph contract is in `graph.go`. It owns the identities and
 composition rules for Packages, live Worker instances, Manager-created
-Containers, and the canonical relationship vocabulary. Runtime adapters may
-project richer observations into this graph, but provider-specific records
-remain outside the kernel until they have a neutral contract of their own.
+Containers, and the canonical relationship vocabulary. Generic graph
+mechanics are supplied by the pinned CTX library through `ctxgraph/`: CTX owns
+atomic transactions, revisions, cursors, snapshots, and watches, while its
+registered Xallet schema callback re-runs this Kernel's semantic validation.
+Runtime adapters may project richer observations into this graph, but
+provider-specific records remain outside the kernel until they have a neutral
+contract of their own. See `doc/adr/0002-ctx-runtime-substrate.md`.
 The validated Package execution chain is Organizer → Manager → Builder →
 Worker; a Manager may additionally create a Container that contains a Worker.
 Packet edges are equally deliberate: Organizer Packages observe Packets, while
@@ -94,10 +98,12 @@ and releases; action-specific authority and replication remain runtime policy.
 boundary for credentials, one-shot ceremonies, and hashed sessions. WebAuthn
 verification and recovery/passkey policy remain runtime-specific.
 
-`computer_inventory_store.go` defines the durable Computer observation
-boundary. The kernel owns the Node/Entity envelope and observation timestamp;
-the runtime validates the Package graph and adapts its versioned payload to
-SQLite or another persistence implementation.
+`computer_inventory_store.go` defines the durable non-graph Computer
+observation envelope. The kernel owns the Node/Entity envelope and observation
+timestamp; the runtime validates the Package graph, stores its semantic
+Package/Pack/Packet projection in CTX, and retains the current SQLite envelope
+for engine readiness, installation evidence, guest metadata, and other
+observations that do not yet have neutral graph contracts.
 
 `pocket.go` defines the neutral Pocket Item contract. Runtime Pocket records
 may carry provider-specific runner configuration, but persistence first passes

@@ -108,7 +108,10 @@ needs, and safe state across trusted Computers.
 on the Computer. A CLI, browser link, mobile link, SDK consumer, or another
 trusted Computer can connect to it; clients do not carry or start a daemon.
 
-The daemon observes each Computer as one privacy-safe graph:
+The daemon observes each Computer as one privacy-safe graph. Xallet defines
+the Package/Pack/Packet meaning and policy; the embedded CTX library supplies
+the generic graph transactions, revisions, cursors, snapshots, and change
+streams:
 
 ```text
 Computer
@@ -210,6 +213,7 @@ Useful references:
 - [Runtime Installation](doc/xallet-runtime-installation.md)
 - [Database Migrations](doc/database-migrations.md)
 - [Display Surfaces](doc/display-surfaces.md)
+- [CTX Runtime Substrate Decision](doc/adr/0002-ctx-runtime-substrate.md)
 
 ## Development
 

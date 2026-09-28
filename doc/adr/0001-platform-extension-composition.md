@@ -144,6 +144,7 @@ binding, not a shortcut to support or isolate the other modes.
 `xalletd` remains the owner of identity, trust, graph state, capability and
 grant checks, approvals, audit, reconciliation, durable state, and plugin
 supervision. It also owns every public HTTP listener, authentication, CORS,
+Generic graph transactions, revisions, and change streams come from CTX under ADR 0002; Xallet retains graph meaning and authority.
 reserved routes, approval/audit integration, and shutdown. An HTTP extension
 contributes routes behind the Xallet facade; it cannot bind a public listener
 or bypass the facade's policy.

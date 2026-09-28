@@ -63,6 +63,11 @@ func (graph Graph) Validate() error {
 		if len(pkg.Roles) == 0 {
 			return fmt.Errorf("Package %s must declare at least one role", pkg.ID)
 		}
+		for _, role := range pkg.Roles {
+			if !validRole(role) {
+				return fmt.Errorf("Package %s declares unsupported role %q", pkg.ID, role)
+			}
+		}
 		if _, exists := packages[pkg.ID]; exists {
 			return fmt.Errorf("Package graph contains duplicate Package %s", pkg.ID)
 		}
@@ -226,4 +231,13 @@ func hasRole(roles []protocol.Role, wanted protocol.Role) bool {
 		}
 	}
 	return false
+}
+
+func validRole(role protocol.Role) bool {
+	switch role {
+	case protocol.RoleOrganizer, protocol.RoleManager, protocol.RoleBuilder, protocol.RoleWorker:
+		return true
+	default:
+		return false
+	}
 }

@@ -7,6 +7,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/go-webauthn/webauthn v0.17.4
 	github.com/google/uuid v1.6.0
+	github.com/webong/ctx v0.0.0-20260928193547-a414fddc0dae
 	github.com/tyler-smith/go-bip39 v1.1.0
 	golang.org/x/crypto v0.52.0
 	golang.org/x/sys v0.46.0

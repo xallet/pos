@@ -545,9 +545,19 @@ func (c *ControlPlane) applyHostRuntimeInventory(value HostRuntimeInventory) err
 	if err != nil {
 		return err
 	}
-	return c.computerInventoryRepository().PutComputerInventory(packagekernel.ComputerInventoryRecord{
+	if err := c.computerInventoryRepository().PutComputerInventory(packagekernel.ComputerInventoryRecord{
 		NodeID: value.NodeID, EntityID: value.EntityID, Payload: payload, ObservedAt: value.ObservedAt,
-	})
+	}); err != nil {
+		return err
+	}
+	// CTX is the canonical graph mechanics layer. The normalized inventory
+	// record above remains the observation envelope for non-graph facts and is
+	// also the deterministic repair source if the process stops between these
+	// two durable writes.
+	if err := c.replaceComputerGraph(context.Background(), value); err != nil {
+		return fmt.Errorf("replace CTX Computer graph: %w", err)
+	}
+	return nil
 }
 
 // validateContainerOwnership makes the ownership boundary explicit in the
@@ -717,6 +727,9 @@ func (c *ControlPlane) GetHostRuntimeInventory(nodeID string) (HostRuntimeInvent
 		return HostRuntimeInventory{}, err
 	}
 	value.NodeID, value.EntityID, value.ObservedAt = record.NodeID, record.EntityID, record.ObservedAt
+	if err := c.overlayComputerGraph(context.Background(), &value); err != nil {
+		return HostRuntimeInventory{}, fmt.Errorf("load CTX Computer graph: %w", err)
+	}
 	if err := validateContainerOwnership(value.Containers); err != nil {
 		return HostRuntimeInventory{}, err
 	}
@@ -739,6 +752,9 @@ func (c *ControlPlane) ListHostRuntimeInventories() ([]HostRuntimeInventory, err
 			return nil, err
 		}
 		value.NodeID, value.EntityID, value.ObservedAt = record.NodeID, record.EntityID, record.ObservedAt
+		if err := c.overlayComputerGraph(context.Background(), &value); err != nil {
+			return nil, fmt.Errorf("load CTX Computer graph: %w", err)
+		}
 		if err := validateContainerOwnership(value.Containers); err != nil {
 			return nil, err
 		}

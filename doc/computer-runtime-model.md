@@ -100,8 +100,13 @@ Package boundary.
 
 The Packet set is replaced on each Computer refresh. A Packet omitted by the
 next observation is removed instead of remaining as stale environment state.
-The normalized Packet branch is persisted with the Computer inventory, so
-every interface reads the same graph after restart.
+The normalized Package/Pack/Packet projection is stored in the embedded CTX
+graph library, which supplies atomic replacement, revisions, cursors,
+snapshots, and resumable watches. The observation envelope retains
+non-graph runtime evidence and repairs CTX at startup if a process stopped
+between the two durable writes, so every interface reads the same semantic
+graph after restart. Xallet—not CTX—continues to define and validate the
+Package roles, Pack kinds, Packet kinds, and allowed relationships.
 
 ## Terms
 
