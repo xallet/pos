@@ -4,22 +4,22 @@ Status: Accepted
 
 ## Decision
 
-Xallet's mobile reference application uses React Native for its shared iOS and
-Android UI. The distribution direction is reusable frontend/native SDKs that
-other apps can incorporate, as defined in
-[SDK and Extension Model](sdk-and-extension-model.md). Platform-native Link
-engines written in Swift and Kotlin own device capabilities and communicate
-with Xallet hosts through a versioned, language-neutral protocol. Extract shared
-behavior from app modules before presenting it as an independently usable SDK.
+Xallet distributes reusable frontend and native mobile SDKs that applications
+incorporate, as defined in [SDK and Extension Model](sdk-and-extension-model.md).
+Xallet does not ship a first-party mobile application or mobile UI. Consuming
+applications choose their framework and own composition, lifecycle, storage,
+permissions, and presentation.
 
-The portable Link client is in `pkg/frontend/exts/link/`, and the Expo
-bridge is in `pkg/frontend/exts/mobile-native/`. The mobile application
-is the reference consumer and composition root. It is a `link` node, not a durable `host` for
-`xalletd`, workload supervision, grants, route policy, or always-on sync.
+The portable Link client is in `pkg/frontend/exts/link/`. The optional Expo
+bridge is in `pkg/frontend/exts/mobile-native/`; native iOS, Android, and
+Flutter consumers bind the Swift/Kotlin engine contracts through their own
+platform adapters. An integrated application is a `link` node, not a durable
+`host` for `xalletd`, workload supervision, grants, route policy, or always-on
+sync.
 
 ```text
-                    React Native application
-             screens, navigation, state, approvals
+                   consuming mobile application
+              UI, lifecycle, state, approvals
                               |
                     typed link-engine facade
                               |
@@ -38,12 +38,12 @@ is the reference consumer and composition root. It is a `link` node, not a durab
 
 ## Responsibility boundaries
 
-React Native owns:
+The consuming application owns:
 
-- screens, navigation, view state, and the shared mobile design system;
+- screens, navigation, view state, and its mobile design system;
 - account, provider, node, capability, grant, route, and approval presentation;
 - user-initiated pairing and routing flows;
-- typed calls to the link-engine facade.
+- typed calls through its selected Xallet adapter.
 
 Swift and Kotlin own:
 
@@ -60,14 +60,15 @@ Swift and Kotlin own:
 - node membership, routing, grants, approvals, and audit;
 - runtime placement, sync cursors, and workload state.
 
-Native operations must survive React view reloads. React Native commands the
-engine and observes snapshots or events; it does not drive low-level Bluetooth
-characteristics, background loops, or cryptographic primitives.
+Native operations must survive UI and JavaScript runtime reloads. The consuming
+application commands the engine and observes snapshots or events; it does not
+drive low-level Bluetooth characteristics, background loops, or cryptographic
+primitives.
 
 ### Mobile node identity
 
 Mobile Link peers use Ed25519 identities compatible with the xalletd pairing
-claim contract. React Native receives only the node ID, raw public key encoded
+claim contract. The SDK caller receives only the node ID, raw public key encoded
 as unpadded base64url, creation time, and storage description.
 
 - iOS stores the 32-byte Ed25519 private seed and identity metadata in
@@ -79,7 +80,7 @@ as unpadded base64url, creation time, and storage description.
   refuses claims whose node ID, public key, node kind, peer role, parent, placement, or platform do not
   match the current device.
 - Non-secret host, entity, cursor, and pairing-time metadata is kept in native
-  platform preferences so pairing survives React Native reloads.
+  platform preferences so pairing survives application runtime reloads.
 
 Clearing the local pairing metadata does not revoke the paired node at its
 host. Host-side node revocation remains a separate control-plane action.
@@ -106,11 +107,11 @@ a stable event ID, idempotency key, capability, kind, source, creation and
 receipt timestamps, and an opaque capability-owned payload. Inbox
 acknowledgement is local processing state and is not part of the event.
 
-The native inbox persists events before notifying React Native. Android stores
+The native inbox persists events before notifying the SDK caller. Android stores
 inbox metadata in Link Engine preferences and copies shared attachments into
 application-owned files. iOS stores inbox metadata in App Group defaults and
 Share Extension attachments in the shared App Group container. Reading an
-event does not remove it; React Native must explicitly acknowledge handled
+event does not remove it; the consuming application must explicitly acknowledge handled
 event IDs.
 
 The keyboard capability is deliberately explicit-action only. Ordinary key
@@ -122,8 +123,9 @@ because Apple requires it for writing to an App Group container; the keyboard
 does not perform network requests.
 
 Installable keyboard behavior is a mobile-only concern. A
-`XalletMobileExtension` is declarative data managed by the React Native
-application, not executable code and not a backend service. Installation,
+`XalletMobileExtension` is declarative data managed by the consuming
+application through `@xallet/mobile-extension`, not executable code and not a
+backend service. Installation,
 enablement, and removal update a durable mobile registry and regenerate a
 sanitized keyboard projection in SharedPreferences on Android or App Group
 defaults on iOS. The keyboard projection contains action labels and built-in
@@ -147,20 +149,19 @@ TypeScript models live in `@xallet/runtime`. Swift, Kotlin, and Go models
 should be generated from or tested against the same protocol fixtures as the
 wire protocol grows.
 
-The React Native-to-native bridge is not itself the wire protocol. It is a
-local typed facade whose operations map to native capabilities. Protocol
+An application-to-native bridge is not itself the wire protocol. It is a local
+typed facade whose operations map to native capabilities. Protocol
 envelopes are used when a Link peer communicates with another Xallet peer.
 
-The mobile runtime can probe a development or deployed host at startup when
-`EXPO_PUBLIC_XALLET_HOST_URL` is configured. Host URLs and pairing choices must
-remain user-configurable for real devices; emulator loopback addresses are not
-product defaults.
+The consuming application supplies its development or deployed host URL and
+pairing choices. These values must remain user-configurable for real devices;
+emulator loopback addresses are not product defaults.
 
 ## UI sharing boundary
 
-iOS and Android share the React Native UI. Desktop and browser extensions share
-domain terminology, protocol types, state machines, API clients, design tokens,
-and icons, but they may retain React DOM renderers suited to their surfaces.
+Xallet ships no shared mobile UI. Consuming applications may share their own UI
+across iOS and Android while reusing Xallet protocol types, state machines,
+Link behavior, and native engine contracts.
 
 Platform extensions remain platform appropriate:
 
@@ -173,14 +174,7 @@ Platform extensions remain platform appropriate:
 ## Module layout
 
 ```text
-pkg/frontend/apps/native-mobile-application/
-  services/
-    mobile-link-client.ts       app composition for the portable Link peer
-    link-engine.ts              Expo native Link facade
-    mobile-extensions.ts        app adapter for extension registry/projection
-    nearby-host.ts              Expo nearby-host adapter
-
-pkg/frontend/exts/link/    portable Link peer and host transport
+pkg/frontend/exts/link/         portable Link peer and host transport
 pkg/frontend/exts/mobile-extension/
   src/                         mobile extension contracts and keyboard projection
   ios/
@@ -188,7 +182,7 @@ pkg/frontend/exts/mobile-extension/
     keyboard-extension/        native keyboard app-extension Swift sources
 pkg/frontend/exts/passport/
                                portable Browser Passport workflow
-pkg/frontend/exts/nearby/ portable Nearby link and file-list protocol
+pkg/frontend/exts/nearby/       portable Nearby link and file-list protocol
 pkg/frontend/exts/mobile-native/
                                Expo Link and Nearby native module entrypoints
 
@@ -203,17 +197,17 @@ protocol/link/v1/
 
 Native iOS app-extension sources live beside their contracts in
 `pkg/frontend/exts/mobile-extension/ios/` so they can be built and tested
-independently of the mobile app; the Expo config plugin
-(`plugins/with-xallet-share-extension.js`) imports them into the generated
-Xcode project at prebuild time. The declarative mobile extension/keyboard
-contracts live in `pkg/frontend/exts/mobile-extension/`. Host transport and
-Link state logic live in the portable Link package; the app keeps composition
-and UI-facing facades.
+independently. A consuming application imports them into its Xcode project and
+configures its own app group, entitlements, and target lifecycle. The
+declarative mobile extension/keyboard contracts live in
+`pkg/frontend/exts/mobile-extension/`. Host transport and Link state logic live
+in the portable Link package; the consuming product keeps composition and
+UI-facing facades.
 
 
 Capability-specific native modules may remain separate internally. Application
 code must access them through service facades so they can later be composed
-behind the link engine without changing screens.
+behind the link engine without changing the host application's UI.
 
 ## Delivery sequence
 
@@ -228,16 +222,15 @@ behind the link engine without changing screens.
    persistence, explicit acknowledgement, and foreground replay.
 6. Add pairing, signed node identity, secure storage, and host transport.
    Implemented with native Ed25519 signing, Keychain/Keystore-backed identity,
-   durable native pairing metadata, typed host transport, and the shared Link
-   screen. Host-side revocation and signed sync requests remain future
-   hardening.
+   durable native pairing metadata, and typed host transport. Host-side
+   revocation and signed sync requests remain future hardening.
 7. Add share, notification, Safari, and Android intent integrations. Android
    share intents and the iOS Share Extension are implemented on the capability
    inbox foundation. The first iOS-only Browser Passport import slice is in
    progress using BrowserKit; notification actions and broader Safari
    integration remain.
-8. Add the shared Incoming screen. Implemented for inbox inspection and
-   acknowledgement on iOS and Android.
+8. Add the incoming-event SDK surface. Implemented with inbox inspection and
+   acknowledgement contracts for iOS and Android adapters.
 9. Add keyboard capabilities. Implemented as Android and iOS custom keyboards
    with normal local text entry, explicit selection capture, platform setup
    links, and no passive keystroke persistence.
@@ -255,4 +248,4 @@ Android discovery work are tracked in `doc/plans/mobile-browser-passport.md`.
 - A capability must report itself as unavailable until its native
   implementation is operational; platform parity must not be simulated.
 - Secrets, private keys, and durable session material must not be persisted in
-  React Native storage.
+  application JavaScript storage.

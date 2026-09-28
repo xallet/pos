@@ -1,11 +1,10 @@
 # Xallet Frontend Scenarios
 
-Xallet surfaces a wallet for digital life across three families of frontend
-surfaces: native-mobile, native-desktop, and web-browser. Each surface is a
-peer in the entity graph with its own Node attachment, peer role, placement,
-and capabilities. This
-document enumerates the scenarios each surface must cover and how those
-scenarios map back to the core use cases in [USECASES.md](./USECASES.md).
+Xallet supports mobile SDK integrations, a native desktop surface, and a web
+browser surface. Each integrated client is a peer in the entity graph with its
+own Node attachment, peer role, placement, and capabilities. This document
+enumerates the scenarios each surface must cover and how those scenarios map
+back to the core use cases in [USECASES.md](./USECASES.md).
 
 Topology semantics:
 
@@ -16,83 +15,39 @@ Topology semantics:
 - Desktop, browser, and mobile clients are Link peers. They expose narrow
   browser/device/provider capabilities without owning the wallet control plane.
 
-## 1. Native-Mobile Surface
+## 1. Mobile SDK Integrations
 
-`pkg/frontend/apps/native-mobile-application` (Expo + React Native). iOS and
-Android app. It is a Link peer: it links the phone's browser, clipboard, share,
-and keyboard context back to its attached Node.
+Xallet does not ship a mobile application. An iOS, Android, React Native,
+Expo, Flutter, or other mobile product integrates the relevant SDK layers and
+provides its own UI, navigation, lifecycle, permission prompts, and storage
+configuration.
 
-Tabs: **Browser** (default on iOS/Android), **Home**, **Nearby**, **Link**,
-**Incoming**.
+### 1.1 Link Peer
 
-### 1.1 Browser Tab: Browse And Open URL In The Mobile Browser
+- `@xallet/link` supplies portable discovery, enrollment, synchronization, and
+  event-delivery behavior through injected platform adapters.
+- `@xallet/mobile-native/link` supplies the optional Expo bridge for protected
+  identity, signing, pairing custody, and the native capability inbox.
+- Native and Flutter integrations bind the same Swift/Kotlin engine contracts
+  through platform-specific adapters rather than importing the Expo bridge.
 
-- User opens the mobile browser and enters a URL. `browser.tsx` resolves the
-  input via `resolveBrowserInput` and drives an embedded `XalletBrowserView`
-  with command primitives (`back`, `forward`, `reload`, etc.).
-- `browser-workspace.ts` also lets the mobile browser:
-  - Resume a pending browser URL that arrived from outside (`takePendingBrowserURL`),
-  - bookmark a page (`saveBrowserBookmark`),
-  - manage the "default browser" role on Android (`requestDefaultBrowserRole`,
-    `getDefaultBrowserStatus`),
-  - subscribe to browser-open URL events sent to the device
-    (`subscribeToBrowserOpenURLs`).
-- Linking this in: URL submissions and current tab state are candidate data
-  for link-node events that sync to X (`mobile-sync`). Page state stays on the
-  device; only normalized events leave the device.
+### 1.2 Mobile Extensions
 
-Scenario walkthrough: *User opens Xallet mobile, taps Browser, types a query.
-`browser.tsx` renders it into the in-app browser, drives
-`XalletBrowserView`, and the popup from the web surface or a service can later
-request "open this URL on my phone."*
+- `@xallet/mobile-extension` supplies validation, registry lifecycle, and a
+  sanitized keyboard projection with caller-provided storage and time.
+- The iOS share and keyboard target sources are colocated under
+  `pkg/frontend/exts/mobile-extension/ios/` for consuming applications to add
+  to their own Xcode project and app-group configuration.
+- Consuming applications own consent, enablement, UI, and routing for incoming
+  extension events.
 
-### 1.2 Link Surface: Pair With a Node and Sync the Link Peer
+### 1.3 Nearby and Passport
 
-The Link tab (`link.tsx`) is the mobile link-node onboarding and lifecycle view:
-- existing pairing form with `hostUrl` (default `http://127.0.0.1:8090`) and
-  `entityId` (default `entity-local`); sign the pairing claim via
-  `signNativePairingClaim` / `pairMobileLinkHost`.
-- `link-engine.ts` `startNativeLinkEngine` creates the native Link peer session:
-  it returns a snapshot with the local node identity, capability Inbox, and
-  pairing claim. When the host is unreachable, the link keeps a resync-only UX.
-- Sync: `mobile-sync.ts` runs `runMobileSync`, `pushPendingCapabilities`,
-  `reportNodeSeen`, `syncWhenAvailable` so the mobile Link peer can store-and-
-  forward events when the phone comes back online/reaches the host *without
-  duplicating identity*.
-- `mobile-link-runtime.ts` lifecycles the runtime snapshot state
-  (`ensureMobileLinkRuntimeStarted`, `applyMobileLinkPairing`,
-  `forgetMobileLinkPairing`).
-
-Scenario walkthrough: *User launches Link tab, enters host URL + entity id,
-sends pairing claim; the mobile node gets a node identity, registers the
-link-runtime capabilities, and starts sending heartbeats to the
-host. When airplane mode drops, sync stores the events and delivers them to
-host on reconnection.*
-
-### 1.3 Incoming: Receive Approved Actions
-
-- `incoming.tsx` subscribes to `subscribeToNativeCapabilityEvents` and logs
-  actions a host peer requested through the phone (e.g. "send this page to my
-  notes", "open X address in the mobile browser").
-- Handles cross-app entry via `capabilityInbox` (`getMobileInbox`,
-  `acknowledge` across ack routing).
-
-### 1.4 Nearby: Share Files Peers
-
-`nearby.tsx` + `nearby.ts`: peers with an Xallet host over a discovery/link string
-(`joinNearby(link)`), list files (`listNearbyFiles`), upload/download
-(`uploadNearbyFile`, `downloadNearbyFile`). `nearby-host.ts` lets the mobile
-app host its own nearby surface (`startMobileNearbyHost`,
-`offerMobileNearbyFile`) and approve peer requests.
-
-### 1.5 Share Extension + Keyboard Extension
-
-The share extension entered the project via prebuild plugin
-(`plugins/with-xallet-share-extension.js`). It lets a user share arbitrary
-content (URL, text) from another app into Xallet. The iOS keyboard extension
-(`pkg/frontend/exts/mobile-extension/ios/keyboard-extension`) is a projection of the mobile
-keyboard into a Xallet context (see `mobile-extensions.ts`,
-`createKeyboardProjection`).
+- `@xallet/nearby` supplies portable Nearby link and file-list protocols;
+  `@xallet/mobile-native/nearby` supplies the optional Expo native host bridge.
+- `@xallet/passport` supplies portable Browser Passport records and workflows;
+  the consuming application provides platform eligibility, entitlements,
+  protected storage, and presentation.
 
 ## 2. Native-Desktop
 

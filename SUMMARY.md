@@ -83,6 +83,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 - `pkg/frontend/exts/passport` and `pkg/frontend/exts/nearby`:
   portable capability workflows and contracts.
 - `lib/runtime-js`: shared JavaScript runtime and protocol types.
+- Mobile delivery is SDK-first. Xallet does not maintain a first-party mobile
+  app; consuming apps provide their own framework, UI, lifecycle, and platform
+  composition.
 
 ### Backend Workloads
 

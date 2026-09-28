@@ -151,7 +151,7 @@
   Packages; SDKs may depend on protocol/transport but not on kernel internals.
 - `pkg/frontend/apps/desktop/`: Tauri + Rust + React/Vite desktop gateway console.
 - `pkg/frontend/apps/web/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
-- `pkg/frontend/exts/mobile-extension/ios/`: native iOS share and keyboard app-extension sources, colocated with their portable contracts and imported into the mobile app at prebuild.
+- `pkg/frontend/exts/mobile-extension/ios/`: native iOS share and keyboard app-extension sources, colocated with their portable contracts for integration by consuming applications.
 - `pkg/frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `pkg/backend/components/organizers/computer-observer/`: Organizer Package for
   placement-safe host Computer environment observation.
@@ -172,6 +172,9 @@
   contracts and workflow facade; platform transfer remains an adapter.
 - `pkg/frontend/exts/nearby/`: portable Nearby link, join, status, and
   file-list protocol; native transfer and hosting remain adapters.
+- Xallet does not ship a first-party mobile application workspace. Mobile
+  products integrate the portable SDKs and optional native adapters into their
+  own application, lifecycle, storage, permissions, and UI.
 - `pkg/backend/components/organizers/webview-organizer/`: the standalone Webview
   Organizer Package for CDP and page-scene sessions.
 - `pkg/backend/components/organizers/filesystem-observer/`: the standalone
@@ -221,8 +224,6 @@
 - Compile shared runtime types: `npm --workspace @xallet/runtime run compile`.
 - Build the portable mobile libraries:
   `npm run build --workspace @xallet/link --workspace @xallet/mobile-extension --workspace @xallet/passport --workspace @xallet/nearby`.
-- Check the mobile reference app with
-  `npx tsc --noEmit -p pkg/frontend/apps/native-mobile-application/tsconfig.json`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Build all registry Package drivers referenced by the manifests:

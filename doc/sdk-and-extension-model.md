@@ -4,11 +4,11 @@ Status: Accepted direction; the first reusable mobile SDK extraction is implemen
 
 Xallet is library-first software distributed through its Kernel, versioned
 protocols and transports, reusable backend SDKs, frontend/native SDKs,
-extension libraries, declarative Package definitions, and reference binaries. Application
-developers incorporate the capabilities they need and provide their own user
-experience. Existing Xallet applications serve as reference consumers and
-integration fixtures; they are not Xallet's primary product boundary and are
-not required to use Xallet.
+extension libraries, declarative Package definitions, and reference binaries.
+Application developers incorporate the capabilities they need and provide
+their own user experience. Xallet does not ship a first-party mobile
+application; mobile delivery is through SDKs, native modules, and platform
+extension sources.
 
 The distribution contract has two equal outputs:
 
@@ -126,14 +126,14 @@ using the same SDK does not give unrelated apps a shared vault.
 - [x] Extract Nearby link validation, joining, status, and file-list protocol
   into `@xallet/nearby`; Expo file selection/transfers and native session
   hosting are exposed by `@xallet/mobile-native/nearby`.
-- [x] Make the existing mobile application consume these packages as the
-  reference fixture. Expo environment configuration and React Native platform
-  identity are bound only in its composition root.
+- [x] Remove the first-party mobile application so the supported mobile
+  distribution boundary is the SDK packages, optional native adapters, and
+  platform extension sources.
 - [x] Add SDK builds and tests proving the libraries compile without Expo or
   React Native imports and that separately instantiated app peers and extension
   storage namespaces do not share identity or permissions.
-- [ ] Add an independent minimal host-app fixture with its own identifiers and
-  storage configuration; verify both apps build from the same libraries.
+- [ ] Add framework-specific integration harnesses outside the shipped app
+  workspaces for Expo/React Native, native iOS/Android, and Flutter bindings.
 - [x] Verify separately instantiated app peers have independent identity and
   pairing state; SDK construction alone does not enroll a peer.
 - [ ] Prove Browser Passport import on an eligible real device, including
