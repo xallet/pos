@@ -20,7 +20,7 @@ commands:
 runners:
   web-extension:
     driver: extension-spoke
-    package: "@xallet/xallet-spoke-policy-index"
+    package: "@xallet/xallet-spoke-policy"
     permissions:
     - storage
     - tabs
@@ -36,7 +36,7 @@ runners:
       device.
   safari:
     driver: extension-spoke
-    package: "@xallet/xallet-spoke-policy-index"
+    package: "@xallet/xallet-spoke-policy"
     permissions:
     - storage
     - tabs

@@ -122,7 +122,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
     runners: {
       'web-extension': {
         driver: 'extension-spoke',
-        package: '@xallet/xallet-spoke-policy-index',
+        package: '@xallet/xallet-spoke-policy',
         permissions: ['storage', 'tabs', 'activeTab', 'scripting'],
         commands: ['scan_active_tab', 'open_policy_page', 'export_index', 'clear_index'],
         uiPath: 'entrypoints/policy-index-ui/index.html',
@@ -130,7 +130,7 @@ export const xalletRegistryServices: XalletRegistryServiceManifest[] = [
       },
       safari: {
         driver: 'extension-spoke',
-        package: '@xallet/xallet-spoke-policy-index',
+        package: '@xallet/xallet-spoke-policy',
         permissions: ['storage', 'tabs', 'activeTab', 'scripting'],
         commands: ['scan_active_tab', 'open_policy_page', 'export_index', 'clear_index'],
         uiPath: 'entrypoints/policy-index-ui/index.html',

@@ -62,7 +62,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Desktop
 
-- `pkg/frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
+- `pkg/frontend/apps/desktop`: Tauri desktop app with a React/Vite
   frontend and Rust command layer for the device host interface.
 - The desktop app starts or connects to the Go `xalletd` runtime over its
   loopback HTTP API; the Tauri shell does not embed the Go runtime.
@@ -72,12 +72,13 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Browser Extensions
 
-- `pkg/frontend/exts/browser-extension`: browser link node, peer sidebar, and spoke registry.
+- `pkg/frontend/apps/web`: browser link node, peer sidebar, and spoke registry.
 - `pkg/frontend/mods/xallet-web-container-runtime`: WebContainer workload peer.
 - `pkg/frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
 - `pkg/frontend/exts/browser-ext`: Hub/spoke messaging SDK.
 - `pkg/frontend/exts/link`: portable Link client SDK for app-integrated peers.
-- `pkg/frontend/exts/mobile-extension`: reusable mobile extension contracts.
+- `pkg/frontend/exts/mobile-extension`: reusable mobile extension contracts and
+  the colocated iOS share/keyboard extension targets.
 - `pkg/frontend/exts/mobile-native`: optional Expo Link and Nearby bridges.
 - `pkg/frontend/exts/passport` and `pkg/frontend/exts/nearby`:
   portable capability workflows and contracts.

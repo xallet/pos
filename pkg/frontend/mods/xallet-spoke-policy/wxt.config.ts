@@ -1,7 +1,7 @@
 import { defineConfig } from 'wxt';
 
 export default defineConfig({
-  outDir: '../../../../dist/xallet-spoke-policy-index',
+  outDir: '../../../../dist/xallet-spoke-policy',
   extensionApi: 'chrome',
   modules: ['@wxt-dev/module-react'],
   manifest: {

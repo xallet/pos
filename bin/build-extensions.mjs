@@ -16,7 +16,7 @@ const targets = requestedTargets.size > 0 ? requestedTargets : new Set(['chromiu
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const extensionDirectories = [
-  join(workspaceRoot, 'pkg', 'frontend', 'exts', 'browser-extension'),
+  join(workspaceRoot, 'pkg', 'frontend', 'apps', 'web'),
   ...readdirSync(join(workspaceRoot, 'pkg', 'frontend', 'mods'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => join(workspaceRoot, 'pkg', 'frontend', 'mods', entry.name))
@@ -37,7 +37,7 @@ for (const target of targets) {
 
 function packageInfo(directory) {
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
-  const id = basename(directory);
+  const id = manifest.name === 'browser-extension' ? 'browser-extension' : basename(directory);
   return {
     id,
     workspace: manifest.name,

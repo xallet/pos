@@ -90,13 +90,13 @@ app host its own nearby surface (`startMobileNearbyHost`,
 The share extension entered the project via prebuild plugin
 (`plugins/with-xallet-share-extension.js`). It lets a user share arbitrary
 content (URL, text) from another app into Xallet. The iOS keyboard extension
-(`pkg/frontend/exts/ios-keyboard-extension`) is a projection of the mobile
+(`pkg/frontend/exts/mobile-extension/ios/keyboard-extension`) is a projection of the mobile
 keyboard into a Xallet context (see `mobile-extensions.ts`,
 `createKeyboardProjection`).
 
 ## 2. Native-Desktop
 
-`pkg/frontend/apps/desktop-application` (Tauri + Rust + React/Vite). A Link peer
+`pkg/frontend/apps/desktop` (Tauri + Rust + React/Vite). A Link peer
 that runs beside the local `xalletd` Main peer on a Host Node and provides the
 gateway console UI.
 
@@ -165,7 +165,7 @@ exposed to the console.
 ## 3. Web-Browser Surface
 
 Two kinds of web-browser surfaces:
-- the **browser extension itself** (hub) in `pkg/frontend/exts/browser-extension`
+- the **browser extension itself** (hub) in `pkg/frontend/apps/web`
   (WXT def 'Xallet'), and
 - **mods** in `pkg/frontend/mods/*`, independent, stand-alone spokes distributed
   separately from the hub.

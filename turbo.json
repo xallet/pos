@@ -27,8 +27,8 @@
     "xallet-spoke-notes#build": {
       "outputs": ["../../../../dist/xallet-spoke-notes/**"]
     },
-    "@xallet/xallet-spoke-policy-index#build": {
-      "outputs": ["../../../../dist/xallet-spoke-policy-index/**"]
+    "@xallet/xallet-spoke-policy#build": {
+      "outputs": ["../../../../dist/xallet-spoke-policy/**"]
     },
     "xallet-spoke-presence#build": {
       "outputs": ["../../../../dist/xallet-spoke-presence/**"]

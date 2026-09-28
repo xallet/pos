@@ -11,16 +11,16 @@ dist/
 target/
 chrome-mv3/
 package.json.md5
-pkg/frontend/apps/desktop-application/app/wailsjs/
-pkg/frontend/apps/desktop-application/gen/
-pkg/frontend/apps/desktop-application/vz.entitlements
-pkg/frontend/apps/desktop-application/bin/
-pkg/frontend/apps/desktop-application/icons/android/
-pkg/frontend/apps/desktop-application/icons/ios/
-pkg/frontend/apps/desktop-application/icons/64x64.png
-pkg/frontend/apps/desktop-application/icons/StoreLogo.png
-pkg/frontend/apps/desktop-application/icons/Square*Logo.png
-pkg/frontend/apps/desktop-application/icons/icon.png
+pkg/frontend/apps/desktop/app/wailsjs/
+pkg/frontend/apps/desktop/gen/
+pkg/frontend/apps/desktop/vz.entitlements
+pkg/frontend/apps/desktop/bin/
+pkg/frontend/apps/desktop/icons/android/
+pkg/frontend/apps/desktop/icons/ios/
+pkg/frontend/apps/desktop/icons/64x64.png
+pkg/frontend/apps/desktop/icons/StoreLogo.png
+pkg/frontend/apps/desktop/icons/Square*Logo.png
+pkg/frontend/apps/desktop/icons/icon.png
 
 pkg/backend/tmp/
 .gocache/

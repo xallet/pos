@@ -182,17 +182,17 @@ pkg/frontend/apps/native-mobile-application/
 
 pkg/frontend/exts/link/    portable Link peer and host transport
 pkg/frontend/exts/mobile-extension/
-                               mobile extension contracts and keyboard projection
+  src/                         mobile extension contracts and keyboard projection
+  ios/
+    share-extension/           native share-sheet app-extension Swift sources
+    keyboard-extension/        native keyboard app-extension Swift sources
 pkg/frontend/exts/passport/
                                portable Browser Passport workflow
 pkg/frontend/exts/nearby/ portable Nearby link and file-list protocol
 pkg/frontend/exts/mobile-native/
                                Expo Link and Nearby native module entrypoints
 
-pkg/frontend/exts/
-  ios-share-extension/          native share-sheet app-extension Swift sources
-  ios-keyboard-extension/       native keyboard app-extension Swift sources
-  browser-extension/            the Xallet browser Link peer (web)
+pkg/frontend/apps/web/         the Xallet browser Link peer (web)
 
 lib/runtime-js/
   src/types.ts                  shared TypeScript protocol models
@@ -201,8 +201,9 @@ protocol/link/v1/
   envelope.schema.json          language-neutral wire envelope
 ```
 
-Native iOS app-extension sources live in `pkg/frontend/exts/` so they can be built
-and tested independently of the mobile app; the Expo config plugin
+Native iOS app-extension sources live beside their contracts in
+`pkg/frontend/exts/mobile-extension/ios/` so they can be built and tested
+independently of the mobile app; the Expo config plugin
 (`plugins/with-xallet-share-extension.js`) imports them into the generated
 Xcode project at prebuild time. The declarative mobile extension/keyboard
 contracts live in `pkg/frontend/exts/mobile-extension/`. Host transport and

@@ -149,9 +149,9 @@
 - `pkg/backend/transport/`: local IPC and authenticated remote RPC implementations.
 - `pkg/backend/sdk/`: deliberately named public SDKs shared by independent
   Packages; SDKs may depend on protocol/transport but not on kernel internals.
-- `pkg/frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
-- `pkg/frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
-- `pkg/frontend/exts/ios-share-extension/` and `pkg/frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
+- `pkg/frontend/apps/desktop/`: Tauri + Rust + React/Vite desktop gateway console.
+- `pkg/frontend/apps/web/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
+- `pkg/frontend/exts/mobile-extension/ios/`: native iOS share and keyboard app-extension sources, colocated with their portable contracts and imported into the mobile app at prebuild.
 - `pkg/frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `pkg/backend/components/organizers/computer-observer/`: Organizer Package for
   placement-safe host Computer environment observation.
@@ -166,7 +166,8 @@
   exposed through `@xallet/mobile-native/link` and
   `@xallet/mobile-native/nearby` entrypoints.
 - `pkg/frontend/exts/mobile-extension/`: mobile extension contracts,
-  validation, registry lifecycle, and keyboard projection.
+  validation, registry lifecycle, keyboard projection, and the native iOS
+  share/keyboard extension targets.
 - `pkg/frontend/exts/passport/`: portable Browser Passport
   contracts and workflow facade; platform transfer remains an adapter.
 - `pkg/frontend/exts/nearby/`: portable Nearby link, join, status, and
