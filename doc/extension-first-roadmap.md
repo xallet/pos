@@ -20,7 +20,7 @@ below remain integration surfaces within that broader direction.
 - iOS app: mobile `link` node for share-sheet actions, Safari extension surfaces,
   approval prompts, notification interactions, and device presence.
 - Standalone mode: each core spoke should work without the hub when browser platform limits make cross-extension discovery unavailable.
-- Hub mode: when the Xallet Hub is available, spokes register capabilities, state, and UI entrypoints through `@xallet/browser-ext-sdk`.
+- Hub mode: when the Xallet Hub is available, spokes register capabilities, state, and UI entrypoints through `@xallet/browser-ext`.
 
 ## First Product Loop
 

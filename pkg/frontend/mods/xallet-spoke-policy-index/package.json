@@ -17,7 +17,7 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
-    "@xallet/browser-ext-sdk": "*",
+    "@xallet/browser-ext": "*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

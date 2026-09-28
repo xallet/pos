@@ -1,5 +1,5 @@
-import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
-import type { XalletControlEventLike } from '@xallet/browser-ext-sdk';
+import { XalletSpokeSDK } from '@xallet/browser-ext';
+import type { XalletControlEventLike } from '@xallet/browser-ext';
 import {
   type XalletRegistryRunner,
   type XalletRegistryServiceManifest,

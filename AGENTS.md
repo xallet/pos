@@ -159,6 +159,17 @@
 - `lib/runtime-js/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
 - `lib/runtime-c/`: stable C declarations for native runtime and registry contracts.
 - `pkg/frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
+- `pkg/frontend/libs/link-sdk/`: platform-neutral Link peer transport, pairing,
+  runtime state, and event synchronization library.
+- `pkg/frontend/libs/mobile-native-adapter/`: optional Expo native modules,
+  exposed through `@xallet/mobile-native/link` and
+  `@xallet/mobile-native/nearby` entrypoints.
+- `pkg/frontend/libs/mobile-extension-sdk/`: mobile extension contracts,
+  validation, registry lifecycle, and keyboard projection.
+- `pkg/frontend/libs/browser-passport-sdk/`: portable Browser Passport
+  contracts and workflow facade; platform transfer remains an adapter.
+- `pkg/frontend/libs/nearby-sdk/`: portable Nearby link, join, status, and
+  file-list protocol; native transfer and hosting remain adapters.
 - `pkg/backend/components/organizers/webview-organizer/`: the standalone Webview
   Organizer Package for CDP and page-scene sessions.
 - `pkg/backend/components/organizers/filesystem-observer/`: the standalone
@@ -206,6 +217,10 @@
   Build the daemon, CLI, and registry Package drivers together with
   `npm run build:backend`. These builds do not install or start OS services.
 - Compile shared runtime types: `npm --workspace @xallet/runtime run compile`.
+- Build the portable mobile libraries:
+  `npm run build --workspace @xallet/link --workspace @xallet/mobile-extension --workspace @xallet/passport --workspace @xallet/nearby`.
+- Check the mobile reference app with
+  `npx tsc --noEmit -p pkg/frontend/apps/native-mobile-application/tsconfig.json`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Build all registry Package drivers referenced by the manifests:

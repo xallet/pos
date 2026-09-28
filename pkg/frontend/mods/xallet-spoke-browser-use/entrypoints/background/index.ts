@@ -1,4 +1,4 @@
-import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
+import { XalletSpokeSDK } from '@xallet/browser-ext';
 
 type BrowserUseCommand =
   | 'open_url'

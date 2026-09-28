@@ -8,7 +8,7 @@ import {
   type XalletLocalNodeIdentity,
   type XalletNodeRecordInput,
 } from '@xallet/runtime';
-import NativeLinkEngine from '@/modules/xallet-link-engine';
+import NativeLinkEngine from '@xallet/mobile-native/link';
 
 export function isNativeLinkEngineSupported() {
   return NativeLinkEngine?.isSupported() === true;
@@ -61,17 +61,7 @@ export async function signNativePairingClaim(
   if (!node.nodeId || !node.peerRole || !node.publicKey) {
 	throw new Error('The pairing node requires nodeId, peerRole, and publicKey.');
   }
-  return NativeLinkEngine.signPairingClaim(
-    token,
-    node.nodeId,
-    node.entityId,
-    node.nodeKind ?? '',
-    node.peerRole,
-	 node.parentNodeId ?? '',
-    node.placement,
-    node.platform,
-    node.publicKey,
-  );
+  return NativeLinkEngine.signPairingClaim(token, JSON.stringify(node));
 }
 
 export async function saveNativeLinkPairing(

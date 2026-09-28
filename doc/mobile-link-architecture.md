@@ -12,7 +12,9 @@ engines written in Swift and Kotlin own device capabilities and communicate
 with Xallet hosts through a versioned, language-neutral protocol. Extract shared
 behavior from app modules before presenting it as an independently usable SDK.
 
-The mobile application is a `link` node. It is not a durable `host` for
+The portable Link client is in `pkg/frontend/libs/link-sdk/`, and the Expo
+bridge is in `pkg/frontend/libs/mobile-native-adapter/`. The mobile application
+is the reference consumer and composition root. It is a `link` node, not a durable `host` for
 `xalletd`, workload supervision, grants, route policy, or always-on sync.
 
 ```text
@@ -172,20 +174,20 @@ Platform extensions remain platform appropriate:
 
 ```text
 pkg/frontend/apps/native-mobile-application/
-  extension-contracts/          declarative mobile extension + keyboard contracts
-    types.ts                    action/extension type contracts
-    starter-pack.ts             bundled example extension
-    mobile-extension.schema.json
-  modules/
-    xallet-link-engine/         stable Swift/Kotlin lifecycle boundary
-    xallet-nearby-server/       Kotlin/Swift nearby-host capability
   services/
-    link-engine.ts              React Native facade
-    mobile-extensions.ts        installed registry and keyboard projection
-    host-transport.ts           typed xalletd discovery, pairing, and sync client
-    mobile-link-runtime.ts      application lifecycle coordinator
-    mobile-pairing.ts           signed link-node pairing workflow
-    nearby-host.ts              nearby capability adapter
+    mobile-link-client.ts       app composition for the portable Link peer
+    link-engine.ts              Expo native Link facade
+    mobile-extensions.ts        app adapter for extension registry/projection
+    nearby-host.ts              Expo nearby-host adapter
+
+pkg/frontend/libs/link-sdk/    portable Link peer and host transport
+pkg/frontend/libs/mobile-extension-sdk/
+                               mobile extension contracts and keyboard projection
+pkg/frontend/libs/browser-passport-sdk/
+                               portable Browser Passport workflow
+pkg/frontend/libs/nearby-sdk/ portable Nearby link and file-list protocol
+pkg/frontend/libs/mobile-native-adapter/
+                               Expo Link and Nearby native module entrypoints
 
 pkg/frontend/exts/
   ios-share-extension/          native share-sheet app-extension Swift sources
@@ -202,8 +204,10 @@ protocol/link/v1/
 Native iOS app-extension sources live in `pkg/frontend/exts/` so they can be built
 and tested independently of the mobile app; the Expo config plugin
 (`plugins/with-xallet-share-extension.js`) imports them into the generated
-Xcode project at prebuild time. The declarative extension/keyboard contracts
-remain in `extension-contracts/` under the mobile app.
+Xcode project at prebuild time. The declarative mobile extension/keyboard
+contracts live in `pkg/frontend/libs/mobile-extension-sdk/`. Host transport and
+Link state logic live in the portable Link package; the app keeps composition
+and UI-facing facades.
 
 
 Capability-specific native modules may remain separate internally. Application

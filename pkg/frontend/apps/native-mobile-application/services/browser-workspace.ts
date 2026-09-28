@@ -1,4 +1,4 @@
-import NativeLinkEngine from '@/modules/xallet-link-engine';
+import NativeLinkEngine from '@xallet/mobile-native/link';
 import type { BrowserPassportSnapshot } from '@/services/browser-passport';
 
 export type BrowserOpenURLEvent = { url: string };

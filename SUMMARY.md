@@ -76,6 +76,12 @@ The old location-based Proof of Presence backend has been removed from the activ
 - `pkg/frontend/mods/xallet-web-container-runtime`: WebContainer workload peer.
 - `pkg/frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
 - `pkg/frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
+- `pkg/frontend/libs/link-sdk`: portable Link client SDK for app-integrated peers.
+- `pkg/frontend/libs/mobile-extension-sdk`: reusable mobile extension contracts.
+- `pkg/frontend/libs/mobile-native-adapter`: optional Expo Link and Nearby bridges.
+- `pkg/frontend/libs/browser-passport-sdk` and `pkg/frontend/libs/nearby-sdk`:
+  portable capability workflows and contracts.
+- `lib/runtime-js`: shared JavaScript runtime and protocol types.
 
 ### Backend Workloads
 

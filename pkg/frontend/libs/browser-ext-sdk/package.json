@@ -1,5 +1,5 @@
 {
-  "name": "@xallet/browser-ext-sdk",
+  "name": "@xallet/browser-ext",
   "version": "0.0.1",
   "private": true,
   "type": "module",

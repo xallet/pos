@@ -1,5 +1,5 @@
 import { WebExtensionBlocker, Request } from '@cliqz/adblocker-webextension';
-import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
+import { XalletSpokeSDK } from '@xallet/browser-ext';
 
 type BlockerState = {
   enabled: boolean;

@@ -1,0 +1,13 @@
+{
+  "platforms": ["android", "apple"],
+  "android": {
+    "modules": [
+      "co.xallet.link.XalletLinkEngineModule",
+      "co.xallet.nearby.XalletNearbyServerModule"
+    ]
+  },
+  "apple": {
+    "modules": ["XalletLinkEngineModule", "XalletNearbyServerModule"],
+    "appDelegateSubscribers": ["XalletBrowserPassportAppDelegateSubscriber"]
+  }
+}

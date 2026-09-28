@@ -1,4 +1,4 @@
-import { XalletHubSDK } from '@xallet/browser-ext-sdk';
+import { XalletHubSDK } from '@xallet/browser-ext';
 import {
   xalletBrowserCommandCapability,
   xalletBrowserCommandsForCapabilities,

@@ -219,7 +219,7 @@ Concrete spokes:
 
 All spokes are Link peers: they present local/browser capability but do
 not own the control plane; they route commands and events through the hub /
-host via `@xallet/browser-ext-sdk`.
+host via `@xallet/browser-ext`.
 
 ## Cross-Surface Mapping
 

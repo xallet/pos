@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import QRCode from 'react-native-qrcode-svg';
-import type { NativeNearbySnapshot } from '@/modules/xallet-nearby-server';
+import type { NativeNearbySnapshot } from '@xallet/mobile-native/nearby';
 import {
   approveMobileNearbyPeer,
   canHostNearby,

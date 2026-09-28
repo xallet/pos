@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import type { DocumentPickerAsset } from 'expo-document-picker';
-import NearbyServer, { NativeNearbySnapshot } from '@/modules/xallet-nearby-server';
+import NearbyServer, { NativeNearbySnapshot } from '@xallet/mobile-native/nearby';
 import {
   isNativeLinkEngineSupported,
   startNativeLinkEngine,

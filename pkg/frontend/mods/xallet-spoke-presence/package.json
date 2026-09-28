@@ -17,6 +17,6 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
-    "@xallet/browser-ext-sdk": "*"
+    "@xallet/browser-ext": "*"
   }
 }

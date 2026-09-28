@@ -1,12 +1,25 @@
 # SDK and Extension Model
 
-Status: Accepted direction; SDK extraction and credential integration are planned.
+Status: Accepted direction; the first reusable mobile SDK extraction is implemented. Credential and session integrations remain planned.
 
-Xallet is distributed through reusable backend SDKs, frontend/native SDKs,
-extension libraries, declarative Package definitions, and binaries. Application
+Xallet is library-first software distributed through its Kernel, versioned
+protocols and transports, reusable backend SDKs, frontend/native SDKs,
+extension libraries, declarative Package definitions, and reference binaries. Application
 developers incorporate the capabilities they need and provide their own user
 experience. Existing Xallet applications serve as reference consumers and
-integration fixtures; they are not required to use Xallet.
+integration fixtures; they are not Xallet's primary product boundary and are
+not required to use Xallet.
+
+The distribution contract has two equal outputs:
+
+- **Application libraries** embed Xallet identity, peer enrollment, graph,
+  policy, capability, Package, and event behavior into another product.
+- **Composable binaries** run the Kernel Node, command-line clients,
+  Interfaces, and Package processes independently over the same versioned
+  protocol and transport contracts.
+
+Libraries do not grant authority merely by being imported, and binaries do not
+become a monolithic Xallet application merely because they are shipped together.
 
 The application-facing extensions described here are distinct from platform
 extensions that contribute behavior to `xalletd` itself. Platform contribution
@@ -24,18 +37,19 @@ Neither extension boundary is a new role in the observed Package graph.
 | Capability extensions | Supply optional browser, account, or device behavior through the peer SDK and the relevant platform/provider adapter. |
 
 These are responsibilities, not a requirement for one new library per row or
-per programming language. The local `pkg/backend/sdk/` source supplies Package
-author helpers through the public `github.com/xallet/xallet/sdk/...` import
-namespace; `lib/runtime-js/` supplies shared types; and
-`pkg/frontend/libs/browser-ext-sdk/` supplies browser Hub/spoke messaging. A general
-application peer SDK and a reusable Browser Passport SDK still need extraction.
+per programming language. The existing `pkg/backend/sdk/` supplies Package author
+helpers; `lib/runtime-js/` supplies shared types; and
+`pkg/frontend/libs/browser-ext-sdk/` (`@xallet/browser-ext`) supplies browser
+Hub/spoke messaging. The mobile peer, mobile extension, Passport, and Nearby
+protocol libraries are available under `pkg/frontend/libs/`; Expo and native OS
+behavior enters through optional adapter packages or app-provided bindings.
 
 Backend and frontend describe where developers integrate the code, not peer
 authority. `xalletd` retains graph, trust, permissions, audit, routing, and
 reconciliation ownership. Applications call public APIs and versioned peer
 contracts. SDKs do not import kernel code or open its database.
 
-Desktop and server applications connect to an independently installed backend.
+Native and server applications connect to an independently installed backend.
 Its binaries, registry, and per-user OS service definitions belong to backend
 installation tooling; clients do not bundle or spawn a private daemon. See
 [Runtime Installation](xallet-runtime-installation.md). Mobile and browser
@@ -64,11 +78,10 @@ applications beyond browsers.
 
 ## Browser Passport and account connections
 
-Browser Passport is the first concrete SDK extraction candidate. Its current
-implementation lives in the mobile application's `modules/xallet-link-engine`
-and `services/browser-passport.ts`. The bridge imports app-owned types through
-`@/services/...`; Swift import handling also depends on Expo lifecycle glue,
-the capability inbox, and the app's encrypted passport store.
+Browser Passport contracts and the portable import workflow are extracted as
+`@xallet/passport`. Native transfer, entitlement checks, protected storage, and
+presentation remain in app/platform adapters; the Expo implementation is part
+of `@xallet/mobile-native`.
 
 Apple's BrowserKit transfer API covers history, bookmarks, reading lists, and
 extension information. Its browser eligibility requirements apply to the
@@ -94,17 +107,35 @@ using the same SDK does not give unrelated apps a shared vault.
 
 ## First extraction and acceptance
 
-- [ ] Extract shared Link identity, enrollment, capability, and event interfaces
-  into libraries usable without Xallet application screens or app import aliases.
-- [ ] Extract Browser Passport record types and its native import/store logic;
-  inject storage namespaces, lifecycle/presentation hooks, and event delivery.
-  Keep Expo/React Native bindings as thin optional adapters.
-- [ ] Make the existing mobile application consume those libraries, preserving
-  local encryption, entitlement checks, one-time transfer handling, and consent.
+- [x] Extract shared Link transport, discovery, enrollment orchestration,
+  runtime state, and event synchronization into `@xallet/link`. The SDK
+  accepts platform, identity, custody, inbox, clock, lifecycle, and fetch
+  adapters and imports protocol contracts from `@xallet/runtime`.
+- [x] Move protected peer identity, signing, pairing custody, capability inbox,
+  and keyboard/native behavior behind the optional `@xallet/mobile-native/link`
+  Expo entrypoint. Nearby session hosting is exposed through the sibling
+  `@xallet/mobile-native/nearby` entrypoint in the same Expo package. iOS
+  Keychain and Android Keystore-backed app preferences remain scoped to the
+  installing application; the app-group share extension continues to share
+  only its explicit extension data.
+- [x] Extract mobile extension validation, registry lifecycle, and keyboard
+  projection into `@xallet/mobile-extension` with injected storage and clock.
+- [x] Extract Browser Passport record contracts and adapter workflow into
+  `@xallet/passport`; platform transfer, entitlements, encrypted
+  storage, and presentation remain native/app adapters.
+- [x] Extract Nearby link validation, joining, status, and file-list protocol
+  into `@xallet/nearby`; Expo file selection/transfers and native session
+  hosting are exposed by `@xallet/mobile-native/nearby`.
+- [x] Make the existing mobile application consume these packages as the
+  reference fixture. Expo environment configuration and React Native platform
+  identity are bound only in its composition root.
+- [x] Add SDK builds and tests proving the libraries compile without Expo or
+  React Native imports and that separately instantiated app peers and extension
+  storage namespaces do not share identity or permissions.
 - [ ] Add an independent minimal host-app fixture with its own identifiers and
   storage configuration; verify both apps build from the same libraries.
-- [ ] Verify each enrolled app has an independent peer identity and permissions,
-  and that local use or Hub participation is not mistaken for enrollment.
+- [x] Verify separately instantiated app peers have independent identity and
+  pairing state; SDK construction alone does not enroll a peer.
 - [ ] Prove Browser Passport import on an eligible real device, including
   unavailable, cancelled, interrupted, and restarted flows. Verify that app A's
   records cannot be read by app B through the SDK without an explicit grant.

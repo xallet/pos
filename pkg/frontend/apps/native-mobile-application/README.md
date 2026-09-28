@@ -1,50 +1,24 @@
-# Welcome to your Expo app 👋
+# Native mobile reference application
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+This Expo application consumes Xallet's portable mobile libraries as a reference
+client. Shared behavior lives in workspace packages under `pkg/frontend/libs/`:
 
-## Get started
+- `@xallet/link` provides Link peer transport, pairing, runtime state, and event
+  synchronization.
+- `@xallet/mobile-native/link` provides protected native identity, signing,
+  pairing custody, capability inbox, and keyboard integration.
+- `@xallet/mobile-extension` provides extension contracts, validation,
+  registry lifecycle, and keyboard projection.
+- `@xallet/passport` and `@xallet/nearby` provide portable capability workflows.
+- `@xallet/mobile-native/nearby` provides native Nearby session hosting.
 
-1. Install dependencies
+The app's `services/mobile-link-client.ts` is the composition root for Expo
+platform identity and the native Link adapter. A development build is required
+for native peer identity, Browser Passport, keyboard, and Nearby host
+capabilities; these are unavailable in Expo Go.
 
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+From the repository root, check the reference app with:
 
 ```bash
-npm run reset-project
+npx tsc --noEmit -p pkg/frontend/apps/native-mobile-application/tsconfig.json
 ```
-
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.

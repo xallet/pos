@@ -6,6 +6,7 @@ import type {
   XalletNearbyPeer,
   XalletNearbySession,
 } from '@xallet/runtime';
+import { NearbyClient } from '@xallet/nearby';
 
 export type NearbyConnection = {
   baseUrl: string;
@@ -18,64 +19,18 @@ export type NearbyStatus = {
   peer: XalletNearbyPeer;
 };
 
-type JoinResult = {
-  token: string;
-  peer: XalletNearbyPeer;
-};
-
-function parseNearbyLink(value: string) {
-  const url = new URL(value.trim());
-  if (url.protocol !== 'http:' || !isPrivateNearbyHost(url.hostname)) {
-    throw new Error('Nearby links must use a private local-network address.');
-  }
-  const parts = url.pathname.split('/').filter(Boolean);
-  if (parts.length !== 2 || parts[0] !== 'nearby' || !url.hash.slice(1)) {
-    throw new Error('This is not a valid Xallet Nearby link.');
-  }
-  return {
-    baseUrl: `${url.origin}/nearby/${encodeURIComponent(parts[1])}`,
-    secret: url.hash.slice(1),
-  };
-}
-
-function isPrivateNearbyHost(host: string) {
-  if (host === 'localhost' || host === '127.0.0.1') return true;
-  const octets = host.split('.').map(Number);
-  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-  return octets[0] === 10 || octets[0] === 127 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31);
-}
-
-async function jsonResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    throw new Error((await response.text()).trim() || `Nearby request failed (${response.status}).`);
-  }
-  return response.json() as Promise<T>;
-}
+const nearbyClient = new NearbyClient(globalThis.fetch, Platform.OS);
 
 export async function joinNearby(link: string): Promise<NearbyConnection> {
-  const { baseUrl, secret } = parseNearbyLink(link);
-  const response = await fetch(`${baseUrl}/join`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      secret,
-      displayName: `Xallet Mobile (${Platform.OS})`,
-      platform: Platform.OS,
-    }),
-  });
-  const result = await jsonResponse<JoinResult>(response);
-  return { baseUrl, token: result.token, peer: result.peer };
+  return nearbyClient.join(link, `Xallet Mobile (${Platform.OS})`);
 }
 
 export async function getNearbyStatus(connection: NearbyConnection): Promise<NearbyStatus> {
-  return jsonResponse(await fetch(`${connection.baseUrl}/status`, { headers: authorization(connection) }));
+  return nearbyClient.getStatus(connection);
 }
 
 export async function listNearbyFiles(connection: NearbyConnection): Promise<XalletNearbyFile[]> {
-  const result = await jsonResponse<{ files: XalletNearbyFile[] }>(
-    await fetch(`${connection.baseUrl}/files`, { headers: authorization(connection) }),
-  );
-  return result.files;
+  return nearbyClient.listFiles(connection);
 }
 
 export async function uploadNearbyFile(

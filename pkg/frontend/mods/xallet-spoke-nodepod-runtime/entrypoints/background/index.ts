@@ -1,7 +1,7 @@
-import { XalletSpokeSDK } from '@xallet/browser-ext-sdk';
+import { XalletSpokeSDK } from '@xallet/browser-ext';
 import {
   type XalletControlEventLike,
-} from '@xallet/browser-ext-sdk';
+} from '@xallet/browser-ext';
 import { Nodepod, type NodepodProcess } from '@scelar/nodepod';
 import {
   type XalletRegistryRunner,
