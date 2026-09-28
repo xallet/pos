@@ -10,6 +10,14 @@ declare executable work, Computer foundations, or Organizer-driven desired
 state. Provisioning belongs to an Organizer Item, either registry-backed or
 through explicit approved Pocket commands; `spec.setup` does not exist.
 
+[Pocket Definition Interoperability](plans/definition-interoperability.md)
+defines the direction for independently distributed extensions that turn
+Compose, Dev Container, GitHub Actions, Servflow and other definitions into
+default Pocket plans. Format support is not bundled into Xallet core. Pocket
+creation and startup still use generic validation and admission. Contribution
+contracts and individual integrations remain proposed, not compatibility
+claims of the active runtime contract.
+
 When an Item is materialized on a node, Xallet creates a live **Load**. A Load
 is the observed runtime realization of an Item: an active execution package, a
 live container, or a running virtualizer.
@@ -533,6 +541,13 @@ XNI has two initial driver families:
 The network identity belongs to the Pocket. Individual containers receive the
 attachment details required by their runtime, but consumers address the Pocket
 through its declared service endpoints.
+
+Pockets may communicate through explicitly bound, policy-controlled endpoints
+without sharing a definition format, execution engine or lifecycle. Definition
+extensions supply the format-specific mappings; XNI supplies the supported
+connection boundary. See the proposed
+[inter-Pocket composition model](plans/definition-interoperability.md#inter-pocket-composition).
+This does not imply a generic inter-Pocket RPC or event bus is implemented.
 
 The existing Pocket gateway, route environment injection, `.xt` host
 mapping, network planning, visibility rules, and durable connection audit form

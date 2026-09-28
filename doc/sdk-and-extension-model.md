@@ -27,6 +27,17 @@ contracts, execution modes, and trust boundaries are explored separately in
 the proposed [Platform Extension Contracts and Execution Plan](plans/platform-extensions.md).
 Neither extension boundary is a new role in the observed Package graph.
 
+Definition support is also extension-distributed: Compose, Dev Containers,
+GitHub Actions, Servflow and future integrations are independently installed
+and selected, not bundled into or required dependencies of Xallet core. A
+definition extension supplies format recognition, parsing and a default Pocket
+plan; Xallet validates, admits and starts that Pocket through generic control
+and execution contracts. Users should not need to rewrite the source definition
+as a Xallet manifest. Required upstream engines remain separate execution
+dependencies, not kernel implementations. The contribution contract and
+external binding are planned, not existing runtime support; see
+[Pocket Definition Interoperability](plans/definition-interoperability.md).
+
 ## SDK responsibilities
 
 | Surface | Responsibility |
