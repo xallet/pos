@@ -78,8 +78,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 - `pkg/frontend/exts/browser-ext`: Hub/spoke messaging SDK.
 - `pkg/frontend/exts/link`: portable Link client SDK for app-integrated peers.
 - `pkg/frontend/exts/mobile`: unified `@xallet/mobile` package containing
-  portable extension contracts, optional Expo Link/Nearby entrypoints, native
-  engines, and the iOS share/keyboard extension targets.
+  the primary iOS/Android engines, portable contracts, Expo shims for Link,
+  Nearby, keyboard and share, plus an Expo config plugin for the iOS extension
+  targets.
 - `pkg/frontend/exts/passport` and `pkg/frontend/exts/nearby`:
   portable capability workflows and contracts.
 - `lib/runtime-js`: shared JavaScript runtime and protocol types.

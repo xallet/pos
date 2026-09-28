@@ -163,10 +163,11 @@
 - `pkg/frontend/exts/link/`: platform-neutral Link peer transport, pairing,
   runtime state, and event synchronization library.
 - `pkg/frontend/exts/mobile/`: unified mobile SDK package. The root
-  `@xallet/mobile` export provides portable extension contracts, validation,
-  registry lifecycle, and keyboard projection. Optional Expo native modules
-  use the `@xallet/mobile/expo/link` and `@xallet/mobile/expo/nearby`
-  entrypoints. Native iOS and Android sources live in the same package.
+  `@xallet/mobile` export provides portable contracts around the primary iOS
+  and Android implementations. Expo talks to those implementations through
+  `@xallet/mobile/expo/*` shims for Link, Nearby, keyboard, and share. The
+  `@xallet/mobile/expo/plugin` config plugin installs the iOS keyboard and
+  share targets into a consuming Expo project.
 - `pkg/frontend/exts/passport/`: portable Browser Passport
   contracts and workflow facade; platform transfer remains an adapter.
 - `pkg/frontend/exts/nearby/`: portable Nearby link, join, status, and

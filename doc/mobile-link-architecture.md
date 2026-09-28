@@ -10,12 +10,14 @@ Xallet does not ship a first-party mobile application or mobile UI. Consuming
 applications choose their framework and own composition, lifecycle, storage,
 permissions, and presentation.
 
-The portable Link client is in `pkg/frontend/exts/link/`. The optional Expo
-bridge is in `pkg/frontend/exts/mobile/`; native iOS, Android, and
-Flutter consumers bind the Swift/Kotlin engine contracts through their own
-platform adapters. An integrated application is a `link` node, not a durable
-`host` for `xalletd`, workload supervision, grants, route policy, or always-on
-sync.
+The portable Link client is in `pkg/frontend/exts/link/`. The native Swift and
+Kotlin engines are the primary implementation in `pkg/frontend/exts/mobile/`.
+Expo consumes those engines through thin shims for Link, Nearby, keyboard, and
+share plus a config plugin for installing iOS extension targets. Native iOS,
+Android, and Flutter consumers bind the same engine contracts through their
+own platform adapters. An integrated application is a `link` node, not a
+durable `host` for `xalletd`, workload supervision, grants, route policy, or
+always-on sync.
 
 ```text
                    consuming mobile application
@@ -176,8 +178,8 @@ Platform extensions remain platform appropriate:
 ```text
 pkg/frontend/exts/link/         portable Link peer and host transport
 pkg/frontend/exts/mobile/
-  src/                         portable extension contracts and keyboard projection
-  expo/                        optional Expo Link and Nearby entrypoints
+  contracts/                   portable extension contracts and keyboard projection
+  expo/                        Expo shims and iOS extension config plugin
   android/                     Kotlin native engine and Android integrations
   ios/
     Xallet*.swift              Swift native engine and Expo module

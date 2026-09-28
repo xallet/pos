@@ -28,6 +28,8 @@ configuration.
   event-delivery behavior through injected platform adapters.
 - `@xallet/mobile/expo/link` supplies the optional Expo bridge for protected
   identity, signing, pairing custody, and the native capability inbox.
+- `@xallet/mobile/expo/keyboard` and `@xallet/mobile/expo/share` expose focused
+  APIs over the native keyboard registry and capability inbox.
 - Native and Flutter integrations bind the same Swift/Kotlin engine contracts
   through platform-specific adapters rather than importing the Expo bridge.
 
@@ -35,6 +37,9 @@ configuration.
 
 - `@xallet/mobile` supplies validation, registry lifecycle, and a
   sanitized keyboard projection with caller-provided storage and time.
+- `@xallet/mobile/expo/plugin` installs the iOS keyboard and share targets
+  during Expo prebuild; Android components are contributed by the native
+  module manifest.
 - The iOS share and keyboard target sources are colocated under
   `pkg/frontend/exts/mobile/ios/` for consuming applications to add
   to their own Xcode project and app-group configuration.

@@ -2,16 +2,20 @@
   "name": "@xallet/mobile",
   "version": "0.0.1",
   "private": true,
+  "description": "Native-first Xallet mobile engines with portable contracts and Expo shims",
   "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts",
+  "main": "contracts/index.ts",
+  "types": "contracts/index.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./extension": "./src/index.ts",
+    ".": "./contracts/index.ts",
+    "./contracts": "./contracts/index.ts",
     "./schema": "./mobile-extension.schema.json",
     "./expo": "./expo/index.ts",
     "./expo/link": "./expo/link.ts",
-    "./expo/nearby": "./expo/nearby.ts"
+    "./expo/nearby": "./expo/nearby.ts",
+    "./expo/keyboard": "./expo/keyboard.ts",
+    "./expo/share": "./expo/share.ts",
+    "./expo/plugin": "./expo/plugin.cjs"
   },
   "scripts": {
     "build": "tsc --noEmit",
@@ -23,9 +27,13 @@
     "@xallet/runtime": "*"
   },
   "peerDependencies": {
+    "expo": ">=54",
     "expo-modules-core": "~3.0.30"
   },
   "peerDependenciesMeta": {
+    "expo": {
+      "optional": true
+    },
     "expo-modules-core": {
       "optional": true
     }

@@ -51,10 +51,10 @@ These are responsibilities, not a requirement for one new library per row or
 per programming language. The existing `pkg/backend/sdk/` supplies Package author
 helpers; `lib/runtime-js/` supplies shared types; and
 `pkg/frontend/exts/browser-ext/` (`@xallet/browser-ext`) supplies browser
-Hub/spoke messaging. The unified `@xallet/mobile` package supplies portable
-mobile extension contracts and optional Expo entrypoints; Passport and Nearby
-protocol libraries remain separate capability packages. Native OS behavior
-enters through explicit subpath exports or app-provided bindings.
+Hub/spoke messaging. The unified `@xallet/mobile` package is native-first: its
+Swift and Kotlin engines own platform behavior, its contracts describe shared
+state, and its `@xallet/mobile/expo/*` shims connect Expo to those engines.
+Passport and Nearby protocol libraries remain separate capability packages.
 
 Backend and frontend describe where developers integrate the code, not peer
 authority. `xalletd` retains graph, trust, permissions, audit, routing, and
@@ -126,7 +126,10 @@ using the same SDK does not give unrelated apps a shared vault.
 - [x] Move protected peer identity, signing, pairing custody, capability inbox,
   and keyboard/native behavior behind the optional `@xallet/mobile/expo/link`
   Expo entrypoint. Nearby session hosting is exposed through the sibling
-  `@xallet/mobile/expo/nearby` entrypoint in the same Expo package. iOS
+  `@xallet/mobile/expo/nearby` entrypoint. Focused keyboard and share shims are
+  exposed through `@xallet/mobile/expo/keyboard` and
+  `@xallet/mobile/expo/share`, while `@xallet/mobile/expo/plugin` installs the
+  iOS extension targets during Expo prebuild. iOS
   Keychain and Android Keystore-backed app preferences remain scoped to the
   installing application; the app-group share extension continues to share
   only its explicit extension data.
