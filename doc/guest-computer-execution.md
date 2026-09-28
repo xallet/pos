@@ -40,9 +40,9 @@ process access to guest-private state.
 
 Relevant code:
 
-- `backend/internal/runtime/guest_computer.go`
-- `backend/internal/runtime/virtualizer_computer_inventory.go`
-- `backend/internal/runtime/routing_types.go`
+- `pkg/backend/internal/runtime/guest_computer.go`
+- `pkg/backend/internal/runtime/virtualizer_computer_inventory.go`
+- `pkg/backend/internal/runtime/routing_types.go`
 
 ## QEMU bootstrap and admission
 
@@ -142,18 +142,18 @@ replace signed Xallet workload delivery as the normal OCI control path.
 
 Primary coverage:
 
-- `backend/internal/runtime/guest_computer_test.go` — observation, trusted
+- `pkg/backend/internal/runtime/guest_computer_test.go` — observation, trusted
   binding, guest OCI placement, and ownership invalidation after guest stop.
-- `backend/internal/runtime/guest_enrollment_test.go` — enrollment claim,
+- `pkg/backend/internal/runtime/guest_enrollment_test.go` — enrollment claim,
   inventory admission, QEMU firmware bootstrap, token non-exposure, and
   cleanup.
-- `backend/internal/runtime/runtime_inventory_test.go` — signed remote-load
+- `pkg/backend/internal/runtime/runtime_inventory_test.go` — signed remote-load
   command scoping and placement identity.
 
 For any guest-runtime change, run:
 
 ```sh
-cd backend && go test ./internal/runtime ./cmd/xalletd
+cd pkg/backend && go test ./internal/runtime ./cmd/xalletd
 ```
 
 Before extending the feature, preserve these invariants:

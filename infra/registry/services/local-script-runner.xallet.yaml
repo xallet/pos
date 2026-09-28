@@ -13,7 +13,7 @@ runners:
     driver: process
     implementation: xallet.io/process-runner
     action: run
-    cwd: workloads/local-script-runner
+    cwd: infra/workloads/local-script-runner
     binary: node
     args:
     - index.js

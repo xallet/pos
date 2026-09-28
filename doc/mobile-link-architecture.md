@@ -98,7 +98,7 @@ Every implementation must preserve:
 - opaque payloads validated by the capability that owns them.
 
 Native capability producers use the versioned `XalletCapabilityEvent` contract
-defined in `@xallet/runtime-core` and
+defined in `@xallet/runtime` and
 `protocol/link/v1/capability-event.schema.json`. Events are immutable and carry
 a stable event ID, idempotency key, capability, kind, source, creation and
 receipt timestamps, and an opaque capability-owned payload. Inbox
@@ -141,7 +141,7 @@ An app intent is persisted as `keyboard.app-intent.requested`. Wallet signing,
 payments, account mutation, and other privileged actions must not execute
 inside the keyboard process.
 
-TypeScript models live in `@xallet/runtime-core`. Swift, Kotlin, and Go models
+TypeScript models live in `@xallet/runtime`. Swift, Kotlin, and Go models
 should be generated from or tested against the same protocol fixtures as the
 wire protocol grows.
 
@@ -171,7 +171,7 @@ Platform extensions remain platform appropriate:
 ## Module layout
 
 ```text
-frontend/apps/native-mobile-application/
+pkg/frontend/apps/native-mobile-application/
   extension-contracts/          declarative mobile extension + keyboard contracts
     types.ts                    action/extension type contracts
     starter-pack.ts             bundled example extension
@@ -187,19 +187,19 @@ frontend/apps/native-mobile-application/
     mobile-pairing.ts           signed link-node pairing workflow
     nearby-host.ts              nearby capability adapter
 
-frontend/exts/
+pkg/frontend/exts/
   ios-share-extension/          native share-sheet app-extension Swift sources
   ios-keyboard-extension/       native keyboard app-extension Swift sources
   browser-extension/            the Xallet browser Link peer (web)
 
-frontend/libs/runtime-core/
+lib/runtime-js/
   src/types.ts                  shared TypeScript protocol models
 
 protocol/link/v1/
   envelope.schema.json          language-neutral wire envelope
 ```
 
-Native iOS app-extension sources live in `frontend/exts/` so they can be built
+Native iOS app-extension sources live in `pkg/frontend/exts/` so they can be built
 and tested independently of the mobile app; the Expo config plugin
 (`plugins/with-xallet-share-extension.js`) imports them into the generated
 Xcode project at prebuild time. The declarative extension/keyboard contracts

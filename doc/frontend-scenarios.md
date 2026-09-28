@@ -18,7 +18,7 @@ Topology semantics:
 
 ## 1. Native-Mobile Surface
 
-`frontend/apps/native-mobile-application` (Expo + React Native). iOS and
+`pkg/frontend/apps/native-mobile-application` (Expo + React Native). iOS and
 Android app. It is a Link peer: it links the phone's browser, clipboard, share,
 and keyboard context back to its attached Node.
 
@@ -90,13 +90,13 @@ app host its own nearby surface (`startMobileNearbyHost`,
 The share extension entered the project via prebuild plugin
 (`plugins/with-xallet-share-extension.js`). It lets a user share arbitrary
 content (URL, text) from another app into Xallet. The iOS keyboard extension
-(`frontend/exts/ios-keyboard-extension`) is a projection of the mobile
+(`pkg/frontend/exts/ios-keyboard-extension`) is a projection of the mobile
 keyboard into a Xallet context (see `mobile-extensions.ts`,
 `createKeyboardProjection`).
 
 ## 2. Native-Desktop
 
-`frontend/apps/desktop-application` (Tauri + Rust + React/Vite). A Link peer
+`pkg/frontend/apps/desktop-application` (Tauri + Rust + React/Vite). A Link peer
 that runs beside the local `xalletd` Main peer on a Host Node and provides the
 gateway console UI.
 
@@ -165,9 +165,9 @@ exposed to the console.
 ## 3. Web-Browser Surface
 
 Two kinds of web-browser surfaces:
-- the **browser extension itself** (hub) in `frontend/exts/browser-extension`
+- the **browser extension itself** (hub) in `pkg/frontend/exts/browser-extension`
   (WXT def 'Xallet'), and
-- **mods** in `frontend/mods/*`, independent, stand-alone spokes distributed
+- **mods** in `pkg/frontend/mods/*`, independent, stand-alone spokes distributed
   separately from the hub.
 
 ### 3.1 Browser Extension Hub (Link peer)
@@ -241,8 +241,8 @@ scoped capabilities and sync cursors (see USECASES.md § 6).
 
 ## Verification Notes
 
-- Affects `@xallet/runtime-core` types (node, sync, caps): compile
-  `npm --workspace @xallet/runtime-core run compile`.
+- Affects `@xallet/runtime` types (node, sync, caps): compile
+  `npm --workspace @xallet/runtime run compile`.
 - Changes to desktop companion code: run the owning workspace build.
 - Manual scenario smoke test: build the extension and one mod (e.g. browser-
   use), pair the hub to a local host, send one browser-use command from

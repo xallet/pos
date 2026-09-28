@@ -1,13 +1,23 @@
 # Platform Extension Contracts and Execution Plan
 
-Status: initial compiled-in HTTP slice complete. `xalletd` now loads separate
-extension registry declarations, persists exact extension selections in
-`RuntimeComposition`, admits and stages a complete healthy candidate
-generation, and publishes the built-in `/v1` interface only after persistence.
-The registry control projection distinguishes available, selected, and active
-extensions without exposing configuration, paths, or secrets. Native library,
-Go standard-loader, process bindings, authenticated RPC, WASM, and the other
-contribution points remain explicitly unavailable unless noted below.
+Status: initial compiled-in HTTP slice and first composition hardening pass
+complete. `xalletd` now loads separate extension registry declarations,
+persists exact extension selections in `RuntimeComposition`, reserves public
+HTTP namespaces and exclusive host operations before activation, admits and
+stages a complete healthy candidate generation, and publishes the precompiled
+`/v1` interface router at the commit boundary. The registry control projection
+distinguishes available, selected, and active extensions without exposing
+configuration, paths, or secrets. Native library, Go standard-loader, process
+bindings, authenticated RPC, WASM, and the other contribution points remain
+explicitly unavailable unless noted below.
+
+The current HTTP interface contract is intentionally narrow: one normalized
+subtree mount per contribution, checked against core routes, every active
+public route, active core interface namespaces, and other selected extension
+mounts. Extension config uses a strict object subset with declared primitive
+properties, optional `required`, and `additionalProperties: false`; unknown
+keywords and values are rejected. `required: false` is explicitly rejected
+until optional contribution lifecycle semantics exist.
 
 The accepted product boundary and implementation rules are in
 [ADR 0001: Platform extensions are a separate declarative composition plane](../adr/0001-platform-extension-composition.md).
@@ -50,14 +60,14 @@ that every seam is committed, released, or verified here.
 
 | Area | Existing evidence | Planning consequence |
 | --- | --- | --- |
-| HTTP interfaces | [`Plugin` and `Facade`](../../backend/interfaces/http/plugin.go), the [process adapter](../../backend/interfaces/http/process.go), and the [`xallet.interface.v1` contract](../../backend/protocol/interface/contract.go). | One presentation interface already has compiled-in and external-process implementations. It is the strongest starting example. |
-| Selection | [Plugin manifests](../../backend/internal/runtime/plugin_registry.go) and [RuntimeComposition](../../backend/internal/runtime/composition.go) select implementations and capabilities. | Reuse composition/admission principles, but distinguish platform contributions from Package graph roles. |
-| Process lifecycle | [ProcessPlugin lifecycle](../../backend/internal/runtime/plugin_lifecycle.go) provides start, handshake, health, bounded drain, stop, and restart behavior. | Reuse lifecycle concepts and the supervised execution infrastructure where applicable. |
-| Policy | [Authorization-context construction](../../backend/kernel/authorization.go) is a pure kernel boundary. | It helps identify inputs and outputs; it is not a pluggable policy evaluator registry. |
-| Events | [`PlanEventDeliveries`](../../backend/kernel/event_routing.go) separates routing decisions from delivery execution. | Add processing around a kernel-owned event pipeline without transferring grant or audit ownership. |
-| Storage | [EventStore](../../backend/kernel/event_store.go), other domain store interfaces, and the [state broker](../../backend/kernel/state.go) provide internal boundaries. [ControlPlane](../../backend/internal/runtime/controlplane.go) still holds a SQL database directly. | A replaceable authority store requires more work than registering a storage surface. |
-| Transport | [`PackageClient`](../../backend/transport/transport.go) separates callers from IPC/RPC implementations; an [in-memory implementation](../../backend/transport/memory/memory.go) supports tests. | Reuse the contract/binding pattern; this does not establish a dynamic loader. |
-| Scheduling | [Reconciliation](../../backend/internal/runtime/reconciler.go) owns timers and bounded work. [Resolution](../../backend/kernel/resolution.go) has deterministic candidate selection. | Extract an advisory strategy contract while retaining host-owned execution and leases. |
+| HTTP interfaces | [`Plugin` and `Facade`](../../pkg/backend/interfaces/http/plugin.go), the [process adapter](../../pkg/backend/interfaces/http/process.go), and the [`xallet.interface.v1` contract](../../pkg/backend/protocol/interface/contract.go). | One presentation interface already has compiled-in and external-process implementations. It is the strongest starting example. |
+| Selection | [Plugin manifests](../../pkg/backend/internal/runtime/plugin_registry.go) and [RuntimeComposition](../../pkg/backend/internal/runtime/composition.go) select implementations and capabilities. | Reuse composition/admission principles, but distinguish platform contributions from Package graph roles. |
+| Process lifecycle | [ProcessPlugin lifecycle](../../pkg/backend/internal/runtime/plugin_lifecycle.go) provides start, handshake, health, bounded drain, stop, and restart behavior. | Reuse lifecycle concepts and the supervised execution infrastructure where applicable. |
+| Policy | [Authorization-context construction](../../pkg/backend/kernel/authorization.go) is a pure kernel boundary. | It helps identify inputs and outputs; it is not a pluggable policy evaluator registry. |
+| Events | [`PlanEventDeliveries`](../../pkg/backend/kernel/event_routing.go) separates routing decisions from delivery execution. | Add processing around a kernel-owned event pipeline without transferring grant or audit ownership. |
+| Storage | [EventStore](../../pkg/backend/kernel/event_store.go), other domain store interfaces, and the [state broker](../../pkg/backend/kernel/state.go) provide internal boundaries. [ControlPlane](../../pkg/backend/internal/runtime/controlplane.go) still holds a SQL database directly. | A replaceable authority store requires more work than registering a storage surface. |
+| Transport | [`PackageClient`](../../pkg/backend/transport/transport.go) separates callers from IPC/RPC implementations; an [in-memory implementation](../../pkg/backend/transport/memory/memory.go) supports tests. | Reuse the contract/binding pattern; this does not establish a dynamic loader. |
+| Scheduling | [Reconciliation](../../pkg/backend/internal/runtime/reconciler.go) owns timers and bounded work. [Resolution](../../pkg/backend/kernel/resolution.go) has deterministic candidate selection. | Extract an advisory strategy contract while retaining host-owned execution and leases. |
 
 The current [API interface manifest](../../infra/registry/plugins/xallet-api-v1.xallet.yaml)
 still expresses an interface implementation using a Package role and the
@@ -115,25 +125,24 @@ describes invocation semantics over a transport, and Go's loader is one form
 of dynamic loading. Contribution contracts remain independent of these
 bindings. Each binding explicitly declares which contracts it implements.
 
-Current implementation status is narrower: [plugin activation](../../backend/internal/runtime/plugins.go)
-accepts `stdio` and `ipc`; the [RPC transport](../../backend/transport/rpc/rpc.go)
+Current implementation status is narrower: [plugin activation](../../pkg/backend/internal/runtime/plugins.go)
+accepts `stdio` and `ipc`; the [RPC transport](../../pkg/backend/transport/rpc/rpc.go)
 implements the separate public Package request contract and is not a selectable
 `rpc` transport in that activation path. Native-library and Go-standard
 dynamic loaders are not implemented. Compiled-in interfaces already exist;
 WASM remains an exploratory additional mode, not a requirement of this matrix.
 
 The initial implementation now lives at
-[`backend/protocol/extension`](../../backend/protocol/extension),
-[`backend/extensions/host`](../../backend/extensions/host), and
-[`backend/extensions/httpbinding`](../../backend/extensions/httpbinding). It
+[`pkg/backend/protocol/extension`](../../pkg/backend/protocol/extension),
+[`pkg/backend/extensions/host`](../../pkg/backend/extensions/host), and
+[`pkg/backend/extensions/httpbinding`](../../pkg/backend/extensions/httpbinding). It
 defines the descriptor, explicit selection mode, host-bound invocation
 generation, admission-before-activation, health checking, bounded draining,
-partial-activation rollback, and late-result fencing. The HTTP binding adapts
-the existing compiled-in and process-IPC interfaces to that same contribution
-contract. It is a conformance foundation, not yet a persisted extension
-selection section in `RuntimeComposition`; existing Package-manifest selection
-continues to own public interface replacement while that composition work is
-specified.
+partial-activation rollback, late-result fencing, strict configuration, and
+preflight resource reservation. The compiled-in `/v1` binding is a persisted
+extension selection in `RuntimeComposition`. Existing Package-manifest HTTP
+selection remains the transitional owner of public interface replacement only
+when no platform extension is selected.
 
 | Mechanism | Benefit | Boundary and limitation | Proposed position |
 | --- | --- | --- | --- |
@@ -290,11 +299,11 @@ not authorize new Go migrations or direct database access by general extensions.
 ## Scoped projects and staged work
 
 Keep platform implementation projects separate from the managed-software role
-tree. A proposed home for new ones is `backend/extensions/<extension-id>/`.
+tree. A proposed home for new ones is `pkg/backend/extensions/<extension-id>/`.
 Reuse existing scoped interface and transport projects instead of moving or
 duplicating them merely for symmetry. Contribution contracts belong under
-`backend/protocol/`; loader coordination is a scoped host concern; extension
-author helpers belong in a deliberately named public `backend/sdk/` project.
+`pkg/backend/protocol/`; loader coordination is a scoped host concern; extension
+author helpers belong in a deliberately named public `pkg/backend/sdk/` project.
 No directories need creating until they contain real work.
 
 These in-process contribution bindings would be a new, explicit platform
@@ -304,13 +313,18 @@ projects use IPC/RPC and avoid kernel/private implementation imports.
 - [x] Agree the platform-extension vocabulary and protected kernel invariants.
   `AGENTS.md` now separates extension contributions from Computer Package roles.
 - [x] Specify one contribution descriptor and host-call envelope, plus an
-  initial conformance suite. Existing HTTP compiled-in and process-IPC bindings
-  now register through the same descriptor, admission, lifecycle, and
-  generation-fencing contracts.
-- [ ] Add a persisted, distinct extension-selection section to
+  initial conformance suite. The HTTP adapter can express compiled-in and
+  process-IPC implementations through the same descriptor, but this runtime
+  selects only its implemented compiled-in binding; process-IPC remains
+  explicitly unavailable pending its full host lifecycle.
+- [x] Add a persisted, distinct extension-selection section to
   `RuntimeComposition`, with durable recovery semantics and a production
   authority admission implementation. Do not overload Package roles or
   reinterpret existing Package manifests as extension grants.
+- [x] Harden the first HTTP contribution: preflight core/extension namespace
+  and exclusive-operation conflicts, reject optional selections explicitly,
+  strictly validate configuration, and precompile the router before durable
+  composition publication.
 - [ ] Define a pure policy or event-transform contract and representative
   fixtures. Pin ordering, replay, limits, data custody, and failure behavior.
 - [ ] Measure compiled-in and persistent-process paths, including batching,

@@ -18,7 +18,7 @@
 //   --identity <name-or-'-'>                macOS codesign identity (default: ad-hoc
 //                                             '-' for dev, $MACOS_SIGNING_IDENTITY for prod)
 //   --entitlements <path>                   macOS entitlements (default:
-//                                             backend/vz.entitlements)
+//                                             pkg/backend/vz.entitlements)
 //
 // Windows signing uses signtool when WINDOWS_CERT_FILE + WINDOWS_CERT_PASS (or a
 // PFX via WINDOWS_CERT_PFX) are set; otherwise it is skipped with a warning.
@@ -29,7 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const backendRoot = join(appRoot, 'backend');
+const backendRoot = join(appRoot, 'pkg', 'backend');
 const defaultEntitlements = join(backendRoot, 'vz.entitlements');
 
 function usageAndExit() {

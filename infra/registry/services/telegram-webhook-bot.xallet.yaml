@@ -15,7 +15,7 @@ runners:
     driver: process
     implementation: xallet.io/process-runner
     supported: false
-    cwd: workloads/telegram-webhook-bot
+    cwd: infra/workloads/telegram-webhook-bot
     binary: npm
     args:
     - run
@@ -31,7 +31,7 @@ runners:
     provider: cloudflare
     component: xallet.io/cloudflare
     project: xallet-telegram-webhook-bot
-    cwd: workloads/telegram-webhook-bot
+    cwd: infra/workloads/telegram-webhook-bot
     binary: npm
     args:
     - run
@@ -47,7 +47,7 @@ runners:
     provider: vercel
     component: xallet.io/vercel
     project: xallet-telegram-webhook-bot
-    cwd: workloads/telegram-webhook-bot
+    cwd: infra/workloads/telegram-webhook-bot
     binary: npm
     args:
     - run

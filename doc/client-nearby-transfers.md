@@ -88,12 +88,13 @@ nor a client-provided filesystem path.
 After the target daemon has a verified imported snapshot (and, later, a
 verified restore), `POST /api/volumes/{targetVolumeId}/snapshots/{snapshotId}/handoff-attestations`
 lets it verify the source handoff signature, sign with the target Computer
-identity, and submit the attestation to the source's advertised XSI endpoint.
-The Desktop Link need not hold a Computer private key or make an arbitrary
-cross-Computer request.
+identity, and submit the attestation through the source's pinned Node-control
+RPC endpoint. A legacy advertised XSI endpoint is used only during development
+when the source has not published Node-control RPC. The Desktop Link need not
+hold a Computer private key or make an arbitrary cross-Computer request.
 
 The desktop command is
 `submit_nearby_volume_snapshot_handoff_attestation`. It takes source control
 metadata plus either `imported` or `restored`, invokes only the local daemon,
 and leaves source endpoint discovery, Computer signing, and remote delivery to
-the daemon's verified XSI handoff flow.
+the daemon's verified snapshot-handoff flow.

@@ -50,18 +50,33 @@ Computer graph, capabilities, Workers, events, and audit
 The kernel owns only the concerns that must be consistent across every
 installation:
 
-- [ ] Entity, Profile, Identity, Node, and Peer identity. Entity, Profile,
+- [x] Entity, Profile, Identity, Node, and Peer identity. Entity, Profile,
   managing Identity, account-link, Node, Peer, topology, trust, and placement
-  records now live in `backend/kernel`; local signing credentials and Node
-  observation details remain runtime concerns.
-- [ ] Trust, grants, approvals, and audit records. Grants, operation records,
-  approvals, and audit records now live in `backend/kernel`; delivery
-  execution and remaining trust admission are still runtime concerns.
+  records now live in `pkg/backend/kernel`; local signing credentials and Node
+  observation details remain platform/runtime adapters by design, while
+  neutral membership, peer-class, and trust admission is kernel policy.
+- [x] Trust, grants, approvals, and audit records. Grants, operation records,
+  approvals, and audit records now live in `pkg/backend/kernel`. Kernel policy owns
+  provider-account, observation, Worker Load, and Pocket Grant construction,
+  scope matching, terminal revocation, approval creation/reuse, exact
+  action/placement binding, coordinator decisions, Package observation trust,
+  Node membership/class/trust admission, a closed audit-event selection, and
+  the privacy-safe durable detail projection. Runtime adapters submit audit
+  candidates and retain persistence effects; delivery orchestration remains in
+  the runtime, while permitted outbound HTTP execution is a selected Worker
+  Package.
 - [x] Package, Worker, Container, and relationship graph.
-- [ ] Capability resolution and authorization.
-- [ ] Event routing, subscriptions, and normalized event identity. Kernel now
-  owns identity and pure routing plans; subscriptions, persistence, and
-  delivery execution remain runtime work.
+- [x] Capability resolution and authorization. The kernel owns deterministic
+  Package/Node resolution, safe resolution trails, decision binding, and
+  execution admission. Runtime adapters supply only neutral graph candidates,
+  persisted decisions, and the selected Package invocation; provider code
+  cannot participate in or bypass the decision.
+- [x] Event routing, subscriptions, and normalized event identity. Kernel owns
+  canonical identity, source admission, grant-filtered route plans, delivery
+  transitions/retry/endpoint selection, and the closed privacy-safe control
+  event stream. Runtime retains SQLite/cursor waiting, signing, transport, and
+  selected Package invocation as adapters; a selected event-consumer Worker
+  performs the bounded outbound HTTP effect.
 - [ ] Desired-state reconciliation and Worker lifecycle coordination. Kernel
   now owns restart policy decisions; lifecycle orchestration remains runtime
   work.
@@ -75,12 +90,55 @@ installation:
 The kernel must not contain provider-specific Docker, Podman, Homebrew,
 browser, virtualizer, display, cloud, or account implementation.
 
+### Completion audit — 2026-09-26
+
+The Package-composition, repository-boundary, transport, profile, discovery,
+observation, execution, and client/API phases meet their recorded acceptance
+checks. Phase 3's provider-network extraction is also complete: composed
+native network effects belong to selected Packages, while core Interface,
+registry, and authenticated Node transport remain kernel transport concerns.
+
+The overall plan is not complete yet. The unchecked kernel-boundary items
+above are substantive, not stale bookkeeping. Their remaining orchestration
+and persistence implementations are still under `pkg/backend/internal/runtime`:
+
+- desired-state and Worker lifecycle orchestration remain in the Supervisor
+  and Pocket controller;
+- durable namespaced state and secret-reference persistence remain runtime
+  adapters around the kernel state contracts;
+- Package discovery, installation state, health, and process supervision
+  remain runtime host responsibilities awaiting their final kernel host
+  boundary;
+- replication persistence/transport coordination and resource-specific
+  placement validation remain runtime adapters around kernel records and pure
+  ordering decisions.
+
+Identity/trust and audit are now complete kernel boundaries. Platform key
+custody and signature verification correctly remain runtime adapters. Runtime
+audit callers submit candidates to `kernel.AuditService`; the kernel alone
+selects durable transition kinds and strips arbitrary payloads, messages,
+errors, native paths, network addresses, provider remotes, and secret material.
+Literal runtime audit kinds are statically checked, and finite dynamic event
+families have explicit kernel coverage.
+
+Event routing and subscriptions are now a complete kernel boundary. The kernel
+admits provider/account sources, plans grant-filtered deliveries, owns approval,
+retry, lease-deferral, waiting-target, and endpoint-selection decisions, and
+selects/projects control events before persistence or Node synchronization.
+SQLite queues and cursors, authenticated transport, signing, selected Worker
+invocation, and Host enforcement correctly remain adapters.
+
+The next completion gate is desired-state reconciliation and Worker lifecycle
+coordination: move lifecycle transition and coordination decisions behind
+kernel services while retaining Package invocation, host process effects, and
+persistence mechanics as adapters.
+
 ## Repository boundaries
 
 The target backend layout is:
 
 ```text
-backend/
+pkg/backend/
   kernel/                         # Entity, trust, graph, events, audit, reconcile
   protocol/                       # versioned wire contracts and schemas
   transport/
@@ -117,7 +175,7 @@ backend/
   cmd/                            # thin executable entrypoints only
 ```
 
-The existing `backend/internal/runtime` package is the migration source. New
+The existing `pkg/backend/internal/runtime` package is the migration source. New
 code should be placed in its final scope immediately; do not add another
 provider-specific subsystem to the monolith. During the migration, the
 current runtime package may host kernel code temporarily, but every extracted
@@ -136,20 +194,20 @@ Directory rules:
   of being imported from a sibling component.
 - [x] `interfaces` translate external HTTP, ACP, WebSocket display, CLI, or
   client requests into protocol calls; the standalone VNC/RDP/SPICE gateway
-  now lives under `backend/interfaces/vncgateway` rather than a private
+  now lives under `pkg/backend/interfaces/vncgateway` rather than a private
   display implementation path.
 - [x] `cmd` contains startup wiring and process entrypoints, not business
   logic. Package entrypoints, `xalletd`, ACP, and the development `xpost`
   command compose scoped Packages and Interfaces; durable behavior remains in
   those projects or the runtime kernel adapter.
 - [x] A Package may depend on `protocol` and explicitly documented public SDKs,
-  such as `backend/sdk/provideradapter`, but never
+  such as `github.com/xallet/xallet/sdk/provideradapter`, but never
   on another Package's private implementation directory.
 - [x] Shared code is promoted into `protocol`, `transport`, or a deliberately
   named public SDK; it is not shared by copying or reaching through internals.
 
 - [x] Builder and installer Manager Package protocol handlers live in the
-  public `backend/sdk/builderpackage` and `backend/sdk/installerpackage` SDKs.
+  public `github.com/xallet/xallet/sdk/builderpackage` and `github.com/xallet/xallet/sdk/installerpackage` SDKs.
   Generic and scoped Package components now depend on those SDKs directly,
   while the boundary checker rejects cross-component implementation imports.
 - [x] Registry Package definitions are declarative: `driver` selects a
@@ -198,19 +256,24 @@ Directory rules:
   place.
 - [x] Minimal, desktop, guest, server, and development composition profile
   examples live under `infra/registry/compositions/`.
-- [x] Neutral Package wire types live under `backend/protocol`.
+- [x] Neutral Package wire types live under `pkg/backend/protocol`.
 - [x] Neutral Package, Worker, Container, and graph validation contracts live
-  under `backend/kernel`; runtime inventory projects into them before it is
+  under `pkg/backend/kernel`; runtime inventory projects into them before it is
   persisted.
 - [x] Durable Entity, Profile, managing Identity, account-link, grant,
-  approval, operation, and audit record shapes live under `backend/kernel`;
+  approval, operation, and audit record shapes live under `pkg/backend/kernel`;
   `internal/runtime` keeps migration aliases while persistence migrates.
 - [x] Entity, account-link, and account-binding CRUD is consumed through the
-  kernel `IdentityStore` boundary; runtime retains policy, trust, audit, and
-  provider-event behavior while SQLite remains an adapter.
+  kernel `IdentityStore` boundary. Kernel policy owns account normalization,
+  Node trust, provider-event source admission, and route scope; runtime retains
+  persistence, projected audit/control effects, and provider mechanics while
+  SQLite remains an adapter.
 - [x] Grant and route CRUD, replication materialization, route/grant candidate
   joins, and delivery route lookups are consumed through the kernel
-  `AuthorizationStore` boundary; delivery execution remains runtime-owned.
+  `AuthorizationStore` boundary. Kernel policy owns provider-account Grant
+  normalization, active-account scope, terminal revocation, replication merge,
+  and Route construction; delivery orchestration remains runtime-owned while
+  the selected Worker owns outbound HTTP execution.
 - [x] Profile establishment, Profile reads, public Entity seed metadata, and
   recovery descriptor/security reads use the transactional kernel
   `ProfileStore` boundary; recovery import now submits protected recovery
@@ -222,20 +285,29 @@ Directory rules:
   policy remain separate from runtime provider transport and delivery effects.
 - [x] Durable delivery creation, reads, replication upserts, and atomic queue
   claiming and runtime delivery-state mutations use the kernel
-  `DeliveryStore` boundary; approval transitions, endpoint selection, signing,
-  retry policy, and network execution remain runtime-owned effects.
+  `DeliveryStore` boundary. Kernel policy owns approval/retry transitions,
+  bounded attempt outcomes, lease deferral, waiting-target state, and trusted
+  endpoint selection. Runtime retains queue persistence, signing, and selected
+  Package invocation; the HTTP Delivery Worker performs the permitted network
+  request.
 - [x] Audit entry writes and bounded Entity-scoped reads use the kernel
-  `AuditStore` boundary; audit selection and event semantics remain runtime
-  policy around the neutral record.
+  `AuditStore` boundary. `AuditService` owns the closed transition selection,
+  candidate validation, and privacy-safe detail projection before persistence;
+  runtime adapters only submit candidates and provide the store.
 - [x] Worker Load and Pocket grant/approval reads, writes, and lookup-by-action
-  use the kernel `LoadAuthorizationStore` boundary; grant matching, approval
-  policy, coordinator authority, audit, and replication remain runtime-owned.
+  use the kernel `LoadAuthorizationStore` boundary. Pure kernel policy now owns
+  grant normalization and terminal revocation, exact action/placement matching,
+  automatic/every-time approval creation and reuse, and coordinator-only
+  decisions; runtime adapters retain Entity/Node lookup, persistence,
+  replication, and audit emission.
 - [x] User-visible control-plane operation creation, updates, reads, and
   Entity-scoped listing use the kernel `OperationStore` boundary; transition
   validation and completion semantics remain runtime-owned.
 - [x] Package observation-grant reads, scoped lookup, creation, and updates use
-  the kernel `ObservationGrantStore` boundary; trust, active composition, and
-  detailed-observation admission remain runtime-owned policy.
+  the kernel `ObservationGrantStore` boundary. Kernel policy owns Package trust
+  levels, Grant construction, active-composition admission, Entity/Node scope,
+  and the summary/detailed/external decision; runtime supplies the selected
+  Package projection and persistence adapter.
 - [x] Opaque external observation listing and persistence use the kernel
   `ExternalObservationStore` boundary; payload interpretation and trusted
   Computer-graph admission remain runtime-owned policy.
@@ -252,8 +324,10 @@ Directory rules:
   `LinkBindingStore` and `LinkCommandStore` boundaries; runtime retains
   context eligibility, approval, signature, capability, and command policy.
 - [x] Node endpoint persistence and delivery status updates use the kernel
-  `NodeEndpointStore` boundary; runtime retains URL safety, Node trust,
-  endpoint selection, replication policy, and network effects.
+  `NodeEndpointStore` boundary. Runtime retains URL safety, endpoint status
+  persistence, and replication effects; kernel delivery policy owns Node trust
+  and deterministic endpoint selection; the selected HTTP Delivery Worker owns
+  the bounded network effect.
 - [x] Replicated Pocket route leases use the neutral kernel `RouteLease` record
   and `RouteLeaseStore` boundary; runtime retains route derivation, expiry
   interpretation, peer trust, and gateway admission.
@@ -304,27 +378,31 @@ Directory rules:
   `ProfileStore` boundary; passkey verification remains in the runtime and
   profile identity selection stays entity-scoped.
 - [x] Neutral Node, Peer, topology, and replication cursor/event records live
-  under `backend/kernel`; runtime keeps aliases while persistence and merge
+  under `pkg/backend/kernel`; runtime keeps aliases while persistence and merge
   policy migrate.
 - [x] Neutral normalized event, route, delivery, canonical identity,
   observation, quarantine, and delivery-envelope records live under
-  `backend/kernel`; provider event production and delivery policy remain
-  runtime adapters for the next extraction.
+  `pkg/backend/kernel`; provider event production and delivery orchestration
+  remain runtime adapters, while outbound HTTP execution is a selected Worker.
 - [x] Kernel event-routing policy plans grant-filtered deliveries, approval
   status, deterministic idempotency, and envelopes; runtime persists the
-  resulting plan and performs delivery execution.
+  resulting plan and orchestrates delivery; a selected Worker performs the
+  permitted outbound request.
 - [x] Deterministic event-content identity and payload CID generation live in
-  `backend/kernel`; runtime retains only a thin migration wrapper for existing
+  `pkg/backend/kernel`; runtime retains only a thin migration wrapper for existing
  tests and callers.
 - [x] Kernel reconciliation owns restart-policy normalization, retry
   admission, backoff, and due-time decisions; runtime keeps lifecycle effects
  in the owning Manager or Worker.
 - [x] Neutral control-event subscription and Node-sync batch records live under
-  `backend/kernel`; runtime keeps persistence and sync transport adapters.
+  `pkg/backend/kernel`; runtime keeps persistence and sync transport adapters.
 - [x] Control-event listing, cursor waiting, and sync ingestion are consumed
   through the kernel `ControlEventStore` boundary; the current runtime Store
-  remains the concrete persistence adapter.
-- [x] Generic replication conflict ordering lives under `backend/kernel`; the
+  remains the concrete persistence adapter. Kernel policy selects the closed
+  event-kind set, projects kind-specific privacy-safe payloads, and owns source
+  trust, Entity scope, replay/provenance, and cursor advancement; arbitrary
+  Worker/provider data and full account bindings cannot enter this stream.
+- [x] Generic replication conflict ordering lives under `pkg/backend/kernel`; the
   runtime adapter supplies persisted versions while the kernel also decides
   explicit revision precedence; payload validation remains runtime-owned.
 - [x] Replication event storage, resource-version metadata, and peer cursors
@@ -333,26 +411,36 @@ Directory rules:
   outside the kernel storage contract.
 - [x] A local Unix-socket IPC transport with request validation, deadlines,
   message limits, and secure socket permissions lives under
-  `backend/transport/ipc`.
-- [x] Canonical Package relationships are defined in `backend/protocol`,
+  `pkg/backend/transport/ipc`.
+- [x] Canonical Package relationships are defined in `pkg/backend/protocol`,
   carried by plugin manifests and handshake descriptors, and validated by the
   registry schema.
 - [x] Plugin descriptors declare observation, action, reconciliation,
   interface, event-source, event-consumer, storage, and transport surfaces;
   requests carry the selected surface and scoped execution identity.
+- [x] Signed outbound event delivery crosses the `event-consumer` surface to
+  the declarative `xallet.io/http-delivery` Worker. The kernel retains route
+  selection, filtering, signing, retry, audit, and durable state; the Worker
+  receives only a bounded envelope and an exact Host Broker network permit.
 - [x] Package state uses namespaced `state.get`, `state.put`, and
   `state.delete` operations through the normal Package transport envelope;
   the kernel-owned broker binds state access to the calling Package.
 - [x] Structured capability-scoped secret references are declared by manifests
   and descriptors; only references cross the wire, never secret values.
+- [x] Persistent Packages that need a per-operation value use the separate
+  `xallet.secret-delivery.v1` transport: a declared static delivery reference,
+  private startup session, opaque one-time handle, exact Package binding, and
+  bounded in-memory expiry keep values out of normal Plugin envelopes. The OCI
+  Manager is the first consumer; see
+  [ADR 0003](../adr/0003-runtime-secret-delivery.md).
 - [x] The Package host reports configured, starting, ready, stopped, and failed
   lifecycle states with health, restart/failure counts, and safe timestamps.
 - [x] Worker recovery preserves desired state across bounded retry backoff and
   records a host-owned quarantine reason after the configured retry limit;
   explicit lifecycle control clears quarantine.
-- [x] The public plugin contract is exposed from `backend/protocol/plugin`, and
+- [x] The public plugin contract is exposed from `pkg/backend/protocol/plugin`, and
   long-running Packages can reuse a persistent local IPC connection through
-  `backend/transport/ipc`.
+  `pkg/backend/transport/ipc`.
 - [x] Registry-selected standalone Packages use persistent local IPC rather
   than one-shot stdio. Browser, Computer, Display, Filesystem, Installer,
   OCI, Process, Shell, Toolchain, Virtualizer, Worker, and provider Package
@@ -362,7 +450,7 @@ Directory rules:
   callers the same Package-facing client contract; cross-transport tests run
   one handler through all three boundaries.
 - [x] The HTTP Interface Package contract lives under
-  `backend/interfaces/http`; xalletd attaches its public API through a narrow
+  `pkg/backend/interfaces/http`; xalletd attaches its public API through a narrow
   authentication-aware facade.
 - [x] The V1 HTTP Interface Package owns the `/v1/composition` route and its
   response envelope, `/v1/activity` with its collection envelope, and the
@@ -377,9 +465,9 @@ Directory rules:
   preserve their endpoint-specific response shapes through the Interface
   Package action result contract.
 - [x] ACP bridge, router, framing, and event-sink implementation lives under
-  `backend/interfaces/acp`; its `cmd` project is launcher wiring only.
+  `pkg/backend/interfaces/acp`; its `cmd` project is launcher wiring only.
 - [x] SQLite schema evolution is scoped to the PHP
-  `backend/components/workers/database-migrator` Worker and invoked by
+  `pkg/backend/components/workers/database-migrator` Worker and invoked by
   `xalletd` through `xallet.database.v1` JSON-lines IPC.
 - [x] The first standalone Builder Package,
   `xallet.io/toolchain-observer`, accepts explicitly configured local
@@ -467,7 +555,9 @@ Directory rules:
   Organizer's private CDP or page-scene implementation packages.
 - [x] Worker Packages emit typed `xallet.worker.event.v1` lifecycle and task
   facts in `Result.Events`; xalletd attaches Entity/Node placement,
-  deduplicates, persists, audits, and exposes them through control events.
+  deduplicates and persists them, while kernel control-event policy exposes
+  only bounded neutral lifecycle fields and strips messages and arbitrary
+  Worker payloads before subscriptions or Node synchronization.
 - [x] Worker Package actions pass through kernel execution admission: the
   requested Worker operation resolves to the selected Package and Node,
   authorization is rebound to that selection, and the safe resolution trail
@@ -483,16 +573,16 @@ Directory rules:
   directory and consumes only the provider-neutral Webview Controller; its
   command is limited to flag parsing, Package attachment, and artifact I/O.
 - [x] The standalone display stream gateway is scoped under
-  `backend/interfaces/vncgateway`; `cmd/xallet-vnc-gateway` only reads
+  `pkg/backend/interfaces/vncgateway`; `cmd/xallet-vnc-gateway` only reads
   configuration and starts its public interface handler.
 - [x] Shared provider command execution and observation normalization live in
-  the deliberately named `backend/sdk/provideradapter` SDK; provider
+  the deliberately named `github.com/xallet/xallet/sdk/provideradapter` SDK; provider
   Organizers retain their own command mappings and identity.
 - [x] The platform-specific filesystem usage probe lives in the public
-  `backend/sdk/filesystemprobe` SDK; the runtime no longer imports the
+  `github.com/xallet/xallet/sdk/filesystemprobe` SDK; the runtime no longer imports the
   Filesystem Observer Package implementation for its development fallback.
 - [x] The platform-specific installer discovery and package-list parser lives
-  in the public `backend/sdk/installerprobe` SDK; both the Installer Observer
+  in the public `github.com/xallet/xallet/sdk/installerprobe` SDK; both the Installer Observer
   Manager Package and xalletd's unconfigured fallback consume its normalized
   observations. The same SDK now owns native installer action construction for
   the Installer Manager Package and the runtime's development adapter. Its
@@ -500,47 +590,47 @@ Directory rules:
   Cargo, RubyGems, and Composer) alongside operating-system installers, with
   explicit Manager role/source metadata and platform-safe binary alternatives.
 - [x] The native Builder executable lookup and version probe lives in the
-  public `backend/sdk/toolchainprobe` SDK; the Toolchain Observer Builder
+  public `github.com/xallet/xallet/sdk/toolchainprobe` SDK; the Toolchain Observer Builder
   Package and xalletd's unconfigured fallback consume its normalized
   observations.
 - [x] Generic application candidate and path probing lives in the public
-  `backend/sdk/packageprobe` SDK; the Package Observer Organizer consumes
+  `github.com/xallet/xallet/sdk/packageprobe` SDK; the Package Observer Organizer consumes
   registry-declared identities and emits normalized observations, including
   related Packages and their declared relationships. xalletd has no
   software-family fallback or catalog.
 - [x] The platform-specific virtualizer candidate and version probe lives in
-  the public `backend/sdk/virtualizerprobe` SDK; the Virtualizer Observer
+  the public `github.com/xallet/xallet/sdk/virtualizerprobe` SDK; the Virtualizer Observer
   Organizer Package and xalletd's unconfigured fallback consume its normalized
   observations.
 - [x] The bounded process-count probe lives in the public
-  `backend/sdk/processprobe` SDK; the Process Observer Organizer Package and
+  `github.com/xallet/xallet/sdk/processprobe` SDK; the Process Observer Organizer Package and
   xalletd's unconfigured fallback consume its normalized result without raw
   process listings.
 - [x] The platform-specific display endpoint, native-session, container, and
-  recording-readiness probe lives in the public `backend/sdk/displayprobe` SDK;
+  recording-readiness probe lives in the public `github.com/xallet/xallet/sdk/displayprobe` SDK;
   the Display Observer Organizer Package and xalletd's unconfigured fallback
   consume its normalized observation without local socket paths or desktop
   session details.
 - [x] The bounded HTTP health probe lives in the public
-  `backend/sdk/networkprobe` SDK; the Network Observer Organizer Package and
+  `github.com/xallet/xallet/sdk/networkprobe` SDK; the Network Observer Organizer Package and
   xalletd's unconfigured fallback consume only normalized status, latency, and
   generic messages without response bodies.
 - [x] OCI engine health and capability parsing lives in the public
-  `backend/sdk/ociprobe` SDK; the OCI Manager Package and xalletd's
+  `github.com/xallet/xallet/sdk/ociprobe` SDK; the OCI Manager Package and xalletd's
   unconfigured fallback consume normalized engine facts without native output,
   socket addresses, or host paths.
 - [x] OCI lifecycle command construction and typed response projection live in
-  the public `backend/sdk/ociruntime` SDK; the OCI Manager Package and
+  the public `github.com/xallet/xallet/sdk/ociruntime` SDK; the OCI Manager Package and
   xalletd's explicitly unconfigured fallback use the same provider adapter,
   while Container identity and authorization remain in the kernel.
 - [x] Bounded command health probing lives in the public
-  `backend/sdk/shellprobe` SDK; the Shell Organizer Package and xalletd's
+  `github.com/xallet/xallet/sdk/shellprobe` SDK; the Shell Organizer Package and xalletd's
   unconfigured fallback consume only typed health results without command
   output or environment values. The Package selects the reusable
   `xallet.io/shell-probe` driver and validates its typed `maxArgs` config at
   startup.
 - [x] Placement-safe Computer environment probing lives in the public
-  `backend/sdk/computerprobe` SDK; the Computer Observer Organizer Package and
+  `github.com/xallet/xallet/sdk/computerprobe` SDK; the Computer Observer Organizer Package and
   xalletd's unconfigured fallback consume aggregate facts without interface
   names, addresses, host paths, or process details.
 - [x] `npm run build:packages` produces every unique driver referenced by the
@@ -598,10 +688,10 @@ removed without recompiling or modifying the kernel.
 
 ## Phase 2A — Enforce process and directory isolation
 
-- [x] Create the top-level `backend/kernel`, `backend/protocol`,
-  `backend/transport`, `backend/components`, and `backend/interfaces` scopes.
-- [x] Move or extract neutral domain contracts from `backend/internal/runtime`
-  into `backend/kernel` and `backend/protocol`.
+- [x] Create the top-level `pkg/backend/kernel`, `pkg/backend/protocol`,
+  `pkg/backend/transport`, `pkg/backend/components`, and `pkg/backend/interfaces` scopes.
+- [x] Move or extract neutral domain contracts from `pkg/backend/internal/runtime`
+  into `pkg/backend/kernel` and `pkg/backend/protocol`.
 - [x] Define the local IPC transport used by long-running Packages with Unix
   domain sockets on Unix.
 - [x] Add the equivalent named-pipe transport on Windows with a user-scoped
@@ -614,17 +704,17 @@ removed without recompiling or modifying the kernel.
   observer, installer, shell, and virtualizer Packages now carry IPC
   cancellation and deadlines into their native probes or actions.
 - [x] Move the interaction-engine provider HTTP mechanics into the public
-  `backend/sdk/interactionengine` boundary; keep xalletd's runtime adapter
+  `github.com/xallet/xallet/sdk/interactionengine` boundary; keep xalletd's runtime adapter
   limited to fallback selection and conversion to internal display types.
 - [x] Move host-local XSI directory mechanics into the public
-  `backend/sdk/filesystemvolume` boundary; keep volume identity, lifecycle,
+  `github.com/xallet/xallet/sdk/filesystemvolume` boundary; keep volume identity, lifecycle,
   labels, and authorization in the kernel.
 - [x] Add `xallet.io/filesystem-organizer` as the scoped Organizer Package for
   host-local volume creation/removal over `xallet.filesystem.v1`; explicit
   compositions fail closed when it is absent, while direct SDK mechanics are
   retained only for unconfigured development and tests.
 - [x] Move transferable volume snapshot archive, restore, traversal checks,
-  and digest mechanics into the public `backend/sdk/volumearchive` boundary;
+  and digest mechanics into the public `github.com/xallet/xallet/sdk/volumearchive` boundary;
   keep snapshot identity, retention, authorization, and transfer policy in the
   kernel.
 - [x] Route host/OCI directory disk creation and deletion through the local
@@ -646,11 +736,11 @@ only through the versioned IPC/RPC contract.
 
 - [x] Make the HTTP API an Interface Package attached to the kernel.
 - [x] Make ACP an Interface Package. Its protocol handler and descriptor live
-  under `backend/interfaces/acp`; `backend/cmd/xallet-package-acp` only selects
+  under `pkg/backend/interfaces/acp`; `pkg/backend/cmd/xallet-package-acp` only selects
   plugin, bridge, or router startup. The `interface` invocation kind is a
   boundary kind, while ACP remains a Worker Package rather than being
   mislabeled as a Manager.
-- [ ] Move remaining network integrations into Organizer
+- [x] Move remaining network integrations into Organizer
   Packages. Shell, virtualizer observation, lifecycle actions, VM disk
   mechanics, filesystem usage, host process observation, display readiness observation, and native
   display actions, and CDP/page-scene webview sessions are extracted; local QEMU and Apple Virtualization.framework
@@ -665,7 +755,40 @@ only through the versioned IPC/RPC contract.
   disk mount mechanics now use the persistent `xallet.io/drive-mounter`
   Organizer Package and `xallet.drive.v1`; host-local volume creation and
   removal now use the persistent `xallet.io/filesystem-organizer` Package and
-  `xallet.filesystem.v1`; the remaining host/provider surfaces remain.
+  `xallet.filesystem.v1`; signed outbound HTTP delivery now crosses the
+  persistent `xallet.io/http-delivery` event-consumer Worker with an exact
+  Host Broker network permit; VM guest TCP health now crosses the selected
+  Network Observer Organizer with the same exact permit rather than dialing
+  from the runtime; Pocket application ingress now crosses the persistent
+  `xallet.io/application-gateway` Organizer using `xallet.gateway.v1`, with a
+  prepare/activate lifecycle and renewable exact Host Broker listener and
+  loopback-upstream permits; an explicit composition without that Organizer
+  fails routed Pocket startup instead of opening listeners in xalletd; the
+  local peer-route proxy now crosses the persistent
+  `xallet.io/peer-route-gateway` Organizer using `xallet.peer-route.v1`; its
+  generated credential uses one-time secret delivery, and its digest-only
+  host facade returns route-scoped signatures and exact outbound permits
+  without exposing Node keys; OCI display-provider TCP readiness now also
+  crosses the selected Network Observer with Pocket/Item scope and an exact
+  Host Broker permit. The direct network paths left in `internal/runtime` are
+  limited to core Interface/RPC/registry transport and explicitly
+  unconfigured development fallbacks, not composed provider integrations.
+  - [x] Extract local Pocket application ingress to the persistent
+    `xallet.io/application-gateway` Organizer Package. Its
+    `xallet.gateway.v1` prepare/activate contract returns bounded allocated
+    ports to the kernel, and every listener or upstream network effect remains
+    gated by an exact short-lived Host Broker permit.
+  - [x] Extract the local peer-route proxy into the persistent
+    `xallet.io/peer-route-gateway` Organizer Package. Its private
+    `xallet.peer-route-facade.v1` callback carries only a request digest and
+    receives a route-scoped signature plus an exact Host Broker connect
+    permit. `NetworkScopePeerRoute` protects its listener independently from
+    application ingress, while Node private keys, trust, replay admission,
+    route leases, and route authorization remain kernel-owned.
+  - [x] Route OCI display-provider readiness through the selected Network
+    Observer Organizer. Explicit compositions fail immediately when it is
+    absent; the request carries the Pocket, engine-provider Item, provider
+    Load identity, and one exact `host.network.connect` permit.
 - [x] Keep extracted action-capable provider Organizers on a persistent local
   Package boundary. Network health observation and Cloudflare, Kubernetes,
   Terraform, and Vercel command-backed Organizers now expose IPC server
@@ -683,7 +806,7 @@ only through the versioned IPC/RPC contract.
   manager providers now have independently selectable Manager Packages, while
   the generic Installer Manager remains an explicit fallback. OCI command
   mechanics are shared through the public
-  `backend/sdk/ociruntime` adapter and the executable OCI Manager is accepted
+  `github.com/xallet/xallet/sdk/ociruntime` adapter and the executable OCI Manager is accepted
   over persistent IPC for handshake, health, endpoint ownership, and shutdown;
   devcontainer OCI feature metadata and install scripts are read through the
   selected Manager's typed Container operator rather than a host `docker cp`
@@ -840,6 +963,22 @@ capabilities exist, and which Package supplied each observation.
   prepare/activate flow through a real local TLS HTTP boundary.
   Local Package activation now also resolves capability plus declared role
   through the same kernel selection boundary before binding an adapter.
+- [x] Move Remote Load, Worker-handoff, and replication control calls onto the
+  versioned authenticated Node-control RPC transport.
+  `xallet.node-control.v1` now carries Remote Load desired-state, execution,
+  and log requests; signed replication pull and batch exchange; and the
+  prepare/activate/cancel handoff flow. Pairing creates and retains the public
+  mTLS certificate tied to each protected Node key; xalletd publishes a pinned
+  `runtime.node.control.rpc` endpoint. The signed command or replication
+  payload remains the durable authorization layer, while a selected RPC
+  endpoint fails closed rather than changing transport.
+- [x] Move the remaining trusted-Node control paths onto Node-control RPC.
+  Guest enrollment bootstraps pin the parent certificate and permit a fresh
+  guest certificate only for its one-time claim; the first inventory report
+  then uses the newly trusted channel. Target Computer snapshot
+  import/restore attestations now use `volume-snapshot-handoff.attest` over
+  the same pinned mTLS transport. The signed HTTP routes remain only as a
+  development fallback for a Node that has not published Node-control RPC.
 - [x] Route local Pocket planning through observed Manager Package candidates.
   Runtime eligibility still filters engine health and workload requirements;
   the kernel selects `container.create` for each Item and the derived plan
@@ -1020,9 +1159,9 @@ Managers and Builders without changing its portable declaration.
   public HTTP facade and can be omitted without mounting those `/api/*`
   surfaces.
 - [x] Keep V1 interface-specific APIs outside the kernel data model. The VNC
-  gateway has been extracted to `backend/interfaces`, and the public V1
+  gateway has been extracted to `pkg/backend/interfaces`, and the public V1
   response projections plus OpenAPI document now live under
-  `backend/interfaces/http`; runtime only adapts kernel and host records to
+  `pkg/backend/interfaces/http`; runtime only adapts kernel and host records to
   those wire models. V1 Entity/Profile setup, recovery, security, and passkey
   routes now use the same public facade boundary. Legacy event ingestion and
   feed routes now use the same narrow EventSource facade.
@@ -1031,9 +1170,9 @@ Managers and Builders without changing its portable declaration.
   OCI display sessions now cross one typed display facade; the kernel retains
   native display mechanics and authorization.
 - [x] Extract the remaining non-V1 interface route handlers and projections
-  from `backend/internal/runtime` into their Interface Package projects. The
+  from `pkg/backend/internal/runtime` into their Interface Package projects. The
   route families are independently selectable and the stable read/control
-  projections now use narrow sources under `backend/interfaces/http`. Core
+  projections now use narrow sources under `pkg/backend/interfaces/http`. Core
   transport entrypoints remain intentionally kernel-owned: health/discovery,
   the peer gateway, the entity ingress proxy, and signed peer protocol
   callbacks.
@@ -1055,8 +1194,8 @@ it.
 
 ## Verification checklist
 
-- [x] `npm --workspace @xallet/runtime-core run compile`
-- [x] `cd backend && go test ./internal/runtime ./cmd/xalletd` (full runtime
+- [x] `npm --workspace @xallet/runtime run compile`
+- [x] `cd pkg/backend && go test ./internal/runtime ./cmd/xalletd` (full runtime
   suite and daemon package pass in the current environment)
 - [x] `npm run build` (all 11 workspace build tasks completed; generated
   artifacts are cleaned after verification)

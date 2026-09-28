@@ -1,6 +1,6 @@
 # ADR 0001: Platform extensions are a separate declarative composition plane
 
-Status: accepted — initial compiled-in HTTP implementation complete
+Status: accepted — initial compiled-in HTTP implementation and composition hardening complete
 Date: 2026-09-08
 
 ## Context
@@ -18,15 +18,16 @@ transports, and advisory scheduling. We need a way to declare, select, admit,
 activate, observe, replace, and recover those contributions without granting
 them authority merely because an artifact was discovered or installed.
 
-The initial foundation in `backend/protocol/extension`,
-`backend/extensions/host`, and `backend/extensions/httpbinding` defines strict
+The initial foundation in `pkg/backend/protocol/extension`,
+`pkg/backend/extensions/host`, and `pkg/backend/extensions/httpbinding` defines strict
 descriptors, selections, invocation envelopes, admission before activation,
 health checks, generation fencing, and an HTTP conformance wrapper. The first
 production path is now live: `xalletd` loads separate extension declarations,
 persists exact selections in `RuntimeComposition`, stages and health-checks a
-candidate generation, then publishes the compiled-in `/v1` HTTP contribution
-only after persistence succeeds. Other extension points and execution modes
-remain deliberately unavailable.
+candidate generation, reserves its public interface namespace before either
+candidate starts, then publishes the compiled-in `/v1` HTTP contribution with
+the persisted composition. Other extension points and execution modes remain
+deliberately unavailable.
 
 ## Decision
 
@@ -81,7 +82,7 @@ An extension selection must name, at minimum:
 - implementation ID;
 - contribution ID and exact contribution contract version;
 - exact execution mode;
-- required versus optional semantics; and
+- a required marker; and
 - typed non-secret configuration.
 
 The extension registry is a separate declarative source, with its own manifest
@@ -97,6 +98,11 @@ platforms, unsupported modes, invalid/unknown config, unsatisfied
 dependencies, and route/host-operation conflicts before activation. It does
 not use legacy aliases, loose matching, silent fallback, automatic downgrade,
 or an alternate execution mode.
+
+The initial runtime accepts only `required: true`. It explicitly rejects
+`required: false` until optional selections have a durable status, retry,
+absence, and recovery lifecycle. A false marker must never be interpreted as a
+required contribution or a silent omission.
 
 ### 4. Initial execution support is deliberately narrow
 
@@ -150,7 +156,7 @@ else is denied. This is not a substitute for a future signed-artifact trust
 model; it intentionally avoids inventing one.
 
 Extensions are scoped projects. External code communicates through versioned
-protocol and IPC/RPC contracts. It must not import `backend/internal/*`,
+protocol and IPC/RPC contracts. It must not import `github.com/xallet/xallet/internal/*`,
 another component's private implementation, or a direct database driver. The
 database-migrator Worker remains the documented exception for schema evolution
 only. Secrets remain declared capability-scoped references held by the host
@@ -164,8 +170,8 @@ The extension host uses this lifecycle for every composition application:
 1. Resolve the complete candidate composition and validate registry/schema,
    contract, mode, platform, dependencies, configuration, and conflicts.
 2. Perform admission before invoking extension initialization or observation.
-3. Reserve global conflicts (including HTTP route prefixes and exclusive host
-   operations) before starting a candidate.
+3. Reserve global conflicts (including HTTP route prefixes and declared
+   exclusive host operations) before starting a candidate.
 4. Activate and health-check every required candidate in an unpublished
    generation.
 5. Commit a coherent durable desired/activation record at the defined commit
@@ -173,12 +179,11 @@ The extension host uses this lifecycle for every composition application:
 6. Fence invocations and callbacks from prior generations.
 7. Drain and stop replaced instances after publication.
 
-If a required extension fails validation, admission, activation, health, or
-the commit path, the previous active composition remains active. Optional
-behavior must be explicit in the selection and status; it must not turn a
-required contribution into a silent absence. Cleanup failures after publication
-do not reactivate replaced code, but they must be recorded through a
-privacy-safe lifecycle status/audit event.
+If an extension fails validation, admission, activation, health, or the commit
+path, the previous active composition remains active. Optional behavior is not
+implemented in this slice and is rejected explicitly. Cleanup failures after
+publication do not reactivate replaced code, but they must be recorded through
+a privacy-safe lifecycle status/audit event.
 
 Persistence and active state have separate facts but never an unexplained
 divergence. If a crash occurs before publication, recovery either resumes the
@@ -212,6 +217,20 @@ when its full production boundary is implemented and tested; otherwise it is
 explicitly unavailable.
 
 The host detects prefix conflicts before either conflicting extension starts.
+For the initial HTTP contract, a contribution declares exactly one normalized
+subtree mount at its descriptor prefix (for example `/v1/`). That prefix is
+checked against core transport routes, every active public route, active core
+interface namespaces, and all selected extension mounts without using
+`http.ServeMux` panics as conflict detection. A matching single core interface
+prefix may be deliberately replaced; shared or nested namespaces are rejected.
+
+The current config validator accepts only a strict object subset: declared
+primitive `string`, `boolean`, `number`, or `integer` properties, optional
+`required`, and `additionalProperties: false`. It rejects unknown values and
+all other JSON Schema keywords rather than claiming broader JSON Schema
+support. Contributions may declare an `exclusiveHostOperations` subset of
+their allowed host operations; the composition rejects duplicate reservations.
+
 Existing Package-manifest HTTP replacement remains a transitional seam for
 existing compositions that have no extension selections. There is no automatic
 translation from a Package manifest to an extension selection, and the
@@ -246,7 +265,7 @@ callbacks; visible drain/stop failure; safe status projection; and authenticated
 HTTP facade behavior. At minimum, run:
 
 ```sh
-cd backend && go test ./protocol/extension ./extensions/host ./extensions/httpbinding ./internal/runtime ./cmd/xalletd
+cd pkg/backend && go test ./protocol/extension ./extensions/host ./extensions/httpbinding ./internal/runtime ./cmd/xalletd
 ```
 
 plus the affected registry/schema and end-to-end tests. If an environment

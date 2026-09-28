@@ -8,6 +8,8 @@ packages:
     optional: true
   - id: xallet.io/host-broker
     optional: true
+  - id: xallet.io/http-delivery
+    optional: true
   - id: xallet.io/script-runner
     optional: true
   - id: xallet.io/process-runner
@@ -21,6 +23,10 @@ packages:
   - id: xallet.io/filesystem-organizer
     optional: true
   - id: xallet.io/network-observer
+    optional: true
+  - id: xallet.io/application-gateway
+    optional: true
+  - id: xallet.io/peer-route-gateway
     optional: true
   - id: xallet.io/display-organizer
     optional: true

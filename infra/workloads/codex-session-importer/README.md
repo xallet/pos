@@ -19,7 +19,7 @@ import` expects.
 1. Convert a Codex rollout session to opencode import JSON:
 
    ```sh
-   python3 workloads/codex-session-importer/convert_codex.py \
+   python3 infra/workloads/codex-session-importer/convert_codex.py \
      ~/.codex/sessions/2026/08/01/rollout-2026-08-01T14-08-01-019fbd70-4b52-72d0-bf5e-34763d2f2a5b.jsonl \
      --project e845c7dadffb04b423da435cbaddb532413d0fd9 \
      --directory "$PWD" \

@@ -18,6 +18,9 @@ provides:
   - container.lifecycle
   - container.create
   - container.supervise
+secretRefs:
+  - name: XALLET_RUNTIME_SECRET_DELIVERY
+    capability: secret.runtime.delivery
 transport: ipc
 executable: dist/packages/xallet-package-oci-manager
 permissions:

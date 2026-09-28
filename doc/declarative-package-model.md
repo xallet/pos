@@ -254,6 +254,14 @@ Package. An explicit RuntimeComposition must select that Package before the
 runner can start, stop, or reconcile. A missing or incompatible Package
 leaves the Load unavailable and never falls through to a built-in host command.
 
+The same rule applies to outbound event effects. The reusable
+`xallet.io/http-delivery` Worker declares the `event.delivery.http` capability
+and performs a kernel-prepared, signed HTTP delivery only after an exact
+`host.network.connect` permit. Route selection, event filtering, signing,
+retry policy, audit, and durable delivery state remain kernel concerns. An
+explicit composition without that Worker fails closed rather than allowing
+xalletd to make a hidden outbound request.
+
 When no `RuntimeComposition` is configured, xalletd is in its development
 composition. In that mode, injected in-memory adapters remain usable for local
 development and tests when the referenced Package is not installed. This does
@@ -266,7 +274,18 @@ to the driver through its process environment for initialization, then uses
 the normal versioned Package protocol for requests and responses. The driver
 must return the selected Package identity in its handshake. Secret values do
 not belong in `config`; use declared secret references and the scoped secret
-capability path instead.
+capability path instead. A persistent Package needing a per-operation value
+declares `XALLET_RUNTIME_SECRET_DELIVERY` and uses the one-time private
+`xallet.secret-delivery.v1` endpoint/session/opaque-handle flow; the value
+never enters the normal Package protocol.
+
+The `xallet.io/peer-route-gateway` Organizer applies the same rule to its
+generated local route credential. Its normal `xallet.peer-route.v1` bind
+request carries only an opaque handle. For each forwarded request, the
+separate `xallet.peer-route-facade.v1` callback carries a body digest and
+returns a route-scoped signature plus an exact Host permit; Node private keys,
+request bodies, and credential values remain outside both normal Package
+messages and declarative configuration.
 
 For active process Workers, the protocol carries two identities when the
 runner declares `package`: `packageId` is the reusable implementation Package

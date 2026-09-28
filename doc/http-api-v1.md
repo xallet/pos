@@ -35,7 +35,7 @@ consumer of this `/v1` contract—not another daemon, a provider tool, or a
 database client. It works with a local runtime by default:
 
 ```sh
-cd backend
+cd pkg/backend
 go run ./cmd/xallet status
 go run ./cmd/xallet entity create
 go run ./cmd/xallet computers list

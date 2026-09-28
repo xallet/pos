@@ -48,7 +48,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Shared Runtime
 
-- `src/lib/runtime-core`: service manifests, registry source, host capability types, and runtime state helpers.
+- `lib/runtime-js`: service manifests, registry source, host capability types, and runtime state helpers.
 - Workloads declare desktop and browser-extension drivers from the same catalog.
 - `infra/registry/services/*.xallet.yaml`: development registry entries loaded by `xalletd`; the Tauri desktop host consumes the daemon catalog API.
 - `infra/registry/schemas/xallet-service.schema.json`: JSON schema for service manifests.
@@ -62,7 +62,7 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Desktop
 
-- `frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
+- `pkg/frontend/apps/desktop-application`: Tauri desktop app with a React/Vite
   frontend and Rust command layer for the device host interface.
 - The desktop app starts or connects to the Go `xalletd` runtime over its
   loopback HTTP API; the Tauri shell does not embed the Go runtime.
@@ -72,16 +72,16 @@ The old location-based Proof of Presence backend has been removed from the activ
 
 ### Browser Extensions
 
-- `frontend/exts/browser-extension`: browser link node, peer sidebar, and spoke registry.
-- `frontend/mods/xallet-web-container-runtime`: WebContainer workload peer.
-- `frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
-- `frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
+- `pkg/frontend/exts/browser-extension`: browser link node, peer sidebar, and spoke registry.
+- `pkg/frontend/mods/xallet-web-container-runtime`: WebContainer workload peer.
+- `pkg/frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
+- `pkg/frontend/libs/browser-ext-sdk`: Hub/spoke messaging SDK.
 
 ### Backend Workloads
 
-- `backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, HTTP API, and future entity sync.
-- `backend/cmd/xalletd`: canonical Xallet daemon entrypoint for headless device and remote host nodes; `bin/build-daemon.mjs` builds this command.
-- `workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
+- `pkg/backend/internal/runtime`: active Go runtime core for registry loading, host/workload state, supervision, HTTP API, and future entity sync.
+- `pkg/backend/cmd/xalletd`: canonical Xallet daemon entrypoint for headless device and remote host nodes; `bin/build-daemon.mjs` builds this command.
+- `infra/workloads/telegram-webhook-bot`: portable Telegram webhook adapter for Cloudflare Workers and Vercel.
 
 ## Initial Workloads
 

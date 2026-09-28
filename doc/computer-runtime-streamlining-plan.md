@@ -182,8 +182,8 @@ Docker Desktop on macOS, or a guest Computer without changing the Pocket YAML.
 3. Add table-driven tests for manager discovery/relationships, OCI Package
    resolution, virtualizer-to-guest relationships, provisioning approval,
    privacy redaction, and container runtime-Package ownership.
-4. Run `npm --workspace @xallet/runtime-core run compile` and
-   `cd backend && go test ./internal/runtime ./cmd/xalletd` for each phase. Run a
+4. Run `npm --workspace @xallet/runtime run compile` and
+   `cd pkg/backend && go test ./internal/runtime ./cmd/xalletd` for each phase. Run a
    real managed OCI Pocket through Docker and Podman when both are available.
 
 ## Non-goals

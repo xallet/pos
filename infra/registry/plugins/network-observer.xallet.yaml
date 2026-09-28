@@ -18,6 +18,7 @@ executable: dist/packages/xallet-package-network-observer
 transport: ipc
 permissions:
   - network:observe
+  - network:connect
 requires:
   - packageId: xallet.io/host-broker
     capability: host.network.connect

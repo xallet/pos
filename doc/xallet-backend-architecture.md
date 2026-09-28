@@ -100,7 +100,7 @@ editor/CI schema live in
 
 ## The Store: In-Memory Runtime State
 
-**File:** `backend/internal/runtime/store.go`
+**File:** `pkg/backend/internal/runtime/store.go`
 
 `Store` is the in-memory runtime state. It is **not** the same as the control plane.
 
@@ -142,7 +142,7 @@ The Store supports three persistence backends via `XALLET_STATE_BACKEND`:
 
 ## Control Plane: SQLite-Backed Entity & Account Graph
 
-**File:** `backend/internal/runtime/controlplane.go` (1439 lines)
+**File:** `pkg/backend/internal/runtime/controlplane.go` (1439 lines)
 **Schema:** auto-migrated SQLite with WAL mode, foreign keys, and indexes
 
 This is the **wallet identity and routing system**. It answers:
@@ -366,7 +366,7 @@ type QuarantinedEvent struct {
 
 ## Node Model: The Device Graph
 
-**File:** `backend/internal/runtime/types.go` (NodeRecord, etc.)
+**File:** `pkg/backend/internal/runtime/types.go` (NodeRecord, etc.)
 
 Xallet is a **multi-node system**. A user's identity spans multiple devices and placements.
 

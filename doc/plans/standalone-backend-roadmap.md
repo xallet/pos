@@ -98,7 +98,7 @@ a private host IPC endpoint; xalletd still owns the public listener,
 authentication, CORS, audit, and lifecycle. The built-in V1 interface remains
 the fallback when its external artifact is not installed.
 
-The repository also ships `backend/cmd/xallet`, a thin headless `/v1` client.
+The repository also ships `pkg/backend/cmd/xallet`, a thin headless `/v1` client.
 It establishes or inspects Entity ownership, observes Computers and Package
 graphs, submits Pocket JSON or YAML, requests Load/Pocket actions, and follows
 durable Operations without accessing the control-plane database or Package IPC.
@@ -423,8 +423,8 @@ Verification on 2026-09-07:
 - The smoke daemon was stopped afterward. This check did not exercise owned
   Pocket execution, native Windows/Linux services, or signed release installation.
 
-The build helper now targets `backend/cmd/xalletd`. The stale duplicate
-`backend/xalletd` entrypoint was removed after it was found to omit composition,
+The build helper now targets `pkg/backend/cmd/xalletd`. The stale duplicate
+`pkg/backend/xalletd` entrypoint was removed after it was found to omit composition,
 database-migration Worker, and Interface-facade startup wiring.
 
 Follow-up headless verification on 2026-09-07:

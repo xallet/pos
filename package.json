@@ -4,12 +4,11 @@
   "description": "Xallet: a wallet and command center for digital accounts and action routing",
   "packageManager": "npm@10.9.2",
   "workspaces": [
-    "frontend/apps/*",
-    "frontend/exts/*",
-    "frontend/exts/*/*",
-    "frontend/libs/*",
-    "frontend/mods/*",
-    "src/lib/*"
+    "pkg/frontend/apps/*",
+    "pkg/frontend/exts/*",
+    "pkg/frontend/libs/*",
+    "pkg/frontend/mods/*",
+    "lib/*"
   ],
   "scripts": {
     "dev": "turbo dev",
@@ -18,6 +17,7 @@
     "build:backend": "npm run build:daemon && npm run build:cli && npm run build:packages",
     "build:cli": "node bin/build-cli.mjs",
     "build:packages": "node bin/build-packages.mjs",
+    "export:go-module": "node bin/export-go-module.mjs",
     "build:extensions": "node bin/build-extensions.mjs",
     "build:extensions:chromium": "node bin/build-extensions.mjs --target=chromium",
     "build:extensions:firefox": "node bin/build-extensions.mjs --target=firefox",

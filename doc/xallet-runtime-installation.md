@@ -18,7 +18,7 @@ backend; they do not bundle the daemon, generate its service configuration,
 or start a private fallback process. Closing or uninstalling a client does
 not stop the backend, remove its service, or delete its durable state.
 
-`backend/sdk/runtimeinstall` is the authoritative service-definition renderer
+`github.com/xallet/xallet/sdk/runtimeinstall` is the authoritative service-definition renderer
 and registrar. The backend's `xallet service` commands expose it without
 requiring a GUI or a running daemon. A future client installation prompt may
 delegate an explicit action to backend installation tooling; it must not
@@ -154,7 +154,7 @@ definitions. Clients do not configure the service environment.
 `xallet service render --executable /absolute/path/to/xalletd --root
 /absolute/install --data-root /absolute/state --ipc-root /absolute/ipc`
 previews a per-user service definition as JSON containing `name` and `content`.
-It uses the shared `backend/sdk/runtimeinstall` renderer and works offline.
+It uses the shared `github.com/xallet/xallet/sdk/runtimeinstall` renderer and works offline.
 The renderer supports macOS, Linux, and Windows; `--platform` selects the target
 explicitly. It does not register a service or modify an existing installation.
 Rendered services explicitly pin platform key custody unless `--key-provider

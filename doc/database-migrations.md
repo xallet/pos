@@ -6,7 +6,7 @@ reconciliation, and Package supervision; it does not own the migration
 implementation.
 
 The database Worker lives at
-`backend/components/workers/database-migrator/`. It uses PHP and
+`pkg/backend/components/workers/database-migrator/`. It uses PHP and
 `illuminate/database`, receives one `xallet.database.v1` JSON request over
 stdin, and returns one JSON response over stdout. The Go side only owns the
 IPC client and startup gate.
@@ -31,7 +31,7 @@ control-plane schema historically included that version-marker table.
 ## Development
 
 ```sh
-cd backend/components/workers/database-migrator
+cd pkg/backend/components/workers/database-migrator
 composer install
 printf '%s\n' '{"protocol":"xallet.database.v1","operation":"migrate","database":"/tmp/xallet-control.db"}' \
   | php bin/xallet-migrate.php
@@ -43,7 +43,7 @@ Static PHP binary.
 
 ## Static PHP packaging
 
-`backend/components/workers/database-migrator/craft.yml` declares the CLI SAPI
+`pkg/backend/components/workers/database-migrator/craft.yml` declares the CLI SAPI
 and `pdo_sqlite`/`sqlite3` extensions. Static PHP documents standalone CLI
 builds and the micro/PHAR packaging path for distributing a self-contained
 Worker: [Static PHP guide](https://static-php.dev/en/guide/) and
@@ -52,7 +52,7 @@ Worker: [Static PHP guide](https://static-php.dev/en/guide/) and
 The built executable is expected at:
 
 ```text
-backend/components/workers/database-migrator/bin/xallet-migrate
+pkg/backend/components/workers/database-migrator/bin/xallet-migrate
 ```
 
 Generated binaries and Composer dependencies remain build artifacts.

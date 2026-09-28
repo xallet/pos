@@ -102,8 +102,8 @@ The user-facing language deliberately hides the runtime model:
 app is optional.
 
 ```sh
-cd backend
-XALLET_ROOT=.. XALLET_DATA_ROOT=.. go run ./cmd/xalletd
+cd pkg/backend
+XALLET_ROOT=../.. XALLET_DATA_ROOT=../.. go run ./cmd/xalletd
 
 # Use the headless client in a second terminal.
 go run ./cmd/xallet status
@@ -133,6 +133,11 @@ path for the old development registration. Building does not register or start
 a service. See [runtime installation](doc/xallet-runtime-installation.md) for
 the stable layout, explicit paths, and registration constraints.
 
+Go packages use the public module identity `github.com/xallet/xallet` even
+though their monorepo source lives under `pkg/backend/`. Run
+`npm run export:go-module` to stage the module at `dist/go-module/` before
+publishing a Go release. See [Go module publication](doc/go-module-publication.md).
+
 The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON
 `RuntimeComposition` file to select the Packages and capabilities active for a
@@ -143,7 +148,7 @@ Development profiles live under `infra/registry/compositions/`: `minimal`,
 `desktop`, `guest`, `server`, and `development`. For example:
 
 ```sh
-XALLET_ROOT=.. XALLET_COMPOSITION=infra/registry/compositions/minimal.xallet.yaml \
+XALLET_ROOT=../.. XALLET_COMPOSITION=../../infra/registry/compositions/minimal.xallet.yaml \
   go run ./cmd/xalletd
 ```
 
@@ -172,6 +177,6 @@ Useful references:
 ```sh
 npm install
 npm run build
-npm --workspace @xallet/runtime-core run compile
-cd backend && go test ./internal/runtime ./cmd/xalletd
+npm --workspace @xallet/runtime run compile
+cd pkg/backend && go test ./internal/runtime ./cmd/xalletd
 ```

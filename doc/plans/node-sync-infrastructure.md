@@ -24,7 +24,7 @@ The first implementation should stay small:
 
 ### 1. In-Memory Node Sync Log
 
-- Add `ControlEvent` models to Go and `@xallet/runtime-core`.
+- Add `ControlEvent` models to Go and `@xallet/runtime`.
 - Emit `NODE_REGISTERED` when a node first appears.
 - Emit `NODE_SEEN` when a known node heartbeats or updates through the node API.
 - Expose `GET /api/sync/events?after=<eventId>&limit=<n>` for cursor-based

@@ -75,7 +75,7 @@ Examples:
 
 Xallet workloads are implementation units behind provider adapters, route
 destinations, or local capabilities. They are described as service manifests in
-`@xallet/runtime-core`. The desktop host reads local registry manifests from
+`@xallet/runtime`. The desktop host reads local registry manifests from
 `xalletd` registry sources; development uses
 `infra/registry/services/*.xallet.yaml`, while packaged and deployed hosts can
 use a bundle or remote registry without changing the manifest shape.

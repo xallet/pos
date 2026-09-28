@@ -656,7 +656,7 @@ returns warnings, required approvals, and a plan fingerprint.
 The proposal maps to this repository without introducing a parallel backend:
 
 ```text
-backend/internal/runtime/
+pkg/backend/internal/runtime/
   engine.go                 adapter contracts and inventory
   engine_docker.go          Docker implementation
   engine_podman.go          Podman implementation
@@ -670,11 +670,11 @@ backend/internal/runtime/
 registry/schemas/
   xallet-application.schema.json
 
-frontend/libs/runtime-core/
+lib/runtime-js/
   shared application, engine, plan, and state types
 ```
 
-Keep `backend/internal/runtime` as the active control-plane core. Do not create
+Keep `pkg/backend/internal/runtime` as the active control-plane core. Do not create
 a separate orchestration service.
 
 ## Delivery Slices

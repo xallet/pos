@@ -89,14 +89,14 @@ Deliverables:
   partial provisioning;
 - publish a `vm` capability and hypervisor inventory so planners can match
   service requirements to hosts; and
-- extend `@xallet/runtime-core` types to compile the new manifest shape.
+- extend `@xallet/runtime` types to compile the new manifest shape.
 
 Acceptance:
 
 - a VM manifest validates against the schema and loads in the registry;
 - unsupported hypervisor combinations fail with an explicit planning message;
 - catalog and inventory tests cover the new fields; and
-- `npm --workspace @xallet/runtime-core run compile` and
+- `npm --workspace @xallet/runtime run compile` and
   `go test ./internal/runtime ./cmd/xalletd` pass.
 
 ### Milestone 2: Hypervisor adapter contract and QEMU lifecycle
@@ -131,7 +131,7 @@ Acceptance:
 Implemented in the current slice:
 
 - `VirtualMachineManager`/`VirtualMachine` contract and QEMU adapter
-  (`backend/internal/runtime/virtual_machine.go`);
+  (`pkg/backend/internal/runtime/virtual_machine.go`);
 - supervised VM start/stop/monitor with health hooks and restart scheduling;
 - `virtualMachine` state persistence and post-restart recovery;
 - explicit `unsupported` status for missing/unavailable hypervisor adapters;
@@ -295,7 +295,7 @@ The CLI must not introduce behavior unavailable to other API clients.
 ## Current Implementation Slice
 
 Milestones 1 and 2 are implemented: the `virtual-machine` runner is defined in
-the manifest schema, mapped in `@xallet/runtime-core`, validated and planned by
+the manifest schema, mapped in `@xallet/runtime`, validated and planned by
 the catalog, and supervised end-to-end by `xalletd` through the QEMU adapter
 with persisted state and restart recovery. Milestone 3 adds qcow2 disk
 provisioning, guest networking and guest-health probing, snapshot

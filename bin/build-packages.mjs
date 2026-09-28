@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const backendRoot = join(workspaceRoot, 'backend');
+const backendRoot = join(workspaceRoot, 'pkg', 'backend');
 const commandRoot = join(backendRoot, 'cmd');
 
 function argument(name) {

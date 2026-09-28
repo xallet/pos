@@ -19,8 +19,8 @@ The kernel knows only:
 The kernel does not know the provider's application, command names, profile
 model, local APIs, or payload schema.
 
-The signed wire contract is `xallet.link.v1` in
-`backend/protocol/link/contract.go`:
+The signed wire contract is `xallet.link.v1` in the public
+`github.com/xallet/xallet/protocol/link` package:
 
 - `LINK_CONTEXT_AVAILABLE` announces `{ packageId, contextId, capabilities }`;
 - `POST /api/link/commands/poll` claims commands for one context; and

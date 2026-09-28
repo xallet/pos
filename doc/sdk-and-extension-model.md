@@ -24,9 +24,10 @@ Neither extension boundary is a new role in the observed Package graph.
 | Capability extensions | Supply optional browser, account, or device behavior through the peer SDK and the relevant platform/provider adapter. |
 
 These are responsibilities, not a requirement for one new library per row or
-per programming language. The existing `backend/sdk/` supplies Package author
-helpers; `src/lib/runtime-core/` supplies shared types; and
-`frontend/libs/browser-ext-sdk/` supplies browser Hub/spoke messaging. A general
+per programming language. The local `pkg/backend/sdk/` source supplies Package
+author helpers through the public `github.com/xallet/xallet/sdk/...` import
+namespace; `lib/runtime-js/` supplies shared types; and
+`pkg/frontend/libs/browser-ext-sdk/` supplies browser Hub/spoke messaging. A general
 application peer SDK and a reusable Browser Passport SDK still need extraction.
 
 Backend and frontend describe where developers integrate the code, not peer

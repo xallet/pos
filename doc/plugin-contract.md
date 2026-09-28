@@ -23,6 +23,7 @@ The operation-to-surface mapping is:
 validate, plan, update → reconciliation
 apply, remove          → action
 observe, health        → observation
+event.consume          → event-consumer
 interface.http         → interface
 ```
 
@@ -48,6 +49,14 @@ process Loads require a selected Worker Package, and local QEMU/VZ or
 deploy-command virtualizer actions require the selected Virtualizer Organizer.
 The in-process process supervisor and direct virtualizer adapters are retained
 only for an unconfigured development runtime.
+
+Outbound HTTP event delivery follows the same composition rule. The kernel
+selects the target, filters and signs the envelope, owns retry/audit/durable
+state, and invokes the selected `event.consume` Worker through IPC. The Worker
+must validate the attached `host.network.connect` permit immediately before
+connecting and must not return a provider response body. An explicit
+composition without an `event.delivery.http` Worker fails closed; direct HTTP
+delivery exists only for an unconfigured development runtime.
 
 Package activation is capability- and role-based. xalletd asks the kernel
 resolver for the requested capability and role, then binds only the selected
@@ -99,7 +108,7 @@ observation request is created. A Package that is removed from an explicit
 composition cannot be rediscovered through its old fixed identifier.
 
 Ingress certificate and public-DNS provisioning uses the typed
-`backend/protocol/ingress` contract. `xalletd` sends only Entity ingress intent
+`github.com/xallet/xallet/protocol/ingress` contract. `xalletd` sends only Entity ingress intent
 through the normal `xallet.plugin.v1` action or reconciliation surface. DNS
 and certificate Organizer Packages return normalized readiness and safe secret
 references; ACME challenges, DNS credentials, private keys, and provider
@@ -131,7 +140,7 @@ declares the `interface` surface. This kind is a boundary classification, not
 a fifth Package role. The manifest still assigns the Package one or more of
 the four product roles. For example, `xallet.io/acp` is a Worker Package that
 exposes an ACP interface; its bridge, router, descriptor, and plugin handler
-are scoped under `backend/interfaces/acp`, while its command project contains
+are scoped under `pkg/backend/interfaces/acp`, while its command project contains
 only startup wiring.
 
 An HTTP Interface Package may also run as a separately supervised process. Its
@@ -449,6 +458,15 @@ contains the HTTP status, latency, and healthy/unhealthy result, never the
 response body. Explicit compositions without this Package report URL health
 as unavailable instead of probing the network in xalletd.
 
+`xallet.io/application-gateway` owns declared Pocket ingress through
+`xallet.gateway.v1`. The kernel prepares a bounded route set and retains
+approval, leases, and public route projection; the Organizer binds listeners,
+allocates private upstream ports, and forwards TCP traffic only after exact,
+short-lived Host Broker permits. `0.0.0.0` is allowed solely for a
+kernel-admitted `application` listener scope bound to a Pocket and gateway
+Item. An explicit composition without this Package refuses routed Pocket
+startup instead of proxying from xalletd.
+
 ## Organizer plans and approval
 
 Organizer Packages may return a typed `Result.Plan` from `validate` or `plan`.
@@ -531,11 +549,14 @@ from the provider-native instance ID, along with image, resource, network,
 volume, health, and command intent. The same contract covers network attachment,
 named-volume lifecycle, exec, stats, managed-resource pruning, registry login,
 engine events, and managed or observed resource listing. Secret environment
-values are deliberately absent; only secret environment names cross in the
-intent, while values are injected into the Manager Package process environment
-by the host. Registry passwords use the same rule and are supplied to the
-Package command through stdin. Container and Worker identity, placement,
-desired state, approval, and audit remain kernel-owned.
+values are deliberately absent; only secret environment names and opaque
+one-time `secretDeliveries` cross in the intent. A persistent OCI Manager that
+declares `XALLET_RUNTIME_SECRET_DELIVERY` resolves each handle over the private
+`xallet.secret-delivery.v1` IPC endpoint immediately before its native command.
+The value reaches only the command environment or registry-login stdin and
+never a normal Plugin envelope. One-shot Packages retain host-provided startup
+environment injection. Container and Worker identity, placement, desired
+state, approval, and audit remain kernel-owned.
 
 The `probe` operation returns stable engine identifiers and typed health,
 version, platform, capability, limitation, and availability summaries only.
@@ -549,6 +570,34 @@ When an explicit composition does not select an OCI Manager Package, the
 runtime exposes no built-in Docker, Podman, or Apple Container execution
 adapter. Native engine adapters are development-only fallbacks for an
 unconfigured runtime.
+
+## Peer Route Gateway Organizer
+
+`xallet.io/peer-route-gateway` implements `xallet.peer-route.v1` over
+persistent local IPC. Its normal bind request contains the active lease,
+Pocket and Item identities, local `.xt` hostname, route protocol, and one
+opaque credential-delivery handle. It never contains the generated Basic
+credential, target peer URL, request body, or Node signing key. The response
+contains only the allocated listener port and safe lifecycle state.
+
+The Organizer validates an exact `NetworkScopePeerRoute` listener permit
+before binding `0.0.0.0:0`. For each authenticated local request it buffers at
+most 32 MiB, hashes the body, and calls the private
+`xallet.peer-route-facade.v1` endpoint with the lease ID, method, relative URI,
+and SHA-256 digest. The kernel revalidates the lease, Entity, trusted Main peer,
+and HTTPS endpoint; signs the final URI and digest without releasing the Node
+key; and returns the public signing headers plus an exact short-lived
+`host.network.connect` permit. The Organizer validates that permit immediately
+before one non-redirecting HTTPS round trip.
+
+The generated credential reaches the Organizer through
+`xallet.secret-delivery.v1`. The resulting credentialed local URL is retained
+only as ephemeral Container `SensitiveEnvironment`, so the selected OCI
+Manager also receives it through one-time secret delivery rather than normal
+Package intent. Explicit compositions fail closed when the Peer Route Gateway
+Organizer is absent; the direct proxy is retained only for unconfigured
+development and isolated tests. See
+[ADR 0004](adr/0004-peer-route-organizer.md).
 
 ## Package activation Manager
 
@@ -667,7 +716,7 @@ Installer Probe SDK fallback.
 
 Provider-specific Link actions are not host-daemon mechanics. A paired Link
 peer executes its local Package API under the granted capabilities.
-`backend/protocol/link` defines the generic `xallet.link.v1` context, opaque
+`github.com/xallet/xallet/protocol/link` defines the generic `xallet.link.v1` context, opaque
 command, and signed poll/result envelopes. `xalletd` keeps the approved Link
 Binding, command expiry, durable command state, signature verification, and
 audit records; the Link Package owns the provider's context and operation

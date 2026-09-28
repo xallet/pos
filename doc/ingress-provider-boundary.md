@@ -47,7 +47,7 @@ the ingress gateway applies the approved TLS and routing state
 ```
 
 The typed provider payload is defined by
-`backend/protocol/ingress` (`xallet.ingress.v1`) and is carried through the
+`github.com/xallet/xallet/protocol/ingress` (`xallet.ingress.v1`) and is carried through the
 versioned `xallet.plugin.v1` `reconciliation` and `action` surfaces. Requests
 carry the Entity, ingress, Node, approval, capability, and deadline context.
 Secret values stay in the host secret manager or the Package process
@@ -79,7 +79,7 @@ DNS provider APIs, wildcard rules, or cloud account semantics.
 
 The protocol and ownership boundary are defined, but the repository does not
 yet ship a certificate or public-DNS Organizer Package. Implementing one is a
-separate component project under `backend/components/organizers/`, with a
+separate component project under `pkg/backend/components/organizers/`, with a
 registry manifest selecting its driver and the normal Package IPC/RPC
 contract. Until then, headless deployments should use operator-managed
 certificates and DNS, or keep ingress private to the control listener.

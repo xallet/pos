@@ -54,7 +54,7 @@ Package recomputes that digest immediately before execution and rejects a
 changed, unrelated, missing, denied, or expired permit.
 
 Process permits also carry a private processEnforcement descriptor selected
-by the broker. The shared backend/sdk/hostexec SDK applies it before the
+by the broker. The shared `github.com/xallet/xallet/sdk/hostexec` SDK applies it before the
 native command runs:
 
 - macOS has an opt-in broker-generated, path-bound sandbox-exec profile. Because

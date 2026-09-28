@@ -16,10 +16,10 @@ const targets = requestedTargets.size > 0 ? requestedTargets : new Set(['chromiu
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const extensionDirectories = [
-  join(workspaceRoot, 'frontend', 'exts', 'browser-extension'),
-  ...readdirSync(join(workspaceRoot, 'frontend', 'mods'), { withFileTypes: true })
+  join(workspaceRoot, 'pkg', 'frontend', 'exts', 'browser-extension'),
+  ...readdirSync(join(workspaceRoot, 'pkg', 'frontend', 'mods'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => join(workspaceRoot, 'frontend', 'mods', entry.name))
+    .map((entry) => join(workspaceRoot, 'pkg', 'frontend', 'mods', entry.name))
     .filter((directory) => existsSync(join(directory, 'wxt.config.ts')))
     .sort(),
 ];

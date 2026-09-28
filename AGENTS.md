@@ -14,7 +14,7 @@
   session connections require separate supported adapters and scoped grants.
 - `xalletd` is the Xallet shell/node runtime. It is the Main peer on a Host Node or the Sync peer on a Guest Node, including inside/beside macOS, Windows, Linux, and cloud/server placements.
 - The backend owns the independently installed `xalletd` binary and per-user
-  OS service definitions through `backend/sdk/runtimeinstall` and the
+  OS service definitions through `github.com/xallet/xallet/sdk/runtimeinstall` and the
   `xallet service` commands: macOS `com.xallet.plist` (label `com.xallet`),
   Linux `xalletd.service`, and Windows `Xallet Runtime`. The OS supervises the
   daemon. Clients only connect; they must not bundle/build/spawn `xalletd`,
@@ -55,15 +55,29 @@
   that do not name a graph object remain structured requirements.
 - When a product or nomenclature decision becomes clear, update the relevant product and architecture documentation in the same change. Treat that documentation as a durable part of the implementation.
 - Backend composition: keep `xalletd` as the identity, trust, graph, capability, event, audit, reconciliation, and plugin-supervision kernel. Provider-specific behavior is installed as Package plugins and selected through a `RuntimeComposition`; do not bundle provider implementations directly into the kernel.
+- The Go module is `github.com/xallet/xallet`. Its monorepo source root is
+  `pkg/backend/`, but that local directory is not part of any Go import path.
+  Import public contracts as `github.com/xallet/xallet/protocol/...`, public
+  SDKs as `github.com/xallet/xallet/sdk/...`, and transports as
+  `github.com/xallet/xallet/transport/...`. Module releases must export
+  `pkg/backend/` as the published module root.
 - Platform extensions contribute behavior to Xallet itself and are separate
   from observed or managed Computer Packages. Their contribution points are
   API interfaces, policy evaluators, event processors, storage backends,
-  transports, and advisory scheduling. Use `backend/protocol/extension` for
-  strict descriptors, selections, and host-bound invocation envelopes; use
-  `backend/extensions/host` for admission/lifecycle/generation fencing. A
+  transports, and advisory scheduling. Use
+  `github.com/xallet/xallet/protocol/extension` for strict descriptors,
+  selections, and host-bound invocation envelopes; use
+  `pkg/backend/extensions/host` for admission/lifecycle/generation fencing. A
   descriptor or artifact never creates grants, peer membership, or authority.
   Existing HTTP Package manifests are a transitional selection seam, not an
   extension grant or a Package-role taxonomy for extensions.
+- The initial platform-extension runtime accepts only `required: true`; reject
+  optional selections until their durable lifecycle exists. Its HTTP interface
+  contribution is one normalized subtree mount, preflighted against core,
+  active public routes, and selected interface namespaces before activation.
+  Config schemas use only the strict declared primitive-property subset with
+  `additionalProperties: false`; reject unknown values and unsupported JSON
+  Schema constructs.
 - Backend project boundaries: code related to one Package, Interface, Transport, or kernel concern must live in its own scoped project directory. Package projects communicate with the kernel and with trusted remote Nodes only through versioned IPC/RPC contracts; they must not import another Package's private implementation or access kernel databases directly.
 - Plugin surfaces are explicit: observation, action, reconciliation, interface,
   event-source, event-consumer, storage, and transport. A plugin request must
@@ -72,6 +86,21 @@
 - Secret access uses declared capability-scoped references only; secret values
   stay in the host's secret manager or Package process environment and never
   enter normal plugin request/response payloads.
+- A persistent Package needing a per-operation secret must declare
+  `XALLET_RUNTIME_SECRET_DELIVERY` with `secret.runtime.delivery` and use the
+  one-time `xallet.secret-delivery.v1` endpoint/session/opaque-handle flow.
+  Do not put dynamic values in `PluginInvocation.SecretEnvironment`, normal
+  Package messages, logs, audit records, or public projections. See
+  `doc/adr/0003-runtime-secret-delivery.md`.
+- The selected `xallet.io/peer-route-gateway` Organizer owns local `.xt`
+  listeners and outbound peer HTTPS forwarding. It calls the private
+  digest-only `xallet.peer-route-facade.v1` endpoint for route validation,
+  signing headers, and an exact Host Broker connect permit. Node private keys,
+  request bodies, route credentials, trust, replay admission, and durable
+  leases must not enter that facade or normal Package messages. Credentialed
+  local route URLs are ephemeral Container `SensitiveEnvironment`, never
+  ordinary environment or Pocket intent. See
+  `doc/adr/0004-peer-route-organizer.md`.
 - Standing Permission lifecycle is explicit: `disable` is reversible, while
   `revoke` is terminal. Approval decisions and Permission lifecycle changes
   cross the public API as durable Operations.
@@ -103,75 +132,90 @@
   denied.
 - Prefer local runtimes for private account sessions, browser/device context, files, and local models. Prefer cloud runtimes for durable webhooks, APIs, and always-on integrations.
 - SQLite schema evolution belongs to the scoped
-  `backend/components/workers/database-migrator` Package. It uses PHP
+  `pkg/backend/components/workers/database-migrator` Package. It uses PHP
   `illuminate/database` and communicates with `xalletd` through the
   `xallet.database.v1` JSON-lines IPC contract. Do not add new durable schema
   migrations to Go; the Go migration path is retained only for tests and
   in-process memory callers until those callers use the Worker too.
 
 ## Project Structure & Modules
-- `backend/cmd/xalletd/`: Go runtime daemon entrypoint.
-- `backend/internal/runtime/`: current kernel migration source: registry loading, host/workload catalog, state, supervision, and HTTP API.
-- `backend/components/`: independently scoped Organizer, Manager, Builder, and Worker Packages; each communicates through `backend/protocol`.
-- `backend/protocol/`: versioned neutral Package wire contracts.
-- `backend/transport/`: local IPC and authenticated remote RPC implementations.
-- `backend/sdk/`: deliberately named public SDKs shared by independent
+- `pkg/backend/`: local monorepo location of the public
+  `github.com/xallet/xallet` Go module; `pkg/backend` never appears in imports.
+- `pkg/backend/cmd/xalletd/`: Go runtime daemon entrypoint.
+- `pkg/backend/internal/runtime/`: current kernel migration source: registry loading, host/workload catalog, state, supervision, and HTTP API.
+- `pkg/backend/components/`: independently scoped Organizer, Manager, Builder, and Worker Packages; each communicates through `pkg/backend/protocol`.
+- `pkg/backend/protocol/`: versioned neutral Package wire contracts.
+- `pkg/backend/transport/`: local IPC and authenticated remote RPC implementations.
+- `pkg/backend/sdk/`: deliberately named public SDKs shared by independent
   Packages; SDKs may depend on protocol/transport but not on kernel internals.
-- `backend/components/`: independently scoped Xallet capability projects, each communicating with the kernel through protocol and IPC/RPC boundaries.
-- `frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
-- `frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
-- `frontend/exts/ios-share-extension/` and `frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
-- `frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
-- `backend/components/organizers/computer-observer/`: Organizer Package for
+- `pkg/frontend/apps/desktop-application/`: Tauri + Rust + React/Vite desktop gateway console.
+- `pkg/frontend/exts/browser-extension/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
+- `pkg/frontend/exts/ios-share-extension/` and `pkg/frontend/exts/ios-keyboard-extension/`: native iOS app-extension sources, built/tested independently and imported into the mobile app at prebuild.
+- `pkg/frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
+- `pkg/backend/components/organizers/computer-observer/`: Organizer Package for
   placement-safe host Computer environment observation.
-- `backend/components/organizers/host-broker/`: Organizer Package for
+- `pkg/backend/components/organizers/host-broker/`: Organizer Package for
   identity-bound native capability enforcement after kernel admission.
-- `src/lib/runtime-core/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
-- `src/lib/runtime-abi/`: stable C declarations for native runtime and registry contracts.
-- `frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
-- `backend/components/organizers/webview-organizer/`: the standalone Webview
+- `lib/runtime-js/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
+- `lib/runtime-c/`: stable C declarations for native runtime and registry contracts.
+- `pkg/frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
+- `pkg/backend/components/organizers/webview-organizer/`: the standalone Webview
   Organizer Package for CDP and page-scene sessions.
-- `backend/components/organizers/filesystem-observer/`: the standalone
+- `pkg/backend/components/organizers/filesystem-observer/`: the standalone
   Filesystem Observer Organizer Package for host and OCI usage probes and the
   privacy-safe system Volume Packet.
-- `backend/components/organizers/network-observer/`: the standalone Network
-  Observer Organizer Package for declared HTTP health probes and the
+- `pkg/backend/components/organizers/network-observer/`: the standalone Network
+  Observer Organizer Package for declared HTTP health probes, exact TCP
+  readiness observations for VM guests and OCI display providers, and the
   privacy-safe aggregate Computer Network Packet.
-- `backend/components/organizers/display-observer/`: the standalone Display
+- `pkg/backend/components/organizers/application-gateway/`: the standalone
+  Application Gateway Organizer Package for declared Pocket ingress listeners
+  and private upstream forwarding under exact Host Broker permits.
+- `pkg/backend/components/organizers/peer-route-gateway/`: the standalone Peer
+  Route Gateway Organizer Package for credential-protected local `.xt`
+  listeners and digest-authorized HTTPS forwarding to trusted Main peers.
+- `pkg/backend/components/organizers/display-observer/`: the standalone Display
   Observer Organizer Package for host display readiness and the privacy-safe
   Display Peripheral Packet.
-- `backend/components/organizers/software-probe/`: the reusable generic
+- `pkg/backend/components/organizers/software-probe/`: the reusable generic
   Package Observer driver. Registry configuration supplies software
   candidates and relationships; the kernel has no software-family catalog.
-- `backend/components/managers/environment-activator/`: the reusable Manager
+- `pkg/backend/components/managers/environment-activator/`: the reusable Manager
   driver that makes an installed execution provider ready after Pocket
   approval and Host Broker enforcement.
 - `infra/registry/services/`: development filesystem source for service manifests; runtime hosts must resolve through xalletd registry sources.
 - `infra/registry/schemas/`: JSON schema for service manifests.
-- `workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
-- `backend/components/workers/process-runner/`: the standalone Worker Package
+- `infra/workloads/`: portable workload starters such as the Telegram webhook adapter and local script runner.
+- `pkg/backend/components/workers/process-runner/`: the standalone Worker Package
   that owns long-running native process handles over persistent Package IPC.
 - Managed OCI workloads are declared directly in `infra/registry/services/` and are
   executed by `xalletd` through Docker, Podman, or Apple Container adapters.
 - The approved local-script Worker Package is
-  `backend/components/workers/script-runner/`, with executable entrypoint
-  `backend/cmd/xallet-package-script-runner`.
+  `pkg/backend/components/workers/script-runner/`, with executable entrypoint
+  `pkg/backend/cmd/xallet-package-script-runner`.
 
 ## Build, Test, And Development Commands
 - Install JS workspace deps: `npm install`.
+- The root `package-lock.json` is the only npm lockfile; workspace projects do
+  not keep nested lockfiles.
 - Build all JS workspaces: `npm run build`.
+- Turbo build outputs must be scoped to the owning workspace's subtree under
+  root `dist/`; no workspace may cache or restore the whole `dist/` tree.
 - Build the standalone headless CLI: `npm run build:cli`.
 - Build the independently distributed daemon: `npm run build:daemon`.
   Build the daemon, CLI, and registry Package drivers together with
   `npm run build:backend`. These builds do not install or start OS services.
-- Compile shared runtime types: `npm --workspace @xallet/runtime-core run compile`.
+- Compile shared runtime types: `npm --workspace @xallet/runtime run compile`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Build all registry Package drivers referenced by the manifests:
   `npm run build:packages`. Package definitions are declarative; multiple
   definitions may share one driver executable.
-  Built drivers belong in root `dist/packages/`, not `backend/bin/`.
-- Run backend tests: `cd backend && go test ./internal/runtime ./cmd/xalletd`.
+  Built drivers belong in root `dist/packages/`, not `pkg/backend/bin/`.
+- Stage the public Go module at its publishable root with
+  `npm run export:go-module`; never publish or tag the monorepo root as the Go
+  module source.
+- Run backend tests: `cd pkg/backend && go test ./internal/runtime ./cmd/xalletd`.
 - Backend installation is owned by the headless CLI: `xallet service install`
   copies `xalletd`, registry files, and reusable Package drivers into the
   stable Backend layout; `service upgrade`, `status`, `start`, `stop`, and
@@ -196,12 +240,14 @@
 - Keep node semantics explicit: desktop/cloud runtimes use `role=host`, browser extensions and iOS use `role=link`, and sync providers use `role=sync`.
 - Model multi-node behavior around an entity node graph with stable node IDs, role, device/remote placement, capabilities, trust level, `last_seen`, and sync cursors.
 - Keep adapters replaceable. Adapter code should capture provider events or expose provider capabilities, then hand normalized requests to Xallet.
-- Keep backend scope tight: `backend/internal/runtime` is the active backend core. Add new backend packages only when they support the gateway control plane directly.
-- Standalone Package projects under `backend/cmd/xallet-package-*` and
-  `backend/components/` may import public `backend/protocol` and
-  `backend/transport` contracts plus explicitly documented public SDKs. They
-  must not import `backend/internal/*`, `backend/kernel`, another component's
-  private directory, or a direct database driver. Package state changes and
+- Keep backend scope tight: `pkg/backend/internal/runtime` is the active backend core. Add new backend packages only when they support the gateway control plane directly.
+- Standalone Package projects under `pkg/backend/cmd/xallet-package-*` and
+  `pkg/backend/components/` may import public
+  `github.com/xallet/xallet/protocol/...`,
+  `github.com/xallet/xallet/transport/...`, and explicitly documented public
+  SDKs. They must not import `github.com/xallet/xallet/internal/...`,
+  `github.com/xallet/xallet/kernel`, another component's private directory, or
+  a direct database driver. Package state changes and
   observations cross the wire; the database-migrator Worker is the explicit
   schema-evolution exception and is not a runtime state store.
 - Removed Proof of Presence, portal, radar, pager, mirror, Postgres, and Redis
@@ -219,7 +265,7 @@
 
 ## Testing Guidelines
 - Add Go unit tests alongside runtime code (`*_test.go`), preferably table-driven.
-- For runtime/service manifest changes, compile `@xallet/runtime-core` and run `cd backend && go test ./internal/runtime ./cmd/xalletd`.
+- For runtime/service manifest changes, compile `@xallet/runtime` and run `cd pkg/backend && go test ./internal/runtime ./cmd/xalletd`.
 - For Package entrypoint or composition changes, run `npm run build:packages`
   and verify the selected composition's executable-backed startup smoke.
 - For frontend console changes, run the owning workspace build or compile script.

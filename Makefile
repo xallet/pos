@@ -31,10 +31,10 @@ build-windows:
 	$(NODE) bin/build-daemon.mjs --platform windows --arch auto
 
 package-boundaries:
-	cd backend && GOCACHE=$${XALLET_GO_CACHE:-/tmp/xallet-go-build-cache} go run ./cmd/xallet-package-boundary-check -root ..
+	cd pkg/backend && GOCACHE=$${XALLET_GO_CACHE:-/tmp/xallet-go-build-cache} go run ./cmd/xallet-package-boundary-check -root ../..
 
 sign-macos:
-	codesign --force --options runtime -s "$(MACOS_SIGNING_IDENTITY)" --entitlements backend/vz.entitlements "$(FILE)"
+	codesign --force --options runtime -s "$(MACOS_SIGNING_IDENTITY)" --entitlements pkg/backend/vz.entitlements "$(FILE)"
 
 notarize:
 	@test -n "$(FILE)" || (echo "FILE is required (e.g. make notarize FILE=dist/foo.dmg)"; exit 1)

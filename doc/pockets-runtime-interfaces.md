@@ -335,7 +335,7 @@ spec:
       plugin:
         source: xallet.io/kubernetes
         version: ^0.1.0
-      cwd: workloads/customer-support
+      cwd: infra/workloads/customer-support
 ```
 
 Organizers default to `approval: required`. Validate and plan are safe
@@ -643,13 +643,16 @@ becomes `expired`; cancellation is explicit and becomes `cancelled`. The
 intent and receipt carry no archive path, token, credentials, file name, or
 file bytes and are audited.
 
-The target Computer's local storage provider then posts a signed generic
-attestation to `POST`
-`/api/volumes/{volumeId}/snapshots/{snapshotId}/handoffs/{handoffId}/attestations`.
-Only `imported` after `received`, and `restored` after `imported`, are valid.
-These attestations bind the source snapshot digest and receiver receipt to the
-target Computer key, but carry no local artifact reference. They do not move
-or start a Pocket; a resulting placement change remains an explicit operation.
+The target Computer's local storage provider then asks its local daemon to
+submit a signed generic attestation to the source through
+`volume-snapshot-handoff.attest` on the source's certificate-pinned
+Node-control RPC endpoint. Only `imported` after `received`, and `restored`
+after `imported`, are valid. These attestations bind the source snapshot digest
+and receiver receipt to the target Computer key, but carry no local artifact
+reference. The narrow HTTP attestation route remains only as a development
+fallback when the source has not published Node-control RPC. Neither route
+moves or starts a Pocket; a resulting placement change remains an explicit
+operation.
 
 After a `restored` attestation, an operator can complete the storage move with
 `POST /api/loads/{loadId}/placement/move`:

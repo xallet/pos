@@ -24,7 +24,7 @@ runners:
       pin: docker
       require: [image.oci, network.tcp]
     build:
-      context: workloads/example-api
+      context: infra/workloads/example-api
       file: Containerfile
     replicas: 1
     secrets:
@@ -308,6 +308,8 @@ dials. Application-visible listeners reject source addresses that are neither
 loopback nor private; broader `host` and `entity` visibility remains explicit.
 Accepted, forwarded, rejected, and unavailable-upstream events are written to
 Xallet's durable entity audit stream and are visible through `GET /api/audit`.
+Those records identify only the declared route and transition; connection
+source addresses and private upstream targets stay inside the gateway Package.
 
 Cross-engine UDP, `internal` Xallet networks, Apple Container gateway access,
 application DNS, cryptographic workload identity at the listener, and
@@ -342,7 +344,7 @@ container observation, and teardown. It creates one uniquely named,
 Xallet-labelled container and removes it before returning:
 
 ```sh
-cd backend
+cd pkg/backend
 XALLET_DOCKER_ACCEPTANCE=1 go test ./internal/runtime -run '^TestDockerManagedOCILoadAcceptance$' -count=1 -v
 ```
 

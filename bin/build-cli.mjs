@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const backend = join(root, 'backend');
+const backend = join(root, 'pkg', 'backend');
 const platformMap = { macos: 'darwin', darwin: 'darwin', linux: 'linux', windows: 'windows', win32: 'windows' };
 const archMap = { arm64: 'arm64', aarch64: 'arm64', x64: 'amd64', amd64: 'amd64' };
 

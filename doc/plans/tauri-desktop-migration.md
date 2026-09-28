@@ -46,7 +46,7 @@ The desktop bundle includes the UI and optional browser-extension artifacts.
 It contains no daemon, backend registry, or virtualization entitlement.
 Daemon signing and cross-platform builds are owned by `bin/build-daemon.mjs`.
 The backend owns the macOS `com.xallet.plist`, Linux `xalletd.service`, and
-Windows task definitions through `backend/sdk/runtimeinstall`; the OS owns
+Windows task definitions through `github.com/xallet/xallet/sdk/runtimeinstall`; the OS owns
 process supervision. Native backend lifecycle verification and release
 installers remain separate from Tauri packaging.
 

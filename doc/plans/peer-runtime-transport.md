@@ -136,9 +136,12 @@ provider for a normal desktop identity.
   endpoints only when the Computer has an HTTPS control advertise URL. A
   development HTTP control URL retains the record as disabled, so placement
   can explain why a cross-Computer route cannot bind.
-- `xsi.snapshot.handoff.control` is advertised at the source Computer's
-  handoff collection. A target Computer uses it only to submit its signed
-  import/restore attestation; it is never a file-upload endpoint.
+- A target Computer submits its signed snapshot import/restore attestation to
+  the source through `volume-snapshot-handoff.attest` on the source's pinned
+  `runtime.node.control.rpc` endpoint. The legacy
+  `xsi.snapshot.handoff.control` collection remains only as a development
+  fallback when the source has not published Node-control RPC; neither route
+  is a file-upload endpoint.
 - The source Computer realizes active distributed route leases as a local
   credential-protected HTTP/WS proxy. It resolves the target peer gateway from
   the replicated lease, then injects a short-lived signed peer-gateway request

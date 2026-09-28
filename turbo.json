@@ -3,16 +3,41 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [
-        "../../../dist/**",
-        "app/tauri/target/**",
-        ".next/**",
-        "out/**"
-      ],
+      "outputs": [],
       "inputs": ["$TURBO_DEFAULT$", "wxt.config.ts"]
     },
-    "@xallet/runtime-core#build": {
+    "@xallet/desktop-application#build": {
+      "outputs": ["../../../../dist/desktop/**", "../../../../dist/extensions/**"]
+    },
+    "@xallet/runtime#build": {
       "outputs": []
+    },
+    "browser-extension#build": {
+      "outputs": ["../../../../dist/browser-extension/**"]
+    },
+    "@xallet/xallet-spoke-browser-use#build": {
+      "outputs": ["../../../../dist/xallet-spoke-browser-use/**"]
+    },
+    "@xallet/xallet-spoke-content-blocker#build": {
+      "outputs": ["../../../../dist/xallet-spoke-content-blocker/**"]
+    },
+    "@xallet/xallet-spoke-nodepod-runtime#build": {
+      "outputs": ["../../../../dist/xallet-spoke-nodepod-runtime/**"]
+    },
+    "xallet-spoke-notes#build": {
+      "outputs": ["../../../../dist/xallet-spoke-notes/**"]
+    },
+    "@xallet/xallet-spoke-policy-index#build": {
+      "outputs": ["../../../../dist/xallet-spoke-policy-index/**"]
+    },
+    "xallet-spoke-presence#build": {
+      "outputs": ["../../../../dist/xallet-spoke-presence/**"]
+    },
+    "@xallet/xallet-spoke-provisioner#build": {
+      "outputs": ["../../../../dist/xallet-spoke-provisioner/**"]
+    },
+    "@xallet/xallet-web-container-runtime#build": {
+      "outputs": ["../../../../dist/xallet-web-container-runtime/**"]
     },
     "compile": {
       "outputs": []
