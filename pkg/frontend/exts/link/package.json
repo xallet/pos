@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "scripts": { "build": "tsc --noEmit", "compile": "tsc --noEmit", "lint": "tsc --noEmit", "test": "node --import tsx --test src/*.test.ts ../mobile-extension-sdk/src/*.test.ts" },
+  "scripts": { "build": "tsc --noEmit", "compile": "tsc --noEmit", "lint": "tsc --noEmit", "test": "node --import tsx --test src/*.test.ts ../mobile-extension/src/*.test.ts" },
   "dependencies": { "@xallet/runtime": "*" },
   "devDependencies": { "typescript": "^5.5.4", "tsx": "^4.20.6" }
 }

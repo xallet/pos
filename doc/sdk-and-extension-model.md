@@ -39,9 +39,9 @@ Neither extension boundary is a new role in the observed Package graph.
 These are responsibilities, not a requirement for one new library per row or
 per programming language. The existing `pkg/backend/sdk/` supplies Package author
 helpers; `lib/runtime-js/` supplies shared types; and
-`pkg/frontend/libs/browser-ext-sdk/` (`@xallet/browser-ext`) supplies browser
+`pkg/frontend/exts/browser-ext/` (`@xallet/browser-ext`) supplies browser
 Hub/spoke messaging. The mobile peer, mobile extension, Passport, and Nearby
-protocol libraries are available under `pkg/frontend/libs/`; Expo and native OS
+protocol libraries are available under `pkg/frontend/exts/`; Expo and native OS
 behavior enters through optional adapter packages or app-provided bindings.
 
 Backend and frontend describe where developers integrate the code, not peer

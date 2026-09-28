@@ -1,7 +1,7 @@
 # Native mobile reference application
 
 This Expo application consumes Xallet's portable mobile libraries as a reference
-client. Shared behavior lives in workspace packages under `pkg/frontend/libs/`:
+client. Shared behavior lives in workspace packages under `pkg/frontend/exts/`:
 
 - `@xallet/link` provides Link peer transport, pairing, runtime state, and event
   synchronization.

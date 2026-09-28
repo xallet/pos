@@ -159,17 +159,17 @@
   identity-bound native capability enforcement after kernel admission.
 - `lib/runtime-js/`: shared manifest, registry source, host capability, and runtime state types for JS clients.
 - `lib/runtime-c/`: stable C declarations for native runtime and registry contracts.
-- `pkg/frontend/libs/browser-ext-sdk/`: Hub/spoke messaging SDK.
-- `pkg/frontend/libs/link-sdk/`: platform-neutral Link peer transport, pairing,
+- `pkg/frontend/exts/browser-ext/`: Hub/spoke messaging SDK.
+- `pkg/frontend/exts/link/`: platform-neutral Link peer transport, pairing,
   runtime state, and event synchronization library.
-- `pkg/frontend/libs/mobile-native-adapter/`: optional Expo native modules,
+- `pkg/frontend/exts/mobile-native/`: optional Expo native modules,
   exposed through `@xallet/mobile-native/link` and
   `@xallet/mobile-native/nearby` entrypoints.
-- `pkg/frontend/libs/mobile-extension-sdk/`: mobile extension contracts,
+- `pkg/frontend/exts/mobile-extension/`: mobile extension contracts,
   validation, registry lifecycle, and keyboard projection.
-- `pkg/frontend/libs/browser-passport-sdk/`: portable Browser Passport
+- `pkg/frontend/exts/passport/`: portable Browser Passport
   contracts and workflow facade; platform transfer remains an adapter.
-- `pkg/frontend/libs/nearby-sdk/`: portable Nearby link, join, status, and
+- `pkg/frontend/exts/nearby/`: portable Nearby link, join, status, and
   file-list protocol; native transfer and hosting remain adapters.
 - `pkg/backend/components/organizers/webview-organizer/`: the standalone Webview
   Organizer Package for CDP and page-scene sessions.

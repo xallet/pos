@@ -12,8 +12,8 @@ engines written in Swift and Kotlin own device capabilities and communicate
 with Xallet hosts through a versioned, language-neutral protocol. Extract shared
 behavior from app modules before presenting it as an independently usable SDK.
 
-The portable Link client is in `pkg/frontend/libs/link-sdk/`, and the Expo
-bridge is in `pkg/frontend/libs/mobile-native-adapter/`. The mobile application
+The portable Link client is in `pkg/frontend/exts/link/`, and the Expo
+bridge is in `pkg/frontend/exts/mobile-native/`. The mobile application
 is the reference consumer and composition root. It is a `link` node, not a durable `host` for
 `xalletd`, workload supervision, grants, route policy, or always-on sync.
 
@@ -180,13 +180,13 @@ pkg/frontend/apps/native-mobile-application/
     mobile-extensions.ts        app adapter for extension registry/projection
     nearby-host.ts              Expo nearby-host adapter
 
-pkg/frontend/libs/link-sdk/    portable Link peer and host transport
-pkg/frontend/libs/mobile-extension-sdk/
+pkg/frontend/exts/link/    portable Link peer and host transport
+pkg/frontend/exts/mobile-extension/
                                mobile extension contracts and keyboard projection
-pkg/frontend/libs/browser-passport-sdk/
+pkg/frontend/exts/passport/
                                portable Browser Passport workflow
-pkg/frontend/libs/nearby-sdk/ portable Nearby link and file-list protocol
-pkg/frontend/libs/mobile-native-adapter/
+pkg/frontend/exts/nearby/ portable Nearby link and file-list protocol
+pkg/frontend/exts/mobile-native/
                                Expo Link and Nearby native module entrypoints
 
 pkg/frontend/exts/
@@ -205,7 +205,7 @@ Native iOS app-extension sources live in `pkg/frontend/exts/` so they can be bui
 and tested independently of the mobile app; the Expo config plugin
 (`plugins/with-xallet-share-extension.js`) imports them into the generated
 Xcode project at prebuild time. The declarative mobile extension/keyboard
-contracts live in `pkg/frontend/libs/mobile-extension-sdk/`. Host transport and
+contracts live in `pkg/frontend/exts/mobile-extension/`. Host transport and
 Link state logic live in the portable Link package; the app keeps composition
 and UI-facing facades.
 
