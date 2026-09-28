@@ -226,7 +226,7 @@ func TestSignedRemoteWorkerPlacementDispatchStartsTargetWorker(t *testing.T) {
 	worker := &handoffWorkerPackage{}
 	supervisorB := NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{})
 	supervisorB.SetPlugin(worker)
-	serverB := NewServer(HostDesktop, NewCatalog([]Manifest{load}), storeB, supervisorB)
+	serverB := newLegacyInterfaceTestServer(HostDesktop, NewCatalog([]Manifest{load}), storeB, supervisorB)
 	controlA.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		recorder := httptest.NewRecorder()
 		serverB.Routes().ServeHTTP(recorder, request)
@@ -236,7 +236,7 @@ func TestSignedRemoteWorkerPlacementDispatchStartsTargetWorker(t *testing.T) {
 	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: "runtime.load.control", URL: "https://worker-target.test/api/loads", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	serverA := NewServer(HostDesktop, NewCatalog([]Manifest{load}), storeA, NewSupervisor(t.TempDir(), HostDesktop, storeA, &fakeRunner{}))
+	serverA := newLegacyInterfaceTestServer(HostDesktop, NewCatalog([]Manifest{load}), storeA, NewSupervisor(t.TempDir(), HostDesktop, storeA, &fakeRunner{}))
 	record, err := serverA.dispatchRemoteLoadCommand(context.Background(), controlA, load.ID, StatusRunning, approval.ID)
 	if err != nil || record.Status != "started" || record.TargetNodeID != identityB.NodeID || record.PackageID != packageID || record.EngineID != "" {
 		t.Fatalf("dispatch signed remote Worker: record=%+v err=%v", record, err)

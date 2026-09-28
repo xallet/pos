@@ -483,18 +483,54 @@ func packageIPCEndpoint(root, packageID string) (string, error) {
 		return "", err
 	}
 	if goruntime.GOOS != "windows" {
-		if err := os.MkdirAll(filepath.Dir(endpoint), 0o700); err != nil {
-			return "", fmt.Errorf("create Package IPC directory: %w", err)
+		// Validate the canonical state-root IPC directory even when the full
+		// socket path is too long and the endpoint must use the short-path
+		// fallback. A malicious or accidental symlink at the canonical location
+		// must never be silently bypassed.
+		if err := ensurePrivatePackageIPCDirectory(filepath.Dir(endpoint)); err != nil {
+			return "", err
 		}
-		info, err := os.Lstat(filepath.Dir(endpoint))
-		if err != nil {
-			return "", errors.New("cannot inspect Package IPC directory")
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-			return "", errors.New("Package IPC directory must be a private directory without group or other access, not a symlink")
+		if len(endpoint) >= unixSocketPathLimit {
+			endpoint, err = shortPackageIPCEndpoint(root, packageID)
+			if err != nil {
+				return "", err
+			}
+			if err := ensurePrivatePackageIPCDirectory(filepath.Dir(endpoint)); err != nil {
+				return "", err
+			}
 		}
 	}
 	return endpoint, nil
+}
+
+func ensurePrivatePackageIPCDirectory(directory string) error {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return fmt.Errorf("create Package IPC directory: %w", err)
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return errors.New("cannot inspect Package IPC directory")
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("Package IPC directory must be a private directory without group or other access, not a symlink")
+	}
+	return nil
+}
+
+// macOS and several Unix implementations cap the complete sockaddr path,
+// not just the socket filename. Keep the normal state-root location whenever
+// it fits, but use a private, hashed temporary directory for long state roots
+// such as an app-support path or a test sandbox path.
+const unixSocketPathLimit = 100
+
+func shortPackageIPCEndpoint(root, packageID string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve short Package IPC root: %w", err)
+	}
+	digest := sha256.Sum256([]byte(strings.ToLower(absRoot) + "\x00" + strings.ToLower(strings.TrimSpace(packageID))))
+	directory := filepath.Join(os.TempDir(), "xallet-ipc", fmt.Sprintf("%x", digest[:12]))
+	return filepath.Join(directory, "endpoint.sock"), nil
 }
 
 func packageIPCEndpointName(root, packageID, platform string) (string, error) {

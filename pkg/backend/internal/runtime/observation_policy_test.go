@@ -63,7 +63,7 @@ func TestObservationGrantEndpointRecordsApprovedOperation(t *testing.T) {
 	if _, err := control.PutEntity(EntityInput{ID: "entity-observation-api", DisplayName: "Observation API"}); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 	body, err := json.Marshal(ObservationGrantInput{PackageID: "xallet.io/trusted-observer"})
 	if err != nil {
 		t.Fatal(err)

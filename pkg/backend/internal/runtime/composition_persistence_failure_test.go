@@ -33,8 +33,8 @@ func TestCompositionPersistenceFailureRestoresRuntimeSelection(t *testing.T) {
 	if _, _, err := server.ApplyRuntimeComposition(context.Background(), mutation); !errors.Is(err, diskErr) {
 		t.Fatalf("persistence error: %v", err)
 	}
-	if current, found := supervisor.plugins.Get("old"); !found || current != old || old.stopCall != 1 {
-		t.Fatalf("Package was not restored: %T, stops=%d", current, old.stopCall)
+	if current, found := supervisor.plugins.Get("old"); !found || current != old || old.stopCall != 0 {
+		t.Fatalf("Package changed before the durable transition boundary: %T, stops=%d", current, old.stopCall)
 	}
 	if desired, found := store.DesiredRuntimeComposition(); !found || desired.ID != prior.ID || desired.Revision != prior.Revision {
 		t.Fatalf("failed write advanced desired state: %+v", desired)

@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	packagekernel "github.com/xallet/xallet/kernel"
 )
 
 const localRuntimePackageID = "package:organizer/xalletd"
@@ -139,7 +141,7 @@ func workerBuilderPackageRelations(packages []HostRuntimePackage, workersObserve
 			}
 			matched := false
 			for _, requirement := range requirements {
-				if containsStringValue(builder.Capabilities, requirement.Capability) && packageVersionMatches(builder.Version, requirement.Version) {
+				if containsStringValue(builder.Capabilities, requirement.Capability) && packagekernel.VersionSatisfies(builder.Version, requirement.Version) {
 					matched = true
 					break
 				}

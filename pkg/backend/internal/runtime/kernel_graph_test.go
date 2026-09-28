@@ -17,6 +17,7 @@ func TestKernelGraphProjectionValidatesPackageWorkerContainerComposition(t *test
 	packetID := "packet:network:computer"
 	inventory := HostRuntimeInventory{
 		Packages: []HostRuntimePackage{
+			{ID: "package:organizer/computer", Roles: []PackageRole{PackageRoleOrganizer}, ObservedAt: now},
 			{ID: managerID, Roles: []PackageRole{PackageRoleManager}, ObservedAt: now},
 			{ID: builderID, Roles: []PackageRole{PackageRoleBuilder}, ObservedAt: now},
 			{ID: workerPackageID, Roles: []PackageRole{PackageRoleWorker}, ObservedAt: now},
@@ -29,7 +30,7 @@ func TestKernelGraphProjectionValidatesPackageWorkerContainerComposition(t *test
 			{From: builderID, To: workerPackageID, Kind: packageRelationHosts},
 			{From: managerID, To: containerID, Kind: packageRelationCreates},
 			{From: containerID, To: workerID, Kind: packageRelationContains},
-			{From: managerID, To: packetID, Kind: packageRelationObserves},
+			{From: "package:organizer/computer", To: packetID, Kind: packageRelationObserves},
 			{From: workerID, To: packetID, Kind: packageRelationUses},
 			{From: managerID, To: "installation:node", Kind: packageRelationProvides},
 		},
@@ -41,6 +42,17 @@ func TestKernelGraphProjectionValidatesPackageWorkerContainerComposition(t *test
 	}
 	if err := validateKernelComputerGraph(inventory); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKernelGraphProjectionRejectsManagerPacketObservation(t *testing.T) {
+	inventory := HostRuntimeInventory{
+		Packages:  []HostRuntimePackage{{ID: "package:manager/network", Roles: []PackageRole{PackageRoleManager}}},
+		Packets:   []HostRuntimePacket{{ID: "packet:network:host", Kind: packetprotocol.KindNetwork, Status: "available"}},
+		Relations: []HostRuntimeRelation{{From: "package:manager/network", To: "packet:network:host", Kind: packageRelationObserves}},
+	}
+	if err := validateKernelComputerGraph(inventory); err == nil {
+		t.Fatal("expected a Manager Packet observer to be rejected")
 	}
 }
 

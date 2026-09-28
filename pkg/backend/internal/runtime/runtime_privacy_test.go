@@ -63,7 +63,7 @@ func TestComputerGraphDoesNotExposeHostPrivateWorkerDetails(t *testing.T) {
 		t.Fatalf("Computer graph retained provider-native engine error: %+v", inventory.Computer.Engines)
 	}
 
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/nodes/"+identity.NodeID, nil))
 	if response.Code != http.StatusOK {

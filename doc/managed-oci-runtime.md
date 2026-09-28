@@ -155,8 +155,7 @@ Pocket creation accepts two representations of the same desired state:
 - a versioned YAML Pocket resource (`apiVersion`, `kind`, `metadata`, `spec`)
   with `Content-Type: application/yaml`, intended for portable authoring; and
 - the established flat JSON API representation with
-  `Content-Type: application/json`, intended for the desktop client and other
-  programmatic callers.
+  `Content-Type: application/json`, intended for programmatic clients.
 
 YAML does not need a `$schema` field inside the authored resource. The optional
 schema for editor and CI validation is

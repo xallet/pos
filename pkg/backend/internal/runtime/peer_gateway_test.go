@@ -61,14 +61,14 @@ func TestPeerGatewayForwardsOnlySignedTrustedMainPeerRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	if _, err := control.UpsertEndpoint(local.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://target.example/api/peer-gateway", Enabled: &enabled}); err != nil {
+	if _, err := control.UpsertEndpoint(local.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://target.example/rpc/xallet.peer.v1/route-leases", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	clientRequest, err := control.NewPeerGatewayRequest(lease.ID, http.MethodGet, "/status?verbose=true", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clientRequest.URL.String() != "https://target.example/api/peer-gateway/lease-peer/status?verbose=true" || clientRequest.Header.Get("X-Xallet-Peer-Source") != local.NodeID || clientRequest.Header.Get("X-Xallet-Peer-Signature") == "" {
+	if clientRequest.URL.String() != "https://target.example/rpc/xallet.peer.v1/route-leases/lease-peer/status?verbose=true" || clientRequest.Header.Get("X-Xallet-Peer-Source") != local.NodeID || clientRequest.Header.Get("X-Xallet-Peer-Signature") == "" {
 		t.Fatalf("unexpected generated peer request: %s %#v", clientRequest.URL.String(), clientRequest.Header)
 	}
 
@@ -76,7 +76,7 @@ func TestPeerGatewayForwardsOnlySignedTrustedMainPeerRoute(t *testing.T) {
 	if err := server.RequireAdminToken("operator"); err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/peer-gateway/lease-peer/v1/health?full=true"
+	path := "/rpc/xallet.peer.v1/route-leases/lease-peer/v1/health?full=true"
 	body := []byte("request-body")
 	payload := peerGatewaySigningPayload("source-main", lease.ID, http.MethodPost, path, now, body)
 	signature := ed25519.Sign(sourceKey.privateKey, []byte(payload))
@@ -136,7 +136,7 @@ func TestControlPlaneSignsPeerGatewayRequest(t *testing.T) {
 	store, control := newRoutingTestStore(t)
 	now := time.Now().UTC()
 	control.now = func() time.Time { return now }
-	request, err := control.SignPeerGatewayRequest("lease-1", http.MethodGet, "/api/peer-gateway/lease-1/status", []byte("body"))
+	request, err := control.SignPeerGatewayRequest("lease-1", http.MethodGet, "/rpc/xallet.peer.v1/route-leases/lease-1/status", []byte("body"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestControlPlaneSignsPeerGatewayRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := peerGatewaySigningPayload(request.SourceNodeID, request.RouteLeaseID, http.MethodGet, "/api/peer-gateway/lease-1/status", request.Timestamp, []byte("body"))
+	payload := peerGatewaySigningPayload(request.SourceNodeID, request.RouteLeaseID, http.MethodGet, "/rpc/xallet.peer.v1/route-leases/lease-1/status", request.Timestamp, []byte("body"))
 	signature, _ := base64.RawStdEncoding.DecodeString(request.Signature)
 	if request.SourceNodeID != identity.NodeID || !ed25519.Verify(ed25519.PublicKey(publicKey), []byte(payload), signature) {
 		t.Fatalf("unexpected peer gateway signature: %+v", request)
@@ -180,7 +180,7 @@ func TestPeerGatewayRejectsOtherTrustedMainPeerAndUnsupportedOutboundRequest(t *
 		t.Fatal(err)
 	}
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
-	path := "/api/peer-gateway/lease-source/status"
+	path := "/rpc/xallet.peer.v1/route-leases/lease-source/status"
 	signature := ed25519.Sign(otherKey.privateKey, []byte(peerGatewaySigningPayload("other-main", lease.ID, http.MethodGet, path, now, nil)))
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.Header.Set("X-Xallet-Peer-Source", "other-main")
@@ -226,7 +226,7 @@ func TestPeerGatewayRequiresHTTPSForCrossComputerRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	if _, err := control.UpsertEndpoint("nearby-main", NodeEndpointInput{Capability: peerGatewayCapability, URL: "http://192.168.1.20:8090/api/peer-gateway", Enabled: &enabled}); err != nil {
+	if _, err := control.UpsertEndpoint("nearby-main", NodeEndpointInput{Capability: peerGatewayCapability, URL: "http://192.168.1.20:8090/rpc/xallet.peer.v1/route-leases", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := control.NewPeerGatewayRequest(lease.ID, http.MethodGet, "/ready", nil); err == nil || !strings.Contains(err.Error(), "requires https") {
@@ -273,7 +273,7 @@ func TestPeerGatewayConnectsTwoTrustedMainPeersEndToEnd(t *testing.T) {
 		}
 	}
 	enabled := true
-	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://peer-b.example/api/peer-gateway", Enabled: &enabled}); err != nil {
+	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://peer-b.example/rpc/xallet.peer.v1/route-leases", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{}))

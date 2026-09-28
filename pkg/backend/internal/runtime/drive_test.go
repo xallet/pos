@@ -96,7 +96,7 @@ func TestDriveBackedDiskAndMountCommand(t *testing.T) {
 func TestDriveAPI(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/drives",
 		strings.NewReader(`{"provider":"onedrive","name":"OneDrive","rootFolder":"/"}`))
@@ -236,7 +236,7 @@ func TestDriveMountAPI(t *testing.T) {
 	store := NewStore(HostDesktop, NewCatalog(nil))
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
 	supervisor.SetProcessManager(newFakeProcessManager())
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 
 	drive, err := supervisor.CreateDrive(context.Background(), "box", "Box", "/Apps", "secrets:box", nil)
 	if err != nil {

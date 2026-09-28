@@ -13,84 +13,14 @@ import (
 type testFacade struct{}
 
 func (testFacade) V1Handler() http.Handler { return http.NotFoundHandler() }
-func (testFacade) LegacyRoutes() []Route {
-	return []Route{{Pattern: "/api/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) RegistryRoutes() []Route {
-	return []Route{{Pattern: "/api/registry/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) ControlPlaneRoutes() []Route {
-	return []Route{{Pattern: "/api/entity/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) RuntimeRoutes() []Route {
-	return []Route{{Pattern: "/api/loads/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) StorageRoutes() []Route {
-	return []Route{{Pattern: "/api/volumes/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) DisplayRoutes() []Route {
-	return []Route{{Pattern: "/api/display/test", Handler: http.NotFoundHandler()}}
-}
-func (testFacade) LinkRoutes() []Route {
-	return []Route{{Pattern: "/api/link/test", Handler: http.NotFoundHandler()}}
-}
 
-func TestHTTPInterfacePluginsExposeScopedRoutes(t *testing.T) {
+func TestHTTPInterfacePluginExposesV1Routes(t *testing.T) {
 	v1 := NewV1Plugin()
 	if descriptor := v1.Descriptor(); descriptor.ID != "xallet-api-v1" || descriptor.Prefix != "/v1" {
 		t.Fatalf("unexpected V1 descriptor: %+v", descriptor)
 	}
 	if routes := v1.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/v1/" {
 		t.Fatalf("unexpected V1 routes: %+v", routes)
-	}
-	legacy := NewLegacyPlugin()
-	if descriptor := legacy.Descriptor(); descriptor.ID != "xallet-api-legacy" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected legacy descriptor: %+v", descriptor)
-	}
-	if routes := legacy.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/test" {
-		t.Fatalf("unexpected legacy routes: %+v", routes)
-	}
-	registry := NewRegistryPlugin()
-	if descriptor := registry.Descriptor(); descriptor.ID != "xallet-api-registry" || descriptor.Prefix != "/api/registry" {
-		t.Fatalf("unexpected registry descriptor: %+v", descriptor)
-	}
-	if routes := registry.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/registry/test" {
-		t.Fatalf("unexpected registry routes: %+v", routes)
-	}
-	controlPlane := NewControlPlanePlugin()
-	if descriptor := controlPlane.Descriptor(); descriptor.ID != "xallet-api-control" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected control-plane descriptor: %+v", descriptor)
-	}
-	if routes := controlPlane.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/entity/test" {
-		t.Fatalf("unexpected control-plane routes: %+v", routes)
-	}
-	runtime := NewRuntimePlugin()
-	if descriptor := runtime.Descriptor(); descriptor.ID != "xallet-api-runtime" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected runtime descriptor: %+v", descriptor)
-	}
-	if routes := runtime.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/loads/test" {
-		t.Fatalf("unexpected runtime routes: %+v", routes)
-	}
-	storage := NewStoragePlugin()
-	if descriptor := storage.Descriptor(); descriptor.ID != "xallet-api-storage" || descriptor.Prefix != "/api" {
-		t.Fatalf("unexpected storage descriptor: %+v", descriptor)
-	}
-	if routes := storage.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/volumes/test" {
-		t.Fatalf("unexpected storage routes: %+v", routes)
-	}
-	display := NewDisplayPlugin()
-	if descriptor := display.Descriptor(); descriptor.ID != "xallet-api-display" || descriptor.Prefix != "/api/display" {
-		t.Fatalf("unexpected display descriptor: %+v", descriptor)
-	}
-	if routes := display.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/display/test" {
-		t.Fatalf("unexpected display routes: %+v", routes)
-	}
-	link := NewLinkPlugin()
-	if descriptor := link.Descriptor(); descriptor.ID != "xallet-api-link" || descriptor.Prefix != "/api/link" {
-		t.Fatalf("unexpected Link descriptor: %+v", descriptor)
-	}
-	if routes := link.Routes(testFacade{}); len(routes) != 1 || routes[0].Pattern != "/api/link/test" {
-		t.Fatalf("unexpected Link routes: %+v", routes)
 	}
 }
 
@@ -522,16 +452,23 @@ func (computerFacade) V1Computer(id string) (V1ComputerDetail, bool, error) {
 		V1ComputerMonitorEntry: V1ComputerMonitorEntry{NodeID: id, Platform: "desktop"},
 		Packages: []V1ComputerPackage{{
 			V1SoftwarePackage: V1SoftwarePackage{ID: "xallet.io/manager", Name: "Manager", Roles: []string{"manager", "worker"}},
-			Workers:           []V1SoftwareWorker{{ID: "worker:one", PackageID: "xallet.io/manager", ContainerID: "container:one"}},
-			Containers:        []V1SoftwareContainer{{ID: "container:one", ManagerPackageID: "xallet.io/manager", WorkerIDs: []string{"worker:one"}}},
 			Installations:     []V1Installation{},
 		}},
+		Packs: []V1SoftwarePack{
+			{ID: "pack:one", Kind: "worker", PackageID: "xallet.io/manager", ParentPackID: "container:one"},
+			{ID: "container:one", Kind: "container", ManagerPackageID: "xallet.io/manager"},
+		},
 		Packets: V1ComputerPackets{
 			Volumes:     V1PacketCollection{Status: "not_observed", Items: []V1Packet{}},
 			Networks:    V1PacketCollection{Status: "complete", Items: []V1Packet{{ID: "packet:network:computer", Kind: "network", Name: "Computer network", Status: "available"}}},
 			Peripherals: V1PacketCollection{Status: "unsupported", Items: []V1Packet{}},
 		},
-		Relations: []V1SoftwareRelation{{From: "worker:one", To: "packet:network:computer", Kind: "uses"}},
+		Relations: []V1SoftwareRelation{
+			{From: "container:one", To: "pack:one", Kind: "contains"},
+			{From: "container:one", To: "packet:network:computer", Kind: "uses"},
+			{From: "pack:one", To: "packet:network:computer", Kind: "uses"},
+			{From: "xallet.io/manager", To: "packet:network:computer", Kind: "uses"},
+		},
 	}, true, nil
 }
 
@@ -559,11 +496,29 @@ func TestV1HandlerOwnsComputerRoutes(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packages"`) || !strings.Contains(response.Body.String(), `"packets"`) || strings.Contains(response.Body.String(), `"software"`) {
 		t.Fatalf("Computer hierarchy: %d %s", response.Code, response.Body.String())
 	}
-	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packages/xallet.io%2Fmanager/workers", nil)
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs", nil)
 	response = httptest.NewRecorder()
 	routes[0].Handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"worker:one"`) {
-		t.Fatalf("nested Package Workers: %d %s", response.Code, response.Body.String())
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"pack:one"`) || !strings.Contains(response.Body.String(), `"kind":"container"`) || strings.Contains(response.Body.String(), `"containers"`) {
+		t.Fatalf("Computer Packs: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs/pack:one/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Worker Pack Packet use: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packs/container:one/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Container Pack Packet use: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packages/xallet.io%2Fmanager/packets", nil)
+	response = httptest.NewRecorder()
+	routes[0].Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"packet:network:computer"`) {
+		t.Fatalf("Package Packet use: %d %s", response.Code, response.Body.String())
 	}
 	request = httptest.NewRequest(http.MethodGet, "/v1/computers/computer:one/packets/networks/packet:network:computer", nil)
 	response = httptest.NewRecorder()

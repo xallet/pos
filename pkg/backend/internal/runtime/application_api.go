@@ -17,7 +17,7 @@ func (s *Server) publishRuntimeInventory(ctx context.Context, inventories []Engi
 	if err != nil {
 		return err
 	}
-	_ = s.publishRemoteLoadEndpoint(control, value.NodeID)
+	_ = s.publishRemoteTransportEndpoints(control, value.NodeID)
 	// A newly observed OCI runtime can make a blocked Pocket runnable, or
 	// make its current execution foundation unavailable. Do not wait for
 	// the periodic tick after an explicit engine refresh.

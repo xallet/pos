@@ -23,27 +23,100 @@
     "/v1/permissions/{id}": {"get": {"summary": "Read a permission"}},
     "/v1/permissions/{id}/actions": {"post": {"summary": "Approve or reject a request, or enable, disable, or revoke a standing permission"}},
     "/v1/computers": {"get": {"summary": "List Computers"}},
-    "/v1/computers/{id}": {"get": {"summary": "Read the complete privacy-safe Computer hierarchy of Packages, Packets, and relationships"}},
-    "/v1/computers/{id}/packages": {"get": {"summary": "List Package branches on a Computer; optionally filter by role"}},
-    "/v1/computers/{id}/packages/{packageId}": {"get": {"summary": "Read one Package with its Workers, Manager-created Containers, and installation evidence"}},
-    "/v1/computers/{id}/packages/{packageId}/workers": {"get": {"summary": "List live Worker instances of a Package"}},
-    "/v1/computers/{id}/packages/{packageId}/workers/{workerId}": {"get": {"summary": "Read one live Worker instance"}},
-    "/v1/computers/{id}/packages/{packageId}/workers/{workerId}/packets": {"get": {"summary": "List Packets used by a Worker"}},
-    "/v1/computers/{id}/packages/{packageId}/containers": {"get": {"summary": "List isolation boundaries created by a Manager Package"}},
-    "/v1/computers/{id}/packages/{packageId}/containers/{containerId}": {"get": {"summary": "Read one Manager-created Container"}},
-    "/v1/computers/{id}/packages/{packageId}/containers/{containerId}/workers": {"get": {"summary": "List Workers contained by a Container"}},
-    "/v1/computers/{id}/packets": {"get": {"summary": "Read the Volume, Network, and Peripheral branches of a Computer"}},
-    "/v1/computers/{id}/packets/volumes": {"get": {"summary": "Read observed Volume Packets and observation completeness"}},
-    "/v1/computers/{id}/packets/volumes/{packetId}": {"get": {"summary": "Read one privacy-safe Volume Packet"}},
-    "/v1/computers/{id}/packets/networks": {"get": {"summary": "Read observed Network Packets and observation completeness"}},
-    "/v1/computers/{id}/packets/networks/{packetId}": {"get": {"summary": "Read one privacy-safe Network Packet"}},
-    "/v1/computers/{id}/packets/peripherals": {"get": {"summary": "Read observed Peripheral Packets and observation completeness"}},
-    "/v1/computers/{id}/packets/peripherals/{packetId}": {"get": {"summary": "Read one privacy-safe Peripheral Packet"}},
+    "/v1/computers/{id}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "Read the complete privacy-safe Computer hierarchy of Packages, Packs, Packets, and relationships", "responses": {"200": {"description": "Computer hierarchy", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ComputerResponse"}}}}}}},
+    "/v1/computers/{id}/packages": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "List Packages on a Computer; optionally filter by role", "parameters": [{"name": "role", "in": "query", "schema": {"type": "string", "enum": ["organizer", "manager", "builder", "worker"]}}], "responses": {"200": {"description": "Package collection", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PackageCollectionResponse"}}}}}}},
+    "/v1/computers/{id}/packages/{packageId}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PackageId"}], "get": {"summary": "Read one Package and its installation evidence", "responses": {"200": {"description": "Package", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PackageResponse"}}}}}}},
+    "/v1/computers/{id}/packages/{packageId}/packets": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PackageId"}], "get": {"summary": "List Packets used by a Package", "responses": {"200": {"description": "Packet collection", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketListResponse"}}}}}}},
+    "/v1/computers/{id}/packs": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "List active Worker and Container Packs on a Computer", "responses": {"200": {"description": "Pack collection", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PackCollectionResponse"}}}}}}},
+    "/v1/computers/{id}/packs/{packId}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PackId"}], "get": {"summary": "Read one active Worker or Container Pack", "responses": {"200": {"description": "Pack", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PackResponse"}}}}}}},
+    "/v1/computers/{id}/packs/{packId}/packets": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PackId"}], "get": {"summary": "List Packets used by a Pack", "responses": {"200": {"description": "Packet collection", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketListResponse"}}}}}}},
+    "/v1/computers/{id}/packets": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "Read the Volume, Network, and Peripheral branches of a Computer", "responses": {"200": {"description": "Packet branches", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ComputerPacketsResponse"}}}}}}},
+    "/v1/computers/{id}/packets/volumes": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "Read observed Volume Packets and observation completeness", "responses": {"200": {"description": "Volume Packet branch", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketCollectionBranchResponse"}}}}}}},
+    "/v1/computers/{id}/packets/volumes/{packetId}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PacketId"}], "get": {"summary": "Read one privacy-safe Volume Packet", "responses": {"200": {"description": "Volume Packet", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketResponse"}}}}}}},
+    "/v1/computers/{id}/packets/networks": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "Read observed Network Packets and observation completeness", "responses": {"200": {"description": "Network Packet branch", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketCollectionBranchResponse"}}}}}}},
+    "/v1/computers/{id}/packets/networks/{packetId}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PacketId"}], "get": {"summary": "Read one privacy-safe Network Packet", "responses": {"200": {"description": "Network Packet", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketResponse"}}}}}}},
+    "/v1/computers/{id}/packets/peripherals": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}], "get": {"summary": "Read observed Peripheral Packets and observation completeness", "responses": {"200": {"description": "Peripheral Packet branch", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketCollectionBranchResponse"}}}}}}},
+    "/v1/computers/{id}/packets/peripherals/{packetId}": {"parameters": [{"$ref": "#/components/parameters/ComputerId"}, {"$ref": "#/components/parameters/PacketId"}], "get": {"summary": "Read one privacy-safe Peripheral Packet", "responses": {"200": {"description": "Peripheral Packet", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PacketResponse"}}}}}}},
     "/v1/computers/{id}/actions": {"post": {"summary": "Request a Computer action"}},
     "/v1/composition": {"get": {"summary": "Read the active Package composition"}},
     "/v1/capabilities": {"get": {"summary": "List available capabilities"}},
     "/v1/capabilities/explain": {"get": {"summary": "Explain why a capability is available or blocked, including its Package and execution resolution trail", "parameters": [{"name": "id", "in": "query", "required": true, "schema": {"type": "string"}}]}},
     "/v1/activity": {"get": {"summary": "List safe activity"}},
     "/v1/operations/{id}": {"get": {"summary": "Read an operation"}}
+  },
+  "components": {
+    "parameters": {
+      "ComputerId": {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+      "PackageId": {"name": "packageId", "in": "path", "required": true, "schema": {"type": "string"}},
+      "PackId": {"name": "packId", "in": "path", "required": true, "schema": {"type": "string"}},
+      "PacketId": {"name": "packetId", "in": "path", "required": true, "schema": {"type": "string"}}
+    },
+    "schemas": {
+      "Package": {
+        "type": "object",
+        "required": ["id", "name", "roles", "observedByPackageId", "observedAt", "installations"],
+        "properties": {
+          "id": {"type": "string"}, "name": {"type": "string"},
+          "roles": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["organizer", "manager", "builder", "worker"]}},
+          "sourceKind": {"type": "string"}, "version": {"type": "string"}, "installedBy": {"type": "string"}, "runtimeId": {"type": "string"},
+          "capabilities": {"type": "array", "items": {"type": "string"}}, "status": {"type": "string"}, "ownership": {"type": "string"},
+          "provides": {"type": "array", "items": {"type": "string"}}, "observedByPackageId": {"type": "string"}, "observedAt": {"type": "string", "format": "date-time"},
+          "installations": {"type": "array", "items": {"$ref": "#/components/schemas/Installation"}}
+        }
+      },
+      "Installation": {
+        "type": "object", "required": ["id", "name", "status", "packageId", "observedByPackageId", "observedAt"],
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "string"}, "status": {"type": "string"}, "packageId": {"type": "string"}, "provides": {"type": "array", "items": {"type": "string"}}, "observedByPackageId": {"type": "string"}, "observedAt": {"type": "string", "format": "date-time"}}
+      },
+      "Pack": {
+        "type": "object", "required": ["id", "kind", "status", "observedByPackageId", "observedAt"],
+        "properties": {
+          "id": {"type": "string"}, "kind": {"type": "string", "enum": ["worker", "container"]},
+          "packageId": {"type": "string", "description": "Worker Package represented by a Worker Pack."},
+          "builderPackageId": {"type": "string"}, "managerPackageId": {"type": "string"},
+          "parentPackId": {"type": "string", "description": "Container Pack containing this Worker Pack, when isolated."},
+          "status": {"type": "string"}, "health": {"type": "string"}, "ownership": {"type": "string"},
+          "observedByPackageId": {"type": "string"}, "observedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Packet": {
+        "type": "object", "required": ["id", "kind", "name", "status", "observedByPackageId", "observedAt"],
+        "properties": {
+          "id": {"type": "string"}, "kind": {"type": "string", "enum": ["volume", "network", "peripheral"]}, "name": {"type": "string"}, "status": {"type": "string"},
+          "capabilities": {"type": "array", "items": {"type": "string"}}, "volume": {"type": "object", "additionalProperties": true}, "network": {"type": "object", "additionalProperties": true}, "peripheral": {"type": "object", "additionalProperties": true},
+          "observedByPackageId": {"type": "string"}, "observedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "PacketCollection": {
+        "type": "object", "required": ["status", "items"],
+        "properties": {"status": {"type": "string"}, "managedCount": {"type": "integer"}, "externalCount": {"type": "integer"}, "items": {"type": "array", "items": {"$ref": "#/components/schemas/Packet"}}, "observedAt": {"type": "string", "format": "date-time"}}
+      },
+      "ComputerPackets": {
+        "type": "object", "required": ["volumes", "networks", "peripherals"],
+        "properties": {"volumes": {"$ref": "#/components/schemas/PacketCollection"}, "networks": {"$ref": "#/components/schemas/PacketCollection"}, "peripherals": {"$ref": "#/components/schemas/PacketCollection"}}
+      },
+      "Relation": {
+        "type": "object", "required": ["from", "to", "kind", "observedByPackageId", "observedAt"],
+        "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "kind": {"type": "string", "enum": ["provides", "requires", "hosts", "creates", "contains", "observes", "uses"]}, "evidence": {"type": "array", "items": {"type": "string"}}, "confidence": {"type": "string"}, "observedByPackageId": {"type": "string"}, "observedAt": {"type": "string", "format": "date-time"}}
+      },
+      "Computer": {
+        "type": "object", "required": ["nodeId", "ownership", "placement", "health", "loads", "packages", "packs", "packets", "relations"],
+        "properties": {
+          "nodeId": {"type": "string"}, "platform": {"type": "string"}, "ownership": {"type": "string"}, "placement": {"type": "string"}, "trustLevel": {"type": "string"}, "lastSeen": {"type": "string", "format": "date-time"}, "observedAt": {"type": "string", "format": "date-time"},
+          "health": {"type": "object", "additionalProperties": true}, "loads": {"type": "object", "additionalProperties": {"type": "integer"}},
+          "packageCount": {"type": "integer"}, "managerPackageCount": {"type": "integer"}, "builderPackageCount": {"type": "integer"}, "linkContextCount": {"type": "integer"}, "availableLinkContextCount": {"type": "integer"}, "guestComputerCount": {"type": "integer"}, "runningGuestComputerCount": {"type": "integer"},
+          "packages": {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}, "packs": {"type": "array", "items": {"$ref": "#/components/schemas/Pack"}}, "packets": {"$ref": "#/components/schemas/ComputerPackets"}, "relations": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}
+        }
+      },
+      "ComputerResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Computer"}}},
+      "PackageResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Package"}}},
+      "PackageCollectionResponse": {"type": "object", "required": ["data"], "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}, "nextCursor": {"type": "string"}}},
+      "PackResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Pack"}}},
+      "PackCollectionResponse": {"type": "object", "required": ["data"], "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/Pack"}}, "nextCursor": {"type": "string"}}},
+      "PacketListResponse": {"type": "object", "required": ["data"], "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/Packet"}}, "nextCursor": {"type": "string"}}},
+      "PacketResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Packet"}}},
+      "PacketCollectionBranchResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/PacketCollection"}}},
+      "ComputerPacketsResponse": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/ComputerPackets"}}}
+    }
   }
 }

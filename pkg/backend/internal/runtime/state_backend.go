@@ -139,6 +139,13 @@ func newSQLiteBackendStore(host HostKind, catalog Catalog, statePath string, key
 // initPersistentStore performs the post-load identity + graph wiring shared by
 // the durable backends (fs and sqlite).
 func (s *Store) initPersistentStore() error {
+	// A transition marker means the previous process stopped between Package
+	// activation and marker cleanup. The snapshot already contains either the
+	// old composition (prepared) or the new one (durable); clear only the marker
+	// before normal startup reconciliation.
+	if err := s.FinalizeRuntimeCompositionTransition(); err != nil {
+		return fmt.Errorf("recover runtime composition transition: %w", err)
+	}
 	s.mu.Lock()
 	// Loading the durable graph only requires the stable public identity. A
 	// platform credential store can be locked, unavailable to a headless

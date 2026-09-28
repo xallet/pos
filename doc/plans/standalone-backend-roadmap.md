@@ -36,7 +36,7 @@ similar tools are runtime dependencies, not code that should be copied into
 
 The current implementation phase is backend-only. A stable headless
 `xalletd` must be usable through its HTTP and Package IPC/RPC contracts without
-the desktop application being installed. Backend work takes priority in this
+any GUI client being installed. Backend work takes priority in this
 order:
 
 1. establish Entity, Profile, Identity, Main/Sync Node, and Peer state;
@@ -67,8 +67,8 @@ The remaining Host-integration depth is complete OS policy enforcement beyond
 process containment: macOS Endpoint Security, Linux Landlock/seccomp/cgroup
 policy, and Windows restricted-token plus filesystem/network enforcement.
 
-The desktop client is not a prerequisite for any of these behaviors. It is a
-Link peer and presentation layer over the headless contracts.
+Optional Link clients are not prerequisites for any of these behaviors. They
+are presentation or capability surfaces over the headless contracts.
 
 The composable HTTP boundary is now enforced across the runtime/data-plane
 surfaces. Entity, account-link, grant, route, delivery, quarantine, audit,
@@ -104,10 +104,10 @@ graphs, submits Pocket JSON or YAML, requests Load/Pocket actions, and follows
 durable Operations without accessing the control-plane database or Package IPC.
 Build it at `dist/<os>-<arch>/xallet` with `npm run build:cli`.
 
-## Deferred Desktop Client Scope
+## Optional Client Scope
 
-The desktop application can be improved after the headless backend is stable.
-Its work is intentionally client-facing:
+Xallet does not ship an official desktop application. Independent native,
+browser, or mobile clients may use the SDKs and headless contracts for:
 
 - first-run Entity/Profile setup and recovery-kit presentation;
 - passkey enrollment and approval prompts;
@@ -116,12 +116,12 @@ Its work is intentionally client-facing:
 - clear actions such as “Prepare Python” or “Start Pocket,” without exposing
   Manager IDs, adapter names, route leases, or provider-native details;
 - live Operation progress and blocked/requires-approval explanations;
-- menu-bar/background-peer lifecycle and reconnect behavior; and
+- native background-peer lifecycle and reconnect behavior;
 - preserving selected runtime settings, including `XALLET_IPC_ROOT`, when
   generating or updating platform service configuration; and
 - generated v1 client types and contract tests against the standalone API.
 
-The desktop must not duplicate reconciliation, package installation, process
+An optional client must not duplicate reconciliation, package installation, process
 supervision, secrets, or placement logic. Those remain owned by `xalletd` and
 the selected standalone Packages.
 
@@ -239,6 +239,11 @@ Completed in the current slice:
 - aggregate Pocket health in the v1 projection, with ready, degraded, and
   failed Item counts plus the underlying per-Item detail available to a
   headless client.
+
+Computer monitoring also reports stable, privacy-safe observer warnings. A
+selected Package observer failure degrades the Computer snapshot and names the
+missing observation area without exposing provider diagnostics, commands,
+paths, process data, or credentials.
 
 ### Milestone 3: Client-owned nearby capability routing
 
@@ -405,9 +410,10 @@ restoration, authentication for custom external prefixes, pre-activation prefix
 validation, and bounded Package invocation draining on stop. New invocations
 are rejected during draining; a drain timeout preserves the process and reopens
 admission. Replacement is not yet a zero-interruption rollout, and a multi-Package
-composition change now attempts bounded restoration if a later Package startup
-fails or the accepted revision cannot be persisted. Crash-safe recovery across
-the activation/persistence boundary is still unfinished.
+composition change now uses a durable prepared/durable transition marker: a
+restart discards a pre-persistence transition or retains a fully persisted
+selection without inferring desired state from live Package processes. Runtime
+rollback remains bounded and explicit when a Package cannot be restored.
 
 Verification on 2026-09-07:
 

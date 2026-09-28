@@ -10,8 +10,8 @@ Computer
   │   ├─ Organizer
   │   ├─ Manager
   │   ├─ Builder
-  │   ├─ Worker
-  │   └─ Containers (created only for a Pocket)
+  │   └─ Worker
+  ├─ Packs (live Worker and Container runtime units)
   └─ Packets
       ├─ Volumes
       ├─ Networks
@@ -25,9 +25,9 @@ Computer
   Packages install, supervise, host, or control software. **Builder** Packages
   supply runtimes and execution engines. **Worker** Packages describe software
   that performs active work.
-- **Container** is materialized only when a Pocket asks for it. Its live state
-  belongs to a Load/monitoring view, never the availability catalog. It is a
-  Manager-created isolation boundary, not a Package role.
+- **Container Pack** is materialized only when a Pocket Load asks for
+  isolation. It appears in the Computer's Packs collection as `kind:
+  container`, never as a Package role or a separate Computer branch.
 - **Packet** is an observed non-software unit available to work. Volumes,
   Networks, and Peripherals are Packet kinds; Packets have no Package role.
 

@@ -258,7 +258,7 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 	if state.DesiredStatus == "" {
 		state.DesiredStatus = StatusStopped
 	}
-	if state.DesiredStatus == StatusRunning && !s.reconcileLoadLayers(load) {
+	if state.DesiredStatus == StatusRunning && !s.reconcileLoadDependencies(load) {
 		return
 	}
 
@@ -291,7 +291,7 @@ func (s *Supervisor) reconcileLoad(ctx context.Context, load Manifest, driver *D
 	}
 }
 
-func (s *Supervisor) reconcileLoadLayers(load Manifest) bool {
+func (s *Supervisor) reconcileLoadDependencies(load Manifest) bool {
 	pocketID, item, found := s.store.loadPocketContext(load.ID)
 	if !found || pocketID == "" || load.ItemID == "" {
 		return true
@@ -466,7 +466,19 @@ func (s *Supervisor) reconcileVirtualMachine(ctx context.Context, load Manifest,
 		s.observeVMGuestHealth(ctx, load.ID, driver)
 		return
 	}
-	if !s.restartAllowed(load, state) || !s.restartDue(state) {
+	decision, err := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, state, false))
+	if err != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileWait {
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileFail {
+		s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+		return
+	}
+	if decision.Action != packagekernel.WorkerReconcileStart && decision.Action != packagekernel.WorkerReconcileRestart {
 		return
 	}
 	if _, startErr := s.startVirtualMachine(ctx, load, driver); startErr != nil {
@@ -491,7 +503,19 @@ func (s *Supervisor) reconcileManagedProcess(
 		return
 	}
 	if !alive {
-		if !s.restartAllowed(load, state) || !s.restartDue(state) {
+		decision, err := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, state, false))
+		if err != nil {
+			s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+			return
+		}
+		if decision.Action == packagekernel.WorkerReconcileWait {
+			return
+		}
+		if decision.Action == packagekernel.WorkerReconcileFail {
+			s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+			return
+		}
+		if decision.Action != packagekernel.WorkerReconcileStart && decision.Action != packagekernel.WorkerReconcileRestart {
 			return
 		}
 		if _, err := s.startManagedProcess(load, driver); err != nil {
@@ -531,7 +555,19 @@ func (s *Supervisor) reconcileOCI(
 			s.store.AppendLog(load.ID, "observe managed OCI load: %v", err)
 		}
 	}
-	if !s.restartAllowed(load, state) || !s.restartDue(state) {
+	decision, decisionErr := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, state, false))
+	if decisionErr != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileWait {
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileFail {
+		s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+		return
+	}
+	if decision.Action != packagekernel.WorkerReconcileStart && decision.Action != packagekernel.WorkerReconcileRestart {
 		return
 	}
 	if _, startErr := s.startOCILoad(ctx, load, driver); startErr != nil {
@@ -580,25 +616,49 @@ func (s *Supervisor) observeHealth(
 		return
 	}
 	s.store.AppendLog(load.ID, "health failure threshold reached: %s", result.Message)
+	decision, decisionErr := packagekernel.ReconcileWorker(s.workerReconciliationInput(load, updated, true))
+	if decisionErr != nil {
+		s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+		return
+	}
+	if decision.Action == packagekernel.WorkerReconcileFail {
+		stop()
+		s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+		return
+	}
+	if decision.Action != packagekernel.WorkerReconcileRestart {
+		return
+	}
 	stop()
-	if policy.Mode == "never" {
-		s.store.SetStatus(load.ID, StatusFailed, "load unhealthy; automatic restart disabled")
-		return
-	}
-	if !s.restartAllowed(load, updated) {
-		return
-	}
 	s.scheduleRestart(load, "load unhealthy: "+result.Message)
 }
 
-func (s *Supervisor) restartAllowed(load Manifest, state State) bool {
-	policy := effectiveRestartPolicy(load)
-	allowed, reason := packagekernel.RestartAllowed(policy, state.Reconcile.RestartAttempts)
-	if !allowed {
-		s.store.SetStatus(load.ID, StatusFailed, reason)
-		return false
+func (s *Supervisor) workerReconciliationInput(load Manifest, state State, running bool) packagekernel.WorkerReconciliationInput {
+	return packagekernel.WorkerReconciliationInput{
+		DesiredStatus:             string(state.DesiredStatus),
+		Running:                   running,
+		// A starting state is only an in-flight launch when the caller has
+		// not confirmed the Worker is running. Native process reconciliation
+		// also uses starting while an already-launched process awaits health.
+		Starting:                  state.Status == StatusStarting && !running,
+		HealthConfigured:          load.Health != nil,
+		Healthy:                   state.Health.Status == HealthHealthy,
+		ConsecutiveHealthFailures: state.Health.ConsecutiveFailures,
+		RestartAttempts:           state.Reconcile.RestartAttempts,
+		NextRestartAt:             state.Reconcile.NextRestartAt,
+		Restart:                   packagekernel.RestartPolicy(load.Restart),
+		Now:                       s.now(),
 	}
-	return true
+}
+
+func (s *Supervisor) workerExitReconciliationInput(load Manifest, state State, termination packagekernel.WorkerTermination) packagekernel.WorkerReconciliationInput {
+	input := s.workerReconciliationInput(load, state, false)
+	// This helper is called after an invocation or native process has
+	// terminated (including a failed launch). The persisted starting status
+	// must not turn that terminal observation into an in-progress wait.
+	input.Starting = false
+	input.Termination = termination
+	return input
 }
 
 func (s *Supervisor) restartDue(state State) bool {

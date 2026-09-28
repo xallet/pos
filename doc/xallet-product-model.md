@@ -75,15 +75,15 @@ webviews, displays, virtualizers); **Managers** install or control software
 provide runtimes and engines; and **Workers** perform user, business,
 automation, or service work.
 
-A **Container** is an optional isolation boundary managed by a Manager. A
-running Package is observed as a Worker instance with health, capabilities,
-Packet use, and events. Reusable execution capabilities belong to Builder
-  Packages; the package model is defined in
-  [Software Package Model](software-package-model.md).
+A **Pack** is an active runtime unit. A Worker Pack is a running instance of a
+Worker Package. A Container Pack is an optional isolation boundary created by
+a Manager and may contain Worker Packs. Reusable execution capabilities belong
+to Builder Packages; the package model is defined in
+[Software Package Model](software-package-model.md).
 
 The other side of a Computer is its **Packets**: non-software units available
 to work. A Packet is a **Volume**, **Network**, or **Peripheral**. Packages and
-Workers can use Packets, while trusted Organizer Packages observe or control
+Packs can use Packets, while trusted Organizer Packages observe or control
 them. Packet is the product name for this branch; CPU/memory limits and
 provider-native objects keep their narrower implementation terminology.
 
@@ -132,7 +132,7 @@ You might link your Telegram account once, but use it from three places:
 
 | Device | Binding Status | Priority |
 |--------|---------------|----------|
-| Your Mac (desktop app) | online | 1 (highest) |
+| Your Mac (Main peer) | online | 1 (highest) |
 | Your browser extension | online | 2 |
 | Your iPhone (iOS app) | offline | 3 (fallback) |
 
@@ -148,7 +148,7 @@ Each binding also records:
 ### What you can do with it
 
 - See which devices have access to which accounts
-- Prioritize devices ("prefer desktop over browser")
+- Prioritize devices ("prefer my Mac over the browser")
 - Disable a binding without unlinking the account
 
 ---
@@ -187,13 +187,13 @@ Example routes:
 
 | Source | Event | Grant | Target |
 |--------|-------|-------|--------|
-| Telegram (personal) | `message` | G1 | `telegram.send` → desktop |
+| Telegram (personal) | `message` | G1 | `telegram.send` → Mac Main peer |
 | WhatsApp (work) | `message` | G2 | `browser.cdp` → browser extension |
 | GitHub | `push` | G3 | `webhook.deliver` → cloud runtime |
 
 Routes are the **wiring diagram** of your digital life. They are how Xallet knows
-that when a Telegram message arrives, it should be delivered to your desktop app’s
-Telegram adapter — not your phone.
+that when a Telegram message arrives, it should be delivered to the Telegram
+Package on your Mac — not your phone.
 
 ### What you can do with it
 
@@ -277,17 +277,18 @@ claim tokens and Ed25519 signatures, so only devices you authorize can join your
 
 ---
 
-## What Runs: Workloads
+## What Runs: Pockets, Loads, and Packs
 
-A **Workload** is anything xallet manages and runs on your behalf. Workloads are
-declared as **manifests** (YAML files in `infra/registry/services/*.xallet.yaml`) and
-reconciled toward their desired state by the Supervisor.
+A **Pocket** declares a desired goal. Its **Loads** are scheduled runtime
+responsibilities, and the active units observed on Computers are **Packs**.
+Registry service manifests define reusable execution behavior; they are
+implementation inputs rather than another product object.
 
-### Workload types
+### Pack placements
 
 | Category | Driver | What it runs | Where it runs |
 |----------|--------|-------------|---------------|
-| **Containers** | `oci` | Browserless, Ollama, databases, any Docker image | Desktop (Docker/Podman) or cloud |
+| **Container Packs** | `oci` | Browserless, Ollama, databases, any OCI image | Desktop (Docker/Podman) or cloud |
 | **Dev environments** | `devcontainer` | Standard `devcontainer.json` projects | Desktop (Docker/Podman) |
 | **Processes** | `process` | Native binaries, scripts, Node.js servers | Local OS |
 | **VMs** | `virtual-machine` | Full virtual machines (macOS, Linux, Windows) | Local (VZ/QEMU) or cloud |
@@ -295,7 +296,7 @@ reconciled toward their desired state by the Supervisor.
 | **Cloud targets** | `remote-control` / `deploy-command` | Cloud Run, ECS, Lambda, Workers | Cloud providers |
 | **In-browser** | `webcontainer` / `nodepod` | StackBlitz-style runtimes | Browser |
 
-### Workload lifecycle
+### Load lifecycle
 
 Each workload has a desired state (`stopped` / `running`) and an observed state
 managed by the Supervisor:
@@ -344,8 +345,8 @@ Here is how the pieces connect in practice.
 1. **Profile** — you create your Profile on first launch. Xallet creates the
    backing Entity and attaches your first managing Identity.
 
-2. **Peers** — the MacBook runs the Main peer; the desktop app and browser
-   extension join as Link peers in the Entity network.
+2. **Peers** — the MacBook runs the Main peer; the browser extension joins as a
+   Link peer in the Entity network.
 
 3. **Account Links** — you link your GitHub account and your Telegram account.
 

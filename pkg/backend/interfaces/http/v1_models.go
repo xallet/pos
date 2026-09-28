@@ -445,12 +445,14 @@ type V1ComputerMonitorEntry struct {
 	RunningGuestComputerCount int                   `json:"runningGuestComputerCount,omitempty"`
 }
 
-// V1ComputerDetail is the complete privacy-safe Computer hierarchy. Packages
-// own their live Worker instances, Manager-created Containers, and installation
-// evidence. Packets are the separate non-software branch.
+// V1ComputerDetail is the complete privacy-safe Computer inventory. Packages
+// describe software, Packs describe active Package instances, and Packets
+// describe non-software availability. Container boundaries are projected as
+// Container Packs rather than a separate Computer inventory branch.
 type V1ComputerDetail struct {
 	V1ComputerMonitorEntry
 	Packages  []V1ComputerPackage  `json:"packages"`
+	Packs     []V1SoftwarePack     `json:"packs"`
 	Packets   V1ComputerPackets    `json:"packets"`
 	Relations []V1SoftwareRelation `json:"relations"`
 }
@@ -541,14 +543,12 @@ type V1SoftwarePackage struct {
 	ObservedAt          time.Time `json:"observedAt"`
 }
 
-// V1ComputerPackage places runtime observations beneath the Package that owns
-// their identity or lifecycle. Workers instantiate this Package; Containers
-// appear only beneath the Manager Package that created them.
+// V1ComputerPackage is the installed or available software definition. Its
+// active instances are exposed as Packs on V1ComputerDetail rather than being
+// nested into the Package or confused with Manager-created Containers.
 type V1ComputerPackage struct {
 	V1SoftwarePackage
-	Workers       []V1SoftwareWorker    `json:"workers"`
-	Containers    []V1SoftwareContainer `json:"containers"`
-	Installations []V1Installation      `json:"installations"`
+	Installations []V1Installation `json:"installations"`
 }
 
 type V1Installation struct {
@@ -562,29 +562,22 @@ type V1Installation struct {
 	ObservedAt          time.Time `json:"observedAt"`
 }
 
-type V1SoftwareWorker struct {
+// V1SoftwarePack is an active runtime unit. Worker Packs are instances of
+// Worker Packages; Container Packs are Manager-created isolation boundaries.
+// Both share the Computer's Packs collection, while contains relationships
+// express which Worker Packs run inside a Container Pack.
+type V1SoftwarePack struct {
 	ID                  string    `json:"id"`
-	PackageID           string    `json:"packageId"`
+	Kind                string    `json:"kind"`
+	PackageID           string    `json:"packageId,omitempty"`
 	BuilderPackageID    string    `json:"builderPackageId,omitempty"`
-	ContainerID         string    `json:"containerId,omitempty"`
 	ManagerPackageID    string    `json:"managerPackageId,omitempty"`
+	ParentPackID        string    `json:"parentPackId,omitempty"`
 	Status              string    `json:"status"`
 	Health              string    `json:"health,omitempty"`
 	Ownership           string    `json:"ownership,omitempty"`
 	ObservedByPackageID string    `json:"observedByPackageId"`
 	ObservedAt          time.Time `json:"observedAt"`
-}
-
-type V1SoftwareContainer struct {
-	ID                  string    `json:"id"`
-	ManagerPackageID    string    `json:"managerPackageId"`
-	RuntimeID           string    `json:"runtimeId,omitempty"`
-	Status              string    `json:"status"`
-	Health              string    `json:"health,omitempty"`
-	Ownership           string    `json:"ownership,omitempty"`
-	ObservedByPackageID string    `json:"observedByPackageId"`
-	ObservedAt          time.Time `json:"observedAt"`
-	WorkerIDs           []string  `json:"workerIds"`
 }
 
 // V1ComputerPackets is the non-software half of the Computer hierarchy.

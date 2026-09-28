@@ -129,7 +129,7 @@ provider for a normal desktop identity.
 ## Current implementation
 
 - The initial inbound peer gateway is implemented at
-  `POST|GET|... /api/peer-gateway/{routeLeaseId}/{path}`. It supports signed
+  `POST|GET|... /rpc/xallet.peer.v1/route-leases/{routeLeaseId}/{path}`. It supports signed
   HTTP requests (including WebSocket handshakes) for active entity-visible
   leases and deliberately rejects `CONNECT` and arbitrary ports.
 - `xni.peer.gateway` is advertised alongside the remote-load and sync

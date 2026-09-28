@@ -12,7 +12,11 @@ import (
 	linkprotocol "github.com/xallet/xallet/protocol/link"
 )
 
-const linkCommandTTL = time.Minute
+const (
+	linkCommandTTL        = time.Minute
+	linkCommandBasePath   = "/rpc/xallet.link.v1/commands"
+	linkCommandPathPrefix = linkCommandBasePath + "/"
+)
 
 type LinkCommand = linkprotocol.Command
 type LinkCommandPollInput = linkprotocol.PollRequest

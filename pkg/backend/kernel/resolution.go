@@ -2,7 +2,9 @@ package kernel
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/xallet/xallet/protocol"
@@ -39,6 +41,7 @@ const (
 type CapabilityResolutionRequest struct {
 	ID         string `json:"id,omitempty"`
 	Capability string `json:"capability"`
+	Version    string `json:"version,omitempty"`
 	PackageID  string `json:"packageId,omitempty"`
 	NodeID     string `json:"nodeId,omitempty"`
 }
@@ -48,6 +51,7 @@ type CapabilityResolutionRequest struct {
 // relationships; the kernel chooses among them without knowing providers.
 type ResolutionCandidate struct {
 	PackageID    string
+	Version      string
 	PackageRoles []protocol.Role
 	NodeID       string
 	// Priority is an authority-supplied placement preference. Higher values
@@ -94,6 +98,7 @@ type ResolutionTrail struct {
 func ResolveCapability(request CapabilityResolutionRequest, candidates []ResolutionCandidate) (ResolutionTrail, error) {
 	request.Capability = strings.TrimSpace(request.Capability)
 	request.ID = strings.TrimSpace(request.ID)
+	request.Version = strings.TrimSpace(request.Version)
 	request.PackageID = strings.TrimSpace(request.PackageID)
 	request.NodeID = strings.TrimSpace(request.NodeID)
 	if request.Capability == "" {
@@ -132,6 +137,10 @@ func ResolveCapability(request CapabilityResolutionRequest, candidates []Resolut
 
 		if !containsString(candidate.Capabilities, request.Capability) {
 			trail.Steps = append(trail.Steps, rejectedCandidateStep(candidate, "Package does not provide the requested capability"))
+			continue
+		}
+		if !VersionSatisfies(candidate.Version, request.Version) {
+			trail.Steps = append(trail.Steps, rejectedCandidateStep(candidate, "Package version does not satisfy the requested version"))
 			continue
 		}
 		if reason := candidateUnavailableReason(candidate); reason != "" {
@@ -224,4 +233,62 @@ func containsString(values []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+var versionNumberPattern = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
+
+// VersionSatisfies applies the small, provider-neutral version constraint
+// language used by Pocket requirements. Provider versions may contain vendor
+// text; only their first numeric release token participates in comparison.
+// An empty constraint means that any version is acceptable.
+func VersionSatisfies(actual, constraint string) bool {
+	constraint = strings.TrimSpace(constraint)
+	if constraint == "" {
+		return true
+	}
+	operator := "="
+	for _, candidate := range []string{">=", "<=", "==", "="} {
+		if strings.HasPrefix(constraint, candidate) {
+			operator = candidate
+			constraint = strings.TrimSpace(strings.TrimPrefix(constraint, candidate))
+			break
+		}
+	}
+	left, right := versionNumberPattern.FindString(strings.TrimSpace(actual)), versionNumberPattern.FindString(constraint)
+	if left == "" || right == "" {
+		return false
+	}
+	comparison := compareNumericVersions(left, right)
+	switch operator {
+	case ">=":
+		return comparison >= 0
+	case "<=":
+		return comparison <= 0
+	default:
+		return comparison == 0
+	}
+}
+
+func compareNumericVersions(left, right string) int {
+	leftParts, rightParts := strings.Split(left, "."), strings.Split(right, ".")
+	length := len(leftParts)
+	if len(rightParts) > length {
+		length = len(rightParts)
+	}
+	for index := 0; index < length; index++ {
+		leftPart, rightPart := 0, 0
+		if index < len(leftParts) {
+			leftPart, _ = strconv.Atoi(leftParts[index])
+		}
+		if index < len(rightParts) {
+			rightPart, _ = strconv.Atoi(rightParts[index])
+		}
+		if leftPart < rightPart {
+			return -1
+		}
+		if leftPart > rightPart {
+			return 1
+		}
+	}
+	return 0
 }

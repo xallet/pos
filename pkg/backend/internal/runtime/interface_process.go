@@ -72,7 +72,10 @@ func interfacePrefix(manifest PluginManifest) (string, error) {
 	if prefix == "" || !strings.HasPrefix(prefix, "/") || path.Clean(prefix) != prefix || strings.ContainsAny(prefix, "?&#%{}\\ \t\r\n") {
 		return "", fmt.Errorf("Interface Package %s requires a valid config.prefix", manifest.ID)
 	}
-	for _, reserved := range []string{"/healthz", "/.well-known/xallet-node", "/api/peer-gateway"} {
+	if prefix == "/api" || strings.HasPrefix(prefix, "/api/") {
+		return "", fmt.Errorf("Interface Package %s prefix uses the retired /api namespace", manifest.ID)
+	}
+	for _, reserved := range []string{"/healthz", "/.well-known/xallet-node", peerGatewayBasePath, snapshotHandoffBasePath, peerPairingClaimPath, guestInventoryBasePath, linkCommandBasePath} {
 		if prefix == reserved || strings.HasPrefix(prefix, reserved+"/") {
 			return "", fmt.Errorf("Interface Package %s prefix overlaps core transport %s", manifest.ID, reserved)
 		}

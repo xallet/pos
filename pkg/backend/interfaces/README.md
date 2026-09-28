@@ -9,18 +9,14 @@ outside the kernel contract.
 
 - `http/` defines the HTTP Interface Package contract and route contribution
   boundary. The runtime supplies an authentication-aware facade; it does not
-  expose its database or provider implementations to the interface. The V1,
-  legacy, registry, Entity control-plane, runtime/workload, storage,
-  display-control, and Link route groups are independently selectable HTTP
-  Interface Packages.
-  Legacy inspection and runtime-observation routes are implemented here:
-  local peer identity, Computer monitoring, hosts/catalog, providers, Computer
-  inventories (including explicit local refresh), route leases, and OCI engine
-  observations receive normalized views through narrow sources. The kernel
-  retains only observation, reconciliation, route derivation, persistence,
-  and translation. This is the migration shape for the remaining legacy
-  routes: HTTP methods, filtering, and wire representation move here;
-  authority and provider mechanics stay behind a narrow facade.
+  expose its database or provider implementations to the interface. Xallet
+  ships one built-in public HTTP Interface: `xallet-api-v1` at `/v1`. The
+  retired `/api` compatibility interface is not registered, selectable, or
+  distributed. Kernel peer transports use their own authenticated protocol
+  boundaries and are not public HTTP resources; the HTTP-carried peer gateway
+  and signed peer enrollment use `/rpc/xallet.peer.v1/...`, Link command
+  delivery uses `/rpc/xallet.link.v1/...`, and snapshot handoff callbacks use
+  `/rpc/xallet.storage.v1/...`.
   The public V1 response projections and the V1 OpenAPI document are owned by
   this package as wire-level contracts. Runtime code adapts kernel and host
   records into these models; clients do not receive runtime or kernel types.
@@ -34,16 +30,6 @@ outside the kernel contract.
   passkey routes. The runtime facade retains a temporary fallback handler for
   optional hosts, but the active V1 route families are owned by public source
   contracts in this package.
-  The registry group exposes composition and Package lifecycle metadata through
-  the facade. The Entity control-plane group exposes identity, node
-  membership, account, routing, event, pairing, ingress, and replication
-  operations. The runtime/workload group exposes inventory, placement, Pocket,
-  Load, Worker handoff, and engine operations. The storage group exposes
-  managed volume, virtual disk, and provider drive operations. The Link group
-  carries generic Link transport routes while durable context state and
-  routing remain behind the runtime facade. Concrete Packages (for example a
-  browser, editor, or mobile integration) own their provider vocabulary at the
-  edge.
   Process-backed HTTP Interfaces use the versioned
   `xallet.interface.v1` request/response contract. The host strips transport
   credentials and forwards only bounded HTTP metadata over Package IPC; an

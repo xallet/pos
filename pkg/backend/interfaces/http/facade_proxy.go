@@ -25,14 +25,7 @@ func NewRemoteFacade(interfaceID string, call FacadeCaller) Facade {
 	return &remoteFacade{interfaceID: interfaceID, call: call}
 }
 
-func (f *remoteFacade) V1Handler() http.Handler     { return http.NotFoundHandler() }
-func (f *remoteFacade) LegacyRoutes() []Route       { return nil }
-func (f *remoteFacade) RegistryRoutes() []Route     { return nil }
-func (f *remoteFacade) ControlPlaneRoutes() []Route { return nil }
-func (f *remoteFacade) RuntimeRoutes() []Route      { return nil }
-func (f *remoteFacade) StorageRoutes() []Route      { return nil }
-func (f *remoteFacade) DisplayRoutes() []Route      { return nil }
-func (f *remoteFacade) LinkRoutes() []Route         { return nil }
+func (f *remoteFacade) V1Handler() http.Handler { return http.NotFoundHandler() }
 
 func (f *remoteFacade) invoke(ctx context.Context, method string, input any, output any) error {
 	if f == nil || f.call == nil {

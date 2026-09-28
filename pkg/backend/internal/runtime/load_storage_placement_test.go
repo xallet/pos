@@ -71,7 +71,7 @@ func TestPlanLoadPlacementAllowsVerifiedTransferableStorageMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{})
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 	body, _ := json.Marshal(LoadPlacementMoveInput{TargetNodeID: "move-target", TargetVolumeID: targetVolumeID, StorageHandoffID: handoffID})
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/loads/"+load.ID+"/placement/move", strings.NewReader(string(body))))

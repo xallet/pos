@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Build reusable driver entrypoints referenced by
-// infra/registry/plugins/*.xallet.yaml. Package definitions remain declarative
-// registry data; multiple definitions may intentionally share one driver.
+// Build reusable Package drivers and selected-process platform-extension
+// entrypoints declared by the registry. Both remain declarative registry data;
+// multiple declarations may intentionally share one executable.
 //
 // Usage:
 //   node bin/build-packages.mjs
@@ -87,8 +87,32 @@ function packageCommands() {
   return [...commands].sort();
 }
 
+function extensionCommands() {
+  const manifestRoot = join(workspaceRoot, 'infra', 'registry', 'extensions');
+  if (!existsSync(manifestRoot)) return [];
+
+  const commands = new Set();
+  for (const entry of readdirSync(manifestRoot, { withFileTypes: true })) {
+    if (entry.isDirectory() || !entry.name.endsWith('.xallet.yaml')) continue;
+    const manifestPath = join(manifestRoot, entry.name);
+    const payload = readFileSync(manifestPath, 'utf8');
+    if (!/^\s*-\s*process-ipc\s*$/m.test(payload)) continue;
+    const match = payload.match(/^\s*executable:\s*([^\s#]+)\s*$/m);
+    if (!match) throw new Error(`${entry.name}: process-ipc extension is missing executable`);
+    const executable = match[1].replace(/^['"]|['"]$/g, '').replace(/\.exe$/, '');
+    if (executable.includes('/') || !executable.startsWith('xallet-package-')) {
+      throw new Error(`${entry.name}: extension executable must be an installed xallet-package command filename`);
+    }
+    if (!existsSync(join(commandRoot, executable, 'main.go'))) {
+      throw new Error(`${entry.name}: extension command source is missing for ${executable}`);
+    }
+    commands.add(executable);
+  }
+  return [...commands].sort();
+}
+
 function selectedCommands() {
-  const discovered = packageCommands();
+  const discovered = [...new Set([...packageCommands(), ...extensionCommands()])].sort();
   const requested = argument('only');
   if (!requested) return discovered;
   const selected = requested.split(',').map((value) => value.trim()).filter(Boolean);
@@ -100,7 +124,7 @@ function selectedCommands() {
 }
 
 function main() {
-  const commands = packageCommands();
+  const commands = [...new Set([...packageCommands(), ...extensionCommands()])].sort();
   if (hasFlag('list')) {
     process.stdout.write(`${commands.join('\n')}\n`);
     return 0;

@@ -143,7 +143,7 @@ func TestRegistryCompositionUpdateCreatesOperationAndAudit(t *testing.T) {
 	if _, err := control.PutEntity(EntityInput{ID: "entity-composition", DisplayName: "Composition"}); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 	body, err := json.Marshal(RuntimeCompositionMutation{Composition: RuntimeComposition{
 		APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "minimal",
 	}})

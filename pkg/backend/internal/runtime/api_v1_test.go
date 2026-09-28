@@ -16,80 +16,41 @@ import (
 	packetprotocol "github.com/xallet/xallet/protocol/packet"
 )
 
-func TestInterfacePluginsKeepLegacyAPIOptional(t *testing.T) {
+func TestInterfacePluginsExposeOnlyV1ByDefault(t *testing.T) {
 	store, _ := newRoutingTestStore(t)
 	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(t.TempDir(), HostDesktop, store, nil))
 
 	descriptors := server.InterfacePlugins()
-	if len(descriptors) != 8 || descriptors[0].ID != "xallet-api-legacy" || descriptors[1].ID != "xallet-api-v1" || descriptors[2].ID != "xallet-api-registry" || descriptors[3].ID != "xallet-api-control" || descriptors[4].ID != "xallet-api-runtime" || descriptors[5].ID != "xallet-api-storage" || descriptors[6].ID != "xallet-api-display" || descriptors[7].ID != "xallet-api-link" {
+	if len(descriptors) != 1 {
 		t.Fatalf("unexpected default interfaces: %#v", descriptors)
 	}
-
-	legacy := httptest.NewRecorder()
-	server.Routes().ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, "/api/discovery", nil))
-	if legacy.Code != http.StatusOK {
-		t.Fatalf("legacy discovery: %d %s", legacy.Code, legacy.Body.String())
+	if descriptors[0].ID != "xallet-api-v1" || descriptors[0].Prefix != "/v1" {
+		t.Fatalf("unexpected default interface: %#v", descriptors[0])
 	}
 
-	server.SetInterfacePlugins(NewV1InterfacePlugin())
-	publicOnly := server.Routes()
-	legacy = httptest.NewRecorder()
-	publicOnly.ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, "/api/discovery", nil))
-	if legacy.Code != http.StatusNotFound {
-		t.Fatalf("legacy API should not be mounted: %d %s", legacy.Code, legacy.Body.String())
+	for _, path := range []string{
+		"/api/discovery",
+		"/api/entity",
+		"/api/pockets",
+		"/api/loads",
+		"/api/volumes",
+		"/api/registry/composition",
+		"/api/display/capabilities",
+		"/api/link/commands/poll",
+		"/api/pairing/claim",
+		"/api/sync/events",
+		"/api/peer-gateway/lease/health",
+	} {
+		legacy := httptest.NewRecorder()
+		server.Routes().ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, path, nil))
+		if legacy.Code != http.StatusNotFound {
+			t.Fatalf("legacy route %s should not be mounted: %d %s", path, legacy.Code, legacy.Body.String())
+		}
 	}
 	v1 := httptest.NewRecorder()
-	publicOnly.ServeHTTP(v1, httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil))
+	server.Routes().ServeHTTP(v1, httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil))
 	if v1.Code != http.StatusOK {
 		t.Fatalf("v1 API should remain mounted: %d %s", v1.Code, v1.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin())
-	withoutDisplay := server.Routes()
-	display := httptest.NewRecorder()
-	withoutDisplay.ServeHTTP(display, httptest.NewRequest(http.MethodGet, "/api/display/capabilities", nil))
-	if display.Code != http.StatusNotFound {
-		t.Fatalf("display interface should be independently omittable: %d %s", display.Code, display.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewDisplayInterfacePlugin())
-	withoutLink := server.Routes()
-	link := httptest.NewRecorder()
-	withoutLink.ServeHTTP(link, httptest.NewRequest(http.MethodGet, "/api/link/commands/poll", nil))
-	if link.Code != http.StatusNotFound {
-		t.Fatalf("Link interface should be independently omittable: %d %s", link.Code, link.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin())
-	withoutRegistry := server.Routes()
-	registry := httptest.NewRecorder()
-	withoutRegistry.ServeHTTP(registry, httptest.NewRequest(http.MethodGet, "/api/registry/services", nil))
-	if registry.Code != http.StatusNotFound {
-		t.Fatalf("registry interface should be independently omittable: %d %s", registry.Code, registry.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin())
-	withoutControlPlane := server.Routes()
-	controlPlane := httptest.NewRecorder()
-	withoutControlPlane.ServeHTTP(controlPlane, httptest.NewRequest(http.MethodGet, "/api/entity", nil))
-	if controlPlane.Code != http.StatusNotFound {
-		t.Fatalf("control-plane interface should be independently omittable: %d %s", controlPlane.Code, controlPlane.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin())
-	withoutRuntime := server.Routes()
-	runtime := httptest.NewRecorder()
-	withoutRuntime.ServeHTTP(runtime, httptest.NewRequest(http.MethodGet, "/api/loads", nil))
-	if runtime.Code != http.StatusNotFound {
-		t.Fatalf("runtime interface should be independently omittable: %d %s", runtime.Code, runtime.Body.String())
-	}
-
-	server.SetInterfacePlugins(NewLegacyAPIPlugin(), NewV1InterfacePlugin(), NewRegistryInterfacePlugin(), NewControlPlaneInterfacePlugin(), NewRuntimeInterfacePlugin(), NewDisplayInterfacePlugin(), NewLinkInterfacePlugin())
-	withoutStorage := server.Routes()
-	storage := httptest.NewRecorder()
-	withoutStorage.ServeHTTP(storage, httptest.NewRequest(http.MethodGet, "/api/volumes", nil))
-	if storage.Code != http.StatusNotFound {
-		t.Fatalf("storage interface should be independently omittable: %d %s", storage.Code, storage.Body.String())
 	}
 }
 

@@ -50,7 +50,7 @@ func TestPeerRouteGatewayRequiresLocalCredentialAndForwardsSignedLease(t *testin
 		}
 	}
 	enabled := true
-	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://peer-b.example/api/peer-gateway", Enabled: &enabled}); err != nil {
+	if _, err := controlA.UpsertEndpoint(identityB.NodeID, NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://peer-b.example/rpc/xallet.peer.v1/route-leases", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	serverB := NewServer(HostDesktop, NewCatalog(nil), storeB, NewSupervisor(t.TempDir(), HostDesktop, storeB, &fakeRunner{}))
@@ -147,7 +147,7 @@ func TestPrepareOCIPeerRoutesBlocksUntilDistributedRouteIsActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := true
-	if _, err := control.UpsertEndpoint("remote-api", NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://remote.example/api/peer-gateway", Enabled: &enabled}); err != nil {
+	if _, err := control.UpsertEndpoint("remote-api", NodeEndpointInput{Capability: peerGatewayCapability, URL: "https://remote.example/rpc/xallet.peer.v1/route-leases", Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	if err := supervisor.prepareOCIPeerRoutes(load, load.ID, ociLoadServiceID); err != nil {

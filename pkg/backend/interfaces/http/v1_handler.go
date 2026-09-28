@@ -786,6 +786,8 @@ func writeV1ComputerHierarchy(w http.ResponseWriter, r *http.Request, computer V
 	switch path[0] {
 	case "packages":
 		return writeV1ComputerPackages(w, r, computer, path[1:])
+	case "packs":
+		return writeV1ComputerPacks(w, computer, path[1:])
 	case "packets":
 		return writeV1ComputerPackets(w, computer, path[1:])
 	default:
@@ -820,47 +822,32 @@ func writeV1ComputerPackages(w http.ResponseWriter, r *http.Request, computer V1
 		return true
 	}
 	switch path[1] {
-	case "workers":
-		if len(path) == 2 {
-			writeV1Collection(w, pkg.Workers)
-			return true
-		}
-		worker, ok := v1WorkerByID(pkg.Workers, path[2])
-		if !ok {
-			writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Worker was not found for this Package")
-			return true
-		}
-		if len(path) == 3 {
-			writeV1Response(w, worker, http.StatusOK)
-			return true
-		}
-		if len(path) == 4 && path[3] == "packets" {
-			writeV1Collection(w, v1PacketsUsedBy(computer, worker.ID))
-			return true
-		}
-	case "containers":
-		if len(path) == 2 {
-			writeV1Collection(w, pkg.Containers)
-			return true
-		}
-		container, ok := v1ContainerByID(pkg.Containers, path[2])
-		if !ok {
-			writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Container was not found for this Manager Package")
-			return true
-		}
-		if len(path) == 3 {
-			writeV1Response(w, container, http.StatusOK)
-			return true
-		}
-		if len(path) == 4 && path[3] == "workers" {
-			writeV1Collection(w, v1WorkersInContainer(computer.Packages, container.ID))
-			return true
-		}
 	case "packets":
 		if len(path) == 2 {
 			writeV1Collection(w, v1PacketsUsedBy(computer, pkg.ID))
 			return true
 		}
+	}
+	return false
+}
+
+func writeV1ComputerPacks(w http.ResponseWriter, computer V1ComputerDetail, path []string) bool {
+	if len(path) == 0 {
+		writeV1Collection(w, computer.Packs)
+		return true
+	}
+	pack, found := v1ComputerPackByID(computer.Packs, path[0])
+	if !found {
+		writeV1InterfaceError(w, http.StatusNotFound, "not_found", "Pack was not found on this Computer")
+		return true
+	}
+	if len(path) == 1 {
+		writeV1Response(w, pack, http.StatusOK)
+		return true
+	}
+	if len(path) == 2 && path[1] == "packets" {
+		writeV1Collection(w, v1PacketsUsedBy(computer, pack.ID))
+		return true
 	}
 	return false
 }
@@ -900,22 +887,13 @@ func v1ComputerPackageByID(packages []V1ComputerPackage, id string) (V1ComputerP
 	return V1ComputerPackage{}, false
 }
 
-func v1WorkerByID(workers []V1SoftwareWorker, id string) (V1SoftwareWorker, bool) {
-	for _, worker := range workers {
-		if worker.ID == id {
-			return worker, true
+func v1ComputerPackByID(packs []V1SoftwarePack, id string) (V1SoftwarePack, bool) {
+	for _, pack := range packs {
+		if pack.ID == id {
+			return pack, true
 		}
 	}
-	return V1SoftwareWorker{}, false
-}
-
-func v1ContainerByID(containers []V1SoftwareContainer, id string) (V1SoftwareContainer, bool) {
-	for _, container := range containers {
-		if container.ID == id {
-			return container, true
-		}
-	}
-	return V1SoftwareContainer{}, false
+	return V1SoftwarePack{}, false
 }
 
 func v1PacketCollection(packets V1ComputerPackets, kind string) (V1PacketCollection, bool) {
@@ -929,18 +907,6 @@ func v1PacketCollection(packets V1ComputerPackets, kind string) (V1PacketCollect
 	default:
 		return V1PacketCollection{}, false
 	}
-}
-
-func v1WorkersInContainer(packages []V1ComputerPackage, containerID string) []V1SoftwareWorker {
-	workers := make([]V1SoftwareWorker, 0)
-	for _, pkg := range packages {
-		for _, worker := range pkg.Workers {
-			if worker.ContainerID == containerID {
-				workers = append(workers, worker)
-			}
-		}
-	}
-	return workers
 }
 
 func v1PacketsUsedBy(computer V1ComputerDetail, subjectID string) []V1Packet {

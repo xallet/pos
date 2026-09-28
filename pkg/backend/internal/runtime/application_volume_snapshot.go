@@ -230,6 +230,8 @@ func (c *PocketController) VolumeSnapshots(volumeID string) ([]PocketVolumeSnaps
 const (
 	snapshotHandoffReceiverCapability = "nearby.file.receive"
 	snapshotHandoffControlCapability  = "xsi.snapshot.handoff.control"
+	snapshotHandoffBasePath           = "/rpc/xallet.storage.v1/volumes"
+	snapshotHandoffPathPrefix         = snapshotHandoffBasePath + "/"
 	snapshotHandoffLifetime           = 10 * time.Minute
 )
 

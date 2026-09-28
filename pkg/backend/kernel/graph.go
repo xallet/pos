@@ -170,10 +170,11 @@ func (graph Graph) Validate() error {
 			if !fromPackage || !toPackage {
 				return fmt.Errorf("hosts must connect Packages")
 			}
+			organizerManager := hasRole(from.Roles, protocol.RoleOrganizer) && hasRole(to.Roles, protocol.RoleManager)
 			managerBuilder := hasRole(from.Roles, protocol.RoleManager) && hasRole(to.Roles, protocol.RoleBuilder)
 			builderWorker := hasRole(from.Roles, protocol.RoleBuilder) && hasRole(to.Roles, protocol.RoleWorker)
-			if !managerBuilder && !builderWorker {
-				return fmt.Errorf("hosts must connect a Manager to a Builder or a Builder to a Worker Package")
+			if !organizerManager && !managerBuilder && !builderWorker {
+				return fmt.Errorf("hosts must connect an Organizer to a Manager, a Manager to a Builder, or a Builder to a Worker Package")
 			}
 		case protocol.RelationshipContains:
 			if _, fromContainer := containers[relationship.From]; !fromContainer {
@@ -195,16 +196,23 @@ func (graph Graph) Validate() error {
 					return fmt.Errorf("creates must target a Container, Worker, or Package")
 				}
 			}
-		case protocol.RelationshipObserves, protocol.RelationshipProvides,
-			protocol.RelationshipRequires:
+		case protocol.RelationshipObserves:
+			if _, fromPackage := packages[relationship.From]; !fromPackage {
+				return fmt.Errorf("%s must originate from a Package", relationship.Kind)
+			}
+			if _, targetPacket := packets[relationship.To]; targetPacket && !hasRole(packages[relationship.From].Roles, protocol.RoleOrganizer) {
+				return fmt.Errorf("only an Organizer Package can observe a Packet")
+			}
+		case protocol.RelationshipProvides, protocol.RelationshipRequires:
 			if _, fromPackage := packages[relationship.From]; !fromPackage {
 				return fmt.Errorf("%s must originate from a Package", relationship.Kind)
 			}
 		case protocol.RelationshipUses:
 			_, fromPackage := packages[relationship.From]
 			_, fromWorker := workers[relationship.From]
-			if !fromPackage && !fromWorker {
-				return fmt.Errorf("uses must originate from a Package or Worker")
+			_, fromContainer := containers[relationship.From]
+			if !fromPackage && !fromWorker && !fromContainer {
+				return fmt.Errorf("uses must originate from a Package or Pack")
 			}
 		}
 	}

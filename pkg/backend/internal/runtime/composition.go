@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"sort"
 	"strings"
@@ -55,6 +56,63 @@ type RuntimeCompositionMutation struct {
 	ExpectedRevision *uint64            `json:"expectedRevision,omitempty"`
 }
 
+// RuntimeCompositionTransition records the durable boundary between a
+// prepared Package generation and the desired composition it will serve.
+// The snapshot is written before Package lifecycle changes begin, then the
+// phase changes to durable in the same write as the new desired composition.
+// A daemon restart can therefore discard an interrupted preparation or keep a
+// fully persisted selection without guessing from live Package processes.
+type RuntimeCompositionTransition struct {
+	Previous         *RuntimeComposition `json:"previous,omitempty"`
+	HadPrevious      bool                `json:"hadPrevious"`
+	Next             RuntimeComposition  `json:"next"`
+	ExpectedRevision uint64              `json:"expectedRevision"`
+	Phase            string              `json:"phase"`
+}
+
+const (
+	runtimeCompositionTransitionPrepared = "prepared"
+	runtimeCompositionTransitionDurable  = "durable"
+)
+
+func sameRuntimeCompositionIntent(left, right RuntimeComposition) bool {
+	left.Revision, right.Revision = 0, 0
+	left.Configured, right.Configured = true, true
+	return reflect.DeepEqual(left, right)
+}
+
+// DefaultRuntimeComposition supplies the product API as an explicit platform
+// contribution without opting a fresh installation into a restrictive Package
+// selection. A later persisted composition replaces this development default.
+func DefaultRuntimeComposition(catalog Catalog) RuntimeComposition {
+	composition := RuntimeComposition{APIVersion: "xallet.io/v1", Kind: "RuntimeComposition", ID: "default"}
+	for _, manifest := range catalog.ExtensionEntries() {
+		if !manifest.Default {
+			continue
+		}
+		for _, contribution := range manifest.Contributions {
+			if contribution.Point != extension.PointAPIInterface || !containsExtensionMode(manifest.Modes, extension.ModeCompiledIn) {
+				continue
+			}
+			composition.Extensions = append(composition.Extensions, extension.Selection{
+				ImplementationID: manifest.ID, ContributionID: contribution.ID,
+				ContractVersion: contribution.ContractVersion, Mode: extension.ModeCompiledIn, Required: true,
+			})
+			break
+		}
+	}
+	return composition
+}
+
+func containsExtensionMode(modes []extension.Mode, wanted extension.Mode) bool {
+	for _, mode := range modes {
+		if mode == wanted {
+			return true
+		}
+	}
+	return false
+}
+
 func (c RuntimeComposition) Enabled() bool {
 	return c.Configured || len(c.Packages) > 0 || len(c.Extensions) > 0 || len(c.RequiredCapabilities) > 0
 }
@@ -70,8 +128,8 @@ func cloneRuntimeComposition(value RuntimeComposition) RuntimeComposition {
 }
 
 // LoadRuntimeComposition loads XALLET_COMPOSITION when configured. An unset
-// variable deliberately means the development composition: all discovered
-// plugin Packages remain available.
+// value retains discovered Package availability; xalletd then overlays the
+// registry-declared DefaultRuntimeComposition interface contributions.
 func LoadRuntimeComposition(root string) (RuntimeComposition, error) {
 	path := strings.TrimSpace(os.Getenv("XALLET_COMPOSITION"))
 	if path == "" {
@@ -156,7 +214,20 @@ func validateRuntimeComposition(composition RuntimeComposition) error {
 // runtime receives an already-composed set and does not need provider logic.
 func (c Catalog) PluginEntriesForComposition(composition RuntimeComposition) ([]PluginManifest, error) {
 	entries := c.PluginEntries()
-	if !composition.Enabled() {
+	if !composition.Configured && len(composition.Packages) == 0 {
+		selectedExtensions := map[string]struct{}{}
+		for _, selection := range composition.Extensions {
+			selectedExtensions[selection.ImplementationID] = struct{}{}
+		}
+		if len(selectedExtensions) > 0 {
+			filtered := make([]PluginManifest, 0, len(entries))
+			for _, entry := range entries {
+				if _, replaced := selectedExtensions[entry.ID]; !replaced {
+					filtered = append(filtered, entry)
+				}
+			}
+			entries = filtered
+		}
 		return entries, validateInterfaceSelection(entries)
 	}
 	if err := c.pluginTrust.VerifyPluginManifests(entries); err != nil {

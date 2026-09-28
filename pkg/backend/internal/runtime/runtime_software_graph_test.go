@@ -8,7 +8,7 @@ import (
 	packetprotocol "github.com/xallet/xallet/protocol/packet"
 )
 
-func TestRuntimeComputerGraphModelsPackagesWorkersContainersAndPackets(t *testing.T) {
+func TestRuntimeComputerGraphModelsPackagesPacksAndPackets(t *testing.T) {
 	now := time.Now().UTC()
 	organizer := HostRuntimePackage{ID: "package:organizer/display", Roles: []PackageRole{PackageRoleOrganizer}, ObservedAt: now}
 	manager := HostRuntimePackage{ID: "package:manager/container", Roles: []PackageRole{PackageRoleManager}, ObservedAt: now}
@@ -24,7 +24,7 @@ func TestRuntimeComputerGraphModelsPackagesWorkersContainersAndPackets(t *testin
 		Packets:       []HostRuntimePacket{packet},
 		Installations: []HostRuntimeInstallation{installation},
 		Relations: []HostRuntimeRelation{
-			{From: organizer.ID, To: manager.ID, Kind: "uses", ObservedAt: now},
+			{From: organizer.ID, To: manager.ID, Kind: "hosts", ObservedAt: now},
 			{From: manager.ID, To: builder.ID, Kind: "hosts", ObservedAt: now},
 			{From: builder.ID, To: workerPackage.ID, Kind: "hosts", ObservedAt: now},
 			{From: manager.ID, To: builder.ID, Kind: "requires", ObservedAt: now},
@@ -33,6 +33,7 @@ func TestRuntimeComputerGraphModelsPackagesWorkersContainersAndPackets(t *testin
 			{From: manager.ID, To: container.ID, Kind: "creates", ObservedAt: now},
 			{From: container.ID, To: worker.ID, Kind: "contains", ObservedAt: now},
 			{From: organizer.ID, To: packet.ID, Kind: "observes", ObservedAt: now},
+			{From: container.ID, To: packet.ID, Kind: "uses", ObservedAt: now},
 			{From: worker.ID, To: packet.ID, Kind: "uses", ObservedAt: now},
 		},
 	}

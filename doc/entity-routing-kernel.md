@@ -49,10 +49,10 @@ Configure `XALLET_TLS_CERT_FILE` and `XALLET_TLS_KEY_FILE` together to make
 workload endpoints with fresh running observations and distributes requests
 across the healthy set.
 
-The desktop application's **Router** view manages the entity, accounts, node
-endpoints, grants, routes, quarantine, approvals, retries, deliveries, and
-audit history. Configuration is disabled rather than deleted so its audit
-history remains intact.
+The headless API and `xallet` CLI manage the entity, accounts, node endpoints,
+grants, routes, quarantine, approvals, retries, deliveries, and audit history.
+Independent clients may present those contracts visually. Configuration is
+disabled rather than deleted so its audit history remains intact.
 
 `GET /api/canonical-events` lists canonical content and
 `GET /api/canonical-events/{contentId}` returns its retained adapter

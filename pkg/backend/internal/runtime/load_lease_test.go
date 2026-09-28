@@ -53,7 +53,7 @@ func TestFailoverPreservesDesiredRunningStateAndRequestsRestoreApproval(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := NewServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
+	server := newLegacyInterfaceTestServer(HostDesktop, catalog, store, NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}))
 	request := httptest.NewRequest(http.MethodPost, "/api/loads/"+load.ID+"/placement/failover", bytes.NewBufferString(`{"grantId":"`+grant.ID+`"}`))
 	response := httptest.NewRecorder()
 	server.Routes().ServeHTTP(response, request)

@@ -38,8 +38,16 @@ printf '%s\n' '{"protocol":"xallet.database.v1","operation":"migrate","database"
 ```
 
 When running `xalletd` from the repository, it discovers the PHP source Worker
-automatically. Set `XALLET_DATABASE_MIGRATOR_BIN` when running an installed
-Static PHP binary.
+automatically. `npm run build:database-migrator` installs the locked runtime
+dependencies and publishes an installable Worker directory at
+`dist/database-migrator`. `npm run build:backend` includes that step.
+
+`xallet service install` and `xallet service upgrade` require this directory
+as `--migrator-dir`; they copy it into the backend-owned installation at
+`components/workers/database-migrator`. A durable installed daemon resolves
+that copy before looking for any source-tree Worker. Set
+`XALLET_DATABASE_MIGRATOR_BIN` only for a release that replaces the PHP
+launcher with a bundled Static PHP executable.
 
 ## Static PHP packaging
 

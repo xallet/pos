@@ -35,6 +35,23 @@ type Runtime interface {
 	Stop(context.Context) error
 }
 
+// Invoker is the optional execution capability for a loaded contribution.
+// The host owns generation and admission checks; a contribution receives only
+// the versioned invocation envelope.
+type Invoker interface {
+	Runtime
+	Invoke(context.Context, extension.Invocation) ([]byte, error)
+}
+
+// InvocationGate is installed by the host on runtimes that expose calls to
+// another contribution. It keeps the host's active-generation and admission
+// checks in front of the concrete runtime.
+type InvocationGate func(context.Context, extension.Invocation) ([]byte, error)
+
+type InvocationGateSetter interface {
+	SetInvocationGate(InvocationGate)
+}
+
 // Instance is host-assigned. Extensions must not select their own identity or
 // generation. Generation fences late callbacks after a replacement.
 type Instance struct {
@@ -58,6 +75,7 @@ type Registry struct {
 	mu        sync.Mutex
 	admission Admission
 	active    map[string]active
+	failures  map[string]string
 	prepared  *Prepared
 	next      uint64
 }
@@ -73,11 +91,12 @@ type active struct {
 type Prepared struct {
 	registry *Registry
 	values   map[string]active
+	failures map[string]string
 	closed   bool
 }
 
 func New(admission Admission) *Registry {
-	return &Registry{admission: admission, active: map[string]active{}}
+	return &Registry{admission: admission, active: map[string]active{}, failures: map[string]string{}}
 }
 
 // Apply activates every incoming contribution before publishing any of them.
@@ -110,11 +129,11 @@ func (r *Registry) Prepare(ctx context.Context, registrations []Registration) (*
 	if r.prepared != nil {
 		return nil, errors.New("an extension generation is already prepared")
 	}
-	next, err := r.activateLocked(ctx, registrations)
+	next, failures, err := r.activateLocked(ctx, registrations)
 	if err != nil {
 		return nil, err
 	}
-	prepared := &Prepared{registry: r, values: next}
+	prepared := &Prepared{registry: r, values: next, failures: failures}
 	r.prepared = prepared
 	return prepared, nil
 }
@@ -137,6 +156,7 @@ func (p *Prepared) Commit(ctx context.Context) error {
 	}
 	old := r.active
 	r.active = p.values
+	r.failures = p.failures
 	r.prepared = nil
 	p.closed = true
 	r.mu.Unlock()
@@ -182,44 +202,73 @@ func (r *Registry) cleanup(ctx context.Context, old, next map[string]active) err
 	return errors.Join(cleanupErrors...)
 }
 
-func (r *Registry) activateLocked(ctx context.Context, registrations []Registration) (map[string]active, error) {
+func (r *Registry) activateLocked(ctx context.Context, registrations []Registration) (map[string]active, map[string]string, error) {
 	seen := map[string]bool{}
 	pending := make([]active, 0, len(registrations))
+	failures := map[string]string{}
 	for _, registration := range registrations {
+		keyForFailure := registration.Selection.ImplementationID + ":" + registration.Selection.ContributionID
 		if registration.Factory == nil {
-			r.stopPending(ctx, pending)
-			return nil, errors.New("extension factory is required")
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, errors.New("extension factory is required")
+			}
+			failures[keyForFailure] = "extension factory is unavailable"
+			continue
 		}
 		descriptor := registration.Factory.Descriptor()
 		if err := registration.Selection.ValidateAgainst(descriptor); err != nil {
-			r.stopPending(ctx, pending)
-			return nil, err
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, err
+			}
+			failures[keyForFailure] = "extension selection is invalid"
+			continue
 		}
 		key := descriptor.ID + ":" + registration.Selection.ContributionID
 		if seen[key] {
 			r.stopPending(ctx, pending)
-			return nil, fmt.Errorf("extension contribution %s is selected more than once", key)
+			return nil, nil, fmt.Errorf("extension contribution %s is selected more than once", key)
 		}
 		seen[key] = true
 		if err := r.admission.AdmitExtension(ctx, descriptor, registration.Selection); err != nil {
-			r.stopPending(ctx, pending)
-			return nil, fmt.Errorf("extension %s is not admitted: %w", descriptor.ID, err)
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, fmt.Errorf("extension %s is not admitted: %w", descriptor.ID, err)
+			}
+			failures[key] = "extension is not admitted"
+			continue
 		}
 		r.next++
 		instance := Instance{ID: fmt.Sprintf("extension-%d", r.next), Generation: r.next, Descriptor: descriptor, Selection: registration.Selection}
 		runtime, err := registration.Factory.Activate(ctx, instance)
 		if err != nil {
-			r.stopPending(ctx, pending)
-			return nil, fmt.Errorf("activate extension %s: %w", descriptor.ID, err)
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, fmt.Errorf("activate extension %s: %w", descriptor.ID, err)
+			}
+			failures[key] = "extension activation failed"
+			continue
 		}
 		if runtime == nil {
-			r.stopPending(ctx, pending)
-			return nil, fmt.Errorf("activate extension %s returned no runtime", descriptor.ID)
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, fmt.Errorf("activate extension %s returned no runtime", descriptor.ID)
+			}
+			failures[key] = "extension returned no runtime"
+			continue
+		}
+		if gated, ok := runtime.(InvocationGateSetter); ok {
+			gated.SetInvocationGate(r.Invoke)
 		}
 		if err := runtime.Health(ctx); err != nil {
 			_ = runtime.Stop(context.WithoutCancel(ctx))
-			r.stopPending(ctx, pending)
-			return nil, fmt.Errorf("extension %s is unhealthy", descriptor.ID)
+			if registration.Selection.Required {
+				r.stopPending(ctx, pending)
+				return nil, nil, fmt.Errorf("extension %s is unhealthy", descriptor.ID)
+			}
+			failures[key] = "extension health check failed"
+			continue
 		}
 		pending = append(pending, active{instance: instance, runtime: runtime})
 	}
@@ -228,7 +277,7 @@ func (r *Registry) activateLocked(ctx context.Context, registrations []Registrat
 		key := value.instance.Descriptor.ID + ":" + value.instance.Selection.ContributionID
 		result[key] = value
 	}
-	return result, nil
+	return result, failures, nil
 }
 
 func (r *Registry) stopPending(ctx context.Context, values []active) {
@@ -247,13 +296,20 @@ func (r *Registry) Active() []Active {
 		return nil
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	values := make([]Active, 0, len(r.active))
+	values := make([]active, 0, len(r.active))
 	for _, value := range r.active {
-		values = append(values, Active{Instance: value.instance, Ready: true})
+		values = append(values, value)
 	}
-	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
-	return values
+	r.mu.Unlock()
+	projected := make([]Active, 0, len(values))
+	for _, value := range values {
+		health, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := value.runtime.Health(health)
+		cancel()
+		projected = append(projected, Active{Instance: value.instance, Ready: err == nil})
+	}
+	sort.Slice(projected, func(i, j int) bool { return projected[i].ID < projected[j].ID })
+	return projected
 }
 
 // RuntimeFor returns a host-owned runtime only to the extension host that
@@ -269,6 +325,59 @@ func (r *Registry) RuntimeFor(implementationID, contributionID string) (Runtime,
 		return nil, false
 	}
 	return active.runtime, true
+}
+
+// Failures returns safe activation reasons for selected optional
+// contributions. It intentionally contains no paths, configuration, secrets,
+// or provider diagnostics.
+func (r *Registry) Failures() map[string]string {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := make(map[string]string, len(r.failures))
+	for key, value := range r.failures {
+		result[key] = value
+	}
+	return result
+}
+
+// Invoke routes a contribution call only to the currently published instance.
+// It re-runs admission at the effect boundary so revocation or policy changes
+// cannot be bypassed by retaining an old runtime reference.
+func (r *Registry) Invoke(ctx context.Context, invocation extension.Invocation) ([]byte, error) {
+	if r == nil || r.admission == nil {
+		return nil, errors.New("extension host is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := invocation.Validate(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	var selected active
+	found := false
+	for _, value := range r.active {
+		if value.instance.ID == invocation.InstanceID && value.instance.Generation == invocation.Generation && value.instance.Selection.ContributionID == invocation.ContributionID {
+			selected = value
+			found = true
+			break
+		}
+	}
+	r.mu.Unlock()
+	if !found {
+		return nil, errors.New("extension invocation is not from the active generation")
+	}
+	if err := r.admission.AdmitExtension(ctx, selected.instance.Descriptor, selected.instance.Selection); err != nil {
+		return nil, fmt.Errorf("extension invocation is not admitted: %w", err)
+	}
+	invoker, ok := selected.runtime.(Invoker)
+	if !ok {
+		return nil, errors.New("extension contribution does not support invocation")
+	}
+	return invoker.Invoke(ctx, invocation)
 }
 
 // Accepts reports whether an invocation belongs to the active generation.

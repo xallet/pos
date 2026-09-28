@@ -235,7 +235,7 @@ func TestRemoteLoadLogsRequireSignedApprovedSingleUseRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AppendLog(load.ID, "remote log line")
-	server := NewServer(
+	server := newLegacyInterfaceTestServer(
 		HostDesktop, catalog, store,
 		NewSupervisor(t.TempDir(), HostDesktop, store, &fakeRunner{}),
 	)

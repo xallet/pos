@@ -8,8 +8,8 @@ client boundaries attached to it.
   local control-plane authority.
 - A **Guest Node** has an `xalletd` **Sync peer**. It synchronizes with its
   parent Node and may safely offer its local capabilities for authorized work.
-- A **Link peer** is a client boundary such as Xallet Desktop, a browser
-  extension, or a mobile app. It can be attached through a Host or Guest Node
+- A **Link peer** is a client boundary such as a browser extension, a mobile
+  app, or an independently built native client. It can be attached through a Host or Guest Node
   even when it runs on another physical device.
 
 `xalletd` is the Xallet shell/runtime capability. The topology is expressed
@@ -21,7 +21,7 @@ model is not accepted or persisted.
 
 `GET /api/nodes` and `GET /api/nodes/{nodeId}` return this Node-first shape.
 The peer registration path remains an internal provider/peer boundary; it is
-not the model that desktop, browser, or mobile clients present to a person.
+not the model that browser, mobile, or native clients present to a person.
 
 A virtualized guest is a child Computer with its own host-node executor; it is
 not a browser/mobile link node. The parent Computer owns guest lifecycle and
@@ -55,8 +55,8 @@ that Computer's existing local peer key.
 
 Placement describes where the peer's capability actually lives:
 
-- **device:** a node running on a user's device, including desktop apps, browser
-  extensions, and mobile apps.
+- **device:** a node running on a user's device, including local `xalletd`
+  installations, browser extensions, mobile apps, and optional native clients.
 - **remote:** a node running outside the user's device, including a sync
   provider, webhook worker, or server runtime.
 
@@ -105,7 +105,7 @@ architecture, Go runtime, CPU count, containerized state, a redacted network
 shape, and observed Packages. Chrome, Docker, Podman, and Homebrew are Manager
 Packages, while a virtualizer is an Organizer Package. Browser and container
 controls have the Manager role. The Computer also carries safe relationships, installation
-evidence, Containers, Workers, and executable Builder Package observations.
+evidence, Container and Worker Packs, and executable Builder Package observations.
 
 A **Builder Package** is a usable execution surface. Xallet observes
 interpreters and toolchains such as PHP, Python, Perl, Node.js, Java, Go, GCC,
@@ -281,15 +281,14 @@ The runtime API supports two directions:
 
 ## Discovery And Pairing
 
-The runtime supports API-level discovery before network-level discovery:
+The runtime supports protocol discovery before network-level discovery:
 
-- `GET /.well-known/xallet-node` and `GET /api/discovery` return the runtime's
-  supported node kinds, peer roles, placements, primitive capabilities, and endpoint paths.
-- `GET /api/identity` returns the runtime's durable local node identity public
-  key. The private key is stored only in local `.xallet/state.json`.
-- `POST /api/pairing/tokens` creates a short-lived pairing token scoped to an
-  entity and optional allowed peer roles.
-- `POST /api/pairing/claim` lets another peer submit the token with its
+- `GET /.well-known/xallet-node` returns supported node kinds, peer roles,
+  placements, primitive capabilities, and endpoint paths;
+- `/v1/computers` presents privacy-safe Computer identity and state; and
+- `POST /v1/connections/actions` with `start-pairing` creates a short-lived
+  pairing token scoped to the Entity and optional allowed peer roles.
+- `POST /rpc/xallet.peer.v1/pairing/claim` lets another peer submit the token with its
   descriptor and an Ed25519 signature. A successful Link claim is attached to
   the gateway that issued its token (`parentNodeId=<gateway-node>`), then
   registered as `trustLevel=paired`.
@@ -333,40 +332,20 @@ sealed envelopes: encrypted payloads with routing metadata and delivery state.
 
 ## Interface Responsibilities
 
-### Desktop Application
+### Reference Headless Host Distribution
 
-The desktop app is a device **Link peer**. In a host build it launches,
-embeds, or supervises the local `xalletd` **Main peer**, then registers itself
-under that Host Node through the local gateway API. The two processes share a
-trusted operating-system user boundary but remain separately visible in the
-Entity graph.
+The repository's reference device host is an independently installed `xalletd`
+**Main peer** composed from Xallet Kernel libraries and supervised by the
+operating system. The `xallet` CLI establishes or inspects
+Entity ownership, observes the local Computer, submits Pocket intent, requests
+actions, and follows durable Operations through `/v1`.
 
-A packaged host build ships its own `xalletd` binary and read-only registry
-resources inside the application bundle. Mutable Entity state lives in the
-user's Xallet application-support directory, never beside the app bundle. This
-lets the installed app start its Main peer without a checked-out workspace.
-Desktop build outputs are collected under the workspace root's `dist/desktop/`:
-web assets, the staged daemon, and the platform bundle all remain there.
-
-The desktop app opens to the product-level Main-peer Home. It establishes the
-Entity, Profile, and first managing Identity; shows the one-time recovery phrase
-for offline backup; can save its non-secret recovery kit through the native save
-dialog; and shows the local Computer's safe health, capability, and Activity
-views through `/v1`. It may enroll an Identity passkey when its webview supports the browser WebAuthn
-ceremony. A desktop-launched daemon includes only its loopback and local Tauri
-origins in the default passkey policy; an operator may provide a stricter
-`XALLET_PASSKEY_ORIGINS` configuration. The older gateway console remains
-available as advanced diagnostics:
-local node identity, pairing tokens, registered nodes, runtime details, and
-the control-plane sync log.
-
-It owns the UX for:
-
-- connected accounts and provider identities
-- node registry and peer pairing
-- grants, approvals, routes, and audit
-- local workload health, logs, ports, and secrets
-- sync status across device and remote nodes
+Xallet does not ship an official desktop application. A native application may
+compose client libraries and enroll as a device **Link peer** to provide setup,
+approval, monitoring, or recovery-kit UX. When it targets the reference daemon
+distribution, it must connect to the existing daemon rather than bundle,
+launch, supervise, or remove it; removing the client must not affect the Host
+Node or its state.
 
 ### Browser Extensions
 

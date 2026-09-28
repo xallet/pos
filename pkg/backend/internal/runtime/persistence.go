@@ -12,23 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
-const persistedStateVersion = 13
+const persistedStateVersion = 14
 
 type persistedRuntimeState struct {
-	Version            int                   `json:"version"`
-	LocalIdentity      *LocalNodeIdentity    `json:"localIdentity,omitempty"`
-	Nodes              []NodeRecord          `json:"nodes"`
-	ControlEvents      []ControlEvent        `json:"controlEvents"`
-	Loads              []State               `json:"loads,omitempty"`
-	RuntimeManifests   []Manifest            `json:"runtimeManifests,omitempty"`
-	PocketRuntimes     []PocketRuntimeRecord `json:"pocketRuntimes,omitempty"`
-	Pockets            []PocketRecord        `json:"pockets,omitempty"`
-	Disks              []DiskRecord          `json:"disks,omitempty"`
-	Drives             []DriveRecord         `json:"drives,omitempty"`
-	DriveMounts        []DriveMountRecord    `json:"driveMounts,omitempty"`
-	PairingTokens      []PairingToken        `json:"pairingTokens,omitempty"`
-	RuntimeComposition *RuntimeComposition   `json:"runtimeComposition,omitempty"`
-	SyncSeq            int64                 `json:"syncSeq"`
+	Version                      int                           `json:"version"`
+	LocalIdentity                *LocalNodeIdentity            `json:"localIdentity,omitempty"`
+	Nodes                        []NodeRecord                  `json:"nodes"`
+	ControlEvents                []ControlEvent                `json:"controlEvents"`
+	Loads                        []State                       `json:"loads,omitempty"`
+	RuntimeManifests             []Manifest                    `json:"runtimeManifests,omitempty"`
+	PocketRuntimes               []PocketRuntimeRecord         `json:"pocketRuntimes,omitempty"`
+	Pockets                      []PocketRecord                `json:"pockets,omitempty"`
+	Disks                        []DiskRecord                  `json:"disks,omitempty"`
+	Drives                       []DriveRecord                 `json:"drives,omitempty"`
+	DriveMounts                  []DriveMountRecord            `json:"driveMounts,omitempty"`
+	PairingTokens                []PairingToken                `json:"pairingTokens,omitempty"`
+	RuntimeComposition           *RuntimeComposition           `json:"runtimeComposition,omitempty"`
+	RuntimeCompositionTransition *RuntimeCompositionTransition `json:"runtimeCompositionTransition,omitempty"`
+	SyncSeq                      int64                         `json:"syncSeq"`
 }
 
 func DefaultStatePath(root string) string {
@@ -75,6 +76,35 @@ func (s *Store) loadPersistedState() error {
 		}
 		s.runtimeComposition = composition
 		s.hasRuntimeComposition = true
+	}
+	if persisted.Version >= 14 && persisted.RuntimeCompositionTransition != nil {
+		transition := *persisted.RuntimeCompositionTransition
+		transition.Next = cloneRuntimeComposition(transition.Next)
+		if transition.Previous != nil {
+			previous := cloneRuntimeComposition(*transition.Previous)
+			transition.Previous = &previous
+		}
+		if transition.Phase != runtimeCompositionTransitionPrepared && transition.Phase != runtimeCompositionTransitionDurable {
+			return fmt.Errorf("load persisted runtime composition transition: unsupported phase %q", transition.Phase)
+		}
+		if err := validateRuntimeComposition(transition.Next); err != nil {
+			return fmt.Errorf("load persisted runtime composition transition: %w", err)
+		}
+		if transition.Next.Revision != transition.ExpectedRevision+1 {
+			return fmt.Errorf("load persisted runtime composition transition: revision does not follow expected revision")
+		}
+		if transition.HadPrevious != (transition.Previous != nil) {
+			return fmt.Errorf("load persisted runtime composition transition: previous composition marker is inconsistent")
+		}
+		if transition.Previous != nil {
+			if err := validateRuntimeComposition(*transition.Previous); err != nil {
+				return fmt.Errorf("load persisted previous runtime composition transition: %w", err)
+			}
+			if transition.Previous.Revision != transition.ExpectedRevision {
+				return fmt.Errorf("load persisted runtime composition transition: previous revision does not match expected revision")
+			}
+		}
+		s.runtimeCompositionTransition = &transition
 	}
 
 	s.nodes = make(map[string]NodeRecord, len(persisted.Nodes))
@@ -353,6 +383,15 @@ func (s *Store) persistSnapshotLocked() error {
 	if s.hasRuntimeComposition {
 		composition := cloneRuntimeComposition(s.runtimeComposition)
 		state.RuntimeComposition = &composition
+	}
+	if s.runtimeCompositionTransition != nil {
+		transition := *s.runtimeCompositionTransition
+		transition.Next = cloneRuntimeComposition(transition.Next)
+		if transition.Previous != nil {
+			previous := cloneRuntimeComposition(*transition.Previous)
+			transition.Previous = &previous
+		}
+		state.RuntimeCompositionTransition = &transition
 	}
 	now := time.Now().UTC()
 	for tokenValue, token := range s.pairingTokens {

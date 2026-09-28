@@ -108,9 +108,7 @@ A Host Node's Main peer runs `xalletd`, the Xallet shell/backend runtime.
 
 Examples:
 
-- macOS desktop app with embedded or supervised local `xalletd`;
-- Windows desktop app with embedded or supervised local `xalletd`;
-- Linux desktop app with embedded or supervised local `xalletd`;
+- independently installed macOS, Windows, or Linux `xalletd` services;
 - remote/cloud `xalletd` for webhooks, public APIs, background routes, and sync
   relay.
 

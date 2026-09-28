@@ -43,7 +43,7 @@ func TestDiskViewsIncludeApplicationVolumesAcrossRestart(t *testing.T) {
 	volumeID := record.Volumes[0].ID
 
 	supervisor := NewSupervisor(root, HostDesktop, store, &fakeRunner{})
-	server := NewServer(HostDesktop, NewCatalog(nil), store, supervisor)
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, supervisor)
 
 	// The volume must be observable as a Disk view through the API.
 	req := httptest.NewRequest(http.MethodGet, "/api/disks", nil)

@@ -156,21 +156,20 @@ provider implementation, or a live host request object.
 
 When the host requires authorization, every external HTTP route requires a
 valid host bearer credential, including routes at custom prefixes. External
-routes do not inherit the signed peer-transport exemptions from `/api`.
+routes do not inherit exemptions from the separately authenticated peer
+transport.
 The `/v1` authentication and recovery endpoints retain their bootstrap flow;
 their handlers validate the submitted authentication or recovery proof.
-Built-in snapshot receipt and attestation callbacks are exempt from the
-operator-token gate only under `/api/volumes/`; matching a callback-shaped
-suffix elsewhere does not grant that exemption. The volume handlers still
-verify the receiver's signed proof.
 
-The runtime seam is opt-in so the built-in V1 and legacy Interfaces continue
-to provide the default headless experience when no external artifact is
-installed. A selected external Interface Package replaces the built-in route
-at the same prefix and inherits the host's lifecycle, failure, CORS, approval,
-audit, and authentication rules. The shipped `xallet.io/api-v1` Package is the
-first external implementation: it uses typed facade methods over a private
-host IPC endpoint and does not access kernel state directly.
+The default headless API is selected through platform-extension composition:
+`xallet.io/api-v1` owns `/v1`. The former `/api` compatibility contribution is
+retired and cannot be selected through `RuntimeComposition`.
+An external Package interface can still be selected where needed, but new
+public API contributions use `xallet.extension.v1` and its compiled-in,
+process-stdio, or process-IPC binding. All keep the listener, lifecycle, CORS, approval, audit,
+and authentication rules in the Kernel. The shipped
+`xallet-package-api-v1` process uses typed facade methods over a private IPC
+endpoint and does not access kernel state directly.
 
 Interface selection updates the running HTTP router without restarting the
 listener. Removing an external replacement restores the host's configured
@@ -256,11 +255,11 @@ again into the new layout; explicitly configured local executables are unchanged
 Changing an artifact URL or checksum selects a separate cache entry even at the
 same version, preserving the previously cached executable.
 
-`GET /api/registry/plugins/{id}/status` reads the recorded lifecycle state
-without invoking the Package. Configured, failed, and stopped Packages remain
-visible; only an unknown Package returns 404. Use the explicit `POST` health
-action for a fresh probe. Failure details in lifecycle records remain generic
-so status reads do not expose provider credentials or private diagnostics.
+`GET /v1/composition` reads the selected Package composition without invoking
+a Package, while `/v1/capabilities` projects safe readiness. Detailed Package
+lifecycle control remains a Kernel SDK/IPC concern rather than a public HTTP
+resource. Failure details remain generic so status reads do not expose provider
+credentials or private diagnostics.
 
 The facade method names are deliberately product-level (`v1.status`,
 `v1.computers`, `v1.pockets`, and so on). The host validates the calling
@@ -373,7 +372,7 @@ Link contexts use the provider-neutral `xallet.link.v1` contract. A Link
 Package publishes a trusted `LINK_CONTEXT_AVAILABLE` event containing its
 opaque `packageId`, `contextId`, and declared capabilities. The kernel stores
 that attachment, applies trust and approval policy, and routes opaque command
-payloads through `/api/link/commands/poll` and `/api/link/commands/results`.
+payloads through the versioned Link transport contract.
 The selected Package interprets the capability and payload. Browser commands,
 editor commands, mobile actions, and future Link surfaces therefore remain
 Package-owned vocabularies rather than branches in xalletd.
@@ -393,10 +392,10 @@ Node and Entity, deduplicates by event identity, persists the event as a
 sync/API path. A Worker cannot assign itself to another Node or Entity, and
 raw command output remains an action result rather than an event payload.
 
-Interfaces and Link peers can consume those normalized facts with the same
-cursor contract used for synchronization. `GET /api/sync/events?after=...`
-returns immediately; adding a bounded `waitMs` (at most 30 seconds) waits for
-the next durable control event and then returns the cursor-ordered batch.
+Interfaces and Link peers consume those normalized facts through the versioned
+peer synchronization contract. Cursor reads return ordered durable control
+events; a bounded wait may wait for the next event without turning replication
+into a public product collection.
 
 Approved load-plan shell tasks are Worker actions, not kernel shell mechanics.
 When `xallet.io/script-runner` is selected, xalletd translates the declared
@@ -629,12 +628,11 @@ Computer records, Pocket state, or public APIs. Activation does not imply that
 Xallet owns the provider's lifetime, so there is no automatic deactivate action
 in this contract version.
 
-The operator control plane accepts a revisioned composition mutation at
-`PUT /api/registry/composition` with `{ "composition": { ... },
-"expectedRevision": 3 }`. Xallet resolves and verifies the requested Package
-graph, records an audited `composition.apply` operation, activates the selected
-Packages, then persists the accepted composition before committing Worker
-policy changes. A stale expected revision
+The Kernel SDK accepts a revisioned composition mutation containing the desired
+composition and expected revision. Xallet resolves and verifies the requested
+Package graph, records an audited `composition.apply` operation, activates the
+selected Packages, then persists the accepted composition before committing
+Worker policy changes. A stale expected revision
 is rejected. Worker records are not deleted when their Package is removed;
 they are stopped and quarantined until that Package is selected again.
 Package activation is preflight-validated before the current composition is
@@ -657,7 +655,7 @@ cross-store transaction.
 Observation Packages are also policy-scoped. Local development Packages may
 publish the normalized graph directly. A trusted registry Package may publish
 only Package summaries until the Entity grants detailed observation for that
-Package and Node through `PUT /api/registry/observation-grants`. Untrusted or
+Package and Node through the Permission model. Untrusted or
 non-selected observation sources are retained in the separate
 `external_runtime_observations` store and cannot affect placement or
 capability resolution. An observer failure is isolated to that Package; the
@@ -807,11 +805,11 @@ Selected Packages whose host-specific artifact is unavailable are reported as
 `failed` with `health: unavailable` and a generic artifact reason, so the
 headless operator can distinguish an unavailable capability from an
 unselected Package.
-The registry exposes these projections at `/api/registry/plugins`; approved
-control operations are available under each plugin's `start`, `stop`,
-`restart`, `health`, and `status` endpoints. Current stdio plugins are
-one-request processes; IPC Packages remain alive for stateful operations and
-are stopped by the host during composition changes.
+The public interface projects selected Packages through `/v1/composition` and
+safe readiness through `/v1/capabilities`. Approved lifecycle control remains
+on the Kernel SDK/IPC contract rather than provider-shaped HTTP endpoints.
+Current stdio plugins are one-request processes; IPC Packages remain alive for
+stateful operations and are stopped by the host during composition changes.
 
 Worker recovery is host-owned. A failed Worker action preserves the desired
 state and schedules a bounded exponential-backoff retry according to the

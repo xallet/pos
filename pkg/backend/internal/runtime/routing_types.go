@@ -150,6 +150,10 @@ type Computer struct {
 	Relations              []HostRuntimeRelation          `json:"relations,omitempty"`
 	DisplayProbe           HostRuntimeDisplay             `json:"displayProbe,omitempty"`
 	Health                 ComputerHealth                 `json:"health"`
+	// ObservationWarnings contains stable, privacy-safe names for selected
+	// observers that could not contribute to this snapshot. It deliberately
+	// excludes Package error text, native commands, paths, and credentials.
+	ObservationWarnings []string `json:"observationWarnings,omitempty"`
 	// GuestComputers are virtualized execution environments owned by this
 	// Computer. They intentionally contain no guest network address, account,
 	// or disk path. A guest's own Xallet host inventory remains authoritative

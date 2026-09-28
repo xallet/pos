@@ -8,6 +8,28 @@ what information an agent can use, and when it needs your permission. Xallet
 keeps your accounts, browser context, files, apps, and automations connected to
 you—not quietly absorbed into whichever AI tool you try next.
 
+## Library-first software
+
+Xallet is not one application. It is a composable set of Kernel libraries,
+protocols, transports, Package SDKs, client SDKs, and extension contracts that
+applications and system integrations can embed.
+
+Its distribution goal is straightforward: **application libraries and
+composable binaries**. The libraries let an application adopt Xallet behavior;
+the binaries let that application—or an operator—run a Node, client, Interface,
+or Package without rebuilding the underlying capability.
+
+This repository includes `xalletd` as a reference headless Node distribution
+of the Xallet Kernel and `xallet` as its reference command-line client. They
+prove and expose the same library contracts available to other distributions;
+they do not define the limits of Xallet. The repository does not ship an
+official desktop GUI.
+
+The included binaries currently cover the `xalletd` Node runtime, the `xallet`
+CLI, Interface processes, Host Packages, and registry-selected Package drivers.
+Every binary communicates through the same versioned contracts exposed to
+library consumers.
+
 ## What it feels like to use
 
 With Xallet, you can:
@@ -32,8 +54,9 @@ assistant crosses a boundary you have not already allowed.
 ## The simple model
 
 Xallet starts in **Observe mode**. It detects this Computer, its Packages,
-active Xallet-managed Workers and Containers, and available Packets. Packets
-are the Computer's Volumes, Networks, and Peripherals. This is
+active Packs, and available Packets. Packets are the Computer's Volumes,
+Networks, and Peripherals. Packs are the runtime branch: Worker Packs perform
+work and Container Packs provide optional isolation. This is
 local and read-only; no Entity or Profile is created.
 
 Packet discovery is composable: selected Filesystem, Network, and Display
@@ -81,10 +104,32 @@ Packages on a Computer, not Connections. Xallet currently supports monitoring
 and managing declared work, provider connections, approvals, display/storage
 needs, and safe state across trusted Computers.
 
-The desktop app is a client of the local Xallet runtime. The same runtime can
-also be used by a CLI, browser link, mobile link, or another trusted Computer.
-The backend is installed independently and owns its OS service definition;
-clients do not carry or start their own daemon.
+`xalletd` is the independently distributed daemon that runs the Xallet Kernel
+on the Computer. A CLI, browser link, mobile link, SDK consumer, or another
+trusted Computer can connect to it; clients do not carry or start a daemon.
+
+The daemon observes each Computer as one privacy-safe graph:
+
+```text
+Computer
+├── Packages         # installed/available software
+└── Packets
+    ├── Volumes
+    ├── Networks
+    └── Peripherals
+
+Pocket
+└── Load             # active execution of the Pocket's intent
+    └── Packs        # Worker Packs and optional Container Packs
+```
+
+A Manager Package creates a Container Pack only when a Load needs isolation.
+A Worker Pack may run directly on the Computer, inside a virtual Computer, or
+inside a Container Pack.
+
+This graph is available in observe mode before an Entity is established.
+Entity ownership adds control, permissions, Pockets, and trusted peer
+coordination; it does not change what the Computer observes.
 
 ## For developers
 
@@ -98,8 +143,10 @@ The user-facing language deliberately hides the runtime model:
 | Active now | Load |
 | Permission | Grant or approval |
 
-`xalletd` is the standalone local runtime and HTTP control plane. The desktop
-app is optional.
+`xalletd` is the repository's standalone reference runtime and HTTP control
+plane. `xallet` is its thin reference client. Independently built services,
+agents, extensions, and GUIs may instead compose the SDKs or attach through the
+public contracts.
 
 ```sh
 cd pkg/backend
@@ -142,7 +189,7 @@ The backend is composable. By default, a development daemon activates all
 discovered provider Packages. Set `XALLET_COMPOSITION` to a YAML or JSON
 `RuntimeComposition` file to select the Packages and capabilities active for a
 specific Computer. Inspect the resolved composition at
-`GET /api/registry/composition`.
+`GET /v1/composition`.
 
 Development profiles live under `infra/registry/compositions/`: `minimal`,
 `desktop`, `guest`, `server`, and `development`. For example:
@@ -152,17 +199,9 @@ XALLET_ROOT=../.. XALLET_COMPOSITION=../../infra/registry/compositions/minimal.x
   go run ./cmd/xalletd
 ```
 
-With the backend already running, start the desktop client with:
-
-```sh
-npm install
-npm --workspace @xallet/desktop-application run dev
-```
-
 Useful references:
 
 - [Xallet API v1](doc/http-api-v1.md)
-- [Standalone HTTP API](doc/http-api.md)
 - [Pockets and Runtime Interfaces](doc/pockets-runtime-interfaces.md)
 - [Software Package Model](doc/software-package-model.md)
 - [Computer Runtime Model](doc/computer-runtime-model.md)

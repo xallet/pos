@@ -81,61 +81,6 @@ func builderRequirementsForCapabilities(capabilities []string) ([]PocketBuilderR
 	return requirements, nil
 }
 
-// packageVersionMatches compares numeric release components. Version command
-// output is normalized by extracting its first version-like token, so vendor
-// text never becomes portable placement data.
-func packageVersionMatches(actual, requirement string) bool {
-	if requirement == "" {
-		return true
-	}
-	operator := "="
-	for _, candidate := range []string{">=", "<=", "==", "="} {
-		if strings.HasPrefix(requirement, candidate) {
-			operator, requirement = candidate, strings.TrimPrefix(requirement, candidate)
-			break
-		}
-	}
-	compare := comparePackageVersions(actual, requirement)
-	switch operator {
-	case ">=":
-		return compare >= 0
-	case "<=":
-		return compare <= 0
-	default:
-		return compare == 0
-	}
-}
-
-var firstVersionPattern = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
-
-func comparePackageVersions(left, right string) int {
-	left, right = firstVersionPattern.FindString(left), firstVersionPattern.FindString(right)
-	if left == "" || right == "" {
-		return -1
-	}
-	leftParts, rightParts := strings.Split(left, "."), strings.Split(right, ".")
-	length := len(leftParts)
-	if len(rightParts) > length {
-		length = len(rightParts)
-	}
-	for index := 0; index < length; index++ {
-		leftPart, rightPart := 0, 0
-		if index < len(leftParts) {
-			fmt.Sscanf(leftParts[index], "%d", &leftPart)
-		}
-		if index < len(rightParts) {
-			fmt.Sscanf(rightParts[index], "%d", &rightPart)
-		}
-		if leftPart < rightPart {
-			return -1
-		}
-		if leftPart > rightPart {
-			return 1
-		}
-	}
-	return 0
-}
-
 func (c *ControlPlane) builderRequirementsForPocketItem(pocketID, itemID string) ([]PocketBuilderRequirement, error) {
 	pocket, ok := c.store.GetPocketRecord(pocketID)
 	if !ok {
@@ -184,7 +129,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 		resolutionCandidates := make([]packagekernel.ResolutionCandidate, 0)
 		targetsByPackage := make(map[string]PocketItemUseTarget)
 		for _, pkg := range inventory.Computer.Packages {
-			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) || !packageVersionMatches(pkg.Version, requirement.Version) {
+			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) {
 				continue
 			}
 			target := PocketItemUseTarget{
@@ -194,7 +139,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 			state.Candidates = append(state.Candidates, target)
 			resolutionCandidates = append(resolutionCandidates, packagekernel.ResolutionCandidate{
 				PackageID: pkg.ID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleBuilder},
-				NodeID: inventory.NodeID, BuilderPackageID: pkg.ID,
+				NodeID: inventory.NodeID, BuilderPackageID: pkg.ID, Version: pkg.Version,
 				Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Health: "healthy", Trust: pkg.Ownership,
 			})
 			targetsByPackage[pkg.ID] = target
@@ -206,7 +151,7 @@ func (c *ControlPlane) BuilderRequirementsRuntime(requirements []PocketBuilderRe
 		}
 		trail, resolveErr := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
 			ID:         "builder-use:" + inventory.NodeID + ":" + requirement.Capability + requirement.Version,
-			Capability: requirement.Capability, NodeID: inventory.NodeID,
+			Capability: requirement.Capability, Version: requirement.Version, NodeID: inventory.NodeID,
 		}, resolutionCandidates)
 		if resolveErr != nil || trail.Status != packagekernel.ResolutionResolved {
 			state.Status = string(StatusBlocked)
@@ -237,18 +182,18 @@ func resolveBuilderPackagesForInventory(inventory HostRuntimeInventory, requirem
 	for _, requirement := range requirements {
 		candidates := make([]packagekernel.ResolutionCandidate, 0)
 		for _, pkg := range inventory.Computer.Packages {
-			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) || !packageVersionMatches(pkg.Version, requirement.Version) {
+			if !packageHasRole(pkg, PackageRoleBuilder) || !containsStringValue(pkg.Capabilities, requirement.Capability) {
 				continue
 			}
 			candidates = append(candidates, packagekernel.ResolutionCandidate{
-				PackageID: pkg.ID, PackageRoles: []packageprotocol.Role{packageprotocol.RoleBuilder},
+				PackageID: pkg.ID, Version: pkg.Version, PackageRoles: []packageprotocol.Role{packageprotocol.RoleBuilder},
 				NodeID: inventory.NodeID, BuilderPackageID: pkg.ID,
 				Capabilities: append([]string(nil), pkg.Capabilities...), Status: pkg.Status, Health: "healthy", Trust: pkg.Ownership,
 			})
 		}
 		trail, err := packagekernel.ResolveCapability(packagekernel.CapabilityResolutionRequest{
 			ID:         "builder-placement:" + inventory.NodeID + ":" + requirement.Capability + requirement.Version,
-			Capability: requirement.Capability, NodeID: inventory.NodeID,
+			Capability: requirement.Capability, Version: requirement.Version, NodeID: inventory.NodeID,
 		}, candidates)
 		if err != nil || trail.Status != packagekernel.ResolutionResolved {
 			return "", "required Builder Package " + requirement.Capability + requirement.Version + " is unavailable"

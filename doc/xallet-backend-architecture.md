@@ -374,7 +374,7 @@ Xallet is a **multi-node system**. A user's identity spans multiple devices and 
 
 | HostKind | Description |
 |----------|-------------|
-| `desktop` | macOS/Windows/Linux desktop app (Tauri + Rust) |
+| `desktop` | macOS/Windows/Linux Computer placement; not a bundled GUI app |
 | `web-extension` | Browser extension (hub) |
 | `mobile` | iOS app (via share/keyboard extensions) |
 
@@ -384,7 +384,7 @@ Xallet is a **multi-node system**. A user's identity spans multiple devices and 
 |------|-------------|
 | Host Node / `main` | The primary xalletd runtime; runs workloads and anchors the Entity. |
 | Guest Node / `sync` | A guest xalletd runtime that synchronizes through its parent Node and can run authorized work. |
-| `link` | Desktop, browser, mobile, or provider client peer attached to a Node. |
+| `link` | Native, browser, mobile, or provider client peer attached to a Node. |
 
 ### NodePlacement
 

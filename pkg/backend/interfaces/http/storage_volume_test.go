@@ -37,3 +37,25 @@ func TestVolumeHandlerOwnsVolumeAndSnapshotRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestVolumeHandoffTransportExposesOnlySignedCallbackShapes(t *testing.T) {
+	const prefix = "/rpc/xallet.storage.v1/volumes"
+	handler := NewVolumeHandoffTransportHandler(prefix, volumeSourceStub{})
+	for _, test := range []struct {
+		method string
+		path   string
+		code   int
+		want   string
+	}{
+		{http.MethodPost, prefix + "/volume:one/snapshots/snapshot:one/handoffs/handoff:one/receipt", http.StatusOK, `"confirm-handoff"`},
+		{http.MethodPost, prefix + "/volume:one/snapshots/snapshot:one/handoffs/handoff:one/attestations", http.StatusOK, `"attest-handoff"`},
+		{http.MethodGet, prefix + "/volume:one", http.StatusMethodNotAllowed, ""},
+		{http.MethodPost, prefix + "/volume:one/snapshots", http.StatusNotFound, ""},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(test.method, test.path, strings.NewReader(`{}`)))
+		if response.Code != test.code || (test.want != "" && !strings.Contains(response.Body.String(), test.want)) {
+			t.Errorf("%s %s: %d %s", test.method, test.path, response.Code, response.Body.String())
+		}
+	}
+}

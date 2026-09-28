@@ -46,3 +46,18 @@ func TestGuestComputerHandlerDispatchesLifecycleRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestInventoryTransportExposesOnlyInventoryAdmission(t *testing.T) {
+	const prefix = "/rpc/xallet.peer.v1/guest-inventories"
+	handler := NewGuestInventoryTransportHandler(prefix, guestComputerSourceStub{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, prefix+"/node-one/"+url.PathEscape("computer:guest/guest-vm"), strings.NewReader(`{}`)))
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"guestId":"computer:guest/guest-vm"`) {
+		t.Fatalf("inventory: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, prefix+"/node-one/guest-one", nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("unexpected method status: %d", response.Code)
+	}
+}

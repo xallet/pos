@@ -58,3 +58,37 @@ func TestResolveCapabilityHonorsAuthoritySuppliedPriority(t *testing.T) {
 		t.Fatalf("priority did not select the preferred Node: %+v", trail)
 	}
 }
+
+func TestResolveCapabilityAppliesVersionRequirement(t *testing.T) {
+	trail, err := ResolveCapability(CapabilityResolutionRequest{
+		ID: "builder:python", Capability: "runtime.python", Version: ">=3.12",
+	}, []ResolutionCandidate{
+		{PackageID: "package:python/311", Version: "Python 3.11.9", Capabilities: []string{"runtime.python"}},
+		{PackageID: "package:python/312", Version: "Python 3.12.2", Capabilities: []string{"runtime.python"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trail.Status != ResolutionResolved || trail.SelectedPackageID != "package:python/312" {
+		t.Fatalf("version requirement selected unexpected Package: %+v", trail)
+	}
+	if len(trail.Steps) != 3 || trail.Steps[1].Outcome != "rejected" {
+		t.Fatalf("version rejection should remain explainable: %+v", trail.Steps)
+	}
+}
+
+func TestVersionSatisfiesRejectsUnknownVersions(t *testing.T) {
+	for _, test := range []struct {
+		actual, constraint string
+		want               bool
+	}{
+		{"Python 3.12.1", ">=3.12", true},
+		{"v3.11", ">=3.12", false},
+		{"release", "=3.12", false},
+		{"3.12", "", true},
+	} {
+		if got := VersionSatisfies(test.actual, test.constraint); got != test.want {
+			t.Fatalf("VersionSatisfies(%q, %q) = %v, want %v", test.actual, test.constraint, got, test.want)
+		}
+	}
+}

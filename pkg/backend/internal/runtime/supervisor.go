@@ -298,6 +298,52 @@ func (s *Supervisor) ReconcilePocket(ctx context.Context, pocketID string) error
 	return nil
 }
 
+// validatePocketItemServices enforces the Service boundary for an explicit
+// composition. Registry Services are the portable implementation selection;
+// a missing Service must block the Item instead of being converted into a
+// synthetic direct-execution Manifest. The unconfigured development runtime
+// intentionally retains its fallback so small local tests and experiments can
+// run without a registry bundle.
+func (s *Supervisor) validatePocketItemServices(pocket PocketRecord) bool {
+	if s == nil || !s.compositionConfigured || s.store == nil {
+		return true
+	}
+	ready := true
+	for _, item := range pocket.Items {
+		if item.Group == PocketItemGroupCore || isPocketCoreItemKind(item.Kind) {
+			continue
+		}
+		// These are first-class local contracts rather than registry-backed
+		// workload Services: reviewed Pocket-owned shell provisioning and a
+		// Link capability binding each have their own admission boundary.
+		if isPocketCommandOrganizer(item) || isBuilderInstallerOrganizer(item) || item.Uses.Link != nil {
+			continue
+		}
+		serviceID := strings.TrimSpace(item.Source)
+		if serviceID == "" {
+			s.blockPocketItemService(pocket, item, "Pocket Item requires a registry Service")
+			ready = false
+			continue
+		}
+		if _, found := s.store.catalog.GetByServiceID(serviceID); !found {
+			s.blockPocketItemService(pocket, item, fmt.Sprintf("registry Service %q is unavailable on this runtime", serviceID))
+			ready = false
+		}
+	}
+	return ready
+}
+
+func (s *Supervisor) blockPocketItemService(pocket PocketRecord, item PocketItem, message string) {
+	for _, loadID := range item.LoadIDs {
+		s.store.SetStatus(loadID, StatusBlocked, message)
+	}
+	if item.Kind == PocketItemOrganizer {
+		_, _ = s.store.SetPocketItemState(pocket.PocketID, item.ID, PocketItemState{
+			Status: string(StatusBlocked), Message: message, UpdatedAt: s.now(),
+		})
+	}
+}
+
 // publishReconciledLoadState keeps an immediate Pocket action and the periodic
 // supervisor loop on one observation path. A successful synchronous start,
 // stop, or Link binding transition must be visible to the Computer monitor
@@ -893,7 +939,7 @@ func (s *Supervisor) Start(ctx context.Context, load Manifest) (State, error) {
 		return state, fmt.Errorf("load is managed by organizer; update the Pocket Item instead")
 	}
 	s.store.SetDesiredStatus(load.ID, StatusRunning)
-	if !s.reconcileLoadLayers(load) {
+	if !s.reconcileLoadDependencies(load) {
 		state, _ := s.store.Get(load.ID)
 		return state, nil
 	}
@@ -1281,16 +1327,34 @@ func (s *Supervisor) monitorManagedProcess(
 		s.store.AppendLog(loadID, "managed process exited: %v", err)
 		s.store.SetProcessExited(loadID, StatusFailed, "managed process exited unexpectedly", exitCode)
 		current, _ := s.store.Get(loadID)
-		if state.DesiredStatus == StatusRunning && s.restartAllowed(load, current) {
-			s.scheduleRestart(load, "managed process exited unexpectedly")
+		if state.DesiredStatus == StatusRunning {
+			decision, decisionErr := packagekernel.ReconcileWorker(s.workerExitReconciliationInput(load, current, packagekernel.WorkerTerminationUnexpected))
+			if decisionErr != nil || decision.Action == packagekernel.WorkerReconcileFail {
+				message := "invalid Worker recovery state"
+				if decisionErr == nil {
+					message = decision.Message
+				}
+				s.store.SetStatus(loadID, StatusFailed, message)
+			} else if decision.Action == packagekernel.WorkerReconcileRestart || decision.Action == packagekernel.WorkerReconcileStart {
+				s.scheduleRestart(load, "managed process exited unexpectedly")
+			}
 		}
 		return
 	}
 	s.store.AppendLog(loadID, "managed process exited")
 	s.store.SetProcessExited(loadID, StatusStopped, "managed process exited", exitCode)
-	policy := effectiveRestartPolicy(load)
 	current, _ := s.store.Get(loadID)
-	if state.DesiredStatus == StatusRunning && policy.Mode == "always" && s.restartAllowed(load, current) {
+	if state.DesiredStatus != StatusRunning {
+		return
+	}
+	decision, decisionErr := packagekernel.ReconcileWorker(s.workerExitReconciliationInput(load, current, packagekernel.WorkerTerminationNormal))
+	if decisionErr != nil || decision.Action == packagekernel.WorkerReconcileFail {
+		message := "invalid Worker recovery state"
+		if decisionErr == nil {
+			message = decision.Message
+		}
+		s.store.SetStatus(loadID, StatusFailed, message)
+	} else if decision.Action == packagekernel.WorkerReconcileRestart || decision.Action == packagekernel.WorkerReconcileStart {
 		s.scheduleRestart(load, "managed process exited")
 	} else {
 		s.store.SetDesiredStatus(loadID, StatusStopped)
@@ -1618,16 +1682,34 @@ func (s *Supervisor) monitorVirtualMachine(
 		s.store.AppendLog(loadID, "virtual machine exited: %v", err)
 		s.store.SetVirtualMachineExited(loadID, StatusFailed, "virtual machine exited unexpectedly", exitCode)
 		current, _ := s.store.Get(loadID)
-		if state.DesiredStatus == StatusRunning && s.restartAllowed(load, current) {
-			s.scheduleRestart(load, "virtual machine exited unexpectedly")
+		if state.DesiredStatus == StatusRunning {
+			decision, decisionErr := packagekernel.ReconcileWorker(s.workerExitReconciliationInput(load, current, packagekernel.WorkerTerminationUnexpected))
+			if decisionErr != nil || decision.Action == packagekernel.WorkerReconcileFail {
+				message := "invalid Worker recovery state"
+				if decisionErr == nil {
+					message = decision.Message
+				}
+				s.store.SetStatus(loadID, StatusFailed, message)
+			} else if decision.Action == packagekernel.WorkerReconcileRestart || decision.Action == packagekernel.WorkerReconcileStart {
+				s.scheduleRestart(load, "virtual machine exited unexpectedly")
+			}
 		}
 		return
 	}
 	s.store.AppendLog(loadID, "virtual machine exited")
 	s.store.SetVirtualMachineExited(loadID, StatusStopped, "virtual machine exited", exitCode)
-	policy := effectiveRestartPolicy(load)
 	current, _ := s.store.Get(loadID)
-	if state.DesiredStatus == StatusRunning && policy.Mode == "always" && s.restartAllowed(load, current) {
+	if state.DesiredStatus != StatusRunning {
+		return
+	}
+	decision, decisionErr := packagekernel.ReconcileWorker(s.workerExitReconciliationInput(load, current, packagekernel.WorkerTerminationNormal))
+	if decisionErr != nil || decision.Action == packagekernel.WorkerReconcileFail {
+		message := "invalid Worker recovery state"
+		if decisionErr == nil {
+			message = decision.Message
+		}
+		s.store.SetStatus(loadID, StatusFailed, message)
+	} else if decision.Action == packagekernel.WorkerReconcileRestart || decision.Action == packagekernel.WorkerReconcileStart {
 		s.scheduleRestart(load, "virtual machine exited")
 	} else {
 		s.store.SetDesiredStatus(loadID, StatusStopped)
@@ -1747,7 +1829,26 @@ func effectiveRestartPolicy(load Manifest) RestartPolicy {
 }
 
 func (s *Supervisor) scheduleRestart(load Manifest, message string) State {
-	state, _ := s.store.Get(load.ID)
+	state, found := s.store.Get(load.ID)
+	if !found {
+		return State{}
+	}
+	decision, err := packagekernel.ReconcileWorker(s.workerExitReconciliationInput(load, state, packagekernel.WorkerTerminationUnexpected))
+	if err != nil {
+		return s.store.SetStatus(load.ID, StatusFailed, "invalid Worker recovery state")
+	}
+	switch decision.Action {
+	case packagekernel.WorkerReconcileFail:
+		return s.store.SetStatus(load.ID, StatusFailed, decision.Message)
+	case packagekernel.WorkerReconcileWait:
+		return state
+	case packagekernel.WorkerReconcileStart, packagekernel.WorkerReconcileRestart:
+		// Continue below and persist the bounded retry time. The Kernel has
+		// already admitted this recovery attempt; this runtime method only
+		// records when the next Package invocation may occur.
+	default:
+		return state
+	}
 	policy := effectiveRestartPolicy(load)
 	attempt := state.Reconcile.RestartAttempts
 	delay := packagekernel.RestartDelay(policy, attempt)

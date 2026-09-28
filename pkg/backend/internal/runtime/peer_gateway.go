@@ -249,8 +249,13 @@ func (s *Server) handlePeerGateway(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
+const (
+	peerGatewayBasePath   = "/rpc/xallet.peer.v1/route-leases"
+	peerGatewayPathPrefix = peerGatewayBasePath + "/"
+)
+
 func peerGatewayPath(requestPath string) (leaseID, suffix string, found bool) {
-	const prefix = "/api/peer-gateway/"
+	const prefix = peerGatewayPathPrefix
 	value := strings.TrimPrefix(requestPath, prefix)
 	if value == requestPath || value == "" {
 		return "", "", false
@@ -345,7 +350,7 @@ func (s *Server) peerGatewayEndpointURL() string {
 	if s.controlAdvertiseURL == "" {
 		return ""
 	}
-	return strings.TrimRight(s.controlAdvertiseURL, "/") + "/api/peer-gateway"
+	return strings.TrimRight(s.controlAdvertiseURL, "/") + peerGatewayBasePath
 }
 
 func peerGatewayRequestHeaders(value PeerGatewayRequest) http.Header {

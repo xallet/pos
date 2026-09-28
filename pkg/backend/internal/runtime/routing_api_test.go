@@ -10,7 +10,7 @@ import (
 
 func TestRoutingAPIEntityAccountGrantRouteAndAuthorization(t *testing.T) {
 	store, _ := newRoutingTestStore(t)
-	server := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(".", HostDesktop, store, nil))
+	server := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(".", HostDesktop, store, nil))
 	handler := server.Routes()
 
 	requestJSON := func(method, path string, body any) *httptest.ResponseRecorder {
@@ -72,7 +72,7 @@ func TestRoutingAPIEntityAccountGrantRouteAndAuthorization(t *testing.T) {
 		t.Fatalf("unexpected canonical result: %#v", canonicalResult)
 	}
 
-	protected := NewServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(".", HostDesktop, store, nil))
+	protected := newLegacyInterfaceTestServer(HostDesktop, NewCatalog(nil), store, NewSupervisor(".", HostDesktop, store, nil))
 	if err := protected.RequireAdminToken("secret"); err != nil {
 		t.Fatal(err)
 	}

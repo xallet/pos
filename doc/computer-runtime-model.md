@@ -27,8 +27,10 @@ Computer
   │   ├─ Organizers
   │   ├─ Managers
   │   ├─ Builders
-  │   ├─ Workers
-  │   └─ Containers
+  │   └─ Workers
+  ├─ Packs
+  │   ├─ Worker Packs
+  │   └─ Container Packs
   └─ Packets
       ├─ Volumes
       ├─ Networks
@@ -36,9 +38,11 @@ Computer
 ```
 
 Every software unit observed on a Computer is a **Package**. Its role describes
-what it does; its runtime state describes whether it is installed, available,
-or running. A running Package is a **Worker** instance. A **Container** is an
-optional isolation boundary around a Worker, not a software role.
+what it does and includes Worker when the software can perform active work.
+An active Worker Package instance is a **Worker Pack**. A **Container Pack** is
+an optional Manager-created isolation boundary around one or more Worker Packs;
+it is not a Package role. Packs are therefore their own Computer branch rather
+than being nested into Packages or split into a separate Container branch.
 
 Every observed non-software unit made available to that work is a **Packet**.
 A Packet is a Volume, Network, or Peripheral. “Resource” remains an
@@ -46,14 +50,17 @@ implementation term for concepts such as CPU/memory limits and provider-native
 objects; it is not the name of this product branch.
 
 ```text
-Organizer → Manager → Builder → Worker
-Manager ──creates/manages──> Container ──contains──> Worker
-Package or Worker ──uses──> Packet
+Organizer → Manager → Builder → Worker Package
+Manager ──creates/manages──> Container Pack ──contains──> Worker Pack
+Package or Pack ──uses──> Packet
 Observer Package ──observes──> Packet
 ```
 
 This is an operational relationship, not an assertion that an Organizer owns
-the Computer or that a Container is software.
+the Computer or that a Container is software. Container Packs are runtime
+topology materialized under a Pocket's Load when a Manager selects isolation.
+They remain visible in the Computer's Packs branch and connect to Worker Packs
+through `contains`.
 
 ### Packet observation
 
@@ -112,11 +119,11 @@ relationships, arguments, and executable paths never enter the Computer
 record, replication stream, or Pocket placement view.
 
 The exception is identity, not privacy: when Xallet starts a direct process for
-a known Pocket Load, it can safely record a Worker linked to that Load's
+a known Pocket Load, it can safely record a Worker Pack linked to that Load's
 registry-backed Worker Package. The observation still excludes PID, command,
 arguments, executable paths, and arbitrary neighboring processes. `xalletd`
-is represented as the local Organizer/Manager/Worker Package coordinating that
-known work.
+is represented as an Organizer/Manager/Worker Package plus its active Worker
+Pack.
 
 Every Computer also has a derived health summary: `healthy`, `degraded`, or
 `stale`. It records whether inventory is fresh, available runtime, managed
@@ -157,7 +164,7 @@ current reasons distinguish stale inventory, no installed Container Manager,
 installed Manager Packages whose runtime services are unavailable, and runtime
 services that answered but are not healthy enough for new placement.
 
-`GET /api/computers` is the compact entity-wide operator view. It lists every
+`GET /v1/computers` is the compact entity-wide operator view. It lists every
 runtime Node in the active entity with its trust, last-seen, Computer health,
 inventory observation time, and safe Manager/Package/Link-context/guest
 counts. Its `loads` summary separately counts current-placement, unplanned
@@ -167,16 +174,15 @@ current placements and local unplanned Loads that the Computer is actually
 operating. Historical records remain visible for diagnosis after a Load moves
 but are not presented as work currently assigned to that Computer. A host that
 has not yet published inventory is shown as `unknown`, not silently omitted.
-`GET /api/nodes/{nodeId}`
-remains the full privacy-safe Computer inspection endpoint; `GET /api/inventories`
-remains the detailed planning/diagnostic representation.
+`GET /v1/computers/{id}` is the full privacy-safe Computer inspection endpoint
+and returns its Packages, Packs, Packets, and relationships in one response.
+Legacy planning and peer-protocol diagnostics remain behind `/api` and are not
+the product model.
 
-`GET /api/nodes/{nodeId}/loads` is the corresponding safe Load drill-down. It
-returns Load/Pocket/Item identity, desired and current state, health status,
-instance count, observation time, freshness, and whether the observation
-matches the Computer's current placement revision, is direct local execution
-without a distributed placement, or is historical. It deliberately excludes
-Load messages, process data, VM details, and logs.
+`GET /v1/loads` and `GET /v1/loads/{id}` provide the corresponding safe Load
+views. They return Pocket/Item identity, desired and current state, health,
+instance count, placement, and observation state without exposing process data,
+VM internals, provider-native identifiers, or logs.
 
 Before creating or moving an OCI placement, an operator can use
 `GET /api/loads/{loadId}/placement/candidates`. It is read-only and evaluates
@@ -324,7 +330,7 @@ Computer has a fresh healthy observation for the current placement revision.
 An old target is excluded immediately after a replacement placement is made.
 
 A virtualizer can create a guest Computer. That guest is a distinct execution
-environment, with its own Packages, Workers, and potentially Containers.
+environment, with its own Packages, Packs, and Packets.
 
 The parent Computer records only the guest's Xallet-owned identifier,
 virtualizer Package, lifecycle state, and (once explicitly bound) its trusted
@@ -397,22 +403,26 @@ Homebrew, Apt, Nix, or the operating system.
 Xallet software Packages are not OCI image filesystem packages. Documentation and
 APIs must refer to the latter as **image packages**.
 
-### Worker and running state
+### Pack and running state
 
-A Worker is the active form of a Worker Package. Xallet observes its lifecycle,
-health, resource usage, start time, runtime/process identity, capabilities, and
-events. A Worker may run directly on a Computer, inside a virtual Computer, or
-inside a Container. The same Package may produce multiple Worker instances.
+A Pack is an active runtime unit. A Worker Pack is the active form of a Worker
+Package; a Container Pack is a Manager-created isolation boundary. Xallet
+observes Pack lifecycle, health, resource usage, start time, capabilities, and
+events. A Worker Pack may run directly on a Computer, inside a virtual
+Computer, or inside a Container Pack. The same Package may produce multiple
+Worker Packs.
 
 ### Container
 
-A Container is a concrete isolated application environment created and managed
-by a Container Manager. It has processes, configuration, mounts, networks, and
-a lifecycle. It contains Workers; it is not itself a Worker or Package role.
+A Container Pack is a concrete isolated application environment created and
+managed by a Container Manager for a Pocket Load. It has processes,
+configuration, mounts, networks, and a lifecycle. It contains Worker Packs; it
+is a Pack, but not a Package or a separate Computer inventory branch.
 
-Computer monitoring reports Xallet-managed Containers and, where an engine
-supports it, other externally owned Containers. External Containers are
-strictly observed: they receive a separate opaque observation ID and can
+Runtime monitoring reports Xallet-managed Container Packs and, where an engine
+supports it, externally owned Container Packs in the Computer's Packs branch.
+Only managed Packs are connected to Xallet Load lifecycle. External Container
+Packs are strictly observed: they receive a separate opaque observation ID and can
 contribute safe aggregate resource pressure when both CPU and memory samples succeed,
 but Xallet never controls,
 restarts, removes, prunes, or treats them as Loads. Their unhealthy state does
@@ -426,8 +436,8 @@ Volumes. Their names, labels, mount paths, and engine-native IDs never enter
 the Computer record, and observation alone never makes them available to XNI,
 XSI, pruning, or lifecycle operations.
 
-Computer health includes separate managed and external counts for Containers,
-Networks, and Volumes. Those counts describe environmental shape only; external
+Computer health includes separate managed and external counts for Container
+Packs, Networks, and Volumes. Those counts describe environmental shape only; external
 resources never affect Xallet workload health or grant control authority.
 
 A Computer is placement-ready only when its inventory is fresh and at least
@@ -512,12 +522,12 @@ parent Computer
             └─ guest OCI runtime Package ─creates→ guest Container
 ```
 
-The guest binding is an API action, not a guessed network relationship:
+The guest binding is an explicit action, not a guessed network relationship:
 
-- `POST /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/bind`
-  binds `{ "hostNodeId": "..." }` after the guest Sync peer is trusted; and
-- `GET /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/oci/{engine}`
-  explains the guest OCI resolution without starting a container.
+- a Computer action or Kernel SDK call binds `{ "hostNodeId": "..." }` after
+  the guest Sync peer is trusted; and
+- capability explanation or the Kernel SDK resolves the guest OCI engine
+  without starting a Container.
 
 An OCI load can then explicitly select that guest at placement time:
 
@@ -547,9 +557,8 @@ and change checklist, see [Guest Computer Execution](guest-computer-execution.md
 
 ### Guest enrollment
 
-For a running, unbound guest, the parent creates a short-lived bootstrap with:
-
-- `POST /api/nodes/{parentNodeId}/computer/guests/{guestComputerId}/enrollment`
+For a running, unbound guest, a Computer action or Kernel SDK call creates a
+short-lived Guest Computer enrollment bootstrap.
 
 The response contains a one-time host-only pairing token, the parent/guest
 identifiers, and claim/inventory URLs. It is a secret handoff, never manifest
@@ -711,7 +720,9 @@ PowerShell script as CMD syntax.
 
 ## Ownership and Privacy
 
-- A Computer owns its observed Managers, Packages, and Containers.
+- A Computer exposes its observed Packages, Packs, and Packets. Container
+  boundaries are represented as Container Packs belonging to the Pocket Loads
+  that created them.
 - Xallet owns organizer decisions, approvals, audit, Pocket intent, and the
   desired/observed state associated with that intent.
 - Managers never grant authority by themselves. Existing node trust, grants,
@@ -727,9 +738,9 @@ The Computer graph should express these relationships explicitly:
 ```text
 Organizer Package ──coordinates──> Manager Package
 Manager Package ──hosts──> Builder Package
-Builder Package ──runs──> Worker Package
-Manager Package ──creates──> Container
-Container ──contains──> Worker
+Builder Package ──runs──> Worker Package ──instantiates──> Pack
+Manager Package ──creates──> Container Pack
+Container Pack ──contains──> Worker Pack
 ```
 
 This lets Xallet explain why work is unavailable: the Manager Package is
