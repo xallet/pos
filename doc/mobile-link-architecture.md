@@ -11,7 +11,7 @@ applications choose their framework and own composition, lifecycle, storage,
 permissions, and presentation.
 
 The portable Link client is in `pkg/frontend/exts/link/`. The optional Expo
-bridge is in `pkg/frontend/exts/mobile-native/`; native iOS, Android, and
+bridge is in `pkg/frontend/exts/mobile/`; native iOS, Android, and
 Flutter consumers bind the Swift/Kotlin engine contracts through their own
 platform adapters. An integrated application is a `link` node, not a durable
 `host` for `xalletd`, workload supervision, grants, route policy, or always-on
@@ -124,7 +124,7 @@ does not perform network requests.
 
 Installable keyboard behavior is a mobile-only concern. A
 `XalletMobileExtension` is declarative data managed by the consuming
-application through `@xallet/mobile-extension`, not executable code and not a
+application through `@xallet/mobile`, not executable code and not a
 backend service. Installation,
 enablement, and removal update a durable mobile registry and regenerate a
 sanitized keyboard projection in SharedPreferences on Android or App Group
@@ -175,16 +175,17 @@ Platform extensions remain platform appropriate:
 
 ```text
 pkg/frontend/exts/link/         portable Link peer and host transport
-pkg/frontend/exts/mobile-extension/
-  src/                         mobile extension contracts and keyboard projection
+pkg/frontend/exts/mobile/
+  src/                         portable extension contracts and keyboard projection
+  expo/                        optional Expo Link and Nearby entrypoints
+  android/                     Kotlin native engine and Android integrations
   ios/
+    Xallet*.swift              Swift native engine and Expo module
     share-extension/           native share-sheet app-extension Swift sources
     keyboard-extension/        native keyboard app-extension Swift sources
 pkg/frontend/exts/passport/
                                portable Browser Passport workflow
 pkg/frontend/exts/nearby/       portable Nearby link and file-list protocol
-pkg/frontend/exts/mobile-native/
-                               Expo Link and Nearby native module entrypoints
 
 pkg/frontend/apps/web/         the Xallet browser Link peer (web)
 
@@ -196,11 +197,11 @@ protocol/link/v1/
 ```
 
 Native iOS app-extension sources live beside their contracts in
-`pkg/frontend/exts/mobile-extension/ios/` so they can be built and tested
+`pkg/frontend/exts/mobile/ios/` so they can be built and tested
 independently. A consuming application imports them into its Xcode project and
 configures its own app group, entitlements, and target lifecycle. The
-declarative mobile extension/keyboard contracts live in
-`pkg/frontend/exts/mobile-extension/`. Host transport and Link state logic live
+declarative mobile extension/keyboard contracts and optional native adapters
+live in `pkg/frontend/exts/mobile/`. Host transport and Link state logic live
 in the portable Link package; the consuming product keeps composition and
 UI-facing facades.
 

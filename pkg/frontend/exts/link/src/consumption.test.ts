@@ -12,7 +12,7 @@ async function sourceFiles(directory: string): Promise<string[]> {
 
 test('portable SDKs have no Expo, React Native, or application-alias imports', async () => {
   const librariesRoot = join(root, '../../');
-  const packages = ['link', 'mobile-extension', 'passport', 'nearby'];
+  const packages = ['link', 'mobile', 'passport', 'nearby'];
   const files = (await Promise.all(packages.map(name => sourceFiles(join(librariesRoot, name, 'src'))))).flat();
   const violations: string[] = [];
   for (const file of files) {

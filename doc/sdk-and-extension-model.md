@@ -51,9 +51,10 @@ These are responsibilities, not a requirement for one new library per row or
 per programming language. The existing `pkg/backend/sdk/` supplies Package author
 helpers; `lib/runtime-js/` supplies shared types; and
 `pkg/frontend/exts/browser-ext/` (`@xallet/browser-ext`) supplies browser
-Hub/spoke messaging. The mobile peer, mobile extension, Passport, and Nearby
-protocol libraries are available under `pkg/frontend/exts/`; Expo and native OS
-behavior enters through optional adapter packages or app-provided bindings.
+Hub/spoke messaging. The unified `@xallet/mobile` package supplies portable
+mobile extension contracts and optional Expo entrypoints; Passport and Nearby
+protocol libraries remain separate capability packages. Native OS behavior
+enters through explicit subpath exports or app-provided bindings.
 
 Backend and frontend describe where developers integrate the code, not peer
 authority. `xalletd` retains graph, trust, permissions, audit, routing, and
@@ -92,7 +93,7 @@ applications beyond browsers.
 Browser Passport contracts and the portable import workflow are extracted as
 `@xallet/passport`. Native transfer, entitlement checks, protected storage, and
 presentation remain in app/platform adapters; the Expo implementation is part
-of `@xallet/mobile-native`.
+of `@xallet/mobile/expo`.
 
 Apple's BrowserKit transfer API covers history, bookmarks, reading lists, and
 extension information. Its browser eligibility requirements apply to the
@@ -123,20 +124,20 @@ using the same SDK does not give unrelated apps a shared vault.
   accepts platform, identity, custody, inbox, clock, lifecycle, and fetch
   adapters and imports protocol contracts from `@xallet/runtime`.
 - [x] Move protected peer identity, signing, pairing custody, capability inbox,
-  and keyboard/native behavior behind the optional `@xallet/mobile-native/link`
+  and keyboard/native behavior behind the optional `@xallet/mobile/expo/link`
   Expo entrypoint. Nearby session hosting is exposed through the sibling
-  `@xallet/mobile-native/nearby` entrypoint in the same Expo package. iOS
+  `@xallet/mobile/expo/nearby` entrypoint in the same Expo package. iOS
   Keychain and Android Keystore-backed app preferences remain scoped to the
   installing application; the app-group share extension continues to share
   only its explicit extension data.
 - [x] Extract mobile extension validation, registry lifecycle, and keyboard
-  projection into `@xallet/mobile-extension` with injected storage and clock.
+  projection into `@xallet/mobile` with injected storage and clock.
 - [x] Extract Browser Passport record contracts and adapter workflow into
   `@xallet/passport`; platform transfer, entitlements, encrypted
   storage, and presentation remain native/app adapters.
 - [x] Extract Nearby link validation, joining, status, and file-list protocol
   into `@xallet/nearby`; Expo file selection/transfers and native session
-  hosting are exposed by `@xallet/mobile-native/nearby`.
+  hosting are exposed by `@xallet/mobile/expo/nearby`.
 - [x] Remove the first-party mobile application so the supported mobile
   distribution boundary is the SDK packages, optional native adapters, and
   platform extension sources.

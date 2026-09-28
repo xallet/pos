@@ -26,17 +26,17 @@ configuration.
 
 - `@xallet/link` supplies portable discovery, enrollment, synchronization, and
   event-delivery behavior through injected platform adapters.
-- `@xallet/mobile-native/link` supplies the optional Expo bridge for protected
+- `@xallet/mobile/expo/link` supplies the optional Expo bridge for protected
   identity, signing, pairing custody, and the native capability inbox.
 - Native and Flutter integrations bind the same Swift/Kotlin engine contracts
   through platform-specific adapters rather than importing the Expo bridge.
 
 ### 1.2 Mobile Extensions
 
-- `@xallet/mobile-extension` supplies validation, registry lifecycle, and a
+- `@xallet/mobile` supplies validation, registry lifecycle, and a
   sanitized keyboard projection with caller-provided storage and time.
 - The iOS share and keyboard target sources are colocated under
-  `pkg/frontend/exts/mobile-extension/ios/` for consuming applications to add
+  `pkg/frontend/exts/mobile/ios/` for consuming applications to add
   to their own Xcode project and app-group configuration.
 - Consuming applications own consent, enablement, UI, and routing for incoming
   extension events.
@@ -44,7 +44,7 @@ configuration.
 ### 1.3 Nearby and Passport
 
 - `@xallet/nearby` supplies portable Nearby link and file-list protocols;
-  `@xallet/mobile-native/nearby` supplies the optional Expo native host bridge.
+  `@xallet/mobile/expo/nearby` supplies the optional Expo native host bridge.
 - `@xallet/passport` supplies portable Browser Passport records and workflows;
   the consuming application provides platform eligibility, entitlements,
   protected storage, and presentation.

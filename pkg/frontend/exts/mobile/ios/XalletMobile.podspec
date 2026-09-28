@@ -1,5 +1,5 @@
 Pod::Spec.new do |spec|
-  spec.name = 'XalletMobileNative'
+  spec.name = 'XalletMobile'
   spec.version = '0.1.0'
   spec.summary = 'Native adapters for Xallet mobile capabilities'
   spec.description = 'Provides native Link identity and lifecycle plus Nearby transfer hosting for Xallet mobile clients.'
@@ -18,5 +18,5 @@ Pod::Spec.new do |spec|
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
 
-  spec.source_files = '**/*.swift'
+  spec.source_files = 'Xallet*.swift'
 end

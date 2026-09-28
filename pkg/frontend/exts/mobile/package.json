@@ -1,0 +1,37 @@
+{
+  "name": "@xallet/mobile",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./extension": "./src/index.ts",
+    "./schema": "./mobile-extension.schema.json",
+    "./expo": "./expo/index.ts",
+    "./expo/link": "./expo/link.ts",
+    "./expo/nearby": "./expo/nearby.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "compile": "tsc --noEmit",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xallet/passport": "*",
+    "@xallet/runtime": "*"
+  },
+  "peerDependencies": {
+    "expo-modules-core": "~3.0.30"
+  },
+  "peerDependenciesMeta": {
+    "expo-modules-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "expo-modules-core": "~3.0.30",
+    "typescript": "^5.5.4"
+  }
+}

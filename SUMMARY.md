@@ -77,9 +77,9 @@ The old location-based Proof of Presence backend has been removed from the activ
 - `pkg/frontend/mods/xallet-spoke-nodepod-runtime`: NodePod runtime spoke scaffold.
 - `pkg/frontend/exts/browser-ext`: Hub/spoke messaging SDK.
 - `pkg/frontend/exts/link`: portable Link client SDK for app-integrated peers.
-- `pkg/frontend/exts/mobile-extension`: reusable mobile extension contracts and
-  the colocated iOS share/keyboard extension targets.
-- `pkg/frontend/exts/mobile-native`: optional Expo Link and Nearby bridges.
+- `pkg/frontend/exts/mobile`: unified `@xallet/mobile` package containing
+  portable extension contracts, optional Expo Link/Nearby entrypoints, native
+  engines, and the iOS share/keyboard extension targets.
 - `pkg/frontend/exts/passport` and `pkg/frontend/exts/nearby`:
   portable capability workflows and contracts.
 - `lib/runtime-js`: shared JavaScript runtime and protocol types.

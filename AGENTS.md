@@ -151,7 +151,7 @@
   Packages; SDKs may depend on protocol/transport but not on kernel internals.
 - `pkg/frontend/apps/desktop/`: Tauri + Rust + React/Vite desktop gateway console.
 - `pkg/frontend/apps/web/`: the Xallet browser extension (hub) for browser capabilities and runtimes.
-- `pkg/frontend/exts/mobile-extension/ios/`: native iOS share and keyboard app-extension sources, colocated with their portable contracts for integration by consuming applications.
+- `pkg/frontend/exts/mobile/ios/`: native iOS share and keyboard app-extension sources, colocated with their portable contracts for integration by consuming applications.
 - `pkg/frontend/mods/`: independent, stand-alone browser spokes and runtimes distributed separately from the browser extension.
 - `pkg/backend/components/organizers/computer-observer/`: Organizer Package for
   placement-safe host Computer environment observation.
@@ -162,12 +162,11 @@
 - `pkg/frontend/exts/browser-ext/`: Hub/spoke messaging SDK.
 - `pkg/frontend/exts/link/`: platform-neutral Link peer transport, pairing,
   runtime state, and event synchronization library.
-- `pkg/frontend/exts/mobile-native/`: optional Expo native modules,
-  exposed through `@xallet/mobile-native/link` and
-  `@xallet/mobile-native/nearby` entrypoints.
-- `pkg/frontend/exts/mobile-extension/`: mobile extension contracts,
-  validation, registry lifecycle, keyboard projection, and the native iOS
-  share/keyboard extension targets.
+- `pkg/frontend/exts/mobile/`: unified mobile SDK package. The root
+  `@xallet/mobile` export provides portable extension contracts, validation,
+  registry lifecycle, and keyboard projection. Optional Expo native modules
+  use the `@xallet/mobile/expo/link` and `@xallet/mobile/expo/nearby`
+  entrypoints. Native iOS and Android sources live in the same package.
 - `pkg/frontend/exts/passport/`: portable Browser Passport
   contracts and workflow facade; platform transfer remains an adapter.
 - `pkg/frontend/exts/nearby/`: portable Nearby link, join, status, and
@@ -223,7 +222,7 @@
   `npm run build:backend`. These builds do not install or start OS services.
 - Compile shared runtime types: `npm --workspace @xallet/runtime run compile`.
 - Build the portable mobile libraries:
-  `npm run build --workspace @xallet/link --workspace @xallet/mobile-extension --workspace @xallet/passport --workspace @xallet/nearby`.
+  `npm run build --workspace @xallet/link --workspace @xallet/mobile --workspace @xallet/passport --workspace @xallet/nearby`.
 - Start the desktop app: `npm --workspace @xallet/desktop-application run dev`.
 - Build the desktop app: `npm --workspace @xallet/desktop-application run build`.
 - Build all registry Package drivers referenced by the manifests:
