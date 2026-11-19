@@ -38,6 +38,11 @@ dependencies, not kernel implementations. The contribution contract and
 external binding are planned, not existing runtime support; see
 [Pocket Definition Interoperability](plans/definition-interoperability.md).
 
+The proposed [Workload and WorkFlow adoption assessment](plans/workload-workflow-adoption.md)
+maps Xallet's long-running execution and multi-step plan code to independent
+libraries. Xallet retains control-plane authority and integrates those
+components through selected Package and Host Broker boundaries.
+
 ## SDK responsibilities
 
 | Surface | Responsibility |
